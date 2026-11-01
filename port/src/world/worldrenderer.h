@@ -5,6 +5,7 @@
 // them the way the game does - render lists and materials (cBucketManager::Render), time-of-day lighting
 // (cRenderer + cTimeCycle), animated models, water (cWaterRenderBlock) and world lights (cLightManager::Render).
 #pragma once
+#include "buildingswaps.h"
 #include "world/timecycle.h"
 #include "world/worldmap.h"
 #include <cstddef>
@@ -36,6 +37,7 @@ public:
 
     void tick();                              // one 30 fps game frame: water UVs and model animations
     TimeCycle& timeCycle() { return tc_; }
+    BuildingSwaps& swaps() { return swaps_; }   // gBuildingSwapManager
 
     void render(const WorldCamera& cam, int width, int height);
 
@@ -56,6 +58,7 @@ public:
     bool lightsOn() const;    // cLight::Process: street lights are on (20:00 .. 07:00)
 
 private:
+    BuildingSwaps swaps_;
     struct LoadedBlock { int c = 0, r = 0; unsigned vbo = 0; WorldBlockMesh mesh; };
     struct WaterBlock { int16_t uvSize, counter; bool scrolls; int16_t uv[24]; };
     struct SpriteRect { uint16_t x, y, w, h; };

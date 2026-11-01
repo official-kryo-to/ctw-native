@@ -30,6 +30,7 @@ public:
     static constexpr int kSlots = 2;
     // cActStructure's missions as InitaliseMissionStructure adds them: KEN_A01 is the 38th (id 0x3B1)
     static constexpr int kKenA01 = 37;
+    static constexpr int kKenA01Id = 0x3B1;   // its id (cMission +0x18)
     enum MissionStatus { kPassed = 3 };   // eMissionStatus
 
     // cSaveGameMgr::Init: the tables from setup (save_tables.bin), and cleared data

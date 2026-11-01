@@ -18,6 +18,7 @@
 #include "driving.h"
 #include "savegame.h"
 #include "safehouse.h"
+#include "scriptswaps.h"
 #include "vehicle.h"
 #include "gfx/model.h"
 #include "gfx/pedsprites.h"
@@ -268,6 +269,7 @@ public:
     ContextHelp contextHelp;             // gpContextHelp: the help box's owner
     SaveGame saveGame;                   // cSaveGameMgr / SaveGameImpl
     Safehouses safehouses;               // cSafehouseManager and its handler (the save at the safehouse)
+    ScriptSwaps scriptSwaps;             // cScriptSwapManager
     // SaveGameImpl::HelpDisplayed(id[, set]): the bit for each help shown once a game (the save's script section)
     bool helpDisplayed(int id) const { return saveGame.helpDisplayed(id); }
     void setHelpDisplayed(int id, bool shown = true) { saveGame.setHelpDisplayed(id, shown); }

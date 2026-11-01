@@ -5,7 +5,7 @@
 // at the port and the intro movie, then Huang on the jetty, a car, Uncle Kenny's restaurant and the apartment.
 //
 // Not ported yet, and passed over here: the GPS route, the on-screen buttons' flashing
-// (cIPhonePad::FlashButton) with the help texts, and the safehouse's building swap and purchase. At the port and the
+// (cIPhonePad::FlashButton) with the help texts. At the port and the
 // pier the people are puppets the scene moves (getting in and out of cars without the door animations, Ped::SetDive
 // as a step out and a walk) and only the bodyguards' deaths are decided, as the story has them; their cars' goto
 // (Vehicle::SetGoTo) is AIDriving::towards, braking hard on the handbrake within 3 units of the point
@@ -1058,10 +1058,11 @@ private:
     int garage_ = -1;                // cCutscene_AtSafehouse_Sequence +0x578 (Garage)
     bool garageOpened_ = false;      // +0x584
 
-    // Start (the building swap of group 13 is not ported) -> Setup: StartCutscene, the garage nearest the apartment,
-    // the player on foot put at (360.00, 25.07), the wanted level cleared, the tour's callbacks; PlayTheSequence
-    // fades in at once if the screen is black
+    // Start (the apartment's building in its unbought state: group 13 to 0) -> Setup: StartCutscene, the garage
+    // nearest the apartment, the player on foot put at (360.00, 25.07), the wanted level cleared, the tour's
+    // callbacks; PlayTheSequence fades in at once if the screen is black
     void safehouseSetup() {
+        if (g_->scriptSwaps.has(13, 1)) g_->world.swaps().setState(13, 0);   // WorldImpl::SetSwapState(13, 0)
         g_->hudText.deleteQueue();   // cCutscene_AtSafehouse_Sequence::Setup
         garage_ = g_->garages.closest(kGarage);
         garageOpened_ = false;
@@ -1097,6 +1098,8 @@ private:
         g_->removeBlip(4);
         // WorldImpl::PurchaseSafehouse((377.63, 22.86), true): the first safehouse, free (cSafehouseManager::Purchase)
         g_->saveGame.setSafehouseOwned(0, true);
+        // the apartment's building (group 13) bought: WorldImpl::SetSwapState(13, 1), its entry's state too
+        if (g_->scriptSwaps.has(13, 1)) g_->scriptSwaps.set(*g_, 13, 1);
         g_->cutscene = g_->scriptCutscene = false;
         g_->widescreen.set(false);   // EndCutscene
         g_->seqCamera.active = false;
@@ -1110,6 +1113,7 @@ private:
     void passed() {   // Passed: the markers go (the safehouse's chevrons), then WorldImpl::MissionFinished
         g_->removeBlip(5);
         g_->saveGame.setMissionPassed(SaveGame::kKenA01, SaveGame::kPassed);   // (cActStructure::PassMission)
+        g_->scriptSwaps.missionPassed(*g_, SaveGame::kKenA01Id);                // (DoLevelLocks)
         g_->cutscene = g_->scriptCutscene = false;
         g_->seqCamera.active = false;
         g_->showWinLose(g_->mainText(0x5D), 0x5A);   // "MISSION PASSED" (UnloadCurrentMission, no reward to show)

@@ -92,6 +92,7 @@ int main(int argc, char** argv) {
     bool playMovie = false;
     bool newGame = false;   // --newgame: the newer save, else a new game (Game::newGameOrLoad)
     int teleportFrame = -1;   // --teleport F:X:Y
+    int swapGroup = -1, swapState = 0;   // --swap G:S: a building swap group's state (WorldImpl::SetSwapState)
     float teleportX = 0, teleportY = 0;
     const char* missionName = nullptr;   // --mission NAME: start this mission (kena01) at the start
     const char* sequenceName = nullptr;   // --seq NAME: play this cutscene sequence (CSS_*.seq) at the start
@@ -110,7 +111,7 @@ int main(int argc, char** argv) {
         else if (strcmp(option, "--data") && strcmp(option, "--mods") && strcmp(option, "--shot") &&
                  strcmp(option, "--frames") && strcmp(option, "--keys") && strcmp(option, "--export-textures") && strcmp(option, "--loading-shot") && strcmp(option, "--movie-shot") && strcmp(option, "--ui") && strcmp(option, "--state") &&
                  strcmp(option, "--enter") && strcmp(option, "--handbrake") && strcmp(option, "--burnout") && strcmp(option, "--hour") &&
-                 strcmp(option, "--weather") && strcmp(option, "--weapon") && strcmp(option, "--fire") && strcmp(option, "--throw") && strcmp(option, "--wanted") && strcmp(option, "--die") && strcmp(option, "--money") && strcmp(option, "--seq") && strcmp(option, "--mission") && strcmp(option, "--teleport") &&
+                 strcmp(option, "--weather") && strcmp(option, "--weapon") && strcmp(option, "--fire") && strcmp(option, "--throw") && strcmp(option, "--wanted") && strcmp(option, "--die") && strcmp(option, "--money") && strcmp(option, "--seq") && strcmp(option, "--mission") && strcmp(option, "--teleport") && strcmp(option, "--swap") &&
                  strcmp(option, "--shot-every") && strcmp(option, "--capture") && strcmp(option, "--capture-from")) {
             fprintf(stderr, "Unknown option: %s\n", option);
             return 4;
@@ -163,6 +164,7 @@ int main(int argc, char** argv) {
         if (!strcmp(argv[i], "--money")) startMoney = atoi(argv[i + 1]);
         if (!strcmp(argv[i], "--seq")) sequenceName = argv[i + 1];
         if (!strcmp(argv[i], "--mission")) missionName = argv[i + 1];
+        if (!strcmp(argv[i], "--swap")) sscanf(argv[i + 1], "%d:%d", &swapGroup, &swapState);
         if (!strcmp(argv[i], "--teleport"))   // shot mode: put the player (or his car) at X Y on frame F
             sscanf(argv[i + 1], "%d:%f:%f", &teleportFrame, &teleportX, &teleportY);
         if (!strcmp(argv[i], "--weapon")) giveWeapons = argv[i + 1];   // testing: give these weapon types (comma-separated)
@@ -251,6 +253,7 @@ int main(int argc, char** argv) {
     if (sequenceName) game.startSequence(sequenceName);
     if (missionName) game.startMission(missionName);   // (it reports a missing file itself)
     else if (newGame) game.newGameOrLoad();
+    if (swapGroup >= 0) game.world.swaps().setState(swapGroup, swapState);
     for (const char* p = giveWeapons; p && *p;) {
         const int type = atoi(p);
         game.playerWeapons.give(type, Weapons_DefaultAmmo(type), true);

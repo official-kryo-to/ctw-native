@@ -43,6 +43,7 @@ void WorldCamera::lookAt(const float target[3]) {
 bool WorldRenderer::init(const std::string& dataDir) {
     ok_ = Assets_Open(dataDir) && map_.init();
     if (ok_) loadFxSprites();
+    if (ok_) swaps_.load();
     GameFs fs;
     std::vector<uint8_t> tc;
     if (fs.open(dataDir) && fs.read("timecycle.dat", tc)) tc_.load(tc);
@@ -437,6 +438,7 @@ void WorldRenderer::render(const WorldCamera& cam, int W, int H) {
             for (const WorldDraw& d : b.mesh.draws) {
                 if (d.list != list || !d.count) continue;
                 if (d.anim >= 0 && !(d.mask & b.mesh.anims[d.anim].current)) continue;   // animation frame
+                if (d.swapModel >= 0 && !swaps_.shown((uint16_t)d.swapModel)) continue;   // swapped out
                 if (onlyTex && atoi(onlyTex) != d.texture) continue;
                 if (!bound) {
                     glBindBuffer(GL_ARRAY_BUFFER, b.vbo);
@@ -496,6 +498,7 @@ void WorldRenderer::debugPick(int px, int py, int H) {
         for (size_t i = 0; i < b.mesh.draws.size(); ++i) {
             const WorldDraw& d = b.mesh.draws[i];
             if (d.anim >= 0 && !(d.mask & b.mesh.anims[d.anim].current)) continue;
+            if (d.swapModel >= 0 && !swaps_.shown((uint16_t)d.swapModel)) continue;
             ids.push_back({&b, i});
             size_t id = ids.size();
             glColor3ub((GLubyte)(id & 0xFF), (GLubyte)(id >> 8 & 0xFF), (GLubyte)(id >> 16 & 0xFF));

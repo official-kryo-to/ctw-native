@@ -55,6 +55,7 @@ bool Game::init(const std::string& data, const std::string& mods) {
     Hud_Init(dataDir);
     if (!GameText::Fonts().load(dataDir)) fprintf(stderr, "game fonts or font_tables.bin missing: no HUD text\n");
     if (!saveGame.init(dataDir)) fprintf(stderr, "save_tables.bin missing or invalid: run scripts/setup_game.py\n");
+    scriptSwaps.init(*this);   // CScriptMain::Setup: cScriptSwapManager::Init
     if (!comic.load(dataDir)) fprintf(stderr, "sequence image tables missing: no comic cutscenes\n");
     if (!pauseScreen.init(dataDir)) fprintf(stderr, "SS_Hud missing: pause-screen artwork unavailable\n");
     if (!gameplayHud.init(dataDir)) fprintf(stderr, "radar map / SS_AlwaysLoaded missing: no radar HUD\n");
@@ -1870,6 +1871,7 @@ void Game::render(int W, int H) {
 void Game::newGameOrLoad() {
     saveGame.tryAutoLoad(*this);
     if (saveGame.hasSaveGameLoaded() && saveGame.isMissionPassed(SaveGame::kKenA01)) {
+        scriptSwaps.missionPassed(*this, SaveGame::kKenA01Id);   // cActStructure::LoadSaveInfo
         saveGame.loadComplete();             // SaveGameImpl::LoadComplete
         safehouses.forcePlayerStart(*this);  // (cSafehouseManager::LoadSaveInfo: the current safehouse)
         return;
