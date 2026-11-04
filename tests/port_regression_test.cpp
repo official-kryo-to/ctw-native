@@ -3,6 +3,7 @@
 // See LICENSE in the repository root.
 #define SDL_MAIN_HANDLED
 #include "game.h"
+#include "straightline.h"
 #include "padinput.h"
 #include "sound.h"
 #include "particles.h"
@@ -1758,6 +1759,74 @@ static void saveGames() {
     OS_SetDocumentsRoot("saves");
 }
 
+static void straightLineDriving() {
+    const int32_t at[3] = {};
+    Vehicle v; v.init(VehicleInfo{},0,at,0,0); v.uid = 1;
+    const auto target = [](float x, float y) {
+        return std::array<int32_t, 3>{(int32_t)(x * 4096), (int32_t)(y * 4096), 0};
+    };
+    // frame 3: (3 + uid) & 7 is 4, so only the radius counts
+    PointTarget near(target(0, 2.9f).data()), far(target(0, 3.1f).data());
+    check(near.willComplete(v, 3) && !far.willComplete(v, 3), "a slow car completes within 3 units");
+    v.vel[1] = 40 << 12;   // half the speed is 20 units a second: 1 unit, and 0x88 x 20 / 4096 = 0.664 of one
+    PointTarget nearFast(target(0, 1.6f).data()), farFast(target(0, 1.7f).data());
+    check(nearFast.willComplete(v, 3) && !farFast.willComplete(v, 3), "from 15 units a second the radius tightens");
+    // passing the target within 20 units between samples, every 8th frame ((6 + uid) & 7 == 7)
+    PointTarget passed(target(0, 0).data());
+    v.vel[1] = 0;
+    v.pos[0] = -50 << 12; v.pos[1] = 10 << 12;
+    check(!passed.willComplete(v, 6), "the first sample only records where it was");
+    v.pos[0] = 50 << 12; v.pos[1] = 11 << 12;
+    check(passed.willComplete(v, 14), "the next one finds it has gone past within 20 units");
+    PointTarget missed(target(0, 0).data());
+    v.pos[0] = -50 << 12; v.pos[1] = 30 << 12;
+    missed.willComplete(v, 6);
+    v.pos[0] = 50 << 12; v.pos[1] = 31 << 12;
+    check(!missed.willComplete(v, 14), "more than 20 units off it does not count");
+
+    // the way round an obstacle 30 units dead ahead, on the way to a target 100 away: past it by the tangent
+    v.pos[0] = v.pos[1] = 0;
+    TrafficAvoidance::Intercept hit;
+    hit.sourceRadius = hit.obstacleRadius = 2 << 12;
+    hit.obstacle[1] = 30 << 12;
+    const auto goal = target(0, 100);
+    int32_t aim[3];
+    bool side = false;
+    DynamicAvoidance(v, hit, goal.data()).calculate(aim, side);
+    check(side && std::abs(aim[0] + (4 << 12)) < 0x200 && aim[1] == 30 << 12,
+          "cDynamicAvoidance aims four units beside an obstacle of radii 2 + 2 at 30");
+    hit.obstacle[0] = -1 << 12;   // (to the left of the line: it passes on the right)
+    DynamicAvoidance(v, hit, goal.data()).calculate(aim, side);
+    check(!side && aim[0] > 0, "an obstacle on the other side of the line, it goes round the other way");
+    hit.obstacle[0] = 0;
+    hit.obstacle[1] = 150 << 12;
+    DynamicAvoidance(v, hit, goal.data()).calculate(aim, side);
+    check(aim[0] == 0 && aim[1] == goal[1], "an obstacle beyond the target changes nothing");
+    hit.obstacle[1] = 3 << 12;   // (overlapping already: backed off, and turned as hard as it can)
+    DynamicAvoidance(v, hit, goal.data()).calculate(aim, side);
+    check(aim[0] != 0 && aim[1] != goal[1], "overlapping, it still steers away");
+
+    // the contact behind the centre tells the task
+    Vehicle c; c.init(VehicleInfo{},0,at,0,0);
+    check(!c.hitBehind, "no hit yet");
+
+    // the task: at its target it brakes without reversing and is done
+    Game game;
+    Vehicle car; car.init(VehicleInfo{},0,at,0,0); car.uid = 1;
+    StraightLineDriver driver;
+    const auto close = target(0, 1);
+    driver.setGoTo(close.data(), 0);
+    Vehicle::Controls y;
+    check(driver.process(game, car, 10, y) && y.throttle == -0x1000 && y.noReverse && !y.handbrake && !driver.active(),
+          "the goto ends at its target, on the brakes and without the handbrake");
+    const auto away = target(0, 100);
+    driver.setGoTo(away.data(), 0);
+    check(!driver.process(game, car, 10, y) && driver.active(), "further off it keeps going");
+    car.damage(0xFF);
+    car.damage(0xFF);
+    check(!car.dead() || driver.process(game, car, 10, y), "a dead car ends the task");
+}
+
 // RoadNetwork's friend: a small network of two-way roads, built here
 struct TrafficTestAccess {
     static void build(RoadNetwork& rn, const std::vector<std::array<int16_t, 2>>& at,
@@ -1819,7 +1888,7 @@ int main() {
     check(!Audio_SfxPlaying(voice), "resumed sound effect finishes normally");
     playerFrameIntegration(); vehicleEntry();
     PlayerTestAccess::fightIdle(); SoundTestAccess::run(); CollisionTestAccess::run(); CollisionTestAccess::cameraTests(); CollisionTestAccess::minigameCamTests(); PropTestAccess::run(); PropDynamicsTestAccess::run();
-    slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();
+    slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); straightLineDriving(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();
     Audio_Shutdown();
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

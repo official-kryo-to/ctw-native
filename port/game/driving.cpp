@@ -133,16 +133,40 @@ DrivingData::DrivingData(const Vehicle& vehicle, const int32_t target[3], const 
     forwardSpeed = (int32_t)(((speedDot>>12)*speed)>>12);
 }
 
+void DrivingRecovery::newTask() {
+    remaining_=switchAt_=pattern_=0;
+    active_=turnPositive_=hitBehind_=false;
+}
+
+void DrivingStuck::update(const Vehicle& v,bool requested,const int32_t before[3]) {
+    if (!requested) { tracking=stuck=false;frames=0;return; }
+    if (!tracking) {
+        int64_t moved=0;
+        for (int k=0;k<3;++k) { const int64_t delta=(int64_t)v.pos[k]-before[k];moved+=delta*delta; }
+        if (moved>=1509950) return;
+        origin[0]=v.pos[0];origin[1]=v.pos[1];frames=0;tracking=true;
+    }
+    const int64_t dx=(int64_t)v.pos[0]-origin[0],dy=(int64_t)v.pos[1]-origin[1];
+    if (dx*dx+dy*dy>=0x1000000) { tracking=stuck=false;frames=0; }
+    else stuck=++frames>=46;
+}
+
 bool DrivingRecovery::update(const Vehicle& vehicle,const DrivingProps& props,const DrivingData& data,
-                             bool stuck,Vehicle::Controls& controls) {
-    if (stuck && !active_) {
+                             bool stuck,Vehicle::Controls& controls,bool bumped) {
+    if (vehicle.hitBehind) hitBehind_=true;   // cGotoTargetInVehicleStraightLine::OnCollision
+    if ((stuck || bumped) && !active_) {
+        if (bumped) attempts_&=1;   // +0x962: +0xB66 back to its low bit
         if (!props.reverseTimes(attempts_,remaining_,switchAt_,pattern_)) return false;
+        hitBehind_=false;
         turnPositive_=data.side<0;
         active_=true;
         resetAttempts_=800;
         ++attempts_;
     }
-    if (remaining_) --remaining_;
+    if (remaining_) {
+        --remaining_;
+        if (hitBehind_) { active_=false;remaining_=0; }
+    }
     if (active_) {
         if (remaining_>=61) {
             const int32_t steering=props.reverseSteer(pattern_,remaining_<=switchAt_);
@@ -151,8 +175,8 @@ bool DrivingRecovery::update(const Vehicle& vehicle,const DrivingProps& props,co
             controls.handbrake=false;
             return true;
         }
-        if (remaining_) {
-            controls.throttle=4096;controls.steer=0;controls.handbrake=true;
+        if (remaining_) {   // (qword_478B48; its +0xA3, which no wheeled vehicle reads, is no handbrake)
+            controls.throttle=4096;controls.steer=0;controls.handbrake=false;
             return true;
         }
         active_=false;
@@ -217,14 +241,17 @@ bool AIDriving::constraints(const Vehicle& v, const DrivingProps& props, Driving
 }
 
 Vehicle::Controls AIDriving::towards(const Vehicle& vehicle, const DrivingProps& props,
-                                   const int32_t target[3], int32_t speedLimit, const int32_t* targetMotion) {
+                                   const int32_t target[3], int32_t speedLimit, const int32_t* targetMotion,
+                                   bool avoiding) {
     Vehicle::Controls result;
     DrivingConstraints c;
     if (!constraints(vehicle,props,c)) return result;
     const DrivingData data(vehicle,target,targetMotion);
+    result.steerDirect = true;
     result.steer = data.steering(c);
-    const int32_t desired = std::max(0,std::min({speedLimit,data.speedForSteering(c),data.speedForDeceleration(c)}));
-    result.throttle = data.gas(c,desired);
+    const int32_t wanted = std::min({avoiding ? 0x80000 : data.speedForDeceleration(c),speedLimit,data.speedForSteering(c)});
+    result.noReverse = wanted >= 1;
+    result.throttle = data.gas(c,std::max(0,wanted));
     return result;
 }
 

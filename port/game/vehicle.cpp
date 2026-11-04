@@ -456,6 +456,7 @@ void Vehicle::act(const Controls& yIn, bool playerDriving, Collision* col) {
         for (Tyre& t : tyre_) { t.skid = t.spinning = t.slide = t.rimSparks = false; }
     } else updatePhysics(col, y);
     if (bike_) bikeAct(y);
+    hitBehind = headOnBump = false;   // (the driving tasks have read them, cVehicle::ProcessAlways for +0x962)
 }
 
 // ============================================================================================== bikes
@@ -1137,7 +1138,7 @@ void Vehicle::calcImpactEnv(const Rec& rc, bool friction) {   // cPhysicalIntegr
         int64_t along = ((int64_t)vel[0] * fwd[0] + (int64_t)vel[1] * fwd[1] + (int64_t)vel[2] * fwd[2]) * 0x100000;
         tyre_[0].spin = (int32_t)(((along & (int64_t)0xFFFFFFFF00000000ULL) / wheelRadius_) >> 20);
     }
-    if (!noFriction) onCollision(f, nullptr);   // (not reported while resting on the surface)
+    if (!noFriction) onCollision(f, nullptr, rc.p);   // (not reported while resting on the surface)
 }
 
 void Vehicle::springImpact(const Rec& rc) {   // cPhysicalIntegrator::SpringImpact
@@ -1369,7 +1370,23 @@ bool Vehicle::calcImpactCar(Vehicle& a, Vehicle& b, const Rec& rc, bool first) {
     b.applyWorldForce(rc.p, fb, 8);
     a.recalcKinematics();
     b.recalcKinematics();
-    if (first) { a.onCollision(fa, &b); b.onCollision(fb, &a); }
+    if (first) {
+        a.onCollision(fa, &b, rc.p);
+        b.onCollision(fb, &a, rc.p);
+        // DoOnCollisionWorking: the player's car meeting another nose on (over 120 degrees apart) with the contact
+        // ahead of that car's centre tells it to back away (+0x962). Whoever reads it leaves out a cop's (+0x964,
+        // the driver's type 10): this code does not know its driver.
+        for (int k = 0; k < 2; ++k) {
+            const Vehicle& hitter = k ? b : a;
+            Vehicle& hit = k ? a : b;
+            if (!hitter.playerDriving_) continue;
+            const int32_t dot = hit.fwd[0] * hitter.fwd[0] + hit.fwd[1] * hitter.fwd[1] + hit.fwd[2] * hitter.fwd[2];
+            if (dot > (int32_t)0xFF7FFFFF) continue;
+            const int64_t ahead = (int64_t)hit.fwd[0] * (rc.p[0] - hit.pos[0]) + (int64_t)hit.fwd[1] * (rc.p[1] - hit.pos[1]) +
+                                  (int64_t)hit.fwd[2] * (rc.p[2] - hit.pos[2]);
+            if (ahead > 0x800000) hit.headOnBump = true;
+        }
+    }
     if (first)   // cWheeledVehicle::OnCollisionPost: the driven wheels match the ground speed
         for (Vehicle* v : {&a, &b})
             if (v->wheelRadius_) {
@@ -1539,7 +1556,13 @@ void Vehicle::modelMatrix(float M[16]) const {
 }
 
 // ============================================================================================== damage
-void Vehicle::onCollision(const int32_t F[3], const Vehicle* other) {
+void Vehicle::onCollision(const int32_t F[3], const Vehicle* other, const int32_t* contact) {
+    if (contact) {   // cGotoTargetInVehicleStraightLine::OnCollision (through cAITaskHub::OnCollision)
+        const int64_t along = (int64_t)fwd[0] * (int32_t)((uint32_t)contact[0] - (uint32_t)pos[0]) +
+                              (int64_t)fwd[1] * (int32_t)((uint32_t)contact[1] - (uint32_t)pos[1]) +
+                              (int64_t)fwd[2] * (int32_t)((uint32_t)contact[2] - (uint32_t)pos[2]);
+        if (along < 0) hitBehind = true;
+    }
     // cVehicle::OnCollision: the crash sound (strength 50..80 from the closing speed, above 2 units/s)
     int64_t v[3] = {vel[0], vel[1], vel[2]};
     if (other) for (int k = 0; k < 3; ++k) v[k] += other->vel[k];

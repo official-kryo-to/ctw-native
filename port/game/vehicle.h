@@ -158,6 +158,10 @@ public:
     // are at the back
     bool rearEngine() const { return bootReverse_; }
     bool keep = false;        // not removed when far away (the player's car)   // cSeats: who sits where (-2 = the player)
+    // what the last physics step told this car's driving task, until it next acts: hit from behind its centre
+    // (cGotoTargetInVehicleStraightLine::OnCollision, +0x26), hit head on by the player's car (DoOnCollisionWorking,
+    // cVehicle +0x962)
+    bool hitBehind = false, headOnBump = false;
 
     // entity matrix (cEntity +0x3C): rows right, forward, up (Q12), position +0x50
     int16_t right[3], fwd[3], up[3];
@@ -296,7 +300,8 @@ private:
     void damageWobble();   // cWheeledVehicle::DamageWobble
     friend void Vehicles_AddSkidmarks(class Game& game, const Vehicle& car);
     void modelMatrix(float out[16]) const;
-    void onCollision(const int32_t force[3], const Vehicle* other);   // OnCollision + DoOnCollisionWorking
+    // OnCollision + DoOnCollisionWorking; contact: the record's +8, where it was hit (nullptr: not reported)
+    void onCollision(const int32_t force[3], const Vehicle* other, const int32_t* contact = nullptr);
     void setDead();
     uint8_t health_ = 0xFF;
     bool dead_ = false;

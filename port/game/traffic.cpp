@@ -466,16 +466,10 @@ void Traffic::afterPhysics(Game& g) {
         auto it=drivers_.find(v.uid);
         if (it==drivers_.end()) continue;
         Driver& d=it->second;
-        if (!d.movementRequested) { d.trackingStuck=d.stuck=false;d.stuckFrames=0;continue; }
-        if (!d.trackingStuck) {
-            int64_t moved=0;
-            for (int k=0;k<3;++k) { int64_t delta=(int64_t)v.pos[k]-d.beforePhysics[k];moved+=delta*delta; }
-            if (moved>=1509950) continue;
-            d.stuckOrigin[0]=v.pos[0];d.stuckOrigin[1]=v.pos[1];d.stuckFrames=0;d.trackingStuck=true;
-        }
-        const int64_t dx=(int64_t)v.pos[0]-d.stuckOrigin[0],dy=(int64_t)v.pos[1]-d.stuckOrigin[1];
-        if (dx*dx+dy*dy>=0x1000000) { d.trackingStuck=d.stuck=false;d.stuckFrames=0; }
-        else d.stuck=++d.stuckFrames>=46;
+        DrivingStuck record{d.trackingStuck,d.stuck,d.stuckFrames,{d.stuckOrigin[0],d.stuckOrigin[1]}};
+        record.update(v,d.movementRequested,d.beforePhysics);
+        d.trackingStuck=record.tracking;d.stuck=record.stuck;d.stuckFrames=record.frames;
+        d.stuckOrigin[0]=record.origin[0];d.stuckOrigin[1]=record.origin[1];
     }
 }
 
@@ -592,7 +586,7 @@ void Traffic::rejoin(Game& g,Vehicle& v,Driver& d) {
         avoidance_.queue(g,v,aim);
         d.controls=AIDriving::towards(v,drivingProps_,aim,(int32_t)d.speedValue<<12); // the vehicle's +0x955
         const DrivingData data(v,aim);
-        d.recovery.update(v,drivingProps_,data,d.stuck,d.controls);
+        d.recovery.update(v,drivingProps_,data,d.stuck,d.controls,v.headOnBump && !d.cop);
     }
     d.lastFrame=g.frame;
 }
@@ -659,7 +653,7 @@ void Traffic::wanderUnderPhysics(Game& g, Vehicle& v, Driver& d) {   // cWanderR
     avoidance_.queue(g, v, aim);
     d.controls = AIDriving::towards(v, drivingProps_, aim, (int32_t)d.speedValue << 12);
     const DrivingData data(v, aim);
-    d.recovery.update(v, drivingProps_, data, d.stuck, d.controls);
+    d.recovery.update(v, drivingProps_, data, d.stuck, d.controls, v.headOnBump && !d.cop);
     d.lastFrame = g.frame;
 }
 

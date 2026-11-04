@@ -285,9 +285,27 @@ int main() {
     for (int i=0;i<33;++i) recovery.update(vehicle,props,recoveryData,false,reverse);
     check(reverse.steer==-2048 && reverse.throttle==-4096,"the extracted reverse threshold changes steering phase");
     for (int i=0;i<30;++i) recovery.update(vehicle,props,recoveryData,false,reverse);
-    check(reverse.handbrake && reverse.throttle==4096 && reverse.steer==0,"the final sixty recovery frames pull forward with the handbrake");
+    check(!reverse.handbrake && reverse.throttle==4096 && reverse.steer==0,
+          "the final sixty recovery frames pull forward straight, without the handbrake (+0xA3 has no reader)");
     for (int i=0;i<60;++i) recovery.update(vehicle,props,recoveryData,false,reverse);
     check(!recovery.active(),"the reverse maneuver releases its controls at the exact timer boundary");
+    {
+        DrivingRecovery hit;Vehicle::Controls y;
+        check(hit.update(vehicle,props,recoveryData,true,y),"stuck starts another reverse");
+        vehicle.hitBehind=true;
+        check(!hit.update(vehicle,props,recoveryData,false,y) && !hit.active(),
+              "a hit from behind ends the reversing (cGotoTargetInVehicleStraightLine::OnCollision, +0x26)");
+        vehicle.hitBehind=false;
+        DrivingRecovery bump;
+        check(bump.update(vehicle,props,recoveryData,false,y,true) && bump.active(),
+              "a head-on hit by the player's car starts it as well (cVehicle +0x962)");
+        bump.newTask();
+        check(!bump.active(),"a new goto clears the task's half of the state");
+    }
+    {
+        const Vehicle::Controls y=AIDriving::towards(vehicle,props,forward,20*4096);
+        check(y.steerDirect && y.noReverse,"ComputeDrivingIK sets +0xA2 always and +0xA5 when it wants to move");
+    }
 
     Game& game=TheGame();game.cars.clear();game.peds.clear();game.player.hidden=true;game.playerCar=-1;game.task.car=-1;
     TrafficTestAccess::roads(game.roads);

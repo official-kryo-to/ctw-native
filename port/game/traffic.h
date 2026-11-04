@@ -45,6 +45,7 @@ public:
     bool pedIntercept(Game& g, uint32_t uid, TrafficAvoidance::Intercept& out) {
         return avoidance_.interceptPed(g,uid,out);
     }
+    TrafficAvoidance& avoidance() { return avoidance_; }
 
     using ZoneInfo = ZoneManager::PopulationInfo;   // sex: 1 male, 2 female
     const ZoneInfo* zoneAt(int32_t x, int32_t y, bool night) const;

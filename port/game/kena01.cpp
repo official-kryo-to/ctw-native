@@ -8,12 +8,13 @@
 // texts. At the port and the
 // pier the people are puppets the scene moves (getting in and out of cars without the door animations, Ped::SetDive
 // as a step out and a walk) and only the bodyguards' deaths are decided, as the story has them; their cars' goto
-// (Vehicle::SetGoTo) is AIDriving::towards, braking hard on the handbrake within 3 units of the point
-// (cGotoTargetInVehicle is not ported).
+// (Vehicle::SetGoTo) at a point is StraightLineDriver. Not ported: the police chase's gotos, which follow entities and
+// the road network (cGotoTargetInVehicle and its subtasks): AIDriving::towards stands at that boundary.
 #include "mission.h"
 #include "game.h"
 #include "intro.h"
 #include "driving.h"
+#include "straightline.h"
 #include "hud.h"
 #include "sound.h"
 #include "text/gxt.h"
@@ -351,7 +352,13 @@ private:
         int32_t goal[3] = {0, 0, 0};
         int target = -1, killFrames = 0, fireChance = 50;
     };
-    struct SceneCar { uint32_t uid = 0; bool driving = false; int32_t goal[3] = {0, 0, 0}; int speed = 0; };
+    struct SceneCar {
+        uint32_t uid = 0;
+        bool driving = false, finishing = false;
+        int32_t goal[3] = {0, 0, 0};
+        int speed = 0;                 // cVehicle +0x955
+        StraightLineDriver driver;
+    };
     Actor actors_[kActors];
     SceneCar sceneCars_[kCars];
     bool sceneOn_ = false;
@@ -395,26 +402,22 @@ private:
         }
     }
     // Vehicle::SetGoTo + SetSpeed: the driver's goto task drives the car under physics
-    void driveTo(int which, float x, float y, int speed) {
+    // (the targets as the binary has them: fx() of a two-decimal float can round a 4096th away)
+    void driveTo(int which, int32_t x, int32_t y, int speed, uint32_t flags = 0x21) {
         if (Vehicle* v = car(which)) v->setToPhysics(true);
         SceneCar& c = sceneCars_[which];
         c.driving = true;
-        c.goal[0] = fx(x);
-        c.goal[1] = fx(y);
+        c.finishing = false;
+        c.goal[0] = x;
+        c.goal[1] = y;
         c.goal[2] = 0;
         c.speed = speed;
+        c.driver.setGoTo(c.goal, flags);
     }
     // SimpleMover::SetVelocity(GetForward() x speed)
     void launch(int which, int unitsPerSecond) {
         if (Vehicle* c = car(which))
             for (int k = 0; k < 3; ++k) c->vel[k] = c->fwd[k] * unitsPerSecond;
-    }
-    void goalReached(int which) {   // (the port's goto at its point: brakes on)
-        sceneCars_[which].driving = false;
-        Vehicle::Controls brake;
-        brake.throttle = -0x1000;
-        brake.handbrake = true;
-        if (sceneCars_[which].uid) g_->scriptCarControls[sceneCars_[which].uid] = brake;
     }
     // Vehicle::SetStop / ClearAllOrders on a scene car: its goto is over
     void setStop(int which, bool now) {
@@ -476,10 +479,18 @@ private:
         for (int i = 0; i < kCars; ++i) {
             SceneCar& sc = sceneCars_[i];
             Vehicle* c = car(i);
-            if (!c || !sc.driving) continue;
-            const int64_t dx = (int64_t)sc.goal[0] - c->pos[0], dy = (int64_t)sc.goal[1] - c->pos[1];
-            if (dx * dx + dy * dy < (int64_t)0x3000 * 0x3000) { goalReached(i); continue; }
-            g_->scriptCarControls[c->uid] = AIDriving::towards(*c, g_->traffic.drivingProps(), sc.goal, sc.speed << 12);
+            if (!c) continue;
+            if (sc.finishing) {   // its goto done last frame: cVehicle::ApplyDefaultOrders' cIdle (a script's car)
+                sc.finishing = false;
+                g_->scriptCarControls[c->uid] = Vehicle::Controls{};
+            }
+            if (!sc.driving) continue;
+            Vehicle::Controls yoke;
+            if (sc.driver.process(*g_, *c, sc.speed, yoke)) {
+                sc.driving = false;
+                sc.finishing = true;
+            }
+            g_->scriptCarControls[c->uid] = yoke;
         }
         for (int i = 0; i < kActors; ++i) {
             Actor& a = actors_[i];
@@ -561,15 +572,15 @@ private:
             g_->scriptWalk.target[1] = fx(-63.74f);
             g_->scriptWalk.walking = true;
         });
-        s->setCallback(2, [this] { driveTo(kEscort, 1770.23f, -95.11f, 0x10); });   // EscortStart
-        s->setCallback(3, [this] { driveTo(kEscort, 1763.92f, -86.55f, 0xA); });    // EscortTurn1
-        s->setCallback(4, [this] { driveTo(kEscort, 1784.82f, -71.59f, 0xB); });    // EscortTurn2
-        s->setCallback(5, [this] { driveTo(kEscort, 1783.27f, -61.45f, 5); });      // EscortTurn3
+        s->setCallback(2, [this] { driveTo(kEscort, 7250862, -389570, 0x10); });   // EscortStart
+        s->setCallback(3, [this] { driveTo(kEscort, 7225016, -354508, 0xA); });    // EscortTurn1
+        s->setCallback(4, [this] { driveTo(kEscort, 7310622, -293232, 0xB); });    // EscortTurn2
+        s->setCallback(5, [this] { driveTo(kEscort, 7304273, -251699, 5); });      // EscortTurn3
         s->setCallback(6, [this] { getOut(kBodyguard1); walkTo(kBodyguard1, 1779.87f, -62.11f); });   // FirstBodyguardOut
         s->setCallback(7, [this] { getOut(kBodyguard2); });                         // SecondBodyguardOut
         s->setCallback(8, [this] {   // SetCarsOff: the ambushers race in
-            driveTo(kCarA, 1818.80f, -58.56f, 0x78);
-            driveTo(kCarB, 1843.64f, -71.64f, 0x78);
+            driveTo(kCarA, 7449804, -239861, 0x78);
+            driveTo(kCarB, 7551549, -293437, 0x78);
             launch(kCarA, 0x32);
             launch(kCarB, 0x32);
         });
@@ -585,8 +596,8 @@ private:
             g_->radio.disableAmbientTrack(true);   // SoundImpl::DisableAmbientTrack(true)
             placeCar(kCarA, 1774.59f, 13.54f, 0xB4);
             placeCar(kCarB, 1779.36f, 2.65f, 0xB4);
-            driveTo(kCarA, 1775.96f, -78.25f, 0x78);
-            driveTo(kCarB, 1783.73f, -78.86f, 0x78);
+            driveTo(kCarA, 7274332, -320512, 0x78);
+            driveTo(kCarB, 7306158, -323010, 0x78);
             launch(kCarA, 0x32);
             launch(kCarB, 0x32);
         });
@@ -751,7 +762,7 @@ private:
         for (int a : {(int)kAmbusherA1, (int)kAmbusherA2, (int)kAmbusherB2})
             if (Pedestrians::Ped* p = ped(a)) p->puppet.weapon = 0;   // (no GiveWeapon here)
         if (Vehicle* c = car(kCarA)) c->engineOn = true;   // (its driver is in it)
-        driveTo(kCarA, -325.24f, 20.69f, 0x19);
+        driveTo(kCarA, -1332183, 84746, 0x19, 0);   // (qword_479CB8; task flags 0: no avoiding)
         wait(1, [this] { sceneStep(); });
     }
     void splashSequence() {   // IntroFinished: PlaySequence
