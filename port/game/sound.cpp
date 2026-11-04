@@ -490,6 +490,7 @@ void Sound::objectTick(uint32_t id, const int32_t pos[3]) {
 
 void Sound::scriptSfx(const int32_t pos[3], int sample, int volume, int radius) {   // the eight-slot pool
     if (!ok()) return;
+    if ((sample == 0x313 || sample == 0x14D) && !splashActive) return;   // CheckScriptTurnedOffThisSfx
     for (Entity& e : script_) {
         if (e.s[0].event != 0x9C) continue;
         std::copy(pos, pos + 3, e.pos);
@@ -500,6 +501,7 @@ void Sound::scriptSfx(const int32_t pos[3], int sample, int volume, int radius) 
 
 int Sound::loopingScriptSfx(const int32_t pos[3], int sample, int volume, int radius) {
     if (!ok()) return -1;
+    if ((sample == 0x313 || sample == 0x14D) && !splashActive) return -1;   // CheckScriptTurnedOffThisSfx
     for (int i = 0; i < 8; ++i) {
         Entity& e = script_[i];
         if (e.s[0].event != 0x9C) continue;

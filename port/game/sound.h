@@ -54,6 +54,9 @@ public:
     void objectEvent(uint32_t id, const int32_t pos[3], int event, int volume, int radius);
     void objectTick(uint32_t id, const int32_t pos[3]);
     bool horn = false;                                           // the player holds the horn
+    // cAudioManager +0x30A5 (SetSplashSfxActive): off, PlayScriptSfx leaves out the splashes 0x313 and 0x14D
+    // (CheckScriptTurnedOffThisSfx); +0x30C5 (SoundImpl::PedCommentsActive): off, AddPedComment adds none
+    bool splashActive = true, pedCommentsActive = true;
     // cAudioManager::SoundHorn -> cHorn::SoundHorn: a traffic car honks (a pattern of beeps and blasts in one of
     // three channels); a police car with no wanted level gives its event 0x81 instead, at most every 5-10 s
     void soundHorn(Game& g, const Vehicle& v);

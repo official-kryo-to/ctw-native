@@ -5,7 +5,8 @@
 // at the port and the intro movie, then Huang on the jetty, a car, Uncle Kenny's restaurant and the apartment.
 //
 // Not ported yet, and passed over here: the on-screen buttons' flashing (cIPhonePad::FlashButton) with the help
-// texts. At the port and the
+// texts; the cutscene music (SoundImpl::StartCutsceneMusic / EndCutsceneMusic: cWavStream's pause stream, 0x16 for
+// the plane, 0x15 for the landing). At the port and the
 // pier the people are puppets the scene moves (getting in and out of cars without the door animations, Ped::SetDive
 // as a step out and a walk) and only the bodyguards' deaths are decided, as the story has them; their cars' goto
 // (Vehicle::SetGoTo) is AIDriving::towards, braking hard on the handbrake within 3 units of the point
@@ -571,6 +572,7 @@ private:
             placeCar(kCarB, 1803.20f, 31.01f, 0x87);
         });
         s->setCallback(9, [this] {   // AndSetOff: down on the escort from the north
+            g_->radio.disableAmbientTrack(true);   // SoundImpl::DisableAmbientTrack(true)
             placeCar(kCarA, 1774.59f, 13.54f, 0xB4);
             placeCar(kCarB, 1779.36f, 2.65f, 0xB4);
             driveTo(kCarA, 1775.96f, -78.25f, 0x78);
@@ -620,6 +622,7 @@ private:
 
     void endScene() {   // cKenA01Intro::End: everything the scene made goes
         sceneOn_ = false;
+        g_->radio.disableAmbientTrack(false);   // SoundImpl::DisableAmbientTrack(false) (set only by AndSetOff)
         for (int i = 0; i < kActors; ++i)
             if (actors_[i].ped) g_->peds.removePuppet(*g_, actors_[i].ped);
         for (int i = 0; i < kCars; ++i) {
@@ -644,6 +647,9 @@ private:
         g_->stopSequence();
         g_->cutscene = g_->scriptCutscene = true;
         g_->widescreen.set(true);   // StartIntro: CameraImpl::StartCutscene(true)
+        // NextPartStartIntro: SoundImpl::PedCommentsActive(false) (and SetcarEnginesActive(false), whose flag,
+        // cAudioManager +0x30A6, nothing reads)
+        TheSound().pedCommentsActive = false;
         wait(0xF, [this] {
             if (g_->startupScreens && !IntroMovie::play(g_->dataDir, [this](double s, int w, int h) { driveText(s, w, h); }))
                 g_->quitRequested = true;
@@ -695,6 +701,7 @@ private:
         else doneIntroFaded();
     }
     void doneIntroFaded() {
+        TheSound().pedCommentsActive = true;   // UnloadDrivingSequence: SoundImpl::PedCommentsActive(true)
         g_->seqCamera.active = false;
         // Callback_FadedOutInit: Huang at the pier's end (-294.74, 31.44) facing 135 degrees, then Setup
         placePlayer(-294.74f, 31.44f, 0.f);
@@ -706,6 +713,7 @@ private:
     // Setup (its first car): the car to steal, vehicle 5 at (-281.78, -64.5) facing 100 degrees in colour 4, hotwire
     // class 1 (cCarToSteal::Start), then cCarInWater::Start(EscapeCar)
     void setup() {
+        TheSound().splashActive = true;   // SoundImpl::SetSplashActive(true)
         if (!car()) {
             const int32_t at[3] = {fx(-281.78f), fx(-64.5f), 0};
             const int i = g_->spawnCar(5, at, (int16_t)deg(0x64), 4);
@@ -770,6 +778,7 @@ private:
         g_->world.loadAllNow(-339.43f, 27.48f);
         g_->cutscene = g_->scriptCutscene = false;
         g_->screenFade.in(15);
+        TheSound().splashActive = false;   // EscapeCar: SoundImpl::SetSplashActive(false)
         wait(1, [this] { escapeCarPause(); });
     }
     // EscapeCarPause: the sinking car (ScriptPlayer::SetSinkingCarStart(PlayerSurfaces):
@@ -793,6 +802,7 @@ private:
     }
     // EscapeCarComplete: a splash (type 8) where Huang comes up, the screen fades in; 30 frames on GetToShore
     void escapeCarComplete() {
+        TheSound().splashActive = true;   // SoundImpl::SetSplashActive(true)
         g_->restoreCam();   // EndCutscene(1, true): cCamera::RestoreCam over one frame
         g_->widescreen.set(false);
         const int32_t still[3] = {0, 0, 0};
@@ -1074,6 +1084,7 @@ private:
         garageOpened_ = false;
         if (g_->playerCar < 0) placePlayer(360.f, 25.07f, 0.f);   // qword_47D3A0
         g_->wanted.scriptSetLevel(0, false, true, true);
+        g_->radio.enableRadio(false);   // SoundImpl::EnableRadio(false)
         Sequence* s = play("CSS_Ken_A01_Safehouse.seq", [this] { safehouseTidyUp(); }, false);
         if (brightness() == 0) fadeIn(0);
         if (!s) return;
@@ -1108,6 +1119,7 @@ private:
         if (g_->scriptSwaps.has(13, 1)) g_->scriptSwaps.set(*g_, 13, 1);
         g_->cutscene = g_->scriptCutscene = false;
         g_->widescreen.set(false);   // EndCutscene
+        g_->radio.enableRadio(true);   // SoundImpl::EnableRadio(true)
         g_->seqCamera.active = false;
         wait(0x3C, [this] { passed(); });
     }

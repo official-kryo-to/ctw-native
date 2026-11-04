@@ -31,6 +31,7 @@ void Sound::bulletHitPed(Game& game,uint32_t uid) {
 bool Sound::commentAt(Game& game,uint32_t uid,int type,int volume,int radius,uint32_t now) {
     // cPedComment::Add (0x6b40b8) and GetComment (0x6b45a8) for a ped. Types 3 and 0x15 (remapped by ethnicity and
     // refused by cops and some peds) and 0x16 (only near the player) are not handled here.
+    if(!pedCommentsActive)return false;   // cAudioManager::AddPedComment: +0x30C5
     if(!ok() || !commentTables_.loaded || type<0 || type>=26 || type==3 || type==0x15 || type==0x16)return false;
     const Pedestrians::Ped* speaker=nullptr;
     for(const auto& ped:game.peds.peds)if(ped.uid==uid){speaker=&ped;break;}

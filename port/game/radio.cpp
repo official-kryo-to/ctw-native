@@ -182,7 +182,7 @@ void Radio::shutdown() {
 }
 
 void Radio::sync(Game& game) {
-    bool enabled = inCar(game);
+    bool enabled = inCar(game) && radioEnabled_;
     if (enabled && app_ && appTuning_) return;
     if (!enabled || stations_.empty() || !stations_[selected_].available || stations_[selected_].stream < 0) {
         if (playing_ >= 0) { remember(); Audio_StopMusic(); playing_ = -1; }
@@ -217,7 +217,7 @@ void Radio::ambience(Game& game) {
         ambience_ = Audio_PlayMusic(dir_ + "/" + tables_.streams[want], true) ? want : -1;
         if (ambience_ < 0) return;
     }
-    const int target = level[want];
+    const int target = ambientDisabled_ ? 0 : level[want];
     ambienceLevel_ += std::clamp(target - ambienceLevel_, -10, 10);   // cSoundStream::SetVolumeToFadeTo(vol, 10)
     Audio_SetMusicVolume(volume_ / 10.f * ambienceLevel_ / 127.f);
 }
@@ -233,7 +233,7 @@ bool Radio::stationAvailable(int index) const {
 }
 
 bool Radio::tune(int index, Game& game) {
-    if (!stationAvailable(index) || !inCar(game)) return false;
+    if (!stationAvailable(index) || !inCar(game) || !radioEnabled_) return false;
     adoptCar(game);
     appTuning_ = false;   // explicit host API tuning is not a carousel gesture
     select(index, game);
@@ -280,7 +280,7 @@ void Radio::select(int index, Game& game) {
 }
 
 void Radio::cycle(int step, Game& game) {
-    if (stations_.empty()) return;
+    if (stations_.empty() || !radioEnabled_) return;
     int index = selected_;
     for (size_t i = 0; i < stations_.size(); ++i) {
         index = (index + step + (int)stations_.size()) % (int)stations_.size();

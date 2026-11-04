@@ -28,6 +28,11 @@ public:
     void openApp(bool open, Game& game);
     void renderApp(int width, int height, Game& game);
     bool appKey(int scancode, Game& game);
+    // cWavStream::EnableRadio (+0x60): off, no station plays in a car (WhichAmbienceAmINear, DoRadio) and none is
+    // changed to (StationForward / StationBack)
+    void enableRadio(bool on) { radioEnabled_ = on; }
+    // SoundImpl::DisableAmbientTrack (cWavStream +0xC2): GetFadeVol gives the city, rain and airport loops 0
+    void disableAmbientTrack(bool off) { ambientDisabled_ = off; }
 private:
     struct Station {
         int icon = 14, stream = -1;
@@ -46,6 +51,7 @@ private:
     bool loadPdaSprite(GameFs& fs, const std::string& dir, const char* bin, const char* png, int index, PdaSprite& out);
     static void drawPdaSprite(const PdaSprite& s, float x, float y);
     int selected_ = 0, playing_ = -1, volume_ = 8;
+    bool radioEnabled_ = true, ambientDisabled_ = false;
     uint32_t carUid_ = 0;
     // cWavStream ambience: the city / rain / airport loop on the music stream when no station plays
     std::string dir_;
