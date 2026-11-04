@@ -133,6 +133,10 @@ public:
 
     struct Mesh { int32_t minX, minY, maxX, maxY; std::vector<int32_t> verts; std::vector<Tri> tris; };
     static void finishTriangle(Tri& t, const std::vector<int32_t>& verts);
+    // Shapes of script-created, immovable props. Owners replace them after moving a prop and erase them on Delete.
+    struct RuntimeShapes { std::vector<Box> boxes; std::vector<Cyl> cyls; std::vector<Mesh> meshes; };
+    void setRuntimeShapes(uint32_t owner, RuntimeShapes shapes) { runtimeShapes_[owner] = std::move(shapes); }
+    void removeRuntimeShapes(uint32_t owner) { runtimeShapes_.erase(owner); }
 private:
     struct Cell {
         std::vector<Box> boxes;
@@ -156,5 +160,6 @@ private:
     std::vector<uint8_t> world_;
     std::map<int, std::unique_ptr<Cell>> cells_;
     const class PropLibrary* propLibrary_ = nullptr;
+    std::map<uint32_t, RuntimeShapes> runtimeShapes_;
     friend struct CollisionTestAccess;
 };

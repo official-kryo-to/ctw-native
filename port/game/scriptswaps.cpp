@@ -15,6 +15,8 @@ constexpr ScriptSwaps::Entry kEntries[15] = {
 }
 
 void ScriptSwaps::init(Game& game) {
+    if (interior_.active()) interior_.cleanup(game);
+    scanWait_ = 0;
     count_ = 0;
     for (const Entry& e : kEntries) {
         entries_[count_] = e;
@@ -22,6 +24,55 @@ void ScriptSwaps::init(Game& game) {
         game.world.swaps().setState(e.group, 0);   // WorldImpl::SetSwapState(group, 0)
         ++count_;
     }
+    if (!tables.loaded) return; // Not ported: interior setup without the binary's table (setup is required).
+    doors_[0] = {};
+    doors_[0].count = 2;
+    doors_[0].model[0] = 0x82; doors_[0].model[1] = 0x83;
+    doors_[0].heading[0] = -90;
+    doors_[0].locked = true;
+    doors_[1] = {};
+    doors_[1].count = 1; doors_[1].model[0] = 0x3C; doors_[1].heading[0] = 180;
+    for (int i = 0; i < 2; ++i) {
+        for (int k = 0; k < 2; ++k) {
+            doors_[0].position[i][k] = tables.pairs[i * 2][k];
+            doors_[0].travel[i][k] = tables.pairs[i * 2 + 1][k];
+        }
+    }
+    doors_[1].position[0][0] = tables.pairs[4][0];
+    doors_[1].position[0][1] = tables.pairs[4][1];
+    doors_[1].travel[0][2] = 0x5000;
+}
+
+bool ScriptSwaps::nearDoor(const int32_t player[3], const int32_t door[3]) {
+    const uint32_t x = (uint32_t)player[0] + 0x53FE8u - 1u - (uint32_t)door[0];
+    const int32_t y = (int32_t)((uint32_t)player[1] - (uint32_t)door[1]);
+    return x < 0xA7FCFu && y > (int32_t)0xFFFAC018u && y < 0x53FE8;
+}
+
+// cScriptSwapManager::ScanForInteriors
+void ScriptSwaps::scanForInteriors(Game& game) {
+    for (int i = 0; i < count_; ++i) {
+        const Entry& entry = entries_[i];
+        if (entry.kind != 0) continue;
+        const auto& info = doors_[i];
+        for (int j = 0; j < info.count; ++j) {
+            if (!nearDoor(game.player.pos, info.position[j])) continue;
+            // The original resets the previous handler's callbacks before copying this entry into it.
+            interior_.info_.locked = info.locked;
+            interior_.setDefaultCallbacks(game);
+            interior_.init(game, entry.group, info);
+            interior_.insideState_ = entry.target;
+            break;
+        }
+    }
+}
+
+// cScriptSwapManager::Update (Stop and Timer callbacks are represented by the frame countdown).
+void ScriptSwaps::tick(Game& game) {
+    interior_.tick(game);
+    if (scanWait_ > 0 && --scanWait_ > 0) return;
+    if (interior_.active()) scanWait_ = 30;
+    else { scanForInteriors(game); scanWait_ = 10; }
 }
 
 void ScriptSwaps::missionPassed(Game& game, int mission) {

@@ -255,6 +255,11 @@ class GameBinary:
         # save game's code section (+0x134 and +0x158).
         return b'CTWSAVE1' + self.read(0x486b7c, 104) + self.read(0x486be4, 104)
 
+    def interiors(self):
+        # Script swap initialization, area offsets, and door marker offsets, each a pair of Q12 int32s.
+        return b'CTWINT01' + b''.join(self.read(a, 8) for a in (
+            0x47f7a8, 0x47df40, 0x47ca20, 0x47a6a0, 0x47e908, 0x47af08, 0x4802d8, 0x478b50, 0x479b00))
+
     def gps(self):
         # cGPS::SetupSpritePalettes' palette map (13 bytes), cGPS::Render's route colours (red, green and blue for
         # palettes 1..12, floats), then CalculateRoute's ResolvePos rectangles: 24-byte entries {x, y, xmin, xmax,
@@ -361,4 +366,4 @@ def extract_tables(binary):
             'wanted_tables.bin': game.wanted(), 'shard_tables.bin': game.shards(),
             'driving_props.bin': game.driving(), 'ped_comments.bin': game.ped_comments(),
             'marker_tables.bin': game.markers(), 'font_tables.bin': game.fonts(),
-            'save_tables.bin': game.saves(), 'gps_tables.bin': game.gps()}
+            'save_tables.bin': game.saves(), 'gps_tables.bin': game.gps(), 'interior_tables.bin': game.interiors()}

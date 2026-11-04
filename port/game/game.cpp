@@ -55,6 +55,7 @@ bool Game::init(const std::string& data, const std::string& mods) {
     Hud_Init(dataDir);
     if (!GameText::Fonts().load(dataDir)) fprintf(stderr, "game fonts or font_tables.bin missing: no HUD text\n");
     if (!saveGame.init(dataDir)) fprintf(stderr, "save_tables.bin missing or invalid: run scripts/setup_game.py\n");
+    if (!scriptSwaps.tables.load(dataDir)) fprintf(stderr, "interior_tables.bin missing or invalid: run scripts/setup_game.py\n");
     scriptSwaps.init(*this);   // CScriptMain::Setup: cScriptSwapManager::Init
     if (!Gps::LoadTables(dataDir)) fprintf(stderr, "gps_tables.bin missing or invalid: run scripts/setup_game.py\n");
     if (!comic.load(dataDir)) fprintf(stderr, "sequence image tables missing: no comic cutscenes\n");
@@ -226,6 +227,7 @@ void Game::renderProps(const WorldCamera& cam, bool draw) {   // cDynamicPropMan
         }
     if (draw) {
         propDynamics.render(*this);
+        scriptSwaps.render(*this);
         glDisable(GL_LIGHTING);
         glDisable(GL_BLEND);
         glDisable(GL_ALPHA_TEST);
@@ -1413,6 +1415,7 @@ void Game::tick() {
     widescreen.update();   // cCamera::Update
     contextHelp.tick(*this);
     safehouses.tick(*this);
+    scriptSwaps.tick(*this);
     {   // HUDText::UpdateText: g_DynamicHud's UpdateAndLayout, with this frame's press (cTouchScreen) for the boxes
         int touch[2], mx, my;
         const bool pressed = Plugins_HostApi().mouse_clicked(0) != 0;

@@ -1788,6 +1788,97 @@ static void gpsRoutes() {
     check(std::abs(tilted[0] - 0x99A) <= 1 && std::abs(tilted[1] - 0xCCD) <= 1, "Normalise(tv2d) gives a Q12 unit");
 }
 
+struct InteriorTestAccess {
+    static void run() {
+        Game g;
+        std::vector<uint8_t> table(80);
+        std::memcpy(table.data(), "CTWINT01", 8);
+        int32_t pairs[9][2] = {{0,0}, {0,0x14000}, {0x50000,0}, {0xA000,0}, {0x100000,0},
+                               {0,0x5B33}, {0,-0x5800}, {0,0x3000}, {0,-0x3000}};
+        std::memcpy(table.data()+8, pairs, sizeof pairs);
+        check(g.scriptSwaps.tables.load(table), "synthetic interior constants load without game data");
+        auto bad = table; bad.push_back(0);
+        InteriorTables rejected;
+        check(!rejected.load(bad), "interior constants reject an unexpected layout");
+        g.scriptSwaps.init(g);
+        check(g.scriptSwaps.doors_[0].count == 2 && g.scriptSwaps.doors_[0].locked &&
+              g.scriptSwaps.doors_[0].heading[0] == -90 && g.scriptSwaps.doors_[1].travel[0][2] == 0x5000,
+              "kind-zero entries retain both sliding doors and the separate rising door");
+        const int32_t zero[3]{};
+        int32_t p[3] = {0x53FE7, 0, 0};
+        check(ScriptSwaps::nearDoor(p, zero), "interior scan includes its last positive x coordinate");
+        p[0]++;
+        check(!ScriptSwaps::nearDoor(p, zero), "interior scan excludes its positive x boundary");
+        p[0] = -0x53FE8 + 1;
+        check(ScriptSwaps::nearDoor(p, zero), "interior scan includes its first negative x coordinate");
+        --p[0];
+        check(!ScriptSwaps::nearDoor(p, zero), "interior scan keeps its unsigned negative x boundary");
+        p[0] = 0; p[1] = -0x53FE8;
+        check(!ScriptSwaps::nearDoor(p, zero), "interior scan excludes the negative y boundary");
+        ++p[1]; p[2] = INT32_MAX;
+        check(ScriptSwaps::nearDoor(p, zero), "interior scan ignores height");
+
+        InteriorHandler::Area a;
+        a.valid = true; a.half[0] = a.half[1] = 0x2C00;
+        int32_t point[3] = {0xC00, 0, INT32_MAX};
+        check(a.contains(point, 0x2000), "a fully-inside rectangle includes its contracted boundary and ignores z");
+        ++point[0];
+        check(!a.contains(point, 0x2000) && a.contains(point), "full-inside uses the original two-unit margin");
+        point[0] = 0x4C00;
+        check(a.contains(point, -0x2000), "a fully-outside rectangle includes the expanded boundary");
+        ++point[0];
+        check(!a.contains(point, -0x2000), "full-outside starts strictly beyond the expanded boundary");
+
+        Collision::RuntimeShapes shape;
+        shape.boxes.push_back({0,0,0,4096,4096,4096,0,0});
+        g.collision.setRuntimeShapes(999, shape);
+        Collision::Candidates candidates;
+        g.collision.candidates(zero, 4096, false, candidates, false);
+        check(candidates.boxes.size() == 1, "a frozen script door collides with physical movers without a sector placement");
+        g.collision.removeRuntimeShapes(999);
+        g.collision.candidates(zero, 4096, false, candidates);
+        check(candidates.boxes.empty(), "deleting a script door removes its collision immediately");
+
+        InteriorHandler h;
+        InteriorHandler::DoorInfo info;
+        info.count = 1; info.model[0] = 60; info.travel[0][2] = 0x5000;
+        g.player.pos[0] = 0; g.player.pos[1] = 0x20000; g.player.pos[2] = 0;
+        h.init(g, 8, info);
+        check(h.active_ && h.state_ == 0 && h.valid_[0] && g.blips.size() == 1,
+              "an unlocked interior starts with its closed door and outside chevrons");
+        g.player.pos[1] = 0x5B33;
+        h.tick(g);
+        check(h.state_ == 2 && h.info_.position[0][2] == 0x800 && g.blips.empty(),
+              "entering the contracted front area opens the door by half a unit immediately and removes chevrons");
+        for (int i = 1; i < 10; ++i) h.tick(g);
+        check(h.state_ == 3 && h.info_.position[0][2] == 0x5000, "the rising door stops after exactly ten half-unit steps");
+        g.player.pos[1] = -0x5800;
+        h.swapToggle(g);
+        check(h.inside_ && g.world.swaps().state(8) == 1 && g.world.timeCycle().extraColours(),
+              "crossing the rear area loads the interior and enables its extra colours");
+        g.player.pos[1] = 0x20000;
+        h.tick(g);
+        check(h.state_ == 1 && h.info_.position[0][2] == 0x4800, "leaving the expanded area closes the door by half a unit");
+        for (int i = 1; i < 10; ++i) h.tick(g);
+        check(h.state_ == 0 && h.info_.position[0][2] == 0 && !g.blips.empty(),
+              "closing reaches the original coordinates exactly before restoring chevrons");
+        g.player.pos[0] = 0x78001;
+        h.tick(g);
+        check(!h.active_ && !h.valid_[0] && g.world.swaps().state(8) == 0 && !g.world.timeCycle().extraColours() &&
+              g.blips.empty() && !h.areas_[0][0].valid, "leaving 120 units removes doors, markers, areas and interior colours");
+
+        info.count = 2; info.locked = true;
+        h.init(g, 0, info);
+        check(h.active_ && h.watches_.empty() && g.blips.empty(), "locked interiors keep their doors shut without area watches or chevrons");
+        h.info_.locked = false; h.insideState_ = 3; h.swapToggle(g);
+        check(g.world.swaps().state(0) == 3 && g.world.swaps().state(11) == 1,
+              "group zero also enables linked building group eleven");
+        h.cleanup(g);
+        check(g.world.swaps().state(0) == 0 && g.world.swaps().state(11) == 0,
+              "cleanup restores both linked building groups");
+    }
+};
+
 int main() {
     SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
     check(Audio_Init() && Audio_Init(), "audio initialization is idempotent");
@@ -1807,7 +1898,7 @@ int main() {
     Audio_SetSfxPaused(false);
     for (int i = 0; i < 50 && Audio_SfxPlaying(voice); ++i) SDL_Delay(20);
     check(!Audio_SfxPlaying(voice), "resumed sound effect finishes normally");
-    playerFrameIntegration(); vehicleEntry();
+    InteriorTestAccess::run(); playerFrameIntegration(); vehicleEntry();
     PlayerTestAccess::fightIdle(); SoundTestAccess::run(); CollisionTestAccess::run(); CollisionTestAccess::cameraTests(); CollisionTestAccess::minigameCamTests(); PropTestAccess::run(); PropDynamicsTestAccess::run();
     slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();
     Audio_Shutdown();

@@ -452,9 +452,16 @@ impl<'a> GameBinary<'a> {
         Ok(out)
     }
 
-    /// cGPS::SetupSpritePalettes' palette map (13 bytes), cGPS::Render's route colours (red, green and blue for
-    /// palettes 1..12, floats), then CalculateRoute's ResolvePos rectangles: 24-byte entries {x, y, xmin, xmax, ymin,
-    /// ymax} from 0x4830c8, up to the first whose xmin is -1.
+    /// Binary pairs used by script-owned interiors: door positions/travel, area and marker offsets.
+    pub fn interiors(&self) -> Result<Vec<u8>, TableError> {
+        let mut out = b"CTWINT01".to_vec();
+        for address in [0x47f7a8, 0x47df40, 0x47ca20, 0x47a6a0, 0x47e908, 0x47af08, 0x4802d8, 0x478b50, 0x479b00] {
+            out.extend(self.read(address, 8)?);
+        }
+        Ok(out)
+    }
+
+    /// GPS palettes, route colours and the terminated position rectangles.
     pub fn gps(&self) -> Result<Vec<u8>, TableError> {
         let mut out = b"CTWGPS01".to_vec();
         out.extend(self.read(0x483518, 13)?);
@@ -715,6 +722,7 @@ pub fn extract_tables(binary: &[u8]) -> Result<Vec<(&'static str, Vec<u8>)>, Tab
         ("marker_tables.bin", game.markers()?),
         ("font_tables.bin", game.fonts()?),
         ("save_tables.bin", game.saves()?),
+        ("interior_tables.bin", game.interiors()?),
         ("gps_tables.bin", game.gps()?),
     ])
 }
