@@ -119,7 +119,7 @@ bool RadioTables::load(const std::string& path) {
     auto file = openTable(path);
     RadioTables next;
     uint32_t stationCount = 0, streamCount = 0;
-    if (!magic(file, "CTWRAD2") || !read(file, &stationCount, 4) || !read(file, &streamCount, 4) ||
+    if (!magic(file, "CTWRAD3") || !read(file, &stationCount, 4) || !read(file, &streamCount, 4) ||
         !stationCount || stationCount > 16 || !streamCount || streamCount > 64 ||
         !read(file, next.volumeSprites, 10)) return false;
     next.stations.resize(stationCount);
@@ -135,7 +135,8 @@ bool RadioTables::load(const std::string& path) {
         if (value.find_first_of("/\\:") != std::string::npos || value == "..") return false;
         next.streams.push_back(value);
     }
-    if (!end(file)) return false;
+    if (!read(file, next.fadeUp, sizeof next.fadeUp) || !read(file, next.fadeOut, sizeof next.fadeOut) || !end(file))
+        return false;
     *this = std::move(next);
     return true;
 }

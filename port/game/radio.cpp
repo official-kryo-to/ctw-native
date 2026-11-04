@@ -178,11 +178,11 @@ void Radio::shutdown() {
     for (PdaSprite* s : {&headingBar_, &backButton_}) { if (s->texture) glDeleteTextures(1, &s->texture); *s = PdaSprite{}; }
     texture_ = 0; stations_.clear(); playing_ = -1;
     app_ = appTuning_ = false; pointerDown_ = pointerSwiped_ = false; listenClock_ = 0;
-    ambience_ = -1; ambienceLevel_ = 0;
+    ambience_ = -1; ambienceLevel_ = 0; fadeTo_ = 0; fadeSpeed_ = 10;
 }
 
 void Radio::sync(Game& game) {
-    bool enabled = inCar(game) && radioEnabled_;
+    bool enabled = inCar(game) && radioEnabled_ && pauseStream_ == -1;   // (the pause stream comes first)
     if (enabled && app_ && appTuning_) return;
     if (!enabled || stations_.empty() || !stations_[selected_].available || stations_[selected_].stream < 0) {
         if (playing_ >= 0) { remember(); Audio_StopMusic(); playing_ = -1; }
@@ -199,27 +199,76 @@ void Radio::sync(Game& game) {
     }
 }
 
-// cWavStream::WhichAmbienceAmINear / GetFadeVol / ProcessAmbience: east of x = 1540 the airport loops, elsewhere the
-// city loop; the rain versions once the time cycle's rain value (cTimeCycle +0xE0) reaches 0x800. Stream volume (of
-// 127): city 50, city in rain 25, airport 75 dry / 40 wet, faded 10 a frame. Water ambience (in a boat) and
-// positional ambience are not ported. The radio volume setting scales it like the stations.
-void Radio::ambience(Game& game) {
-    if (dir_.empty() || tables_.streams.size() <= 24) return;
+// cWavStream::WhichAmbienceAmINear, for the music stream when no station plays: the pause stream (PlayPauseStream)
+// above all; else in the water (the player's cEntity +0x64 bit 1) the water loop 4; east of x = 1540 the airport (23,
+// 24 once the time cycle's rain value, cTimeCycle +0xE0, reaches 0x800), elsewhere the city (1, 3 in rain).
+// Not ported: the forced ambience (+0x10, ForceRadio), positional ambience (GetPositionalAmbience), a vehicle's own
+// in-water bit (the port has no boats) and the custom playlist (0x14, cSoundStreamOAL::StartCustom).
+int Radio::whichAmbience(Game& game) const {
+    if (pauseStream_ != -1) return pauseStream_;
+    if (game.player.inWater) return 4;
     const bool wet = game.world.timeCycle().value(28) >= 2048.f;
     const int32_t x = game.playerCar >= 0 && game.playerCar < (int)game.cars.size()
                         ? game.cars[game.playerCar].pos[0] : game.player.pos[0];
-    const int want = x > 0x604000 ? (wet ? 24 : 23) : (wet ? 3 : 1);
-    static const int level[33] = {0, 50, 0, 25, 25, 127, 0, 127, 0, 127, 127, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 127, 127, 75, 40};
-    if (want != ambience_) {   // fade the old loop out, then start the new one
-        ambienceLevel_ = std::max(0, ambienceLevel_ - 10);
-        if (ambienceLevel_ > 0 && ambience_ >= 0) { Audio_SetMusicVolume(volume_ / 10.f * ambienceLevel_ / 127.f); return; }
-        Audio_StopMusic();
-        ambience_ = Audio_PlayMusic(dir_ + "/" + tables_.streams[want], true) ? want : -1;
-        if (ambience_ < 0) return;
+    return x > 0x604000 ? (wet ? 24 : 23) : (wet ? 3 : 1);
+}
+
+// cWavStream::GetFadeVol for the streams the music channel plays here (of 127). `quiet` is +0xC1, which
+// WhichAmbienceAmINear sets in a radio vehicle with the radio's volume at 0: the ambience louder. (Its +0x3080 check,
+// the audio manager's, is not ported; the stations, 0, 2 and 11-20, play the port's own way in sync.)
+int Radio::fadeVol(int stream, bool quiet) const {
+    switch (stream) {
+    case 5: case 7: case 9: case 10: case 21: case 22: case 25: case 26: case 27: case 28: case 29: case 30: case 31:
+    case 32: return 0x7F;
+    case 1: return ambientDisabled_ ? 0 : (quiet ? 0x4B : 0x32);
+    case 3: case 4: return ambientDisabled_ ? 0 : (quiet ? 0x32 : 0x19);
+    case 23: return ambientDisabled_ ? 0 : 0x4B;
+    case 24: return ambientDisabled_ ? 0 : (quiet ? 0x32 : 0x28);
+    default: return 0;
     }
-    const int target = ambientDisabled_ ? 0 : level[want];
-    ambienceLevel_ += std::clamp(target - ambienceLevel_, -10, 10);   // cSoundStream::SetVolumeToFadeTo(vol, 10)
+}
+
+// cWavStream::ProcessAmbience and cSoundStream::DoProcess on the one music channel: the stream wanted fades to its
+// volume at its own speed (fadeUp); another one wanted, the playing one first fades out (fadeOut for 0x16..0x20, else
+// 10; 0x40 with the radio app open or for the cutscene streams 22 and 25-32) and at 0 the new one starts
+// (StartStreamedWav: looped unless 7, 9 or 10; ProcessStreamStarting's speed 2 the first frame). The radio volume
+// setting scales the channel. (+0x58 and +0xC0, which hold the stream or fade it at 2, are not ported.)
+void Radio::ambience(Game& game) {
+    if (dir_.empty() || tables_.streams.size() <= 32) return;
+    const int want = whichAmbience(game);
+    const bool quiet = inCar(game) && radioEnabled_ && volume_ == 0;
+    const auto start = [&] {
+        Audio_StopMusic();
+        const bool loop = want != 7 && want != 9 && want != 10;
+        ambience_ = Audio_PlayMusic(dir_ + "/" + tables_.streams[(size_t)want], loop) ? want : -1;
+        fadeTo_ = fadeVol(want, quiet);
+        fadeSpeed_ = 2;
+    };
+    if (ambience_ < 0) start();   // DoProcess: the stream has stopped
+    else if (want == ambience_) {
+        fadeTo_ = fadeVol(want, quiet);
+        fadeSpeed_ = want <= 0x20 ? tables_.fadeUp[want] : 10;
+    } else if (ambienceLevel_ == 0) start();
+    else {
+        int speed = ambience_ >= 0x16 && ambience_ <= 0x20 ? tables_.fadeOut[ambience_ - 0x16] : 10;
+        if (app_) speed = 0x40;
+        else if (want >= 0x16 && want <= 0x20 && (0x7F9 >> (want - 0x16) & 1)) speed = 0x40;
+        fadeTo_ = 0;
+        fadeSpeed_ = speed;
+    }
+    if (ambienceLevel_ > fadeTo_) ambienceLevel_ = std::max(ambienceLevel_ - fadeSpeed_, fadeTo_);
+    else if (ambienceLevel_ < fadeTo_) ambienceLevel_ = std::min(ambienceLevel_ + fadeSpeed_, fadeTo_);
     Audio_SetMusicVolume(volume_ / 10.f * ambienceLevel_ / 127.f);
+}
+
+void Radio::playPauseStream(int stream, bool flag) {   // cWavStream::PlayPauseStream
+    pauseStream_ = stream;
+    pauseFlag_ = flag;
+}
+
+void Radio::stopPauseStream() {   // cWavStream::StopPauseStream
+    pauseFlag_ = false;
+    pauseStream_ = -1;
 }
 
 const char* Radio::stationName(int index) const {

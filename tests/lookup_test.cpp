@@ -118,7 +118,7 @@ int main() {
     save(path, bytes);
     check(!render.load(path.string()), "out-of-range palette slot rejected");
     bytes.clear();
-    append(bytes, "CTWRAD2", 8);
+    append(bytes, "CTWRAD3", 8);
     append(bytes, counts, sizeof counts);
     const uint8_t volumeSprites[10] = {1,2,3,4,5,6,7,8,9,10};
     append(bytes, volumeSprites, sizeof volumeSprites);
@@ -126,10 +126,14 @@ int main() {
     append(bytes, &station, sizeof station);
     char stream[40] = "synthetic.mp3";
     append(bytes, stream, sizeof stream);
+    int32_t fades[33 + 11] = {};
+    fades[22] = 1;
+    fades[33] = 4;
+    append(bytes, fades, sizeof fades);
     save(path, bytes);
     RadioTables radio;
-    check(radio.load(path.string()) && radio.stations[0].icon == 3 && radio.streams[0] == "synthetic.mp3",
-          "radio mappings and stream names decode");
+    check(radio.load(path.string()) && radio.stations[0].icon == 3 && radio.streams[0] == "synthetic.mp3" &&
+          radio.fadeUp[22] == 1 && radio.fadeOut[0] == 4, "radio mappings, stream names and fade speeds decode");
     bytes[26 + 4] = 1;
     save(path, bytes);
     check(!radio.load(path.string()) && radio.stations.empty(), "invalid radio stream index rejected");

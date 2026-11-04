@@ -73,6 +73,9 @@ struct RadioTables {
     std::vector<Station> stations;
     std::vector<std::string> streams;
     uint8_t volumeSprites[10]{};
+    // cWavStream::ProcessAmbience's fade speeds (volume steps a frame): up, by stream (asc_4809B4); out, by the
+    // stream playing, for streams 0x16..0x20 (dword_480ABC)
+    int32_t fadeUp[33]{}, fadeOut[11]{};
     bool load(const std::string& path);
 };
 

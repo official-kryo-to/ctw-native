@@ -516,7 +516,7 @@ impl<'a> GameBinary<'a> {
         let streams = self.read(0x484740, 44)?.as_chunks::<4>().0;
         let labels = self.read(0x48476c, 44)?.as_chunks::<4>().0;
         let names = self.read(0x484798, 44)?.as_chunks::<4>().0;
-        let mut out = b"CTWRAD2\0".to_vec();
+        let mut out = b"CTWRAD3\0".to_vec();
         out.extend(11u32.to_le_bytes());
         out.extend(33u32.to_le_bytes());
         out.extend(self.read(0x484728, 10)?);
@@ -527,6 +527,9 @@ impl<'a> GameBinary<'a> {
             out.extend(names[i]);
         }
         out.extend(self.read(0x480b64, 33 * 40)?);
+        // cWavStream::ProcessAmbience's fade speeds: up, for each of the 33 streams; out, for streams 0x16..0x20
+        out.extend(self.read(0x4809b4, 33 * 4)?);
+        out.extend(self.read(0x480abc, 11 * 4)?);
         Ok(out)
     }
 

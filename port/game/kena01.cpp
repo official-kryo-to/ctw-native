@@ -5,8 +5,7 @@
 // at the port and the intro movie, then Huang on the jetty, a car, Uncle Kenny's restaurant and the apartment.
 //
 // Not ported yet, and passed over here: the on-screen buttons' flashing (cIPhonePad::FlashButton) with the help
-// texts; the cutscene music (SoundImpl::StartCutsceneMusic / EndCutsceneMusic: cWavStream's pause stream, 0x16 for
-// the plane, 0x15 for the landing). At the port and the
+// texts. At the port and the
 // pier the people are puppets the scene moves (getting in and out of cars without the door animations, Ped::SetDive
 // as a step out and a walk) and only the bodyguards' deaths are decided, as the story has them; their cars' goto
 // (Vehicle::SetGoTo) is AIDriving::towards, braking hard on the handbrake within 3 units of the point
@@ -248,18 +247,28 @@ private:
             const int32_t at[3] = {fx(x), fx(688.70f), fx(12.f)};
             g_->fountains[Game::kScriptFountains].push_back(std::make_unique<Fountain>(at, jet));
         }
-        // cPreIntro::SequenceEnd -> FadeBeforeEnd: to black over 15 frames unless it is already (IsScreenFaded), End
-        Sequence* intro = play("CSS_KEN_A01_NewIntro1.seq", [this] {
-            auto end = [this] { g_->unloadSequence(); endPlaneIntro(); doLandingIntro(); };   // (End: the next is loaded)
-            if (brightness() != 0) fadeToBlack(0xF, end);
-            else end();
+        // Begin waits 45 frames for PreSlightDelay: the plane's music (SoundImpl::StartCutsceneMusic(0x16, false)),
+        // then 15 for SlightDelay: PlaySequence; WaitBeforeFade's 5 frames, then DoFadeIn: FadeIn(30) if the screen
+        // is black
+        wait(0x2D, [this] {
+            g_->radio.playPauseStream(0x16, false);
+            wait(0xF, [this] {
+                // cPreIntro::SequenceEnd -> FadeBeforeEnd: to black over 15 frames unless it is already
+                // (IsScreenFaded), End
+                Sequence* intro = play("CSS_KEN_A01_NewIntro1.seq", [this] {
+                    auto end = [this] { g_->unloadSequence(); endPlaneIntro(); doLandingIntro(); };   // (End: the next is loaded)
+                    if (brightness() != 0) fadeToBlack(0xF, end);
+                    else end();
+                });
+                if (intro) intro->restoreComic = true;   // cPreIntro::Begin: SetRestorePDA(.., 0x3A)
+                wait(5, [this] { if (brightness() == 0) g_->screenFade.in(30); });
+            });
         });
-        if (intro) intro->restoreComic = true;   // cPreIntro::Begin: SetRestorePDA(.., 0x3A)
-        g_->screenFade.in(30);
     }
 
     // cPreIntro::End: the plane and its sky go
     void endPlaneIntro() {
+        g_->radio.stopPauseStream();   // SoundImpl::EndCutsceneMusic
         g_->removeScriptProp(kPlane);
         if (clouds_ && TheParticles().contains(clouds_)) TheParticles().remove(clouds_);
         clouds_ = nullptr;
@@ -279,7 +288,8 @@ private:
             planeFrame_ = planePitch_ = 0;
             planeDone_ = false;
             planePan_ = 0;
-        }, [this] {   // IntroFinished: PlaySequence
+        }, [this] {   // IntroFinished: the landing's music (SoundImpl::StartCutsceneMusic(0x15, false)), PlaySequence
+            g_->radio.playPauseStream(0x15, false);
             Sequence* s = play("CSS_KEN_A01_PlaneLand.seq", [this] {   // SequenceEnd -> End
                 auto end = [this] {   // IntroEndFinished, Finish, then WaitAfterLanding
                     g_->removeScriptProp(kPlane);
@@ -647,6 +657,7 @@ private:
         g_->stopSequence();
         g_->cutscene = g_->scriptCutscene = true;
         g_->widescreen.set(true);   // StartIntro: CameraImpl::StartCutscene(true)
+        g_->radio.stopPauseStream();   // StartIntro: SoundImpl::EndCutsceneMusic (PauseSound(true): IntroMovie)
         // NextPartStartIntro: SoundImpl::PedCommentsActive(false) (and SetcarEnginesActive(false), whose flag,
         // cAudioManager +0x30A6, nothing reads)
         TheSound().pedCommentsActive = false;
@@ -769,6 +780,7 @@ private:
     // IntroEndFinished: Huang at (-339.43, 27.48) on the water (z -7.5), facing 90 degrees, the cutscene over and the
     // screen faded in; then EscapeCar -> EscapeCarPause a frame later
     void introEndFinished() {
+        g_->radio.stopPauseStream();   // SoundImpl::EndCutsceneMusic (EscapeCar's again)
         g_->stopSequence();
         g_->seqCamera.active = false;   // (SetBehindPlayer: the game's camera, not the sequence's last one)
         placePlayer(-339.43f, 27.48f, -7.5f);

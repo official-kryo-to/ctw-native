@@ -1544,11 +1544,21 @@ struct RadioTestAccess {
         VehicleTestAccess::bike(game.cars[0], false);
         game.cars[0].infoId = 32;
         check(radio.key(SDL_SCANCODE_TAB,game) && radio.appOpen(), "vehicle model IDs are not mistaken for radio availability");
-        radio.dir_ = dir.string(); radio.tables_.streams.resize(25);
+        radio.dir_ = dir.string(); radio.tables_.streams.resize(33);
         radio.tables_.streams[1] = radio.tables_.streams[3] = "station.mp3";
         game.playerCar = 100; radio.update(game);
         check(!radio.appOpen() && radio.ambience_ >= 0,
               "removed vehicle closes the app and restores ambience without indexing the removed car");
+        radio.playPauseStream(0x16, false);
+        check(radio.whichAmbience(game) == 0x16 && radio.fadeVol(0x16, false) == 0x7F &&
+              radio.fadeVol(1, false) == 0x32 && radio.fadeVol(1, true) == 0x4B && radio.fadeVol(24, false) == 0x28,
+              "the pause stream comes before the ambience; GetFadeVol's levels");
+        radio.disableAmbientTrack(true);
+        check(radio.fadeVol(23, false) == 0 && radio.fadeVol(3, true) == 0 && radio.fadeVol(0x15, false) == 0x7F,
+              "DisableAmbientTrack silences the ambience loops but not the cutscene music");
+        radio.disableAmbientTrack(false);
+        radio.stopPauseStream();
+        check(radio.whichAmbience(game) != 0x16, "EndCutsceneMusic gives the stream back to the ambience");
         game.playerCar = 0; radio.key(SDL_SCANCODE_TAB,game);
         game.cars[0].act(Vehicle::Controls{},false,nullptr); game.cars[0].damage(255); radio.update(game);
         check(!radio.appOpen() && radio.playing_ == -1, "destroyed vehicle closes the radio and stops music");

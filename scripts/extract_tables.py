@@ -293,13 +293,15 @@ class GameBinary:
                 self.read(0x481e00, 64) + self.read(0x487198, 20))
 
     def radio(self):
-        # cRadioApp::InitStationIconsAndText and cWavStream's fixed-width filename table.
+        # cRadioApp::InitStationIconsAndText and cWavStream's fixed-width filename table, then cWavStream's fade
+        # speeds: ProcessAmbience's fade up for each of the 33 streams and its fade out for streams 0x16..0x20.
         icons = self.read(0x484732, 11)
         streams = struct.unpack('<11i', self.read(0x484740, 44))
         labels = struct.unpack('<11i', self.read(0x48476c, 44))
         names = struct.unpack('<11i', self.read(0x484798, 44))
         records = b''.join(struct.pack('<4i', *r) for r in zip(icons, streams, labels, names))
-        return b'CTWRAD2\0' + struct.pack('<II', 11, 33) + self.read(0x484728, 10) + records + self.read(0x480b64, 33 * 40)
+        return (b'CTWRAD3\0' + struct.pack('<II', 11, 33) + self.read(0x484728, 10) + records +
+                self.read(0x480b64, 33 * 40) + self.read(0x4809b4, 33 * 4) + self.read(0x480abc, 11 * 4))
 
 
     def weather(self):
