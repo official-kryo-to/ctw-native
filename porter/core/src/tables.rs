@@ -452,6 +452,29 @@ impl<'a> GameBinary<'a> {
         Ok(out)
     }
 
+    /// cGPS::SetupSpritePalettes' palette map (13 bytes), cGPS::Render's route colours (red, green and blue for
+    /// palettes 1..12, floats), then CalculateRoute's ResolvePos rectangles: 24-byte entries {x, y, xmin, xmax, ymin,
+    /// ymax} from 0x4830c8, up to the first whose xmin is -1.
+    pub fn gps(&self) -> Result<Vec<u8>, TableError> {
+        let mut out = b"CTWGPS01".to_vec();
+        out.extend(self.read(0x483518, 13)?);
+        out.extend(self.read(0x483528, 48)?);
+        out.extend(self.read(0x483558, 48)?);
+        out.extend(self.read(0x483588, 48)?);
+        let mut address = 0x4830c8;
+        loop {
+            let entry = self.read(address, 24)?;
+            if i32::from_le_bytes(entry[8..12].try_into().unwrap()) == -1 {
+                return Ok(out);
+            }
+            out.extend(entry);
+            address += 24;
+            if out.len() > 165 + 24 * 256 {
+                return Err(TableError("The GPS position table has no end.".into()));
+            }
+        }
+    }
+
     pub fn ped_comments(&self) -> Result<Vec<u8>, TableError> {
         let mut out = b"CTWPEDV1".to_vec();
         out.extend(self.read(0x480370, 2 * 26 * 8)?);
@@ -692,6 +715,7 @@ pub fn extract_tables(binary: &[u8]) -> Result<Vec<(&'static str, Vec<u8>)>, Tab
         ("marker_tables.bin", game.markers()?),
         ("font_tables.bin", game.fonts()?),
         ("save_tables.bin", game.saves()?),
+        ("gps_tables.bin", game.gps()?),
     ])
 }
 

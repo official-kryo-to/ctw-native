@@ -198,6 +198,17 @@ void GameplayHud::render(const Game& game, int width, int height) const {
         }
     }
     glDisable(GL_TEXTURE_2D);
+    {   // RenderMapTexturedAndGPS: cGPS::Render, in the 768-high screen with y up, inside the radar's mask
+        std::vector<std::vector<GpsRoute::Vertex>> strips;
+        float rgba[4];
+        game.gps.render(strips, rgba);
+        if (!strips.empty()) glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+        for (const auto& strip : strips) {   // cGlInterface::DrawTristrip
+            glBegin(GL_TRIANGLE_STRIP);
+            for (const GpsRoute::Vertex& v : strip) glVertex2f(v[0] * k, (768 - v[1]) * k);
+            glEnd();
+        }
+    }
     glDisable(GL_STENCIL_TEST);
     const int16_t heading = game.playerCar >= 0 ? game.cars[game.playerCar].heading() : game.player.heading();
     sprite(108, cx, cy, k, (int16_t)(heading - yaw) * (2.f * pi / 65536.f));

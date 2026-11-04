@@ -56,6 +56,7 @@ bool Game::init(const std::string& data, const std::string& mods) {
     if (!GameText::Fonts().load(dataDir)) fprintf(stderr, "game fonts or font_tables.bin missing: no HUD text\n");
     if (!saveGame.init(dataDir)) fprintf(stderr, "save_tables.bin missing or invalid: run scripts/setup_game.py\n");
     scriptSwaps.init(*this);   // CScriptMain::Setup: cScriptSwapManager::Init
+    if (!Gps::LoadTables(dataDir)) fprintf(stderr, "gps_tables.bin missing or invalid: run scripts/setup_game.py\n");
     if (!comic.load(dataDir)) fprintf(stderr, "sequence image tables missing: no comic cutscenes\n");
     if (!pauseScreen.init(dataDir)) fprintf(stderr, "SS_Hud missing: pause-screen artwork unavailable\n");
     if (!gameplayHud.init(dataDir)) fprintf(stderr, "radar map / SS_AlwaysLoaded missing: no radar HUD\n");
@@ -1427,6 +1428,7 @@ void Game::tick() {
     updateHotwire();
     hotwiring.process(frame, world.timeCycle().time() / 4096.f);
     gameplayHud.process(*this);   // (this frame's HUD state, as the game left it last frame)
+    gps.process(*this);           // cGame::Render: cGPS::Process
     for (auto& c : contrails) c->process(frame);
     if (mission) {
         mission->tick(*this);

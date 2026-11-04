@@ -255,6 +255,22 @@ class GameBinary:
         # save game's code section (+0x134 and +0x158).
         return b'CTWSAVE1' + self.read(0x486b7c, 104) + self.read(0x486be4, 104)
 
+    def gps(self):
+        # cGPS::SetupSpritePalettes' palette map (13 bytes), cGPS::Render's route colours (red, green and blue for
+        # palettes 1..12, floats), then CalculateRoute's ResolvePos rectangles: 24-byte entries {x, y, xmin, xmax,
+        # ymin, ymax} from 0x4830c8, up to the first whose xmin is -1.
+        out = bytearray(b'CTWGPS01' + self.read(0x483518, 13) + self.read(0x483528, 48) + self.read(0x483558, 48) +
+                        self.read(0x483588, 48))
+        address = 0x4830c8
+        while True:
+            entry = self.read(address, 24)
+            if struct.unpack_from('<i', entry, 8)[0] == -1:
+                return bytes(out)
+            out += entry
+            address += 24
+            if len(out) > 165 + 24 * 256:
+                raise TableError('The GPS position table has no end.')
+
     def ped_comments(self):
         # Gender/sample ranges, timing records and initial repeat histories from this verified build.
         return (b'CTWPEDV1' + self.read(0x480370, 2 * 26 * 8) + self.read(0xe00670, 26 * 32) +
@@ -345,4 +361,4 @@ def extract_tables(binary):
             'wanted_tables.bin': game.wanted(), 'shard_tables.bin': game.shards(),
             'driving_props.bin': game.driving(), 'ped_comments.bin': game.ped_comments(),
             'marker_tables.bin': game.markers(), 'font_tables.bin': game.fonts(),
-            'save_tables.bin': game.saves()}
+            'save_tables.bin': game.saves(), 'gps_tables.bin': game.gps()}

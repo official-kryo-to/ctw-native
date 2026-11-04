@@ -450,7 +450,7 @@ bool LocalArea::createPosition(Game& g, const int32_t centre[3], int32_t radius,
 }
 
 bool LocalArea::nearestNodePosition(Game& g, const int32_t p[3], int32_t range, NodeRef& a, NodeRef& b,
-                                    int32_t point[3], int32_t& t, int network) const {   // GetNearestNodePosition
+                                    int32_t point[3], int32_t& t, int network, bool allowRestricted) const {   // GetNearestNodePosition
     int64_t best = (((int64_t)range << 12) * ((int64_t)range << 12)) >> 24;
     bool found = false;
     for (const Link& l : network == 0 ? roadLinks_ : links_) {
@@ -458,7 +458,7 @@ bool LocalArea::nearestNodePosition(Game& g, const int32_t p[3], int32_t range, 
         uint16_t af, bf;
         if (!linkNode(g, l.a, A, af) || !linkNode(g, l.b, B, bf)) continue;
         // Wander's secondary query uses network 0, land constraint 2 and no restricted links.
-        if (network == 0 && (((af | bf) & 0x800) || A[2] < -0x2000)) continue;
+        if (network == 0 && ((!allowRestricted && ((af | bf) & 0x800)) || A[2] < -0x2000)) continue;
         const int32_t d[3] = {B[0] - A[0], B[1] - A[1], B[2] - A[2]};
         const int32_t len = (int32_t)(uint32_t)std::sqrt((double)(uint64_t)((int64_t)d[1] * d[1] + (int64_t)d[0] * d[0] +
                                                                            (int64_t)d[2] * d[2]));

@@ -1743,6 +1743,46 @@ static void saveGames() {
     OS_SetDocumentsRoot("saves");
 }
 
+// RoadNetwork's friend: a small network of two-way roads, built here
+struct TrafficTestAccess {
+    static void build(RoadNetwork& rn, const std::vector<std::array<int16_t, 2>>& at,
+                      const std::vector<std::vector<uint16_t>>& links) {
+        rn.nodes_.clear();
+        rn.links_.clear();
+        for (size_t i = 0; i < at.size(); ++i) {
+            RoadNetwork::Node n{};
+            n.first = (uint16_t)rn.links_.size();
+            n.flags = (uint16_t)(links[i].size() << 2);
+            n.x = at[i][0];
+            n.y = at[i][1];
+            rn.nodes_.push_back(n);
+            rn.links_.insert(rn.links_.end(), links[i].begin(), links[i].end());
+        }
+    }
+};
+
+static void gpsRoutes() {
+    Game game;
+    // along x every 20 units (0 .. 4), and a longer way round from 1 to 3 through 5 at (40, 40); 1/8 units
+    TrafficTestAccess::build(game.roads, {{0, 0}, {160, 0}, {320, 0}, {480, 0}, {640, 0}, {320, 320}},
+                             {{1}, {0, 2, 5}, {1, 3}, {2, 4, 5}, {3}, {1, 3}});
+    const int32_t start[3] = {5 << 12, 1 << 12, 0}, dest[3] = {75 << 12, 1 << 12, 0};
+    Gps::RouteResult r;
+    check(Gps::CalculateRoute(game, start, dest, r) && !r.direct && r.nodes == std::vector<uint32_t>{1, 2, 3},
+          "the GPS takes the short way, from the start link's far end to the destination link's near end");
+    int32_t s[3], d[3];
+    r.start.worldPos(game.roads, s);
+    r.dest.worldPos(game.roads, d);
+    check(r.start.a == 0 && r.start.b == 1 && s[1] == 0 && std::abs(s[0] - (5 << 12)) < 8 && r.dest.a == 3 &&
+          r.dest.b == 4 && std::abs(d[0] - (75 << 12)) < 8, "the route's ends are the points on its first and last links");
+    const int32_t near[3] = {12 << 12, -1 << 12, 0};
+    check(Gps::CalculateRoute(game, start, near, r) && r.direct && r.nodes.empty(),
+          "on the same link as the start, the route is drawn straight");
+    int32_t tilted[2] = {3 << 12, 4 << 12};
+    Gps::Normalise2(tilted);
+    check(std::abs(tilted[0] - 0x99A) <= 1 && std::abs(tilted[1] - 0xCCD) <= 1, "Normalise(tv2d) gives a Q12 unit");
+}
+
 int main() {
     SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
     check(Audio_Init() && Audio_Init(), "audio initialization is idempotent");
@@ -1764,7 +1804,7 @@ int main() {
     check(!Audio_SfxPlaying(voice), "resumed sound effect finishes normally");
     playerFrameIntegration(); vehicleEntry();
     PlayerTestAccess::fightIdle(); SoundTestAccess::run(); CollisionTestAccess::run(); CollisionTestAccess::cameraTests(); CollisionTestAccess::minigameCamTests(); PropTestAccess::run(); PropDynamicsTestAccess::run();
-    slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();
+    slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();
     Audio_Shutdown();
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

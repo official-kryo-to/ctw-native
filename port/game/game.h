@@ -19,6 +19,7 @@
 #include "savegame.h"
 #include "safehouse.h"
 #include "scriptswaps.h"
+#include "gpsroute.h"
 #include "vehicle.h"
 #include "gfx/model.h"
 #include "gfx/pedsprites.h"
@@ -268,6 +269,7 @@ public:
     HudText::Hud hudText;                // HUDText: g_ObjectiveText and g_HelpText in g_DynamicHud
     ContextHelp contextHelp;             // gpContextHelp: the help box's owner
     SaveGame saveGame;                   // cSaveGameMgr / SaveGameImpl
+    GpsRoute gps;                        // cGPS (gRadar + 0xA0): the route on the radar
     Safehouses safehouses;               // cSafehouseManager and its handler (the save at the safehouse)
     ScriptSwaps scriptSwaps;             // cScriptSwapManager
     // SaveGameImpl::HelpDisplayed(id[, set]): the bit for each help shown once a game (the save's script section)

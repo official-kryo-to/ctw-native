@@ -32,6 +32,12 @@ public:
     // A nonzero radius clamps the marker's centre to the circular radar edge.
     void worldOffset(const int32_t pos[3], const int32_t focus[3], float& x, float& y,
                      float radius = 0.f) const;
+    // cRadar::GetRadarSpaceFromWorldSpace for the normal radar, unclamped: the Q12 offset from the radar's centre,
+    // and whether it lies within RADAR_GRAPHIC_RADIUS (75)
+    bool radarSpace(const int32_t pos[3], const int32_t focus[3], int32_t out[2]) const;
+    // cRadar::GetScreenSpaceFromRadarSpace (the phone's 150-pixel radar): onto the 768-high screen, Q12
+    static void screenSpace(int32_t r[2]);
+    static constexpr int kLeft = 70, kTop = 10, kSize = 150;   // GetRadarLeft, the 10 below the top, the size
 private:
     int32_t cosine_ = 4096, sine_ = 0;
 };

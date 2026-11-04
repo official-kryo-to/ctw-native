@@ -4,8 +4,8 @@
 // kena01::cKEN_A01, the first mission ("Arrival in Liberty"): the prologue on the plane, the landing, the ambush
 // at the port and the intro movie, then Huang on the jetty, a car, Uncle Kenny's restaurant and the apartment.
 //
-// Not ported yet, and passed over here: the GPS route, the on-screen buttons' flashing
-// (cIPhonePad::FlashButton) with the help texts. At the port and the
+// Not ported yet, and passed over here: the on-screen buttons' flashing (cIPhonePad::FlashButton) with the help
+// texts. At the port and the
 // pier the people are puppets the scene moves (getting in and out of cars without the door animations, Ped::SetDive
 // as a step out and a walk) and only the bodyguards' deaths are decided, as the story has them; their cars' goto
 // (Vehicle::SetGoTo) is AIDriving::towards, braking hard on the handbrake within 3 units of the point
@@ -981,6 +981,8 @@ private:
         g_->hudText.clearHelp();
         const int32_t kenny[3] = {fx(325.86f), fx(-57.59f), 0};
         g_->addChevron(kenny, 0xFFE000FF, 2, 180, 2, 7, 0);   // CreateChevron(.., 180, two, palette 7, style 0)
+        const int32_t restaurant[3] = {0x145DC2, -0x39970, 0};   // qword_47C1B0
+        g_->gps.plot(*g_, restaurant, false, 0x545);              // HUDImpl::PlotGPSRoute
         g_->showObjective(text(0x53E));   // "Meet Uncle Kenny at his restaurant."
         secondCount_ = 0;                 // GetToKennys: cSecondHelpText::Pause(210)
         secondHelpPause(0xD2);
@@ -1000,6 +1002,7 @@ private:
     // restaurant (cDoorHandler::CreateDoor at heading 0, DoMainStuff(enter, true)), then IntroSetup
     void getToKennysComplete() {
         g_->removeBlip(2);
+        g_->gps.clearScripted(true);   // HUDImpl::ClearScriptedGPSRoute(true)
         secondHelp_.stop();
         g_->contextHelp.clearHelp(*g_);
         if (g_->playerCar >= 0) g_->setStop(g_->cars[g_->playerCar], false);
@@ -1031,6 +1034,8 @@ private:
         const int32_t home[3] = {fx(364.08f), fx(25.02f), 0};
         g_->addBlip(home, 0xFFE000FF, 3, 1);
         g_->showObjective(text(0x53F));   // "Go to your apartment."
+        const int32_t apartment[3] = {0x16C147, 0x19051, 0};   // qword_47A928
+        g_->gps.plot(*g_, apartment, false, 0x546);              // HUDImpl::PlotGPSRoute
         goToSafehouse();                  // (CutsceneAtKennysComplete)
     }
 
@@ -1038,6 +1043,7 @@ private:
     // is black already, and 60 frames on StartSafehouseCutscene; the player's car is told to stop (Vehicle::SetStop)
     void parkAtSafehouseComplete() {
         g_->removeBlip(3);
+        g_->gps.clearScripted(true);   // HUDImpl::ClearScriptedGPSRoute(true)
         if (g_->playerCar >= 0) g_->setStop(g_->cars[g_->playerCar], false);
         g_->hudText.deleteQueue();
         g_->hudText.clearHelp();

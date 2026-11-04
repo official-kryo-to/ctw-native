@@ -111,3 +111,17 @@ void RadarFlash::stepTint() {
     for (int k = 0; k < 3; ++k)
         rgb_[k] = rgb_[k] < target[k] ? std::min(rgb_[k] + 0x3F, target[k]) : std::max(rgb_[k] - 0x3F, target[k]);
 }
+
+bool RadarProjection::radarSpace(const int32_t pos[3], const int32_t focus[3], int32_t out[2]) const {
+    const int32_t u = (int32_t)(((int64_t)(int32_t)(pos[0] - focus[0]) * 0x66600000) >> 32);
+    const int32_t v = -(int32_t)(uint32_t)((uint64_t)((int64_t)(int32_t)(pos[1] - focus[1]) * 0x666) >> 12);
+    out[0] = (int32_t)(uint32_t)((uint64_t)((int64_t)u * cosine_ + (int64_t)v * -sine_) >> 12);
+    out[1] = (int32_t)(uint32_t)((uint64_t)((int64_t)u * sine_ + (int64_t)v * cosine_) >> 12);
+    return (int64_t)out[0] * out[0] + (int64_t)out[1] * out[1] <= (int64_t)(75 * 75) << 24;
+}
+
+void RadarProjection::screenSpace(int32_t r[2]) {
+    r[0] += (kLeft + kSize / 2) << 12;
+    r[1] += (kSize / 2 + kTop) << 12;
+}
+

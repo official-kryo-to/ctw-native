@@ -18,8 +18,10 @@ compatibility with the original.
 - **The first mission (KEN_A01, "Arrival in Liberty"):** the prologue on the plane, the landing, the port, the intro
   movie, Huang on the jetty, getting a car, Uncle Kenny's restaurant and the conversation there, and the apartment
   and its tour, with the mission's objectives and radar blips, and the plane over the sea and landing with its
-  shadow, and the clouds, contrails and wingtip vapour of the prologue's sky. the ambush at the port (the escort, the ambushers' cars and the shooting) and the talk in the car over the intro movie, and the police chase past Huang on the way to Kenny's. Not yet: the sinking car and its minigame,
-  swimming to the jetty, hotwiring and the GPS route.
+  shadow, and the clouds, contrails and wingtip vapour of the prologue's sky. the ambush at the port (the escort, the ambushers' cars and the shooting) and the talk in the car over the intro movie, and the police chase past Huang on the way to Kenny's. The GPS routes on the radar to
+  the restaurant and the apartment (cGPS: the A* route over the road network, following the player and planning
+  again when he leaves it, drawn as the original's strip). Not yet: the sinking car and its minigame, swimming to
+  the jetty and hotwiring.
 - **The city:** streets and buildings with their textures, water, animated signs, weather, day and night,
   street furniture, street lights, steam vents and fountains.
 - **On foot:** the player character with movement, sprinting and collision. The follow camera counts consecutive
@@ -184,7 +186,7 @@ compatibility with the original.
 
 - Missions after the first, the PDA (its save screen among its apps), full combat, the rest of the police response (road blocks, helicopters, SWAT and the
   higher levels' units, route-finding pursuit) and the rest of the original gameplay HUD.
-- Radar GPS routes, mission/location blips, a control for the rotating-map setting (the rotation itself is ported), HUD fades,
+- The GPS's world markers along the road and the PDA map's route, mission/location blips, a control for the rotating-map setting (the rotation itself is ported), HUD fades,
   the stats screen and the full pause/PDA layout. The radar work is a subset of the HUD, not complete UI parity.
 - Pedestrians do not talk, fight, or use building doors or attractors.
   Traffic is cars only.

@@ -93,8 +93,10 @@ public:
     // link crosses the circle of `radius` around `centre`. a / b: the link, walked from a to b.
     bool createPosition(Game& g, const int32_t centre[3], int32_t radius, int32_t out[3], NodeRef& a, NodeRef& b);
     // GetNearestNodePosition (pavement, no constraints): the nearest point within `range` on a link; t = Q12 ratio.
+    // Road links (network 0) keep to land (z >= -2) and leave out restricted roads unless `allowRestricted`
+    // (cPositionConstraints +0xB, which the GPS sets).
     bool nearestNodePosition(Game& g, const int32_t p[3], int32_t range, NodeRef& a, NodeRef& b, int32_t point[3],
-                             int32_t& t, int network = 1) const;
+                             int32_t& t, int network = 1, bool allowRestricted = false) const;
     const std::vector<Link>& pavement() const { return links_; }
     const std::vector<Link>& roads() const { return roadLinks_; }
     bool rebuiltEntities() const { return rebuiltEntities_; } // Update rebuilt the entity-cache half this frame
