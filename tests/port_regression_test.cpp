@@ -1693,6 +1693,8 @@ static void saveGames() {
         game.playerWeapons.give(5, 40, false);
         game.world.timeCycle().setTime(20u << 12);
         game.world.timeCycle().day = 6;
+        game.hotwireLearnt[1] = 0x40;   // type 38 hotwired
+        game.hotwireAttempts[2] = 3;
         save.setMissionPassed(SaveGame::kKenA01, SaveGame::kPassed);
         save.setSafehouseOwned(0, true);
         save.setHelpDisplayed(0x35, true);
@@ -1713,6 +1715,7 @@ static void saveGames() {
               (file[SaveGame::kScript + 0x34] & 1) && (i32(SaveGame::kScript + 8) >> 10 & 3) == 3,
               "the script section: the help shown, the safehouse owned and KEN_A01 passed");
         check(game.stats.timesSaved() == 1, "saving counts in the stats");
+        check(file[0x103] == 3 && file[0x154 + 4] == 0x40, "cHotWire::Save: the hotwires per class and the types");
     }
     {
         Game game;
@@ -1723,6 +1726,8 @@ static void saveGames() {
               game.world.timeCycle().time() == (2u << 12) && game.world.timeCycle().day == 0 &&
               game.helpDisplayed(0x35) && game.saveGame.safehouseOwned(0) && game.stats.timesSaved() == 1,
               "the start loads the save back");
+        check(game.hotwireLearnt[1] == 0x40 && game.hotwireAttempts[2] == 3 && !game.playerWeapons.noSwitchPrimary,
+              "cHotWire::Load and the weapon switching setting");
     }
     {   // a second, later save in slot 1 is the one loaded
         std::vector<uint8_t> b;

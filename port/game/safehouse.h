@@ -17,8 +17,9 @@ class Game;
 // the door, PutPlayerAtSafehouseDoor, then the walk out).
 // Not ported: the PDA's safehouse app (PDAImpl::ActivateSafeHouseApp) that DoSave opens, where the player picks
 // the slot (cPauseLoadSaveDelApp::SaveSlot) - the save goes to the slot used last, else slot 0, with what SaveSlot
-// does in a safehouse (health to 0x7F, no wanted level, the clock 6 hours on); the zone's name the walk out prints;
-// the other safehouses, their garages, the for-sale markers and buying.
+// does in a safehouse (health to 0x7F, no wanted level, the clock 6 hours on); the other safehouses, their garages,
+// the for-sale markers and buying. (SaveWalkOut prints the zone's name, HUDImpl::PrintText into m_InfoTextQueue, and
+// calls SaveFinished, whose ClearAllPrintTexts empties that queue again at once: it is never seen.)
 class Safehouses {
 public:
     void tick(Game& game);                  // cSafehouseManager::Update / the handler's states, once a frame

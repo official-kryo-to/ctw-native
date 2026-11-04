@@ -164,7 +164,9 @@ void SaveGame::writeCode(Game& game) {
         data_[0xF6 + i] = (uint8_t)w->type;
         put<int16_t>(data_, 0x62 + 2 * i, (int16_t)w->ammoCount());
     }
-    // (cHotWire::Save: the port has no cHotWire state, so +0x101 and +0x154 keep what they hold)
+    // cHotWire::Save: the hotwires per class (+0x101, four bytes) and the vehicle types hotwired (+0x154, 128 bits)
+    std::memcpy(data_ + 0x101, game.hotwireAttempts, 4);
+    std::memcpy(data_ + 0x154, game.hotwireLearnt, 16);
     // the clock six hours on, into the next day past midnight
     const TimeCycle& tc = game.world.timeCycle();
     int32_t time = (int32_t)tc.time() + (6 << 12);
@@ -187,10 +189,16 @@ void SaveGame::restore(Game& game) {
         const int16_t ammo = get<int16_t>(data_, 0x62 + 2 * i);
         if (ammo) game.giveWeapon(type, ammo, false);
     }
+    std::memcpy(game.hotwireLearnt, data_ + 0x154, 16);   // cHotWire::Load
+    std::memcpy(game.hotwireAttempts, data_ + 0x101, 4);
     TimeCycle& tc = game.world.timeCycle();
     tc.setTime((uint32_t)get<int32_t>(data_, 0x44));   // cTimeCycle::SetTime(t, false)
     tc.day = get<int32_t>(data_, 0x48);                // SetDay
-    // (the settings' auto drive-by, control mode and weapon switching have no counterpart in the port)
+    // the settings: cWeaponManager::DontSwitchToWeaponOnPickup(!bit 30, false). (Bit 17 and AutoDriveByOn are the
+    // drive-by's, and bit 29 cControlWrapper::Mode's touch control scheme with bits 33-37: the port has neither.)
+    const uint64_t settings = get<uint64_t>(data_, 0x50);
+    game.playerWeapons.noSwitchPrimary = !(settings >> 30 & 1);
+    game.playerWeapons.noSwitchSecondary = false;
 }
 
 bool SaveGame::saveCurrent(Game& game, int slot, bool inPda, bool skipCode) {
