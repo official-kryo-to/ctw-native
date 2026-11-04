@@ -3,62 +3,280 @@
 // See LICENSE in the repository root.
 #include "safehouse.h"
 #include "game.h"
+#include "os/datafile.h"
+#include <algorithm>
+#include <cstring>
 #include <cmath>
 #include <cstdlib>
 
 namespace {
-// cSafehouseManager::Init's first safehouse: where its marker goes (+0x3A0) and its heading (+0x3AC, degrees)
+// Init's first safehouse: where its marker goes (+0x3A0) and its heading (+0x3AC, degrees)
 constexpr int32_t kMarker[3] = {0x179A14, 0x16DC2, 0};
 constexpr int kHeading = -90;
 // its door (qword_4ACB50 / dword_4ACC4C, entry +0x34 = 0): (380.89, 22.90), facing -90 degrees
 constexpr int32_t kDoor[3] = {0x17BE3D, 0x16E66, 0};
 constexpr int kDoorHeading = -90;
 constexpr int kBlip = 0x7000;   // (the marker's id among the radar blips)
-constexpr int kSafehouse = 0;
+constexpr int kSaleBlip = 0x7001, kRadarBlip = 0x7200;
+
+int32_t difference(int32_t a, int32_t b) { return (int32_t)((uint32_t)a - (uint32_t)b); }
+uint64_t distanceSquared(const int32_t a[3], const int32_t b[3], int axes) {
+    uint64_t result = 0;
+    for (int k = 0; k < axes; ++k) { const int64_t d = difference(a[k], b[k]); result += (uint64_t)(d*d); }
+    return result;
+}
+int32_t distance(const int32_t a[3], const int32_t b[3]) {
+    return (int32_t)(uint32_t)std::sqrt((double)distanceSquared(a,b,3));
+}
+int32_t fastSine(int a) { return (int32_t)(sinf((float)a * 9.587378e-05f) * 4096.f); }
 
 int16_t angle16(int degrees) { return (int16_t)(degrees * 0xB6); }   // SimpleMover::SetHeading
 
-// SimpleMover::GetHeading: degrees, as Math::Get2DAngleFromTo turns ATan2's angle into them
+// SimpleMover::GetHeading: UBFX(Heading(),1,15), multiply 0x2D03, unsigned shift 20.
 int headingDegrees(int16_t a) {
-    const int32_t v = (int32_t)a * 0x2D03;   // (the player's heading() is the negated ATan2 already)
-    return (int32_t)((v >> 21) + ((uint32_t)v >> 31));
+    return (int)((((uint32_t)(uint16_t)a >> 1) * 0x2D03u) >> 20);
 }
 
-// SetupDoorMarker's angle: Math::Get2DAngleFromTo(marker, marker + the offset (0, 10) turned by heading - 180)
-int doorMarkerDegrees() {
-    const int16_t a = (int16_t)((((uint32_t)(kHeading - 180) << 12) >> 12) * 0xB6);   // GetLocalOffsetForHeading
-    const float r = a * 9.587378e-05f;
-    const int32_t dx = (int32_t)(-std::sin(r) * 0xA000), dy = (int32_t)(std::cos(r) * 0xA000);   // MakeRotationZ
-    const float t = std::atan2((float)-dx, (float)dy) * 10430.f;   // ATan2(from.x - to.x, to.y - from.y)
-    const int32_t v = (int32_t)(int16_t)-(int32_t)t * 0x2D03;
+// SetupDoorMarker's angle points from the rotated (0,10) offset back to the safehouse marker.
+int doorMarkerDegrees(int heading) {
+    const int16_t a = (int16_t)((((uint32_t)(heading - 180) << 12) >> 12) * 0xB6);   // GetLocalOffsetForHeading
+    const int32_t dx = fastSine(a)*10, dy = fastSine(a+0x4000)*10;
+    const int t = std::clamp((int)(atan2f((float)dx,(float)-dy)*10430.f),-32768,32767);
+    const int32_t v = (int32_t)(int16_t)-t * 0x2D03;
     return (int32_t)((v >> 21) + ((uint32_t)v >> 31));
 }
+}
+
+Safehouses::Safehouses() {
+    // Preserve the existing apartment path when data prepared by an earlier setup has no safehouse table.
+    std::copy(kMarker, kMarker+3, initial_[0].marker);
+    initial_[0].heading = kHeading;
+    initial_[0].status = 3;
+    std::copy(kDoor, kDoor+3, doorPos_[0]); doorHeading_[0] = kDoorHeading;
+    reset();
+}
+
+bool Safehouses::load(const std::string& dataDir) {
+    std::vector<uint8_t> bytes;
+    return Data_ReadAll(dataDir + "/safehouse_tables.bin", bytes) && load(bytes);
+}
+
+bool Safehouses::load(const std::vector<uint8_t>& bytes) {
+    if (bytes.size() != 2032 || std::memcmp(bytes.data(), "CTWSH001", 8)) return false;
+    Info entries[21];
+    std::memcpy(entries, bytes.data()+8, sizeof entries);
+    for (int i = 0; i < 21; ++i)
+        if (entries[i].index != i || entries[i].status < 1 || entries[i].status > 3 || entries[i].secluded > 1)
+            return false;
+    std::memcpy(initial_, entries, sizeof entries);
+    std::memcpy(doorPos_, bytes.data()+1688, sizeof doorPos_);
+    std::memcpy(doorHeading_, bytes.data()+1940, sizeof doorHeading_);
+    std::memcpy(saleOffset_, bytes.data()+2024, sizeof saleOffset_);
+    count_ = 21; loaded_ = true;
+    // Not ported: Init's script-garage lock calls (GarageManager's typed positions, handlers and storage are absent).
+    reset();
+    return true;
 }
 
 void Safehouses::reset() {
     state_ = kIdle;
     forced_ = false;
     waitFrames_ = 0;
+    std::copy(std::begin(initial_), std::end(initial_), info_);
+    active_ = nearest_ = -1; cursor_ = managerWait_ = saleWait_ = checkWait_ = 0;
+    saleProp_.reset(); saleMarker_ = disabled_ = false; salePickup_ = 0;
+}
+
+// cSafehouseInfo::Blip
+void Safehouses::blip(Game& game, int i, bool on, bool nearest) {
+    const Info& info = info_[i];
+    const bool mission = game.mission && !game.mission->finished();
+    if (!on || (mission && info.status != 2) || (mission && game.mission->id() == SaveGame::kKenA01Id)) {
+        game.removeBlip(kRadarBlip+i);
+        return;
+    }
+    const int palette = info.status == 2 ? 11 : 9;
+    game.addBlip(info.marker, 0xFFFFFFFF, kRadarBlip+i, 4);
+    for (RadarBlip& b : game.blips) if (b.id == kRadarBlip+i) {
+        b.palette = palette; b.onRadar = true; b.spriteScale = 0x1000; b.markerColour = (uint8_t)(palette-5);
+        b.sprite = 0x74; b.longRange = nearest;
+    }
+}
+
+// cSafehouseManager::UpdateBlips
+void Safehouses::updateBlips(Game& game, bool on) {
+    for (int i = 0; i < count_; ++i) if (info_[i].status != 3) blip(game,i,on,i==nearest_);
+}
+
+// cSafehouseManager::SetNearestSafehouseBlipped
+void Safehouses::setNearestSafehouseBlipped(Game& game, bool on, bool secludedOnly) {
+    const int previous = nearest_;
+    if (on) {
+        int best = 0;
+        int32_t bestDistance = distance(info_[0].marker,game.player.pos);
+        for (int i = 1; i < count_; ++i) {
+            if (info_[i].status != 2 || (secludedOnly && !info_[i].secluded)) continue;
+            const int32_t d = distance(info_[i].marker,game.player.pos);
+            if (d < bestDistance) { bestDistance = d; best = i; }
+        }
+        nearest_ = best; // Init's entry zero remains the baseline, even if it is not owned.
+        if (previous == best && best != -1) return;
+    } else nearest_ = -1;
+    updateBlips(game,true);
+}
+
+void Safehouses::setupSaleProp() {
+    // Not ported: the shared dynamic-prop pool allocation/exhaustion (native script prop storage has no shared pool).
+    if (!saleProp_) saleProp_ = std::make_unique<SaleProp>(); // model 0x20: no shapes, infinite mass in the definition.
+    saleProp_->proofFlags = (uint16_t)((saleProp_->proofFlags & ~0xAD4B) | 0x294B);
+    saleProp_->targetable = false;
+    std::copy(current().sign,current().sign+3,saleProp_->position); // SetPosition(false,false).
+    saleProp_->heading = angle16(current().signHeading);           // SetHeading(info +0x2C).
+}
+
+// cSafehouseHandler::SetupForSaleMarker
+void Safehouses::setupForSaleMarker(Game& game, bool on) {
+    const Info& info = current();
+    const int a = angle16(info.heading);
+    const int32_t s = fastSine(a), c = fastSine(a+0x4000);
+    // Math's TransformCoords sums the products before shifting (unlike Entity's offset helper).
+    salePos_[0] = (int32_t)((uint32_t)info.marker[0] + (uint32_t)(((int64_t)saleOffset_[0]*c + (int64_t)saleOffset_[1]*s)>>12));
+    salePos_[1] = (int32_t)((uint32_t)info.marker[1] + (uint32_t)(((int64_t)saleOffset_[0]*-s + (int64_t)saleOffset_[1]*c)>>12));
+    salePos_[2] = info.marker[2];
+    if (!on) {
+        game.removeBlip(kSaleBlip); saleMarker_ = false;
+        if (salePickup_) game.pickups.removeWorld(salePickup_);
+        salePickup_ = 0;
+        return;
+    }
+    game.addBlip(salePos_,0xFFFFFFFF,kSaleBlip,1);
+    for (RadarBlip& b : game.blips) if (b.id == kSaleBlip) {
+        b.palette = 9; b.onRadar = false; b.longRange = true;
+        b.markerColour = 4; b.markerSize = 0x3000;
+    }
+    saleMarker_ = true;
+    if (saleProp_) saleProp_->proofFlags = (uint16_t)((saleProp_->proofFlags & ~0xAD4B) | 0x294B);
+    const int32_t at[3] = {salePos_[0],salePos_[1],(int32_t)((uint32_t)salePos_[2]+0x2000)};
+    const bool valid = std::any_of(game.pickups.list().begin(),game.pickups.list().end(),
+                                  [&](const Pickups::Pickup& p) { return p.uid == salePickup_; });
+    if (!valid) {
+        if (auto* pickup = game.pickups.addGeneric(at,0x27,0x7FFF)) salePickup_ = pickup->uid;
+        else salePickup_ = 0;
+    }
+}
+
+// cSafehouseHandler::BuyCheck
+void Safehouses::buyCheck(Game& game) {
+    saleWait_ = 0;
+    if (current().status == 1 && saleMarker_ &&
+        (int64_t)distanceSquared(game.player.pos,salePos_,3) <= (int64_t)0x3000*0x3000 && game.playerCar < 0) {
+        if (game.wanted.level() > 1 || game.wanted.showCopIndicator(game.frame)) {
+            game.contextHelp.displayMissionHelpKey(game,game.mainText(0xF8),true,0,true);
+            saleWait_ = 20;
+            return;
+        }
+        setupForSaleMarker(game,false);
+        state_ = kBuyBoundary;
+        // Not ported: Buy's IsInControl/EnableControls/PDA control and mission-restarter environment teardown
+        // (the native script-player control flags and restart handler are absent). Stop before that boundary.
+        // Not ported: DelayedBuy's overlay-3 polling and LaunchSafehouseSaleHandler, and AwaitBuy's completion
+        // polling (the sale mission/PDA app and overlay ownership are absent). No purchase result is fabricated.
+        return;
+    }
+    const std::u16string* help = game.hudText.currentHelp();
+    if (help && *help == game.mainText(0xF8)) game.contextHelp.clearHelp(game);
+    saleWait_ = 10; // the original schedules Setup again, rather than assuming the marker was entered.
+}
+
+void Safehouses::cleanup(Game& game) {
+    if (busy()) return;
+    game.removeBlip(kBlip);
+    setupForSaleMarker(game,false);
+    saleProp_.reset();
+    game.saveGame.setCurrentSafehouse(-1);
+    active_ = -1; state_ = kIdle;
+}
+
+void Safehouses::disable(Game& game, bool on) {
+    disabled_ = on;
+    // Not ported: SetAllSafehouseGaragesLocked (the script garage position/handler subsystem is absent).
+    if (on && active_ >= 0) cleanup(game);
+}
+
+void Safehouses::scan(Game& game) {
+    if (disabled_ || state_ != kIdle) return;
+    for (int check = 0; check < 5; ++check) {
+        const Info& info = info_[cursor_];
+        if ((uint32_t)(info.status-1) <= 1 && (int64_t)distanceSquared(info.marker,game.player.pos,2) < 0x1900000000LL) {
+            active_ = cursor_;
+            if (active_ != 0 && (info.garage[0] || info.garage[1] || info.garage[2])) {
+                // Not ported: Setup's required script-garage lock/unlock (the typed garage handlers are absent).
+                // Stop before creating a prop or door marker. Entry zero keeps its pre-existing save path.
+                state_ = kGarageBoundary;
+                return;
+            }
+            if (info.status == 1) {
+                setupSaleProp();
+                state_ = kForSale;
+                if (!game.mission) setupForSaleMarker(game,true);
+                // Not ported: SetBeenNearForSaleSafehouse (the context tutorial's near-sale field is absent).
+                saleWait_ = game.mission ? 60 : 0;
+            } else if (!game.mission) {
+                setupDoorMarker(game);
+                state_ = kWatching;
+            }
+            return;
+        }
+        cursor_ = (cursor_+1)%count_;
+    }
+}
+
+// Purchase through the owned-state/save/blip steps. No caller may treat an unavailable garage operation as success.
+bool Safehouses::purchase(Game& game, int index, bool free) {
+    if (!loaded_ || index < 0 || index >= count_) return false;
+    Info& info = info_[index];
+    if (info.garage[0] || info.garage[1] || info.garage[2]) {
+        // Not ported: typed script-garage lookup, unlock, handler cleanup and position-list reinstate.
+        // Stop before deducting money: the required operation cannot be completed by the native garage renderer.
+        return false;
+    }
+    if (!free) { game.giveMoney(0u-(uint32_t)info.price); game.stats.addSpentOnProperty((uint32_t)info.price); }
+    info.status = 2;
+    game.saveGame.setSafehouseOwned(index,true);
+    updateBlips(game,true);
+    // Not ported: trade-achievement 7 after exactly 21 owned safehouses (trade achievement save API is absent).
+    return true;
+}
+
+void Safehouses::render(Game& game) const {
+    if (!saleProp_ || active_ < 0) return;
+    const Model* model = game.props.model(saleProp_->model);
+    if (!model) return;
+    const SaleProp& prop = *saleProp_;
+    const int a = prop.heading;
+    const float s = fastSine(a)/4096.f, c = fastSine(a+0x4000)/4096.f;
+    const float matrix[16] = {c,-s,0,0,s,c,0,0,0,0,1,0,prop.position[0]/4096.f,prop.position[1]/4096.f,prop.position[2]/4096.f,1};
+    PropLibrary::drawModel(*model,matrix);
 }
 
 void Safehouses::setupDoorMarker(Game& game) {
     // (addChevron takes CreateChevron's degrees, from which it is SetAngle(degrees - 180))
-    game.addChevron(kMarker, 0x40C040FF, kBlip, doorMarkerDegrees() + 180, 0, 11, 2, 0x3000);
+    game.addChevron(current().marker, 0x40C040FF, kBlip, doorMarkerDegrees(current().heading) + 180, 0, 11, 2, 0x3000);
 }
 
 // Save's checks: on foot in the rectangle 1.7 either side and 2 up and down about the marker, standing, in control
 // and facing the door (within 60 degrees of the safehouse's heading turned round)
 bool Safehouses::inArea(const Game& game) const {
     const int32_t* p = game.player.pos;
-    return std::abs(p[0] - kMarker[0]) <= 0x1B33 && std::abs(p[1] - kMarker[1]) <= 0x1B33 &&
-           std::abs(p[2] - kMarker[2]) <= 0x2000;
+    return std::abs(p[0] - current().marker[0]) <= 0x1B33 && std::abs(p[1] - current().marker[1]) <= 0x1B33 &&
+           std::abs(p[2] - current().marker[2]) <= 0x2000;
 }
 
 bool Safehouses::saveConditions(Game& game) const {
     if (game.playerCar >= 0 || game.player.dead || game.cutscene || game.mission) return false;
     if (!inArea(game)) return false;
-    int want = kHeading - 180;
-    if (want < 0) want = kHeading + 180;
+    int want = current().heading - 180;
+    if (want < 0) want = current().heading + 180;
     int h = headingDegrees(game.player.heading());
     if (h < 0) h += 360;
     const unsigned diff = (unsigned)std::abs(h - want);
@@ -66,6 +284,13 @@ bool Safehouses::saveConditions(Game& game) const {
 }
 
 void Safehouses::forcePlayerStart(Game& game) {
+    const int saved = game.saveGame.currentSafehouse();
+    active_ = saved >= 0 && saved < count_ ? saved : 0;
+    if (active_ != 0 && (current().garage[0] || current().garage[1] || current().garage[2])) {
+        // Not ported: LoadSaveInfo's required garage unlock before starting this handler (script garages absent).
+        state_ = kGarageBoundary;
+        return;
+    }
     forced_ = true;
     save(game, true);
 }
@@ -75,26 +300,26 @@ void Safehouses::save(Game& game, bool forced) {
     game.widescreen.set(true);
     if (forced) {
         // the player at the marker facing out, then PutPlayerAtSafehouseDoor: 7 units behind it, on the ground
-        std::copy(kMarker, kMarker + 3, game.player.pos);
-        game.player.setHeading(angle16(kHeading));
-        const float r = angle16(kHeading) * 9.587378e-05f;
-        game.player.pos[0] = kMarker[0] - (int32_t)(std::sin(r) * 0x7000);
-        game.player.pos[1] = kMarker[1] - (int32_t)(std::cos(r) * 0x7000);
+        std::copy(current().marker, current().marker + 3, game.player.pos);
+        game.player.setHeading(angle16(current().heading));
+        const float r = angle16(current().heading) * 9.587378e-05f;
+        game.player.pos[0] = current().marker[0] - (int32_t)(std::sin(r) * 0x7000);
+        game.player.pos[1] = current().marker[1] - (int32_t)(std::cos(r) * 0x7000);
         game.player.placeOnGround(&game.collision);
         game.scriptWalk.on = false;   // Ped::ClearAllOrders
         doSave(game, true);
         return;
     }
-    game.addChevron(kMarker, 0x40C040FF, kBlip, doorMarkerDegrees() + 180, 0, 11, 3, 0x3000);   // style 3
+    game.addChevron(current().marker, 0x40C040FF, kBlip, doorMarkerDegrees(current().heading) + 180, 0, 11, 3, 0x3000);   // style 3
     game.screenFade.toBlack(10);   // CameraImpl::FadeToBlack(10, true, false)
     state_ = kEntering;
-    door_.start(game, kDoor, kDoorHeading, DoorHandler::kEnter, [this, &game] { doSave(game, false); }, true);
+    door_.start(game, doorPos_[active_], doorHeading_[active_], DoorHandler::kEnter, [this, &game] { doSave(game, false); }, true);
 }
 
 void Safehouses::doSave(Game& game, bool forced) {
     state_ = kSaving;
     game.removeBlip(kBlip);
-    game.saveGame.setCurrentSafehouse(kSafehouse);   // SaveGameImpl::CurrentSafehouse
+    game.saveGame.setCurrentSafehouse(active_);   // SaveGameImpl::CurrentSafehouse
     if (!forced) {   // the app's save (SaveSlot), in a safehouse
         const int slot = game.saveGame.slot() >= 0 && game.saveGame.slot() < SaveGame::kSlots ? game.saveGame.slot() : 0;
         game.saveGame.saveCurrent(game, slot, false, false);
@@ -111,7 +336,7 @@ void Safehouses::doSave(Game& game, bool forced) {
 void Safehouses::walkOut(Game& game) {
     state_ = kLeaving;
     waitFrames_ = 0x15;   // DelayFadeOnWalkout
-    door_.start(game, kDoor, kDoorHeading, DoorHandler::kLeave, [this, &game] {
+    door_.start(game, doorPos_[active_], doorHeading_[active_], DoorHandler::kLeave, [this, &game] {
         // SaveFinished: on the ground, the screen in over 30 frames, then the cutscene ends (WaitForFade)
         game.player.placeOnGround(&game.collision);
         if (game.screenFade.level() != 0) game.screenFade.in(30);
@@ -126,16 +351,31 @@ void Safehouses::tick(Game& game) {
     door_.tick(game);
     if (state_ == kLeaving && waitFrames_ > 0 && --waitFrames_ == 0 && game.screenFade.level() != 0)
         game.screenFade.in(30);   // DelayFadeOnWalkout: FadeIn(30) while it is black
-    const bool owned = game.saveGame.safehouseOwned(kSafehouse);
-    if (state_ == kIdle) {
-        if (!owned || game.mission) return;
-        setupDoorMarker(game);   // Setup -> DefaultCallbacks
-        state_ = kWatching;
+    for (int i = 0; i < count_; ++i) if (game.saveGame.safehouseOwned(i)) info_[i].status = 2;
+    if (managerWait_ > 0) --managerWait_;
+    if (managerWait_ == 0) {
+        scan(game);
+        if (!game.mission) setNearestSafehouseBlipped(game,true,false);
+        managerWait_ = 7;
+    }
+    if (active_ >= 0 && !busy() && (int64_t)distanceSquared(current().marker,game.player.pos,2) > (int64_t)0x53000*0x53000) {
+        cleanup(game); return;
+    }
+    if (state_ == kForSale) {
+        if (current().status != 1) {
+            // Not ported: the sale handler's owned-house completion (AwaitBuy depends on the absent sale mission).
+            state_ = kBuyBoundary;
+            return;
+        }
+        if (saleWait_ > 0 && --saleWait_ > 0) return;
+        if (game.mission) { setupForSaleMarker(game,false); saleWait_ = 60; return; }
+        if (!saleMarker_) setupForSaleMarker(game,true);
+        if ((int64_t)distanceSquared(game.player.pos,salePos_,2) <= (int64_t)0x7000*0x7000) buyCheck(game);
+        return;
     }
     if (state_ != kWatching) return;
-    if (!owned || game.mission) {   // (cSafehouseManager::SetOnMission: the marker goes)
-        game.removeBlip(kBlip);
-        state_ = kIdle;
+    if (current().status != 2 || game.mission) {   // (cSafehouseManager::SetOnMission: the marker goes)
+        cleanup(game);
         return;
     }
     // DefaultCallbacks: the player entering the marker's location -> Save; while he is in it without the rest

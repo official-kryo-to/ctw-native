@@ -142,11 +142,11 @@ void InteriorHandler::setupDoorMarkers(Game& game, bool on) {
         const int32_t local[3] = {pair[0], pair[1], 0};
         int32_t at[3]; offset(i, local, at);
         // SetAngle takes the entity's GetHeading, minus 180 on the inside. addChevron takes the input
-        // before SetAngle's own subtraction; palette 7, style 2, radius 1, chevron type 0, range 1.
+        // before CreateChevron's subtraction; palette 7, style 2, sprite scale 1, default radius 2, type 0, range 1.
         const int a = (int16_t)((uint32_t)info_.heading[i] * 0xB6);
         const int heading = -std::clamp((int32_t)(atan2f((float)-sine(a), (float)sine(a + 0x4000)) * 10430.f), -32768, 32767);
         const int h = ((((uint32_t)heading >> 1) & 0x7FFF) * 0x2D03) >> 20;
-        game.addChevron(at, 0xFFFFFFFF, kDoorBlip + i, h - (inside_ ? 180 : 0) + 180, 0, 7, 2, 0x1000);
+        game.addChevron(at, 0xFFFFFFFF, kDoorBlip + i, h - (inside_ ? 180 : 0) + 180, 0, 7, 2, 0x2000);
     }
 }
 
@@ -217,6 +217,7 @@ void InteriorHandler::swapToggle(Game& game) {
     if (game.playerCar < 0) {
         game.world.swaps().setState(group_, inside_ ? 0 : insideState_);
         game.world.timeCycle().setExtraColours(!inside_, 0x1000);
+        game.world.timeCycle().evaluate(); // Set/ClearExtraColours immediately rebuild the interpolators.
         inside_ = !inside_;
         if (group_ == 0) game.world.swaps().setState(11, inside_ ? 1 : 0);
     }
@@ -229,6 +230,7 @@ void InteriorHandler::cleanup(Game& game) {
     if (inside_) {
         game.world.swaps().setState(group_, 0);
         game.world.timeCycle().setExtraColours(false);
+        game.world.timeCycle().evaluate();
         inside_ = false;
         if (group_ == 0) game.world.swaps().setState(11, 0);
     }
@@ -259,7 +261,8 @@ void InteriorHandler::tick(Game& game) {
         }
     }
     const int64_t dx = sub(game.player.pos[0], cleanupCentre_[0]), dy = sub(game.player.pos[1], cleanupCentre_[1]);
-    if (dx * dx + dy * dy > (int64_t)0x78000 * 0x78000) cleanup(game);
+    const uint64_t squared = (uint64_t)(dx*dx) + (uint64_t)(dy*dy);
+    if ((int64_t)squared > (int64_t)0x78000 * 0x78000) cleanup(game);
 }
 
 void InteriorHandler::render(Game& game) const {

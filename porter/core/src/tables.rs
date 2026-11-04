@@ -461,6 +461,55 @@ impl<'a> GameBinary<'a> {
         Ok(out)
     }
 
+    pub fn safehouses(&self) -> Result<Vec<u8>, TableError> {
+        // Init's three vector/heading loads, immediate price/type stores, and garage coordinate loads.
+        let entries: [(u64,u64,u64,u32,u32,u64,Option<u32>);20] = [
+            (0x4670b0,0x46a5f0,0x468070,0x4e20,9,0x47c018,None),
+            (0x468080,0x469570,0x466bf0,0x3a98,8,0x47f7a0,Some(0x87000)),
+            (0x467c10,0x4673b0,0x468280,0x2ee0,8,0x47c028,Some(0x19c266)),
+            (0x466c00,0x4686b0,0x467dd0,10,5,0,None),
+            (0x46aad0,0x4670c0,0x466c10,0x2ee0,1,0x47ab20,Some(0x1db000)),
+            (0x466c20,0x46adb0,0x466940,10,1,0x47b748,None),
+            (0x46a0f0,0x468930,0x468090,10,3,0x479e68,None),
+            (0x46a380,0x467de0,0x4691e0,10,11,0,None),
+            (0x46a8d0,0x469020,0x4675d0,10,6,0x47dd88,None),
+            (0x4691f0,0x468b80,0x4670d0,0x2328,4,0,None),
+            (0x466e90,0x4686c0,0x4699f0,0x2710,5,0x47ca18,Some(0xfff5b000)),
+            (0x4697d0,0x466950,0x46a8e0,0x2328,10,0x47d9d0,Some(0xff858000)),
+            (0x468da0,0x46a100,0x46b010,0x2af8,2,0x47fac0,Some(0xffd2d23e)),
+            (0x4675e0,0x467a10,0x468940,0x2328,10,0x479628,Some(0xff7f475d)),
+            (0x466c30,0x46a390,0x469200,0x1f40,7,0x479a18,Some(0xff805800)),
+            (0x46a3a0,0x469030,0x4670e0,0x1f40,1,0x47a668,Some(0x2f800)),
+            (0x4675f0,0x469a00,0x46a110,0x1f40,4,0,None),
+            (0x4680a0,0x4673c0,0x46a600,0x1f40,2,0,None),
+            (0x4686d0,0x46a3b0,0x4686e0,0x1b58,1,0,None),
+            (0x469f10,0x4673d0,0x46adc0,0x1f40,4,0,None),
+        ];
+        let mut out = b"CTWSH001".to_vec();
+        out.extend(self.read(0x46a5e0,16)?);
+        out.extend(self.read(0x47e140,8)?);
+        out.extend([0;24]);
+        out.extend(self.read(0x46a0e0,8)?);
+        out.extend(3u32.to_le_bytes());
+        out.extend(self.read(0x46a0ec,4)?);
+        out.extend(self.read(0x47dd90,8)?);
+        out.extend(1u32.to_le_bytes()); out.extend(1u32.to_le_bytes());
+        for (n,(a,b,c,price,kind,garage,x)) in entries.into_iter().enumerate() {
+            let i = n as u32 + 1;
+            out.extend(self.read(a,16)?); out.extend(self.read(b,16)?); out.extend(self.read(c,16)?);
+            out.extend(price.to_le_bytes()); out.extend(i.to_le_bytes());
+            out.extend((if [1,4,6,7,8,9].contains(&i) {3u32} else {1u32}).to_le_bytes());
+            if garage == 0 { out.extend([0;12]); }
+            else if let Some(x) = x { out.extend(x.to_le_bytes()); out.extend(self.read(garage,8)?); }
+            else { out.extend(self.read(garage,8)?); out.extend([0;4]); }
+            out.extend(kind.to_le_bytes());
+            out.extend(u32::from([3,7,13,14,17].contains(&i)).to_le_bytes());
+        }
+        out.extend(self.read(0x4acb50,21*12)?); out.extend(self.read(0x4acc4c,21*4)?);
+        out.extend(self.read(0x47ec70,8)?);
+        Ok(out)
+    }
+
     /// GPS palettes, route colours and the terminated position rectangles.
     pub fn gps(&self) -> Result<Vec<u8>, TableError> {
         let mut out = b"CTWGPS01".to_vec();
@@ -723,6 +772,7 @@ pub fn extract_tables(binary: &[u8]) -> Result<Vec<(&'static str, Vec<u8>)>, Tab
         ("font_tables.bin", game.fonts()?),
         ("save_tables.bin", game.saves()?),
         ("interior_tables.bin", game.interiors()?),
+        ("safehouse_tables.bin", game.safehouses()?),
         ("gps_tables.bin", game.gps()?),
     ])
 }

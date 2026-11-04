@@ -57,6 +57,7 @@ bool Game::init(const std::string& data, const std::string& mods) {
     if (!saveGame.init(dataDir)) fprintf(stderr, "save_tables.bin missing or invalid: run scripts/setup_game.py\n");
     if (!scriptSwaps.tables.load(dataDir)) fprintf(stderr, "interior_tables.bin missing or invalid: run scripts/setup_game.py\n");
     scriptSwaps.init(*this);   // CScriptMain::Setup: cScriptSwapManager::Init
+    if (!safehouses.load(dataDir)) fprintf(stderr, "safehouse_tables.bin missing or invalid: other safehouses unavailable\n");
     if (!Gps::LoadTables(dataDir)) fprintf(stderr, "gps_tables.bin missing or invalid: run scripts/setup_game.py\n");
     if (!comic.load(dataDir)) fprintf(stderr, "sequence image tables missing: no comic cutscenes\n");
     if (!pauseScreen.init(dataDir)) fprintf(stderr, "SS_Hud missing: pause-screen artwork unavailable\n");
@@ -228,6 +229,7 @@ void Game::renderProps(const WorldCamera& cam, bool draw) {   // cDynamicPropMan
     if (draw) {
         propDynamics.render(*this);
         scriptSwaps.render(*this);
+        safehouses.render(*this);
         glDisable(GL_LIGHTING);
         glDisable(GL_BLEND);
         glDisable(GL_ALPHA_TEST);

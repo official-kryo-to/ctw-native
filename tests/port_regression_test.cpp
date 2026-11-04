@@ -1846,6 +1846,8 @@ struct InteriorTestAccess {
         h.init(g, 8, info);
         check(h.active_ && h.state_ == 0 && h.valid_[0] && g.blips.size() == 1,
               "an unlocked interior starts with its closed door and outside chevrons");
+        check(g.blips[0].markerSize == 0x2000 && g.blips[0].spriteScale == 0x1000,
+              "interior chevrons keep the constructor's two-unit world radius separately from one-unit sprite scale");
         g.player.pos[1] = 0x5B33;
         h.tick(g);
         check(h.state_ == 2 && h.info_.position[0][2] == 0x800 && g.blips.empty(),
@@ -1879,6 +1881,116 @@ struct InteriorTestAccess {
     }
 };
 
+struct SafehouseTestAccess {
+    static void run() {
+        Game g;
+        std::vector<uint8_t> bytes(2032);
+        std::memcpy(bytes.data(),"CTWSH001",8);
+        Safehouses::Info entries[21]{};
+        for (int i = 0; i < 21; ++i) {
+            entries[i].index = i; entries[i].status = 3;
+            entries[i].marker[0] = i * 100 * 4096;
+        }
+        entries[0].status = entries[2].status = 2;
+        entries[1].status = 1; entries[1].price = 2500;
+        entries[1].sign[0] = 101*4096; entries[1].sign[1] = 2*4096; entries[1].sign[2] = 3*4096;
+        entries[1].signHeading = -90;
+        std::memcpy(bytes.data()+8,entries,sizeof entries);
+        const int32_t offset[2] = {0,4096};
+        std::memcpy(bytes.data()+2024,offset,sizeof offset);
+        check(g.safehouses.load(bytes), "all synthetic safehouse definitions load without game data");
+        auto invalid = bytes; invalid[8+80+52] = 7;
+        check(!g.safehouses.load(invalid), "a malformed safehouse index cannot replace valid definitions");
+        g.saveGame.setSafehouseOwned(0,true); g.saveGame.setSafehouseOwned(2,true);
+        g.player.pos[0] = 100*4096; g.player.pos[1] = 10*4096; g.player.pos[2] = 0;
+        g.safehouses.tick(g);
+        Safehouses& s = g.safehouses;
+        check(s.active_ == 1 && s.saleProp_ && s.saleProp_->proofFlags == 0x294B && !s.saleProp_->targetable && s.saleMarker_ &&
+              s.saleProp_->position[0] == 101*4096 && s.saleProp_->position[2] == 3*4096 && s.saleProp_->heading == -90*0xB6,
+              "the nearby for-sale safehouse creates its non-targetable proofed sign and marker");
+        check(s.salePos_[0] == 100*4096 && s.salePos_[1] == 4096 && s.salePos_[2] == 0,
+              "the sale marker is the heading-rotated local offset from the door marker");
+        check(g.pickups.list().size() == 1 && g.pickups.list()[0].type == Pickups::Generic &&
+              g.pickups.list()[0].texture == 0x27 && g.pickups.list()[0].colour == 0x7FFF &&
+              g.pickups.list()[0].pos[2] == 0x2000 && g.pickups.list()[0].scriptOwned,
+              "the sale icon is a script-owned white generic pickup two units above the marker");
+        const uint32_t pickup = s.salePickup_;
+        s.setupForSaleMarker(g,true);
+        check(s.salePickup_ == pickup && g.pickups.list().size() == 1, "recreating a sale marker retains its valid pickup");
+        g.player.pos[0] = 10000*4096;
+        g.pickups.update(g);
+        check(g.pickups.list().size() == 1, "sector streaming does not discard a script-owned generic pickup");
+        std::copy(s.salePos_,s.salePos_+3,g.player.pos);
+        g.wanted.setLevel(2,false,true);
+        s.buyCheck(g);
+        check(s.saleWait_ == 20 && s.saleMarker_, "buy checking keeps the marker and waits twenty frames above one wanted star");
+        g.wanted.reset(); // the synthetic game has no wanted-rating table; reset supplies the zero-star state.
+        g.player.pos[2] = 0x3001;
+        s.buyCheck(g);
+        check(s.saleWait_ == 10 && s.saleMarker_, "sale-marker containment checks height through its spherical vtable target");
+        g.player.pos[2] = 0;
+        s.buyCheck(g);
+        check(s.state_ == Safehouses::kBuyBoundary && !s.saleMarker_ && !s.salePickup_ && g.pickups.list().empty() &&
+              !g.saveGame.safehouseOwned(1) && !g.cutscene,
+              "a valid buy check removes sale icons and stops before unavailable control and sale-app dependencies");
+        s.cleanup(g);
+        check(!s.saleProp_ && s.active_ == -1, "handler cleanup deletes the for-sale prop");
+
+        Game garageBoundary;
+        auto withGarage = bytes;
+        const int32_t garageX = 4096;
+        std::memcpy(withGarage.data()+8+80+60,&garageX,4);
+        check(garageBoundary.safehouses.load(withGarage), "synthetic safehouse with a garage loads");
+        garageBoundary.player.pos[0] = 100*4096; garageBoundary.player.pos[1] = 10*4096;
+        garageBoundary.safehouses.tick(garageBoundary);
+        check(garageBoundary.safehouses.state_ == Safehouses::kGarageBoundary &&
+              !garageBoundary.safehouses.saleProp_ && !garageBoundary.safehouses.saleMarker_ &&
+              garageBoundary.pickups.list().empty(),
+              "setup stops before sale props or markers when it needs an unavailable script-garage lock");
+
+        g.money = 10000;
+        s.info_[1].garage[0] = 4096;
+        check(!s.purchase(g,1,false) && g.money == 10000 && !g.saveGame.safehouseOwned(1),
+              "a purchase requiring an unported garage unlock stops before money or ownership changes");
+        s.info_[1].garage[0] = 0;
+        const uint32_t spent = g.stats.data().spentOnProperty;
+        check(s.purchase(g,1,false) && g.money == 7500 && g.saveGame.safehouseOwned(1) &&
+              g.stats.data().spentOnProperty == spent+2500,
+              "a purchase without a garage debits its exact price, records property spending and persists ownership");
+        check(s.purchase(g,1,true) && g.money == 7500, "a free script purchase does not debit money again");
+
+        g.player.pos[0] = 0; g.player.pos[1] = 0; g.player.pos[2] = 0;
+        s.info_[0].status = 1;
+        s.setNearestSafehouseBlipped(g,true,false);
+        check(s.nearest_ == 0, "nearest selection preserves the original entry-zero baseline even while it is unowned");
+        s.info_[0].marker[0] = 1000*4096;
+        s.info_[1].secluded = 0; s.info_[2].secluded = 1;
+        s.setNearestSafehouseBlipped(g,true,true);
+        check(s.nearest_ == 2, "secluded-only nearest selection excludes an owned, closer non-secluded safehouse");
+        bool selected = false, other = false;
+        for (const RadarBlip& b : g.blips) {
+            if (b.id == 0x7202) selected = b.longRange && b.palette == 11 && b.sprite == 0x74;
+            if (b.id == 0x7201) other = !b.longRange && b.palette == 11 && b.sprite == 0x74;
+        }
+        check(selected && other, "only the selected safehouse has a long-range blip, with the owned palette and safehouse sprite");
+        g.mission = Mission_Create("kena01");
+        s.updateBlips(g,true);
+        check(g.blips.empty(), "the first mission hides all safehouse radar blips");
+        g.mission.reset();
+        s.updateBlips(g,true); s.updateBlips(g,false);
+        check(g.blips.empty(), "disabling safehouse blips removes every unlocked entry's blip");
+
+        Game generic;
+        const int32_t zero[3]{};
+        std::copy(zero,zero+3,generic.player.pos);
+        generic.pickups.addGeneric(zero,0x27,0x7FFF);
+        generic.pickups.update(generic);
+        check(generic.pickups.list().size() == 1 && generic.pickups.list()[0].state == 1 &&
+              generic.pickups.list()[0].timer == 0 && generic.pickups.list()[0].hidden == 1,
+              "a generic pickup's collection hides it in state one with no respawn countdown");
+    }
+};
+
 int main() {
     SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
     check(Audio_Init() && Audio_Init(), "audio initialization is idempotent");
@@ -1898,7 +2010,7 @@ int main() {
     Audio_SetSfxPaused(false);
     for (int i = 0; i < 50 && Audio_SfxPlaying(voice); ++i) SDL_Delay(20);
     check(!Audio_SfxPlaying(voice), "resumed sound effect finishes normally");
-    InteriorTestAccess::run(); playerFrameIntegration(); vehicleEntry();
+    InteriorTestAccess::run(); SafehouseTestAccess::run(); playerFrameIntegration(); vehicleEntry();
     PlayerTestAccess::fightIdle(); SoundTestAccess::run(); CollisionTestAccess::run(); CollisionTestAccess::cameraTests(); CollisionTestAccess::minigameCamTests(); PropTestAccess::run(); PropDynamicsTestAccess::run();
     slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();
     Audio_Shutdown();

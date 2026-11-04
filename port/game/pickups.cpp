@@ -87,6 +87,18 @@ Pickups::Pickup* Pickups::addDroppedMoney(int amount, const int32_t pos[3]) {   
     return add(Money, at, amount, 0x3E8);
 }
 
+// The script's generic-pickup factory: base type 0x23, requested texture/colour, no lifetime, script-owned.
+// Not ported: the shared game-pool allocation/exhaustion path (the port uses native pickup storage).
+Pickups::Pickup* Pickups::addGeneric(const int32_t pos[3], int texture, uint16_t colour) {
+    if (freeSlots() <= 0) return nullptr;
+    Pickup p;
+    p.uid = nextUid_++; p.type = Generic; p.texture = texture; p.colour = colour;
+    p.scriptOwned = true; p.cell = cellKey(pos);
+    std::copy(pos, pos+3, p.pos);
+    pickups_.push_back(p);
+    return &pickups_.back();
+}
+
 Pickups::Pickup* Pickups::addDroppedWeapon(int weapon, const int32_t pos[3]) {   // cPickupManager::AddDroppedWeapon
     if (freeSlots() < 5) return nullptr;
     const int type = typeFromWeapon(weapon);
@@ -153,6 +165,9 @@ int Pickups::touching(const Game& g, const Pickup& p) const {   // cBasePickup::
 bool Pickups::collect(Game& g, Pickup& p) {
     auto chime = [] { TheSound().playResident(0x26B, 0x7F); };
     switch (p.type) {
+    case Generic:   // cPickupGeneric::Collect
+        setState(p, 1); p.timer = 0;
+        return true;
     case Money:   // cPickupMoney::Collect
         g.giveMoney((uint32_t)p.amount);
         setState(p, 4);
@@ -208,6 +223,7 @@ bool Pickups::collect(Game& g, Pickup& p) {
 }
 
 bool Pickups::eligible(const Game& g, const Pickup& p) const {
+    if (p.type == Generic) return true;
     if (p.type == Money) return p.amount > 0;
     if (p.type == Health) return g.player.health <= 126;
     if (p.type == Armour) return g.player.armour <= 126;
@@ -330,7 +346,7 @@ void Pickups::update(Game& g) {
             for (int dy = -1; dy <= 1; ++dy) now.insert((cx + dx) * 100 + (cy + dy));
     }
     pickups_.erase(std::remove_if(pickups_.begin(), pickups_.end(),
-                                  [&](const Pickup& p) { return !now.count(p.cell); }), pickups_.end());
+                                  [&](const Pickup& p) { return !p.scriptOwned && !now.count(p.cell); }), pickups_.end());
     for (int k : now)
         if (!cells_.count(k)) loadCell(g, k / 100, k % 100);
     cells_ = std::move(now);

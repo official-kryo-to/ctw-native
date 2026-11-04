@@ -55,6 +55,8 @@ private:
     std::vector<std::u16string> text_;
     bool finished_ = false;
     unsigned generation_ = 0;   // bumps when everything is cancelled, so a running callback's queue is dropped
+public:
+    virtual int id() const = 0;           // cMission +0x18; appended after the existing virtual methods.
 };
 
 // cScreenFade (CameraImpl::FadeToBlack / FadeIn): black over the picture, with a callback when it is done. The
