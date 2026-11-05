@@ -593,14 +593,11 @@ bool Traffic::setWandering(Game& g, Vehicle& v, uint32_t flags, int32_t factor, 
 }
 
 // Each target's radius is clamp(speed / 2, 0x2800, 0xA000) x factor, from the spline's target (SetRadius).
-// Not ported: cWanderRoadsUnderPhysics::AddRejoin, with cRejoinNetworkInVehicle, the rejoin object it makes: the pending rejoin (+0xF3) is set only by Reset, which no caller reaches.
-// Not ported: cSeats::Get, the seat's ped that AddRejoin hands its sTaskIn: the port has no subtask objects.
-// Not ported: cTarget::GetWorldPos, cBaseNode::Pos, Normalise, cNodeId::NeighbourCount, cNodeId::NeighbourIndex and cWorldNodeData::GetRandomNode in GetNextNode's target branch: the port's task has no target (+0x18), and the spline picks its own nodes.
-// Not ported: the +0xF2 finish (sTaskOut 0x101), GetNextNode's no-node result, which is never raised.
-// Not ported: cNodeId::Node and the flags bit 17 clear (AND 0xFFFDFFFF) in the target branch: it needs the node the target sits on.
-// Not ported: cAISpline::Extract: the rails start from the spline's position and direction, not from its node pair.
-// Not ported: the helicopter radius limits 0x5000 and 0x1400: the car's ClassId 0x2C is cHeli's, and the port has no AI helicopters.
-// Not ported: iAITask::HandleDriveBy at this+0x98: no drive-by in the port.
+// Not ported: cWanderRoadsUnderPhysics::AddRejoin's pending rejoin (+0xF3): only Reset sets it, and nothing here
+// calls Reset. GetNextNode's branch for a task target (+0x18, with the bit 17 clear): the port's wander has no
+// target. The +0xF2 finish: GetNextNode never finds no node here. cAISpline::Extract: the rails start from the spline's
+// position and direction. The helicopter radius limits (0x5000, 0x1400: ClassId 0x2C is cHeli's): no AI helicopters.
+// iAITask::HandleDriveBy (+0x98): no drive-by.
 void Traffic::wanderUnderPhysics(Game& g, Vehicle& v, Driver& d) {   // cWanderRoadsUnderPhysics::Process
     d.cop = v.playerDriving() || v.driverIsCop();   // +0xF4, read each frame: the player drives it, or a cop does
     if (!drivingProps_.ok()) { d.lastFrame = g.frame; return; }
@@ -614,9 +611,8 @@ void Traffic::wanderUnderPhysics(Game& g, Vehicle& v, Driver& d) {   // cWanderR
         int32_t distance;
         if (completedAim(g, v, d) && copyRoadPosition(g, v, d, distance)) {   // CopyInfoTo
             d.following = true;
-            // the rejoin hands over to its straight line, created with flags bit 29 (ORR 0x20000000 in
-            // cRejoinNetworkInVehicle::Process): no slowing for that line's target
-            d.noSlowing = d.lineActive = true;
+            // the rejoin is over: no subtask, so this frame's AddGoto below starts the straight line
+            d.lineActive = false;
         }
         else std::copy(d.aim, d.aim + 3, aim);
     }
@@ -662,7 +658,8 @@ void Traffic::wanderUnderPhysics(Game& g, Vehicle& v, Driver& d) {   // cWanderR
     }
     d.movementRequested = true;
     // cGotoTargetInVehicleStraightLine: avoiding (no slowing for the target) is its flags bit 29, or a dynamic way round
-    bool avoiding = d.following && d.noSlowing;
+    // (the rejoin's own straight line always has it: cRejoinNetworkInVehicle::Process ORs 0x20000000)
+    bool avoiding = d.following ? d.noSlowing : true;
     if (d.dynamicAvoidance) avoiding = ApplyDynamicAvoidance(g, v, aim) || avoiding;
     else avoidance_.queue(g, v, aim);
     d.controls = AIDriving::towards(v, drivingProps_, aim, (int32_t)d.speedValue << 12, nullptr, avoiding);
