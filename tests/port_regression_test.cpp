@@ -167,6 +167,25 @@ struct VehicleTestAccess {
         check(v.bootReverse_ && v.doors_[4].speed==-33, "a rear hinge reverses the hatch response");
         v.releaseEffects();
     }
+    static void lockedDoors() {
+        // cVehicle::DamageDoors: a locked car keeps its four doors on, while the hatch can still come off
+        VehicleInfo info{}; info.raw[0x94]=1; info.raw[0x110]=2;
+        const int32_t at[3]={};
+        int lockedDoorFlaps = 0, lockedHatchFlaps = 0, unlockedDoorFlaps = 0;
+        for (uint32_t seed = 0; seed < 400; ++seed) {
+            for (int locked = 0; locked < 2; ++locked) {
+                Vehicle v; v.init(info,0,at,0,0); v.doorsLocked = locked;
+                RandInit(seed); v.damageDoors(20);
+                if (locked) {
+                    lockedDoorFlaps += (v.flapBits_ & 0xF) != 0;
+                    lockedHatchFlaps += (v.flapBits_ & 0x10) != 0;
+                } else unlockedDoorFlaps += (v.flapBits_ & 0xF) != 0;
+            }
+        }
+        check(lockedDoorFlaps == 0 && unlockedDoorFlaps > 0,
+              "a locked car's doors never come off in damage, while an unlocked car's do");
+        check(lockedHatchFlaps > 0, "a locked car's hatch can still come off in damage");
+    }
     static void debris() {
         VehicleInfo info{}; info.raw[0x94]=1; info.raw[0x95]=255; info.raw[0x96]=255; info.raw[0x97]=255;
         info.raw[0x110]=255;
@@ -2007,7 +2026,7 @@ int main() {
     check(!Audio_SfxPlaying(voice), "resumed sound effect finishes normally");
     playerFrameIntegration(); vehicleEntry();
     PlayerTestAccess::fightIdle(); SoundTestAccess::run(); CollisionTestAccess::run(); CollisionTestAccess::cameraTests(); CollisionTestAccess::minigameCamTests(); PropTestAccess::run(); PropDynamicsTestAccess::run();
-    farDistance(); networkGoTo(); slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); straightLineDriving(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();
+    farDistance(); networkGoTo(); slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::lockedDoors(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); straightLineDriving(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();
     Audio_Shutdown();
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

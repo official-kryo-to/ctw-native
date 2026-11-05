@@ -45,9 +45,13 @@ void Vehicle::damageDoors(unsigned amount) { // cVehicle::DamageDoors
     const int slot=roll<25 ? 0 : roll<50 ? 1 : roll<55 ? 2 : roll<60 ? 3 : 4;
     if (debris_[slot].detached) return;
     if (flapBits_ & (1<<slot)) { pendingDebris_[slot]=0x4000; return; }
+    // Detached panels are masked out of the flapping test (BIC with +0x944 bits 24-28). Only the hatch (slot 4)
+    // comes off a locked car (cSeats +0x23, the doorsLocked flag): the others stay shut.
+    unsigned detachedBits = 0;
+    for (int i = 0; i < 5; ++i) if (debris_[i].detached) detachedBits |= 1u << i;
     // The original also gates this on the virtual-driver flag. Our traffic owns real pedestrians;
     // ordinary seat occupancy is not equivalent to that flag.
-    if (slot!=4 && (flapBits_ & 0xE)) return;
+    if (slot!=4 && ((flapBits_ & ~detachedBits & 0xE) || doorsLocked)) return;
     flapBits_ |= 1<<slot;
 }
 
