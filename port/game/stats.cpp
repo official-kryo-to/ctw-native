@@ -50,7 +50,8 @@ void Stats::reset() {   // cStatsManager::cStatsManager
 void Stats::updateTime(int minutes) {   // cStatsManager::UpdateTime
     data_.totalPlayingTime += (uint32_t)minutes;
     currentPlayingTime_ += (uint32_t)minutes;
-    // then cPlayer::UpdateChaseTime for the local player (the police chase timers are not ported)
+    // then cPlayer::UpdateChaseTime for the local player: WantedManager::updateChaseTime, called by Game::processTimeCycle
+    // with the same minutes (the wanted level lives in Game, not here)
 }
 
 void Stats::maxLongestTimeSpentInAVehicle(uint32_t seconds) {   // cStatsManager::MaxLongestTimeSpentInAVehicle

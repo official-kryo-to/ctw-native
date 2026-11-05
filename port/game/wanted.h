@@ -18,6 +18,8 @@
 #include <cstdint>
 #include <string>
 
+class Stats;
+
 class WantedManager {
 public:
     // eCrimeType (the original's names are not exported; these describe the crimes that use them)
@@ -45,6 +47,17 @@ public:
     void scriptSetLevel(int level, bool onlyRaise, bool clearRating, bool failNoCrime);
     void forceDropWantedLevel(bool clearRating);                  // ForceDropWantedLevel
     void onTakeDown();                                            // OnTakeDown: a cop car was taken down
+    // cPlayer::UpdateChaseTime, run by Game::processTimeCycle right after stats.updateTime (cStatsManager::UpdateTime):
+    // the two chase timers grow by the minutes passed, the first while the player has a wanted level, the second at six
+    // stars. Both are 16-bit and wrap.
+    void updateChaseTime(int minutes);
+    uint16_t chaseMinutes() const { return chaseMinutes_; }                // cPlayer +0x124C
+    uint16_t sixStarChaseMinutes() const { return sixStarChaseMinutes_; }  // cPlayer +0x124E
+    int lastLevel() const { return lastLevel_; }                          // cPlayer +0x1248
+    // cPlayer::CalcLongestPoliceChaseStat, run by cPlayer::Process after cWantedManager::Process (the listing has it
+    // inline there): a finished six-star timer, or a finished chase with no level, goes to the longest-chase stats
+    // (cStatsManager::MaxLongestChaseWithA6StaRating, MaxLongestPoliceChase), then the timer is cleared.
+    void recordLongestChase(Stats& stats);
 
     int level() const { return state_ == 2 ? 0 : level_; }       // cWantedRating::WantedLevel
     int actualLevel() const { return level_; }                    // ActualWantedLevel / GetStarDisplayLevel
@@ -86,4 +99,8 @@ private:
     bool changed_ = false;           // +0x1F
     uint8_t takeDowns_ = 0;          // +0x21
     int32_t copSeenPos_[2] = {0, 0}; // cPlayer +0x1114: where a cop last saw the player
+    // cPlayer +0x124C and +0x124E, the chase timers. reset() leaves them alone; they start at 0 with the object (the
+    // port has no cPlayer constructor to clear them).
+    uint16_t chaseMinutes_ = 0, sixStarChaseMinutes_ = 0;
+    int lastLevel_ = 0;              // cPlayer +0x1248: the level at the last cPlayer::Process
 };

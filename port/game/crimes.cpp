@@ -26,6 +26,7 @@ void Game::updateWanted() {
         if (!car.dead() && onScreen && isCopCar(*this, car)) wanted.setCopInView(frame, at, car.pursuing);
     }
     wanted.process(frame, at, playerCar >= 0);   // cPlayer::Process -> cWantedManager::Process
+    wanted.recordLongestChase(stats);            // cPlayer::Process -> cPlayer::CalcLongestPoliceChaseStat (inline there)
 }
 
 void Game::pedCrime(const Pedestrians::Ped& p, int type) {   // cPed::HelperForRegisteringCrimesDoneToThisPed

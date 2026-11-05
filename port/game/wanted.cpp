@@ -3,6 +3,7 @@
 // See LICENSE in the repository root.
 #include "wanted.h"
 #include "random.h"
+#include "stats.h"
 #include <algorithm>
 #include <cmath>
 
@@ -172,6 +173,27 @@ void WantedManager::setCopInView(uint32_t frame, const int32_t pos[3], bool purs
     copSeenPos_[1] = pos[1];
     copInViewFrame_ = frame;   // cWantedManager::SetCopInView
     if (pursuing) pursuingFrame_ = frame;
+}
+
+void WantedManager::updateChaseTime(int minutes) {   // cPlayer::UpdateChaseTime
+    // The original calls the virtual at vtable +0x2F8 (cPlayer::WantedLevel, which is cWantedRating::WantedLevel at
+    // +0x400) once for each timer; the port's level() is the same value
+    if (level()) chaseMinutes_ = (uint16_t)(chaseMinutes_ + minutes);
+    if (level() == 6) sixStarChaseMinutes_ = (uint16_t)(sixStarChaseMinutes_ + minutes);
+}
+
+void WantedManager::recordLongestChase(Stats& stats) {   // cPlayer::CalcLongestPoliceChaseStat
+    // the listing's order: the six-star timer first (if the last level was 6), then the chase timer (if now clear),
+    // then the level is kept for the next call
+    if (lastLevel_ == 6) {
+        stats.maxLongestChaseWithA6StaRating(sixStarChaseMinutes_);   // cStatsManager::MaxLongestChaseWithA6StaRating
+        sixStarChaseMinutes_ = 0;
+    }
+    if (!level()) {   // cPlayer::WantedLevel
+        stats.maxLongestPoliceChase(chaseMinutes_);   // cStatsManager::MaxLongestPoliceChase
+        chaseMinutes_ = 0;
+    }
+    lastLevel_ = level();
 }
 
 void WantedManager::setLevel(int level, bool onlyRaise, bool clearRating) {   // cWantedManager::SetLevel

@@ -1253,7 +1253,11 @@ void Game::processTimeCycle() {   // cTimeCycle::Process: the clock, the weather
         }
         // the minute changed: cStatsManager::UpdateTime by the minutes passed
         const uint32_t m0 = (before & 0xFFF) * 60 >> 12, m1 = (now & 0xFFF) * 60 >> 12;
-        if (m1 != m0) stats.updateTime((int)(m1 > m0 ? m1 - m0 : m1 - m0 + 60));
+        if (m1 != m0) {
+            const int minutes = (int)(m1 > m0 ? m1 - m0 : m1 - m0 + 60);
+            stats.updateTime(minutes);   // cStatsManager::UpdateTime, whose last step is the chase timers:
+            wanted.updateChaseTime(minutes);   // cPlayer::UpdateChaseTime (the local player is this Game's player)
+        }
         tc.evaluate();
     }
     weather.tick(*this);

@@ -84,7 +84,7 @@ public:
     StatsData& data() { return data_; }                 // GetStatsData
     const StatsData& data() const { return data_; }
 
-    void updateTime(int minutes);                       // UpdateTime (also cPlayer::UpdateChaseTime: no police yet)
+    void updateTime(int minutes);                       // UpdateTime (its chase step is WantedManager::updateChaseTime)
     void addTotalPlayingTime(uint32_t minutes) { data_.totalPlayingTime += minutes; }
     void addCurrentPlayingTime(uint32_t minutes) { currentPlayingTime_ += minutes; }
     uint32_t currentPlayingTime() const { return currentPlayingTime_; }

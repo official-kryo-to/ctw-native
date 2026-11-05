@@ -3,6 +3,7 @@
 // See LICENSE in the repository root.
 // cWantedRating / cWantedManager with a synthetic wanted_tables.bin (made-up values, not the game's).
 #include "wanted.h"
+#include "stats.h"
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -85,6 +86,43 @@ int main() {
     capped.registerCrime(5, frame);
     capped.process(frame, here, false);
     check(capped.actualLevel() == 2 && capped.rating() == 500 - 20, "the maximum level holds the rating below the next star");
+
+    // cPlayer::UpdateChaseTime: the chase timer counts the minutes with a wanted level, the six-star one at six stars
+    WantedManager chase;
+    chase.init(dir.string());
+    chase.updateChaseTime(5);
+    check(chase.chaseMinutes() == 0 && chase.sixStarChaseMinutes() == 0, "no chase time without a wanted level");
+    chase.setLevel(3, false, false);
+    chase.updateChaseTime(5);
+    check(chase.level() == 3 && chase.chaseMinutes() == 5 && chase.sixStarChaseMinutes() == 0,
+          "a wanted level counts the chase, not the six-star timer");
+    chase.setLevel(6, false, false);
+    chase.updateChaseTime(7);
+    check(chase.level() == 6 && chase.chaseMinutes() == 12 && chase.sixStarChaseMinutes() == 7, "six stars count both");
+    chase.updateChaseTime(65520);   // 16 bits: 12 + 65520 = 65532, then + 5 wraps the chase timer to 1
+    chase.updateChaseTime(5);
+    check(chase.chaseMinutes() == 1 && chase.sixStarChaseMinutes() == 65532, "the chase timers wrap at 16 bits");
+
+    // cPlayer::CalcLongestPoliceChaseStat: a six-star timer is recorded at the next call after a six-star level, the
+    // chase timer once the player is clear; each record keeps the larger value
+    {
+        Stats stats;
+        WantedManager r;
+        r.init(dir.string());
+        r.setLevel(6, false, false);
+        r.updateChaseTime(30);
+        r.recordLongestChase(stats);   // the last level was 0: nothing to record yet
+        check(stats.data().longestChaseWith6Stars == 0 && stats.data().longestPoliceChase == 0 && r.lastLevel() == 6,
+              "the first call records nothing and keeps the level");
+        r.recordLongestChase(stats);   // the last level was 6: the six-star timer goes to the stats
+        check(stats.data().longestChaseWith6Stars == 30 && r.sixStarChaseMinutes() == 0 && r.chaseMinutes() == 30 &&
+              stats.data().longestPoliceChase == 0, "a six-star chase is recorded and its timer cleared");
+        r.setLevel(0, false, true);
+        check(r.level() == 0, "the level falls to zero");
+        r.recordLongestChase(stats);   // the last level was 6 (no six-star timer left); clear now: the chase is recorded
+        check(stats.data().longestPoliceChase == 30 && r.chaseMinutes() == 0 && stats.data().longestChaseWith6Stars == 30,
+              "a finished chase with no level is recorded");
+    }
 
     std::filesystem::remove_all(dir);
     return failures ? 1 : 0;
