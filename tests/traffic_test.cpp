@@ -71,6 +71,20 @@ struct TrafficTestAccess {
         driver.lastFrame=g.frame;
         traffic.drivers_[vehicle.uid]=driver;
     }
+    // a car on a straight road with its spline's target six units ahead, under physics and following it
+    static Vehicle::Controls approach(Traffic& traffic,Game& game,Vehicle& vehicle,bool noSlowing) {
+        game.roads.nodes_={{0,4,0,0,0,0},{1,4,0,48,0,0},{2,4,0,96,0,0}};
+        game.roads.links_={1,2,0};
+        std::fill(vehicle.pos,vehicle.pos+3,0);
+        Traffic::Driver driver;
+        driver.spline.set(game.roads,0,1,0,0,1,false,vehicle.uid&255);
+        driver.underPhysics=driver.following=driver.aimValid=true;driver.noSlowing=noSlowing;
+        driver.lineActive=true;   // a straight line under way: its flags are the ones given (no AddGoto this frame)
+        driver.speedValue=255;driver.lastFrame=game.frame;
+        traffic.drivers_[vehicle.uid]=driver;
+        traffic.wanderUnderPhysics(game,vehicle,traffic.drivers_.at(vehicle.uid));
+        return traffic.drivers_.at(vehicle.uid).controls;
+    }
     static bool props(Traffic& traffic,const std::string& path) { return traffic.drivingProps_.load(path); }
     static bool stuck(const Traffic& traffic,uint32_t uid) { return traffic.drivers_.at(uid).stuck; }
     static void blockedSpeed(Traffic& traffic,Game& game,Vehicle& vehicle) {
@@ -388,12 +402,15 @@ int main() {
     check(game.traffic.count()==1 && npc.physicsActive(),"on screen a rejoined car keeps driving under physics (no snap)");
     npc.screenTimer=0;
     for (int i=0;i<5 && npc.physicsActive();++i) game.traffic.update(game);
-    check(game.traffic.count()==1 && !npc.physicsActive(),"off screen on a straight road it goes back on rails");
+    check(game.traffic.count()==1 && npc.physicsActive(),"off screen, the straight line under way keeps it under physics until its target is reached");
     check(game.traffic.driveAway(game,npc) && npc.physicsActive() && game.traffic.drivingAway(npc.uid),
           "a driver reacting with reaction 3 goes under physics (cVehicle::HandleReaction)");
     for (int i=0;i<3;++i) game.traffic.update(game);
     check(npc.physicsActive() && game.traffic.controls(npc.uid).throttle>0,
           "a driver driving away follows the road under physics instead of returning to rails");
+    const auto slowing=TrafficTestAccess::approach(game.traffic,game,npc,false).throttle;
+    const auto straight=TrafficTestAccess::approach(game.traffic,game,npc,true).throttle;
+    check(straight>slowing,"a straight line with flags bit 29 does not slow for its target (AIDriving::towards avoiding)");
     npc.seatUser[0]=-1;game.traffic.update(game);
     check(game.traffic.count()==0,"traffic releases a driver task when its seat becomes empty");
     {   // cPopulationManager::Update rolls Rand32Critical(Total()) even for an empty profile: the generator moves on

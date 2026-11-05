@@ -592,7 +592,20 @@ bool Traffic::setWandering(Game& g, Vehicle& v, uint32_t flags, int32_t factor, 
     return true;
 }
 
+// Not ported, in this routine's Process and its callees:
+//  - cWanderRoadsUnderPhysics::AddRejoin, with its cRejoinNetworkInVehicle, the cSeats::Get of the seat's ped and the
+//    sTaskIn it builds: the pending rejoin (+0xF3) is set only by cWanderRoadsUnderPhysics::Reset, which no caller in
+//    the listing reaches; the port's driver starts with its rejoin.
+//  - cWanderRoadsUnderPhysics::GetNextNode with a target (+0x18), with its cTarget::GetWorldPos, cBaseNode::Pos,
+//    Normalise, cNodeId::NeighbourCount, cNodeId::NeighbourIndex and cWorldNodeData::GetRandomNode: the port's task has
+//    no target, and the spline picks its own nodes. Its no-node result, the +0xF2 finish (sTaskOut 0x101), is never raised.
+//  - cNodeId::Node and the flags bit 17 clear (AND 0xFFFDFFFF) in the target branch: it needs the node the target sits
+//    on, which the port does not look up.
+//  - cAISpline::Extract: the rails start from the spline's position and direction, not from its node pair.
+//  - the helicopter radius limits 0x5000 and 0x1400: the car's ClassId 0x2C is cHeli's, and the port has no AI helicopters.
+//  - iAITask::HandleDriveBy: no drive-by in the port.
 void Traffic::wanderUnderPhysics(Game& g, Vehicle& v, Driver& d) {   // cWanderRoadsUnderPhysics::Process
+    d.cop = v.playerDriving() || v.driverIsCop();   // +0xF4, read each frame: the player drives it, or a cop does
     if (!drivingProps_.ok()) { d.lastFrame = g.frame; return; }
     int32_t aim[3];
     if (!d.following) {   // the rejoin subtask
@@ -602,24 +615,35 @@ void Traffic::wanderUnderPhysics(Game& g, Vehicle& v, Driver& d) {   // cWanderR
         }
         if (!d.aimValid) { d.lastFrame = g.frame; return; }
         int32_t distance;
-        if (completedAim(g, v, d) && copyRoadPosition(g, v, d, distance)) d.following = true;   // CopyInfoTo
+        if (completedAim(g, v, d) && copyRoadPosition(g, v, d, distance)) {   // CopyInfoTo
+            d.following = true;
+            // the rejoin hands over to its straight line, created with flags bit 29 (ORR 0x20000000 in
+            // cRejoinNetworkInVehicle::Process): no slowing for that line's target
+            d.noSlowing = d.lineActive = true;
+        }
         else std::copy(d.aim, d.aim + 3, aim);
     }
     if (d.following) {
         // the target is the spline's T2; SetRadius(0x1000 x clamp(speed / 2, 2.5, 10)); WillComplete moves it on
         const int32_t half = v.speed() >> 1;
         const int32_t radius = (int32_t)(((int64_t)std::clamp(half, 0x2800, 0xA000) * d.factor) >> 12);
+        bool shuffled = false;
         for (int guard = 0; guard < 4; ++guard) {
             AISpline::worldPos(g.roads, d.spline.target(2), v.uid & 255, aim);
             const int64_t dx = (int64_t)aim[0] - v.pos[0], dy = (int64_t)aim[1] - v.pos[1];
             if (dx * dx + dy * dy > (int64_t)radius * radius) break;
             d.spline.shuffleDownAtBaseRatio(g.roads, d.cop);
+            shuffled = true;
         }
         aim[2] = 0;
-        if (!d.reacting) {
+        // Process runs its snap and AddGoto only when no subtask is present (sub == null): the straight line ends in
+        // the frame its target is reached, and the next frame then takes the branch below.
+        if (d.lineActive) {
+            if (shuffled) d.lineActive = false;
+        } else {
             // off screen ((+0x77 & 3) == 0) with a straight road ahead and no target: SetToPhysics(false) and a
             // cWanderRoads on rails from the spline (CreateWanderRoads), unseen
-            if (v.screenTimer != 0xFF && d.spline.journeyStraight(g.roads)) {
+            if (!d.reacting && !v.playerDriving() && v.screenTimer != 0xFF && d.spline.journeyStraight(g.roads)) {
                 int32_t p[2], dir[2];
                 d.spline.getPosAndDir(g.roads, p, dir);
                 v.setToPhysics(false);
@@ -629,15 +653,20 @@ void Traffic::wanderUnderPhysics(Game& g, Vehicle& v, Driver& d) {   // cWanderR
                 d.lastFrame = g.frame;
                 return;
             }
-            d.speedValue = (uint8_t)(roadSpeed(g, v, d) >> 12);   // +0x955 = GetRoadSpeed (flag bit 29 clear)
+            // cWanderRoadsUnderPhysics::AddGoto: a straight line to the spline's target; flags bit 29 when the journey
+            // ahead is a straight line (cAISpline::IsJourneyStraightLine): no slowing for its target
+            d.noSlowing = d.spline.journeyStraight(g.roads);
+            d.lineActive = true;
         }
+        if (!d.reacting) d.speedValue = (uint8_t)(roadSpeed(g, v, d) >> 12);   // +0x955 = GetRoadSpeed (flag bit 29 clear)
         bool left, right;
         d.spline.yokeIndicators(left, right);   // cAISpline::InaugerateYoke
         v.setIndicatorsFromYoke(left, right);
     }
     d.movementRequested = true;
-    bool avoiding = false;
-    if (d.dynamicAvoidance) avoiding = ApplyDynamicAvoidance(g, v, aim);
+    // cGotoTargetInVehicleStraightLine: avoiding (no slowing for the target) is its flags bit 29, or a dynamic way round
+    bool avoiding = d.following && d.noSlowing;
+    if (d.dynamicAvoidance) avoiding = ApplyDynamicAvoidance(g, v, aim) || avoiding;
     else avoidance_.queue(g, v, aim);
     d.controls = AIDriving::towards(v, drivingProps_, aim, (int32_t)d.speedValue << 12, nullptr, avoiding);
     const DrivingData data(v, aim);

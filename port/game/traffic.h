@@ -100,6 +100,8 @@ private:
         int32_t factor = 0x1000;             // ... +0xF0
         uint32_t flags = 0;                  // ... the task's flags (iAITask +0xC): CopyInfoTo reads bit 17
         bool following = false;              // ... past its rejoin: driving at the spline's targets
+        bool noSlowing = false;              // ... the straight line's flags bit 29: no slowing for its target
+        bool lineActive = false;             // ... a straight line subtask is present (none: snap and AddGoto wait)
         Vehicle::Controls controls;
         DrivingRecovery recovery;
         int32_t beforePhysics[3]{}, stuckOrigin[2]{};
