@@ -368,7 +368,7 @@ void HotWiring::drawTimer(int ox, int oy, int W, int H) const {
     const SpriteDef& frame = sprites_.sprites()[1];
     const SpriteDef& bar = sprites_.sprites()[0];
     const float left = appLeft(W, H), kx = W / (1024.f - left), ky = H / 768.f;
-    // SendVertices: the four vertices of a strip, the offset added, the texture coordinates scaled
+    // MiniGameTimerBar::SendVertices: the four vertices of a strip, the offset added, the texture coordinates scaled
     auto send = [&](const Vtx (&v)[4], const Tex& tex) {
         const int su = 0x800 / std::max(1, tex.w), sv = 0x800 / std::max(1, tex.h);
         glBindTexture(GL_TEXTURE_2D, tex.gl);
