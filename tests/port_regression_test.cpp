@@ -1987,8 +1987,8 @@ struct DoorTestAccess {
 struct SafehouseTestAccess {
     static void run() {
         Game g;
-        std::vector<uint8_t> bytes(2032);
-        std::memcpy(bytes.data(),"CTWSH001",8);
+        std::vector<uint8_t> bytes(2040);
+        std::memcpy(bytes.data(),"CTWSH002",8);
         Safehouses::Info entries[21]{};
         for (int i = 0; i < 21; ++i) {
             entries[i].index = i; entries[i].status = 3;
@@ -2001,6 +2001,8 @@ struct SafehouseTestAccess {
         std::memcpy(bytes.data()+8,entries,sizeof entries);
         const int32_t offset[2] = {0,4096};
         std::memcpy(bytes.data()+2024,offset,sizeof offset);
+        const int32_t doorOffset[2] = {0,10*4096};
+        std::memcpy(bytes.data()+2032,doorOffset,sizeof doorOffset);
         check(g.safehouses.load(bytes), "all synthetic safehouse definitions load without game data");
         auto invalid = bytes; invalid[8+80+52] = 7;
         check(!g.safehouses.load(invalid), "a malformed safehouse index cannot replace valid definitions");
@@ -2082,6 +2084,93 @@ struct SafehouseTestAccess {
         g.mission.reset();
         s.updateBlips(g,true); s.updateBlips(g,false);
         check(g.blips.empty(), "disabling safehouse blips removes every unlocked entry's blip");
+
+        Game owned;
+        check(owned.safehouses.load(bytes), "owned-house synthetic definitions include the extracted heading offset");
+        Safehouses& home = owned.safehouses;
+        home.active_ = 0;
+        owned.player.pos[0] = 20*4096; owned.player.pos[1] = owned.player.pos[2] = 0;
+        check(home.setupDoorMarker(owned), "owned marker setup returns true for an outside player");
+        auto doorMarker = [&]() -> RadarBlip& {
+            return *std::find_if(owned.blips.begin(),owned.blips.end(),[](const RadarBlip& b) { return b.id == 0x7000; });
+        };
+        check(doorMarker().marker == 5 && doorMarker().markerSize == 0x3000 && doorMarker().inWorld &&
+              !doorMarker().onRadar && doorMarker().longRange && doorMarker().palette == 11 &&
+              doorMarker().markerColour == 6 && doorMarker().spriteScale == 0x1000,
+              "an owned door gets representation five, radius three, long range and green style two");
+        RadarBlip& retained = doorMarker();
+        retained.pos[0] = 2*4096; retained.markerAngle = 1234; retained.markerSize = 0x1001;
+        retained.chevronType = 2; retained.appear = 0x2345; retained.sprite = 17;
+        retained.inWorld = false; retained.onRadar = true; retained.palette = 7; retained.markerColour = 2;
+        retained.spriteScale = 0;
+        home.info_[0].marker[0] = 100*4096; // an already-valid marker keeps its own centre
+        check(home.setupDoorMarker(owned) && doorMarker().pos[0] == 2*4096 && doorMarker().markerAngle == 1234 &&
+              doorMarker().markerSize == 0x1001 && doorMarker().chevronType == 2 && doorMarker().appear == 0x2345 &&
+              doorMarker().sprite == 17 && doorMarker().inWorld && !doorMarker().onRadar &&
+              doorMarker().palette == 11 && doorMarker().markerColour == 6 && doorMarker().spriteScale == 0x1000,
+              "refreshing a valid owned marker changes only its style and preserves its centre, angle, radius and pop-in");
+        owned.player.pos[0] = 2*4096+0x1001;
+        check(home.setupDoorMarker(owned), "marker containment truncates radius squared before scaling, even at the exact fractional radius");
+        --owned.player.pos[0];
+        check(!home.setupDoorMarker(owned), "the preceding fixed-point position is inside the retained marker's sphere");
+        owned.player.pos[0] = 2*4096; owned.player.pos[2] = 0x1001;
+        check(home.setupDoorMarker(owned), "owned-marker containment also checks the player's height");
+        owned.removeBlip(0x7000); home.info_[0].marker[0] = 0;
+        owned.saveGame.setSafehouseOwned(0,true);
+        owned.player.pos[0] = owned.player.pos[1] = owned.player.pos[2] = 0;
+        home.setupOwned(owned);
+        auto hasDoor = [&] { return std::any_of(owned.blips.begin(),owned.blips.end(),[](const RadarBlip& b) { return b.id == 0x7000; }); };
+        check(home.state_ == Safehouses::kSetupOwned && home.checkWait_ == 5 && !hasDoor(),
+              "owned setup deletes the marker and waits five frames while the player is inside it");
+        for (int i = 0; i < 4; ++i) home.tick(owned);
+        check(home.state_ == Safehouses::kSetupOwned && home.checkWait_ == 1 && !hasDoor(),
+              "owned setup cannot show its marker or start saving before the retry deadline");
+        owned.player.pos[0] = 5*4096;
+        home.tick(owned);
+        check(home.state_ == Safehouses::kWatching && hasDoor() && doorMarker().inWorld,
+              "the fifth-frame retry shows the owned marker after the player has left its sphere");
+
+        doorMarker().inWorld = false; // Save's style three retains the Location for the later check.
+        owned.player.pos[0] = 4*4096; owned.player.pos[2] = 100*4096;
+        const uint32_t saves = owned.stats.timesSaved();
+        home.saveCheck(owned);
+        check(home.state_ == Safehouses::kSaveCheck && home.checkWait_ == 10 && !doorMarker().inWorld,
+              "post-save checking includes the four-unit XY boundary, ignores height and keeps the marker hidden");
+        owned.player.pos[0] = 100*4096;
+        for (int i = 0; i < 9; ++i) home.tick(owned);
+        check(home.state_ == Safehouses::kSaveCheck && home.checkWait_ == 1 && hasDoor() &&
+              owned.stats.timesSaved() == saves,
+              "post-save checking waits ten frames without saving again or running a cancelled cleanup watch");
+        home.tick(owned);
+        check(home.state_ == Safehouses::kWatching && doorMarker().inWorld && owned.stats.timesSaved() == saves,
+              "leaving the four-unit circle rearms owned setup rather than invoking Save");
+        owned.removeBlip(0x7000);
+        home.saveCheck(owned);
+        check(home.state_ == Safehouses::kMarkerBoundary,
+              "a missing owned Location stops the check instead of inventing its position");
+        auto old = bytes; old.resize(2032); std::memcpy(old.data(),"CTWSH001",8);
+        check(!home.load(old), "an old table without the owned heading offset cannot masquerade as the complete format");
+
+        Game rotated;
+        auto changedOffset = bytes;
+        const int32_t alongX[2] = {0x1000,0};
+        std::memcpy(changedOffset.data()+2032,alongX,sizeof alongX);
+        check(rotated.safehouses.load(changedOffset), "a synthetic owned heading offset loads independently of game data");
+        rotated.safehouses.active_ = 0; rotated.player.pos[0] = 20*4096;
+        rotated.safehouses.setupDoorMarker(rotated);
+        check(rotated.blips.back().markerAngle == 16380,
+              "owned marker direction uses the extracted local vector, including its X component");
+
+        Game styles;
+        const int32_t markerAt[3]{};
+        const struct { int style; bool world, radar; } visibility[] = {
+            {0,true,true}, {1,false,true}, {2,true,false}, {3,false,false}, {4,true,true}, {-1,true,true}
+        };
+        for (const auto& sample : visibility) {
+            styles.addChevron(markerAt,0xFFFFFFFF,0x7000,180,0,11,sample.style,0x3000);
+            check(styles.blips.back().inWorld == sample.world && styles.blips.back().onRadar == sample.radar,
+                  "chevron styles control world and radar rendering independently; unsigned styles above three keep defaults");
+        }
 
         Game generic;
         const int32_t zero[3]{};

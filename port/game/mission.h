@@ -95,6 +95,7 @@ struct RadarBlip {
     bool longRange = true;       // +0x4A bit 1 (eBlipRange 1): kept at the radar's edge when far
     int16_t appear = 0x1000;     // +0x40: the pop-in (DrawBlip / AnimScaleBlip), at the scale once it has settled
     int16_t spriteScale = 0x1000;   // the sprite's current scale
+    bool inWorld = true;           // Location.SetRender; independent of radar visibility
 };
 
 

@@ -8,6 +8,7 @@
 #include <cstring>
 #include <cmath>
 #include <cstdlib>
+#include <iterator>
 
 namespace {
 // Init's first safehouse: where its marker goes (+0x3A0) and its heading (+0x3AC, degrees)
@@ -38,10 +39,12 @@ int headingDegrees(int16_t a) {
 }
 
 // SetupDoorMarker's angle points from the rotated (0,10) offset back to the safehouse marker.
-int doorMarkerDegrees(int heading) {
-    const int16_t a = (int16_t)((((uint32_t)(heading - 180) << 12) >> 12) * 0xB6);   // GetLocalOffsetForHeading
-    const int32_t dx = fastSine(a)*10, dy = fastSine(a+0x4000)*10;
-    const int t = std::clamp((int)(atan2f((float)dx,(float)-dy)*10430.f),-32768,32767);
+int doorMarkerDegrees(int heading, const int32_t local[2]) {
+    const int16_t a = (int16_t)(((((uint32_t)heading << 12) - 0xB4000u) >> 12) * 0xB6u);
+    const int32_t s = fastSine(a), c = fastSine(a+0x4000);
+    const int32_t dx = (int32_t)(((int64_t)local[0]*c + (int64_t)local[1]*s) >> 12);
+    const int32_t dy = (int32_t)(((int64_t)local[0]*-s + (int64_t)local[1]*c) >> 12);
+    const int t = std::clamp((int)(atan2f((float)dx,(float)difference(0,dy))*10430.f),-32768,32767);
     const int32_t v = (int32_t)(int16_t)-t * 0x2D03;
     return (int32_t)((v >> 21) + ((uint32_t)v >> 31));
 }
@@ -62,7 +65,7 @@ bool Safehouses::load(const std::string& dataDir) {
 }
 
 bool Safehouses::load(const std::vector<uint8_t>& bytes) {
-    if (bytes.size() != 2032 || std::memcmp(bytes.data(), "CTWSH001", 8)) return false;
+    if (bytes.size() != 2040 || std::memcmp(bytes.data(), "CTWSH002", 8)) return false;
     Info entries[21];
     std::memcpy(entries, bytes.data()+8, sizeof entries);
     for (int i = 0; i < 21; ++i)
@@ -72,6 +75,7 @@ bool Safehouses::load(const std::vector<uint8_t>& bytes) {
     std::memcpy(doorPos_, bytes.data()+1688, sizeof doorPos_);
     std::memcpy(doorHeading_, bytes.data()+1940, sizeof doorHeading_);
     std::memcpy(saleOffset_, bytes.data()+2024, sizeof saleOffset_);
+    std::memcpy(doorOffset_, bytes.data()+2032, sizeof doorOffset_);
     count_ = 21; loaded_ = true;
     // Not ported: Init's script-garage lock calls (GarageManager's typed positions, handlers and storage are absent).
     reset();
@@ -222,8 +226,7 @@ void Safehouses::scan(Game& game) {
                 // Not ported: SetBeenNearForSaleSafehouse (the context tutorial's near-sale field is absent).
                 saleWait_ = game.mission ? 60 : 0;
             } else if (!game.mission) {
-                setupDoorMarker(game);
-                state_ = kWatching;
+                setupOwned(game);
             }
             return;
         }
@@ -259,13 +262,59 @@ void Safehouses::render(Game& game) const {
     PropLibrary::drawModel(*model,matrix);
 }
 
-void Safehouses::setupDoorMarker(Game& game) {
-    // (addChevron takes CreateChevron's degrees, from which it is SetAngle(degrees - 180))
-    game.addChevron(current().marker, 0x40C040FF, kBlip, doorMarkerDegrees(current().heading) + 180, 0, 11, 2, 0x3000);
+bool Safehouses::doorMarkerContains(const Game& game) const {
+    for (const RadarBlip& b : game.blips) if (b.id == kBlip) {
+        // The chevron's virtual IsInArea target is sPosPrimitive, a 3D sphere. SBFX narrows radius^2 after >>12.
+        const int32_t radius = b.markerSize ? b.markerSize : 0x2000;
+        const int32_t square = (int32_t)(((int64_t)radius * radius) >> 12);
+        return (int64_t)distanceSquared(game.player.pos,b.pos,3) <= (int64_t)square * 0x1000;
+    }
+    return false;
 }
 
-// Save's checks: on foot in the rectangle 1.7 either side and 2 up and down about the marker, standing, in control
-// and facing the door (within 60 degrees of the safehouse's heading turned round)
+// cSafehouseHandler::SetupDoorMarker
+bool Safehouses::setupDoorMarker(Game& game) {
+    auto marker = std::find_if(game.blips.begin(),game.blips.end(),[](const RadarBlip& b) { return b.id == kBlip; });
+    if (marker == game.blips.end()) {
+        // addChevron subtracts 180 before SetAngle; this routine passes Get2DAngleFromTo directly to SetAngle.
+        game.addChevron(current().marker,0x40C040FF,kBlip,doorMarkerDegrees(current().heading,doorOffset_)+180,0,11,2,0x3000);
+        marker = std::prev(game.blips.end());
+    }
+    // ChangeBlipStyle(11,2,0x1000,false) also runs for a retained valid handle; position/angle/radius stay intact.
+    marker->palette = 11; marker->markerColour = 6; marker->spriteScale = 0x1000;
+    marker->inWorld = true; marker->onRadar = false;
+    return !doorMarkerContains(game);
+}
+
+void Safehouses::setupOwned(Game& game) {
+    if (!loaded_) {
+        // Not ported without the extracted door offset: owned marker setup (old setup data lacks this literal).
+        state_ = kMarkerBoundary;
+        return;
+    }
+    if (setupDoorMarker(game)) { state_ = kWatching; checkWait_ = 0; }
+    else {
+        game.removeBlip(kBlip);
+        state_ = kSetupOwned; checkWait_ = 5;
+    }
+}
+
+// cSafehouseHandler::SaveCheck
+void Safehouses::saveCheck(Game& game) {
+    const auto marker = std::find_if(game.blips.begin(),game.blips.end(),[](const RadarBlip& b) { return b.id == kBlip; });
+    if (marker == game.blips.end()) {
+        // Stop at the missing owned Location; never substitute Info.marker for an unavailable handle's Position.
+        state_ = kMarkerBoundary;
+        return;
+    }
+    // SetToCircularArea creates the XY area type: radius four, Contains scale one, signed 64-bit comparison.
+    if ((int64_t)distanceSquared(game.player.pos,marker->pos,2) <= (int64_t)0x4000*0x4000) {
+        state_ = kSaveCheck; checkWait_ = 10;
+    } else setupOwned(game);
+}
+
+// Legacy native save checks. Not ported: Save's full AI order, standing/control and world occupancy predicates
+// (the corresponding native APIs are incomplete). These methods do not claim a complete original Save routine.
 bool Safehouses::inArea(const Game& game) const {
     const int32_t* p = game.player.pos;
     return std::abs(p[0] - current().marker[0]) <= 0x1B33 && std::abs(p[1] - current().marker[1]) <= 0x1B33 &&
@@ -296,6 +345,9 @@ void Safehouses::forcePlayerStart(Game& game) {
 }
 
 void Safehouses::save(Game& game, bool forced) {
+    if (!loaded_) { state_ = kMarkerBoundary; return; } // owned marker needs the extracted heading offset
+    setupDoorMarker(game);
+    for (RadarBlip& b : game.blips) if (b.id == kBlip) { b.inWorld = false; b.onRadar = false; } // style 3
     game.cutscene = game.scriptCutscene = true;   // StartCutscene(true)
     game.widescreen.set(true);
     if (forced) {
@@ -310,7 +362,6 @@ void Safehouses::save(Game& game, bool forced) {
         doSave(game, true);
         return;
     }
-    game.addChevron(current().marker, 0x40C040FF, kBlip, doorMarkerDegrees(current().heading) + 180, 0, 11, 3, 0x3000);   // style 3
     game.screenFade.toBlack(10);   // CameraImpl::FadeToBlack(10, true, false)
     state_ = kEntering;
     door_.start(game, doorPos_[active_], doorHeading_[active_], DoorHandler::kEnter, [this, &game] { doSave(game, false); }, true);
@@ -318,7 +369,7 @@ void Safehouses::save(Game& game, bool forced) {
 
 void Safehouses::doSave(Game& game, bool forced) {
     state_ = kSaving;
-    game.removeBlip(kBlip);
+    // Keep the hidden door Location alive: SaveCheck obtains its Position after the walk-out.
     game.saveGame.setCurrentSafehouse(active_);   // SaveGameImpl::CurrentSafehouse
     if (!forced) {   // the app's save (SaveSlot), in a safehouse
         const int slot = game.saveGame.slot() >= 0 && game.saveGame.slot() < SaveGame::kSlots ? game.saveGame.slot() : 0;
@@ -343,11 +394,13 @@ void Safehouses::walkOut(Game& game) {
         game.cutscene = game.scriptCutscene = false;
         game.widescreen.set(false);
         forced_ = false;
-        state_ = kIdle;
+        saveCheck(game);
     }, true);
 }
 
 void Safehouses::tick(Game& game) {
+    const State atStart = state_;
+    const bool checkDue = checkWait_ > 0 && --checkWait_ == 0;
     door_.tick(game);
     if (state_ == kLeaving && waitFrames_ > 0 && --waitFrames_ == 0 && game.screenFade.level() != 0)
         game.screenFade.in(30);   // DelayFadeOnWalkout: FadeIn(30) while it is black
@@ -358,7 +411,8 @@ void Safehouses::tick(Game& game) {
         if (!game.mission) setNearestSafehouseBlipped(game,true,false);
         managerWait_ = 7;
     }
-    if (active_ >= 0 && !busy() && (int64_t)distanceSquared(current().marker,game.player.pos,2) > (int64_t)0x53000*0x53000) {
+    if (active_ >= 0 && !busy() && state_ != kSetupOwned && state_ != kSaveCheck &&
+        (int64_t)distanceSquared(current().marker,game.player.pos,2) > (int64_t)0x53000*0x53000) {
         cleanup(game); return;
     }
     if (state_ == kForSale) {
@@ -373,14 +427,22 @@ void Safehouses::tick(Game& game) {
         if ((int64_t)distanceSquared(game.player.pos,salePos_,2) <= (int64_t)0x7000*0x7000) buyCheck(game);
         return;
     }
+    if (state_ == kSetupOwned) {
+        if (atStart == kSetupOwned && checkDue) setupOwned(game);
+        return;
+    }
+    if (state_ == kSaveCheck) {
+        if (atStart == kSaveCheck && checkDue) saveCheck(game);
+        return;
+    }
     if (state_ != kWatching) return;
     if (current().status != 2 || game.mission) {   // (cSafehouseManager::SetOnMission: the marker goes)
         cleanup(game);
         return;
     }
-    // DefaultCallbacks: the player entering the marker's location -> Save; while he is in it without the rest
-    // (SaveCheck), Save again every 10 frames
-    if (checkWait_ > 0 && --checkWait_ > 0) return;
+    // DefaultCallbacks invokes Save immediately when contained, otherwise on entry. Save's failed checks wait
+    // five frames before reinstalling DefaultCallbacks. The post-save ten-frame loop never invokes Save.
+    if (checkWait_ > 0 || !doorMarkerContains(game)) return;
     if (saveConditions(game)) save(game, false);
-    else if (inArea(game)) checkWait_ = 10;
+    else checkWait_ = 5;
 }

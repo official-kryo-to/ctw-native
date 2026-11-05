@@ -485,7 +485,7 @@ impl<'a> GameBinary<'a> {
             (0x4686d0,0x46a3b0,0x4686e0,0x1b58,1,0,None),
             (0x469f10,0x4673d0,0x46adc0,0x1f40,4,0,None),
         ];
-        let mut out = b"CTWSH001".to_vec();
+        let mut out = b"CTWSH002".to_vec();
         out.extend(self.read(0x46a5e0,16)?);
         out.extend(self.read(0x47e140,8)?);
         out.extend([0;24]);
@@ -507,6 +507,7 @@ impl<'a> GameBinary<'a> {
         }
         out.extend(self.read(0x4acb50,21*12)?); out.extend(self.read(0x4acc4c,21*4)?);
         out.extend(self.read(0x47ec70,8)?);
+        out.extend(self.read(0x47ca50,8)?); // owned-door marker's local heading offset
         Ok(out)
     }
 

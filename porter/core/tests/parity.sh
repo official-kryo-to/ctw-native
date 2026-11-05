@@ -62,6 +62,9 @@ row = next(line for line in open(sys.argv[1]) if line.startswith('navigation_tab
 table = bytes.fromhex(row.split()[1])
 assert struct.unpack_from('<II', table, 8) == (3, 3)
 assert table[-12:] == struct.pack('<8sI', b'TAILEND', 2)
+row = next(line for line in open(sys.argv[1]) if line.startswith('safehouse_tables.bin '))
+table = bytes.fromhex(row.split()[1])
+assert len(table) == 2040 and table[:8] == b'CTWSH002'
 PY
     compare "tables, fixture -$opt" "$work/py.txt" "$work/rs.txt"
 done

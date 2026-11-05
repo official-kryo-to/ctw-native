@@ -210,7 +210,10 @@ void Game::addChevron(const int32_t pos[3], uint32_t rgba, int id, int degrees, 
     RadarBlip& b = blips.back();
     b.markerColour = (uint8_t)(palette - 5);
     b.palette = (uint8_t)palette;   // ChangeBlipStyle(.., palette, style, 1, false): SetColour(palette - 5)
-    b.onRadar = style <= 3 && ((3 >> style) & 1);   // Marker::SetBlip
+    if ((uint32_t)style <= 3) { // ChangeBlipStyle leaves these flags unchanged for all other unsigned styles.
+        b.inWorld = !(style & 1);
+        b.onRadar = (3u >> style) & 1;
+    }
     b.markerAngle = (int16_t)((degrees - 180) * 0xB6);   // Marker::SetAngle(degrees - 180)
     b.chevronType = (uint8_t)type;
     b.markerSize = size;

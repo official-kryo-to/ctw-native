@@ -288,14 +288,15 @@ class GameBinary:
         first = (self.read(0x46a5e0,16) + self.read(0x47e140,8) + bytes(24) +
                  self.read(0x46a0e0,8) + struct.pack('<I',3) + self.read(0x46a0ec,4) +
                  self.read(0x47dd90,8) + struct.pack('<II',1,1))
-        out = bytearray(b'CTWSH001' + first)
+        out = bytearray(b'CTWSH002' + first)
         for i, (a,b,c,price,kind,garage,x) in enumerate(entries,1):
             coords = bytes(12) if not garage else (self.read(garage,8)+bytes(4) if x is None else
                                                   struct.pack('<I',x)+self.read(garage,8))
             out += self.read(a,16) + self.read(b,16) + self.read(c,16)
             out += struct.pack('<III',price,i,3 if i in (1,4,6,7,8,9) else 1) + coords
             out += struct.pack('<II',kind,int(i in (3,7,13,14,17)))
-        return bytes(out) + self.read(0x4acb50,21*12) + self.read(0x4acc4c,21*4) + self.read(0x47ec70,8)
+        return (bytes(out) + self.read(0x4acb50,21*12) + self.read(0x4acc4c,21*4) +
+                self.read(0x47ec70,8) + self.read(0x47ca50,8))
 
     def gps(self):
         # cGPS::SetupSpritePalettes' palette map (13 bytes), cGPS::Render's route colours (red, green and blue for

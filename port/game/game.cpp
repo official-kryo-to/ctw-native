@@ -1753,7 +1753,7 @@ void Game::render(int W, int H) {
     PedLight light = PedLight::fromTimeCycle(tc);
     for (const RadarBlip& b : blips) {   // the area manager's markers (cAreaManager::Render: those the camera can see)
         const int32_t size = b.markerSize ? b.markerSize : b.marker == 1 ? 0x3000 : 0x2000;
-        if ((b.marker != 1 && b.marker != 5) || !canSee(b.pos, size / 4096.f)) continue;
+        if (!b.inWorld || (b.marker != 1 && b.marker != 5) || !canSee(b.pos, size / 4096.f)) continue;
         if (b.marker == 1) markers.renderMarker3D(b.pos, b.markerColour, size, frame);
         else markers.renderChevrons(b.pos, b.markerColour, b.markerAngle, b.chevronType, size, frame);
     }
