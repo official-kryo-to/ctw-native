@@ -307,7 +307,11 @@ void Projectiles::onCollision(Game& g, Projectile& p, const int32_t n[3], int en
             return;
         case Molotov:
             if (water) { p.inWater = true; p.lifetime = 0; return; }
-            if (entity >= 0) p.hitCar = true;   // cVehicle::AttachFire (the fire is not ported)
+            if (entity >= 0) {   // a vehicle: cMolotov::OnCollision's AttachFire(true, 300) and AttachFire(false, 300)
+                p.hitCar = true;
+                g.fires.attachVehicle(g, g.cars[entity], true, 300);
+                g.fires.attachVehicle(g, g.cars[entity], false, 300);
+            }
             p.vel[0] = p.vel[1] = p.vel[2] = 0;
             p.lifetime = 0;
             return;

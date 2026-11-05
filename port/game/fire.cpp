@@ -356,6 +356,34 @@ void Fires::clear() {
     }
 }
 
+void Fires::attachVehicle(Game& g, Vehicle& car, bool atEngine, int life) {   // cVehicle::AttachFire(bool, int)
+    const int type = car.infoId >= 0 && car.infoId < (int)g.vehicleInfos.size() ? g.vehicleInfos[car.infoId].type() : 0;
+    const int style = (type & 0xFFFE) == 4 ? 4 : 2;
+    // the engine-end fire: 0.45 x the half length (cVehicle +0xC8) towards the engine (+0x94C bit 4: at the back),
+    // computed as a 64-bit product shifted logically; the centre fire is 0.25 up only
+    int32_t offset[3] = {0, 0, 0x400};
+    if (atEngine) {
+        const uint32_t d = (uint32_t)((uint64_t)((int64_t)car.hy * 0x733) >> 12);
+        offset[1] = (int32_t)(car.rearEngine() ? 0u - d : d);
+    }
+    // cFire::cFire(the car's position, the car, life, style, emitter = atEngine, not petrol). Not ported: the
+    // cFire pool's Allocate (the fire list is a vector capped at 30 in start), cSimpleMover's collision setup in the
+    // constructor, and cEntity::AssociateWithPlayer (the car's player byte: only a ped fire's source reads it).
+    Fire* fire = start(g, car.pos, Car, car.uid, (int16_t)life, style, atEngine, false, offset);
+    // the slot's old fire: cFire::Extinguish(0) for a fire still burning (health 0, life -1, SetDead). A fire over the
+    // cap is destroyed at once, and the slot then holds it (IsOnFire stays true); the port keeps no such fire.
+    const int8_t slot = atEngine ? 0 : 1;
+    for (Fire& f : fires_) {
+        if (f.attach != Car || f.uid != car.uid || f.carSlot != slot || f.out || !f.health) continue;
+        f.health = 0;
+        f.life = -1;
+        f.out = true;
+    }
+    if (fire) fire->carSlot = slot;
+    // cEntity::AttachToWithOwner(car, offset, false): the link table (cAttachedManager::AddLink) is not ported. The fire
+    // stays on its car through Fire::attach, uid and offset, as cVehicle::SetOnFire's fire always has.
+}
+
 bool Fires_PedOnFire(const Game& g, uint32_t uid) { return g.fires.burning(Fires::Ped, uid); }
 bool Fires_VehicleOnFire(const Game& g, uint32_t uid) { return g.fires.burning(Fires::Car, uid); }
 

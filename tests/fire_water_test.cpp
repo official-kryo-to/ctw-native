@@ -4,6 +4,7 @@
 // Attached and loose fire behaviour over synthetic land and water.
 #define SDL_MAIN_HANDLED
 #include "game.h"
+#include "projectiles.h"
 #include <SDL.h>
 #include <algorithm>
 #include <cstdio>
@@ -22,6 +23,14 @@ struct CollisionTestAccess {
         // At the origin, cell (70, 50) and the first ground-map square are used.
         cell->groundMap.assign(400, water ? 0xAA : 0x55); // type 2 water or type 1 land
         collision.cells_[70 * 100 + 50] = std::move(cell);
+    }
+};
+
+struct ProjectilesTestAccess {
+    // cMolotov::OnCollision with the car at index `car`, the molotov coming down on its roof
+    static void collide(Game& g, Projectiles::Projectile& p, int car) {
+        const int32_t normal[3] = {0, 0, 0x1000};
+        g.projectiles.onCollision(g, p, normal, car, false);
     }
 };
 
@@ -159,6 +168,32 @@ int main() {
         Vehicles_AddSkidmarks(g, g.cars[0]);
         check(g.fires.list().size() == 2 && g.fires.list()[0].style == 5 && g.fires.list()[0].life >= 20 &&
               g.fires.list()[0].life < 40, "a launched burnout leaves a style-5 flame at each back wheel");
+    }
+
+    // cMolotov::OnCollision on a car: AttachFire(true, 300) puts the engine-end fire (emitter, 0.45 x the half length
+    // ahead and 0.25 up); AttachFire(false, 300) the centre one (0.25 up). A second hit puts both out and relights them.
+    {
+        reset(g, false);
+        addCar(g, 14);
+        g.cars[0].hy = 0x1000;
+        Projectiles::Projectile molotov;
+        molotov.kind = Projectiles::Molotov;
+        ProjectilesTestAccess::collide(g, molotov, 0);
+        check(molotov.hitCar && g.fires.burning(Fires::Car, 14), "a molotov that hits a car sets it alight");
+        const std::vector<Fires::Fire>& fl = g.fires.list();
+        check(fl.size() == 2 && fl[0].attach == Fires::Car && fl[0].uid == 14 && fl[0].emitterWanted && fl[0].life == 300 &&
+              fl[0].offset[0] == 0 && fl[0].offset[1] == 0x733 && fl[0].offset[2] == 0x400 && fl[0].carSlot == 0,
+              "the engine-end fire is 0.45 x the half length ahead, 0.25 up, with an emitter, for 300 frames");
+        check(fl.size() == 2 && fl[1].uid == 14 && !fl[1].emitterWanted && fl[1].offset[1] == 0 &&
+              fl[1].offset[2] == 0x400 && fl[1].life == 300 && fl[1].carSlot == 1,
+              "the centre fire has no emitter and sits 0.25 up");
+        check(molotov.vel[0] == 0 && molotov.vel[1] == 0 && molotov.vel[2] == 0 && molotov.lifetime == 0,
+              "the molotov stops and expires on the car");
+        ProjectilesTestAccess::collide(g, molotov, 0);
+        const std::vector<Fires::Fire>& again = g.fires.list();
+        check(again.size() == 4 && again[0].out && again[1].out && !again[2].out && !again[3].out &&
+              again[2].carSlot == 0 && again[3].carSlot == 1,
+              "a second molotov puts the car's burning fires out and lights new ones in both slots");
     }
 
     g.fires.clear();

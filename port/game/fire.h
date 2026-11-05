@@ -56,11 +56,16 @@ public:
         Flame flames[3] = {};
         bool out = false;
         uint32_t id = 0;                 // (the port's stand-in for the cFire pointer the fire sounds hold)
+        int8_t carSlot = -1;             // a car's slot (AttachFire): 0 the engine end (+0x980), 1 the centre (+0x9B8)
     };
 
     // cFire::cFire(pos, owner, life, style, emitter, petrol, ...); false when 30 fires already burn
     Fire* start(Game& g, const int32_t pos[3], Attach attach, uint32_t uid, int16_t life, int style, bool emitter,
                 bool byPlayer, const int32_t offset[3] = nullptr, bool petrol = false);
+    // cVehicle::AttachFire(atEngine, life): a fire on the car's engine-end slot (style 2, or 4 for vehicle types 4
+    // and 5, with an emitter, 0.45 x the half length towards the engine and 0.25 up) or on its centre slot (0.25 up,
+    // no emitter). A fire still burning in that slot is put out first.
+    void attachVehicle(Game& g, Vehicle& car, bool atEngine, int life);
     // cExplosionMolotov::Process, state 1: three small fires flung outward and a central one with a petrol flame
     void molotov(Game& g, const int32_t pos[3], bool byPlayer);
     void process(Game& g);   // cFire::Process for each fire, then the burning peds' damage (cPed::Process)
