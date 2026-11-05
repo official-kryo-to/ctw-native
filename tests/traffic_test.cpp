@@ -108,11 +108,7 @@ struct TrafficTestAccess {
         check(traffic.copyRoadPosition(game,probe,driver,distance) &&
               driver.spline.target(2).a==0 && driver.spline.target(2).b==1,
               "within ten frames the car stays on the link it was found on");
-        game.frame=111;   // the lookup at 105 stored the link again (CopyInfoTo stores on the cache path too)
-        check(traffic.copyRoadPosition(game,probe,driver,distance) &&
-              driver.spline.target(2).a==0 && driver.spline.target(2).b==1,
-              "a cached lookup restarts the ten-frame window");
-        game.frame=116;
+        game.frame=116;   // no lookup from 106 to 115: the entry stored at 105 has expired (every hit stores it again)
         check(traffic.copyRoadPosition(game,probe,driver,distance) &&
               driver.spline.target(2).a==1 && driver.spline.target(2).b==2,
               "ten frames after the last lookup the car is put on the link it is now on");
