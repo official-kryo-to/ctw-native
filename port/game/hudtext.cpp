@@ -883,7 +883,8 @@ void Hud::displayHelpAligned(const std::u16string& text, unsigned frames, bool s
                              std::function<void()> callback, int h, int v, int runningAppType) {
     // HUDText::DisplayHelp: the global alignment switches before the queue is touched. The table is the four words at
     // 0x486C98 in libGame.so (2, 1, 4, and the word after them, which an out of range v of 4 reads too). An h or v
-    // outside 1..4 is 0 (the original prints "Mini game run" for it; a debug line, not ported).
+    // outside 1..4 is 0 (the original prints "Mini game run" for it; a debug line, not ported). The caller passes
+    // the app type, so cPda::RunningAppType's -1 for no app (0xFFFFFFFF) never comes up here.
     static const int kGlobalJustifyByV[4] = {2, 1, 4, 0x636F4C38};
     if (runningAppType >= 0x3C) {
         if ((unsigned)(h - 1) >= 4) h = 0;
