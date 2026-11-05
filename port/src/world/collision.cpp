@@ -222,6 +222,15 @@ const std::vector<Collision::Prop>* Collision::props(int cx, int cy) {
     return C && !C->props.empty() ? &C->props : nullptr;
 }
 
+void Collision::visitLoadedProps(const std::function<void(int,int,int,const Prop&)>& visitor) const {
+    for (const auto& entry : cells_) {
+        if (!entry.second->loaded) continue;
+        const auto& placements = entry.second->props;
+        for (size_t i = 0; i < placements.size(); ++i)
+            visitor(entry.first/100,entry.first%100,(int)i,placements[i]);
+    }
+}
+
 const std::vector<Collision::PickupPlacement>* Collision::pickups(int cx, int cy) {
     const Cell* C = cell(cx, cy);
     return C && !C->pickups.empty() ? &C->pickups : nullptr;

@@ -55,7 +55,9 @@ bool Game::init(const std::string& data, const std::string& mods) {
     Hud_Init(dataDir);
     if (!GameText::Fonts().load(dataDir)) fprintf(stderr, "game fonts or font_tables.bin missing: no HUD text\n");
     if (!saveGame.init(dataDir)) fprintf(stderr, "save_tables.bin missing or invalid: run scripts/setup_game.py\n");
+    if (!scriptSwaps.tables.load(dataDir)) fprintf(stderr, "interior_tables.bin missing or invalid: run scripts/setup_game.py\n");
     scriptSwaps.init(*this);   // CScriptMain::Setup: cScriptSwapManager::Init
+    if (!safehouses.load(dataDir)) fprintf(stderr, "safehouse_tables.bin missing or invalid: other safehouses unavailable\n");
     if (!Gps::LoadTables(dataDir)) fprintf(stderr, "gps_tables.bin missing or invalid: run scripts/setup_game.py\n");
     if (!comic.load(dataDir)) fprintf(stderr, "sequence image tables missing: no comic cutscenes\n");
     if (!pauseScreen.init(dataDir)) fprintf(stderr, "SS_Hud missing: pause-screen artwork unavailable\n");
@@ -116,6 +118,8 @@ bool Game::init(const std::string& data, const std::string& mods) {
         fprintf(stderr, "wanted_tables.bin missing or invalid: no wanted level (run scripts/setup_game.py)\n");
     if (!markers.load(dataDir)) fprintf(stderr, "marker_tables.bin missing or invalid: markers are white (run scripts/setup_game.py)\n");
     if (!garages.load(dataDir)) fprintf(stderr, "garages.dat missing: no garages\n");
+    if (!scriptGarages.load(dataDir,garages) || !safehouses.initializeGarageLocks(*this))
+        fprintf(stderr, "script garage definitions unavailable: safehouse garage operations stop at that boundary\n");
     if (!weather.init(dataDir))
         fprintf(stderr, "weather_tables.bin missing or invalid: the weather does not change (run scripts/setup_game.py)\n");
     weather.reset(*this, 0);
@@ -217,15 +221,15 @@ void Game::renderProps(const WorldCamera& cam, bool draw) {   // cDynamicPropMan
                 if (!draw) { props.lights(p, world.propLights); continue; }
                 const int32_t at[3] = {p.x, p.y, p.z};
                 const int garage = garages.doorOf(p);
-                if (garage >= 0) {   // a garage's door is where cGarage::Process puts it
-                    Collision::Prop door = p;
-                    door.z = garages.doorZ(garage);
-                    if (canSee(at, props.radius(p.prop))) props.draw(door);
+                if (garage >= 0 && garages.controls(garage,p)) { // the linked door uses Process's pre-step position
+                    if (canSee(at, props.radius(p.prop))) garages.draw(*this,garage);
                 } else if (canSee(at, props.radius(p.prop))) props.draw(p);
             }
         }
     if (draw) {
         propDynamics.render(*this);
+        scriptSwaps.render(*this);
+        safehouses.render(*this);
         glDisable(GL_LIGHTING);
         glDisable(GL_BLEND);
         glDisable(GL_ALPHA_TEST);
@@ -299,16 +303,8 @@ void Game::updateWorldObjects() {   // once per game frame, after the vehicles m
     for (auto& kv : fountains)
         for (auto& f : kv.second) f->process(*this);
     propDynamics.update(*this);
-    for (auto& d : doors) d->process();   // cDynDoorProp::Process
-    for (int i = 0; i < garages.count(); ++i) {   // cGarage::Process: a moving door sounds (event 0x58) where it is
-        const Garages::State st = garages.state(i);
-        Collision::Prop door;
-        if ((st == Garages::kOpening || st == Garages::kClosing) && garageDoor(i, door)) {
-            const int32_t at[3] = {door.x, door.y, garages.doorZ(i)};
-            TheSound().objectEvent(0x47000000u | (uint32_t)i, at, 0x58, 0x7F, 0x5DC);
-        }
-    }
-    garages.process();
+    for (auto& d : doors) d->process();   // script-door animation; generic prop lifecycle: see doors-port.md
+    garages.process(*this);
 }
 
 void Game::addBlood(const int32_t pos[3], int count) {
@@ -1415,9 +1411,11 @@ void Game::tick() {
     multiplayerWorld.advanceVehicles(*this, OS_TimeAccurate());
     updateSequence();
     screenFade.tick();
+    secondaryFade.tick();
     widescreen.update();   // cCamera::Update
     contextHelp.tick(*this);
     safehouses.tick(*this);
+    scriptSwaps.tick(*this);
     {   // HUDText::UpdateText: g_DynamicHud's UpdateAndLayout, with this frame's press (cTouchScreen) for the boxes
         int touch[2], mx, my;
         const bool pressed = Plugins_HostApi().mouse_clicked(0) != 0;
@@ -1753,7 +1751,7 @@ void Game::render(int W, int H) {
     PedLight light = PedLight::fromTimeCycle(tc);
     for (const RadarBlip& b : blips) {   // the area manager's markers (cAreaManager::Render: those the camera can see)
         const int32_t size = b.markerSize ? b.markerSize : b.marker == 1 ? 0x3000 : 0x2000;
-        if ((b.marker != 1 && b.marker != 5) || !canSee(b.pos, size / 4096.f)) continue;
+        if (!b.inWorld || (b.marker != 1 && b.marker != 5) || !canSee(b.pos, size / 4096.f)) continue;
         if (b.marker == 1) markers.renderMarker3D(b.pos, b.markerColour, size, frame);
         else markers.renderChevrons(b.pos, b.markerColour, b.markerAngle, b.chevronType, size, frame);
     }

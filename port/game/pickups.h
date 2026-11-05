@@ -17,7 +17,7 @@
 // pulsing between dark and light grey, white while it fades.
 //
 // Not ported: dumpsters (sSectorPickupData flag 0x80 and type 33), cPickupRandomStuff, cPickupLuckLion,
-// cPickupGeneric and the script's pickups; a weapon that would replace a different one in its slot waits for the
+// other script pickup types; a weapon that would replace a different one in its slot waits for the
 // phone's "touch to swap" box, which the port does not have, so it stays where it is.
 #pragma once
 #include <cstdint>
@@ -32,7 +32,7 @@ class Pickups {
 public:
     // cPickupManager::AddPickup's types
     enum Type { Money = 0, Health = 1, Armour = 2, Bribe = 3, Bat = 4, Pistol = 7, NiteStick = 30, Tazer = 31,
-                Dumpster = 33 };
+                Dumpster = 33, Generic = 35 };
     struct Pickup {
         uint32_t uid = 0;
         int type = 0;                 // +0xCB
@@ -47,6 +47,7 @@ public:
         bool inVehicle = false;       // +0xCD: can be collected from a vehicle
         bool ambient = false;         // placed by the map (LoadPickupGridCell)
         int cell = -1;                // the 50-unit sector it belongs to (x * 100 + y)
+        bool scriptOwned = false;     // +0xC9: a script keeps it independently of streaming
     };
 
     void setShared(bool shared) { shared_ = shared; }
@@ -55,6 +56,7 @@ public:
     void render(const Game& g, const WorldCamera& cam) const;   // cBasePickup::ManagedRender
     // cPickupManager::AddPickup (lifetime -1: none). nullptr when there is no such pickup or it is not ported.
     Pickup* add(int type, const int32_t pos[3], int amount, int16_t lifetime);
+    Pickup* addGeneric(const int32_t pos[3], int texture, uint16_t colour);
     Pickup* addDroppedMoney(int amount, const int32_t pos[3]);       // AddDroppedMoney
     Pickup* addDroppedWeapon(int weaponType, const int32_t pos[3]);  // AddDroppedWeapon
     // cPickupManager::GetWeaponFromPickUpType: the weapon a pickup type gives (0: none)

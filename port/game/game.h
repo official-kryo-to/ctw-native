@@ -45,6 +45,7 @@
 #include "hotwiring.h"
 #include "doors.h"
 #include "garages.h"
+#include "scriptgarages.h"
 #include "markers.h"
 #include "hudtext.h"
 #include "contexthelp.h"
@@ -76,6 +77,7 @@ public:
     Collision collision;
     PropLibrary props;                       // street furniture (cDynamicPropManager)
     Garages garages;                         // cGarageManager: garages.dat and the doors (kind-1 props)
+    ScriptGarages scriptGarages;             // typed garage definitions and inactive safehouse locks
     Markers markers;                         // the mission markers in the world (iPosition's shapes)
     void stepBlips();                        // the radar blips' pop-in, once a frame
     int16_t blipStagger_ = 0;                // cAreaManager +8: how long the next new blip waits to pop in
@@ -250,7 +252,7 @@ public:
     // missions (mission.h): the running script, the screen fade, its objective line and radar blips
     std::unique_ptr<Mission> mission;
     bool startMission(const std::string& name);   // false: no such mission
-    ScreenFade screenFade;
+    ScreenFade screenFade, secondaryFade; // player +114C/+1168; the Android game renders the first state
     // cCamera's widescreen bars (+0xD the way they are going, +0x10 how far): cCamera::SetWideScreeneffect from
     // CameraImpl::StartCutscene (bars on when asked) and EndCutscene (off); cCamera::Update moves them a tenth a
     // frame, and cCamera::DrawWideScreenBars draws them while they are out at all, black at that alpha

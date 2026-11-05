@@ -535,6 +535,10 @@ struct CollisionTestAccess {
         g.collision.cells_[2020] = std::move(cell);
     }
     static bool solid(const Game& g) { return g.collision.cells_.at(2020)->propShapes[0].solid; }
+    static Collision::Prop garagePlacement(Game& g) {
+        auto& p = g.collision.cells_.at(2020)->props[0]; p.kind = 1;
+        return p;
+    }
     static void physical(Game& g,bool on) { g.collision.cells_.at(2020)->propShapes[0].physical=on; }
     static void wall(Game& g) {
         const auto& p=g.collision.cells_.at(2020)->props[0];
@@ -2058,6 +2062,687 @@ static void hotwireIntro() {
           "mid-intro the dashboard is drawn at its rest position plus the container's offset");
 }
 
+struct InteriorTestAccess {
+    static void run() {
+        Game g;
+        std::vector<uint8_t> table(80);
+        std::memcpy(table.data(), "CTWINT01", 8);
+        int32_t pairs[9][2] = {{0,0}, {0,0x14000}, {0x50000,0}, {0xA000,0}, {0x100000,0},
+                               {0,0x5B33}, {0,-0x5800}, {0,0x3000}, {0,-0x3000}};
+        std::memcpy(table.data()+8, pairs, sizeof pairs);
+        check(g.scriptSwaps.tables.load(table), "synthetic interior constants load without game data");
+        auto bad = table; bad.push_back(0);
+        InteriorTables rejected;
+        check(!rejected.load(bad), "interior constants reject an unexpected layout");
+        g.scriptSwaps.init(g);
+        check(g.scriptSwaps.doors_[0].count == 2 && g.scriptSwaps.doors_[0].locked &&
+              g.scriptSwaps.doors_[0].heading[0] == -90 && g.scriptSwaps.doors_[1].travel[0][2] == 0x5000,
+              "kind-zero entries retain both sliding doors and the separate rising door");
+        const int32_t zero[3]{};
+        int32_t p[3] = {0x53FE7, 0, 0};
+        check(ScriptSwaps::nearDoor(p, zero), "interior scan includes its last positive x coordinate");
+        p[0]++;
+        check(!ScriptSwaps::nearDoor(p, zero), "interior scan excludes its positive x boundary");
+        p[0] = -0x53FE8 + 1;
+        check(ScriptSwaps::nearDoor(p, zero), "interior scan includes its first negative x coordinate");
+        --p[0];
+        check(!ScriptSwaps::nearDoor(p, zero), "interior scan keeps its unsigned negative x boundary");
+        p[0] = 0; p[1] = -0x53FE8;
+        check(!ScriptSwaps::nearDoor(p, zero), "interior scan excludes the negative y boundary");
+        ++p[1]; p[2] = INT32_MAX;
+        check(ScriptSwaps::nearDoor(p, zero), "interior scan ignores height");
+
+        InteriorHandler::Area a;
+        a.valid = true; a.half[0] = a.half[1] = 0x2C00;
+        int32_t point[3] = {0xC00, 0, INT32_MAX};
+        check(a.contains(point, 0x2000), "a fully-inside rectangle includes its contracted boundary and ignores z");
+        ++point[0];
+        check(!a.contains(point, 0x2000) && a.contains(point), "full-inside uses the original two-unit margin");
+        point[0] = 0x4C00;
+        check(a.contains(point, -0x2000), "a fully-outside rectangle includes the expanded boundary");
+        ++point[0];
+        check(!a.contains(point, -0x2000), "full-outside starts strictly beyond the expanded boundary");
+
+        Collision::RuntimeShapes shape;
+        shape.boxes.push_back({0,0,0,4096,4096,4096,0,0});
+        g.collision.setRuntimeShapes(999, shape);
+        Collision::Candidates candidates;
+        g.collision.candidates(zero, 4096, false, candidates, false);
+        check(candidates.boxes.size() == 1, "a frozen script door collides with physical movers without a sector placement");
+        g.collision.removeRuntimeShapes(999);
+        g.collision.candidates(zero, 4096, false, candidates);
+        check(candidates.boxes.empty(), "deleting a script door removes its collision immediately");
+
+        InteriorHandler h;
+        InteriorHandler::DoorInfo info;
+        info.count = 1; info.model[0] = 60; info.travel[0][2] = 0x5000;
+        g.player.pos[0] = 0; g.player.pos[1] = 0x20000; g.player.pos[2] = 0;
+        h.init(g, 8, info);
+        check(h.active_ && h.state_ == 0 && h.valid_[0] && g.blips.size() == 1,
+              "an unlocked interior starts with its closed door and outside chevrons");
+        check(g.blips[0].markerSize == 0x2000 && g.blips[0].spriteScale == 0x1000,
+              "interior chevrons keep the constructor's two-unit world radius separately from one-unit sprite scale");
+        g.player.pos[1] = 0x5B33;
+        h.tick(g);
+        check(h.state_ == 2 && h.info_.position[0][2] == 0x800 && g.blips.empty(),
+              "entering the contracted front area opens the door by half a unit immediately and removes chevrons");
+        for (int i = 1; i < 10; ++i) h.tick(g);
+        check(h.state_ == 3 && h.info_.position[0][2] == 0x5000, "the rising door stops after exactly ten half-unit steps");
+        g.player.pos[1] = -0x5800;
+        h.swapToggle(g);
+        check(h.inside_ && g.world.swaps().state(8) == 1 && g.world.timeCycle().extraColours(),
+              "crossing the rear area loads the interior and enables its extra colours");
+        g.player.pos[1] = 0x20000;
+        h.tick(g);
+        check(h.state_ == 1 && h.info_.position[0][2] == 0x4800, "leaving the expanded area closes the door by half a unit");
+        for (int i = 1; i < 10; ++i) h.tick(g);
+        check(h.state_ == 0 && h.info_.position[0][2] == 0 && !g.blips.empty(),
+              "closing reaches the original coordinates exactly before restoring chevrons");
+        g.player.pos[0] = 0x78001;
+        h.tick(g);
+        check(!h.active_ && !h.valid_[0] && g.world.swaps().state(8) == 0 && !g.world.timeCycle().extraColours() &&
+              g.blips.empty() && !h.areas_[0][0].valid, "leaving 120 units removes doors, markers, areas and interior colours");
+
+        info.count = 2; info.locked = true;
+        h.init(g, 0, info);
+        check(h.active_ && h.watches_.empty() && g.blips.empty(), "locked interiors keep their doors shut without area watches or chevrons");
+        h.info_.locked = false; h.insideState_ = 3; h.swapToggle(g);
+        check(g.world.swaps().state(0) == 3 && g.world.swaps().state(11) == 1,
+              "group zero also enables linked building group eleven");
+        h.cleanup(g);
+        check(g.world.swaps().state(0) == 0 && g.world.swaps().state(11) == 0,
+              "cleanup restores both linked building groups");
+    }
+};
+
+struct GarageTestAccess {
+    static std::vector<uint8_t> records(const std::vector<std::array<int32_t,3>>& positions, int16_t heading = 0) {
+        std::vector<uint8_t> bytes(positions.size()*16);
+        for (size_t i=0;i<positions.size();++i) {
+            std::memcpy(bytes.data()+i*16,positions[i].data(),12);
+            std::memcpy(bytes.data()+i*16+12,&heading,2);
+        }
+        return bytes;
+    }
+    static void run() {
+        Garages garages;
+        check(garages.load(records({{0,0,0},{0,8*4096,0}})), "synthetic physical garage records load without game data");
+        const auto& first = garages.garages_[0];
+        check(first.front.centre[0] == 0 && first.front.centre[1] == 0 && first.front.centre[2] == 0 &&
+              first.front.half[0] == 0x6000 && first.front.half[1] == 0xA000,
+              "front areas use the garage record centre and the original heading-scaled half dimensions");
+        check(first.inside.centre[0] == 0 && first.inside.centre[1] == 0x4CCC && first.inside.centre[2] == 0x1000 &&
+              first.inside.half[0] == 0x7332 && first.inside.half[1] == 0x4CCC && first.inside.half[2] == 0x800,
+              "inside areas retain the multiply/shift truncation and both vertical half-height additions");
+        const int32_t nearSecond[3] = {0,0x4800,0};
+        check(garages.closest(nearSecond) == 1, "nearest-garage selection measures front areas rather than shifted inside areas");
+        Collision::Prop p{}; p.kind = 1; p.y = 0x4CCC;
+        check(garages.doorOf(p) == 1, "a door beyond the first front-area sum limit is considered against the next record");
+        p.y = -100*4096;
+        check(garages.doorOf(p) == 0, "door assignment preserves the original one-sided signed sum comparison");
+        p.kind = 0;
+        check(garages.doorOf(p) == -1, "ordinary world props cannot bind as garage doors");
+        auto& moving = garages.garages_[0];
+        moving.bound = true; moving.height = 0x100; moving.state = Garages::kClosing;
+        garages.process();
+        check(moving.height == -0x233 && moving.state == Garages::kClosing && moving.shownZ == 0x100,
+              "a low closing height takes the unsigned-underflow branch and displays its pre-step position");
+        garages.process();
+        check(moving.height == 0 && moving.state == Garages::kShut && moving.shownZ == -0x233,
+              "the following negative-height frame clamps the garage shut after positioning its door");
+        int opens = 0;
+        garages.whenOpen(0,[&] { ++opens; });
+        moving.height = 0x2CCD; garages.open(0);
+        check(!garages.doorCollides(0), "Open clears a linked door's collision immediately");
+        garages.process();
+        check(opens == 1 && moving.state == Garages::kOpen && moving.height == 0x3000 &&
+              moving.shownZ == 0x2CCD && garages.doorCollides(0),
+              "the opening threshold invokes its callback before state/height completion and retains this frame's collision");
+        garages.process();
+        check(!garages.doorCollides(0) && moving.shownZ == 0x3000, "the subsequent open frame disables collision at the fully raised position");
+        garages.open(0); garages.process();
+        check(opens == 2, "the WhenOpen callback remains installed for a later Open command");
+        garages.close(0);
+        check(garages.doorCollides(0), "Close itself does not change the collision flag left by the preceding Process");
+
+        Game world;
+        PropTestAccess::furniture(world,0);
+        CollisionTestAccess::propScene(world);
+        const Collision::Prop placement = CollisionTestAccess::garagePlacement(world);
+        check(world.garages.load(records({{placement.x,placement.y,placement.z}})), "a synthetic garage binds a synthetic streamed door");
+        std::vector<uint8_t> table(456);
+        std::memcpy(table.data(),"CTWGAR01",8);
+        const int32_t box[4] = {0x1000,0x2000,0,0x2800};
+        std::memcpy(table.data()+8,box,sizeof box);
+        check(world.garages.loadTables(table), "garage runtime collision uses an extracted dedicated box instead of its model's shapes");
+        const size_t cells = world.collision.cachedCells();
+        world.garages.process(world);
+        check(world.garages.controls(0,placement) && !CollisionTestAccess::solid(world) && world.collision.cachedCells() == cells,
+              "garage binding replaces static placement collision without streaming distant sectors");
+        const int32_t at[3] = {placement.x,placement.y,placement.z};
+        Collision::Candidates candidates;
+        world.collision.candidates(at,4096,false,candidates,false);
+        check(candidates.boxes.size() == 1 && candidates.boxes[0]->cz == 0x2800 && candidates.boxes[0]->hx == 0x800,
+              "a closed garage contributes a runtime collision box even when ordinary physical props are excluded");
+        world.garages.open(0);
+        world.collision.candidates(at,4096,false,candidates,false);
+        check(candidates.boxes.empty(), "the Open command immediately removes the linked runtime collider");
+        world.garages.process(world);
+        world.collision.candidates(at,4096,false,candidates,false);
+        check(candidates.boxes.size() == 1 && candidates.boxes[0]->cz == 0x2800 && world.garages.doorZ(0) == 0,
+              "the first opening Process restores collision at the pre-step door position");
+        for (int i=0;i<16;++i) world.garages.process(world);
+        world.collision.candidates(at,4096,false,candidates,false);
+        check(world.garages.state(0) == Garages::kOpen && candidates.boxes.empty() && world.garages.doorZ(0) == 0x3000,
+              "an open streamed garage raises its rendered door and removes its collider");
+        world.garages.close(0); world.garages.process(world);
+        world.collision.candidates(at,4096,false,candidates,false);
+        check(candidates.boxes.size() == 1 && candidates.boxes[0]->cz == 0x5800,
+              "closing collision follows the same raised position as the rendered door");
+        world.collision.setPropState(20,20,0,1); world.garages.process(world);
+        world.collision.candidates(at,4096,false,candidates,false);
+        check(!world.garages.controls(0,placement) && candidates.boxes.empty(), "releasing the streamed door removes the bound runtime shapes");
+    }
+};
+
+struct ScriptGarageTestAccess {
+    static bool locked(const ScriptGarages& s,int id) { return s.records_[id].locked; }
+    static std::vector<uint8_t> table(const std::vector<std::array<int32_t,3>>& points) {
+        std::vector<uint8_t> b(456);
+        std::memcpy(b.data(),"CTWGAR01",8);
+        for (int i=0;i<27;++i) {
+            std::memcpy(b.data()+24+i*16,points[i%points.size()].data(),12);
+            const int32_t type = i==1 ? 3 : i==0 || i==3 ? 0 : 2;
+            std::memcpy(b.data()+36+i*16,&type,4);
+        }
+        return b;
+    }
+    static void run() {
+        const std::vector<std::array<int32_t,3>> points = {{0,0,0},{100*4096,0,0},{200*4096,0,0},{300*4096,0,0}};
+        Garages physical;
+        check(physical.load(GarageTestAccess::records(points)), "typed garage tests have synthetic physical areas");
+        ScriptGarages s;
+        check(s.load(table(points),physical) && s.count()==27 && s.active_==26 && s.total_==27,
+              "typed definitions add all 27 records and remove the initially locked type-three entry");
+        check(s.positions_[0].id==0 && s.positions_[1].id==2 && s.positions_[2].id==3 && s.positions_[26].id==1 &&
+              s.positions_[0].z==0x100 && s.records_[0].centre[1]==0x4CCC,
+              "adding after removal preserves the displaced inactive position and packs Z by logical shift four");
+        int32_t at[3] = {0,0x4CCC,0x1000};
+        check(s.forSafehouse(at)==0 && s.closest(at,false,false,3,UINT32_MAX)==-1 &&
+              s.closest(at,false,true,3,UINT32_MAX)==1,
+              "typed lookup filters types and includes locked records only when requested");
+        s.records_[0].handler = 0; s.records_[0].locked = true;
+        check(s.closest(at,false,true,0,0xE10)==-1 && s.forSafehouse(at)==0,
+              "active records require includeActive but bypass the inactive locked filter");
+        const uint8_t active = s.active_;
+        check(!s.setSafehouseLock(at,true) && s.active_==active && s.records_[0].handler==0 && s.records_[0].locked,
+              "locking an active storage handler stops before any lock or position-list mutation");
+        check(s.setSafehouseLock(at,false) && !s.records_[0].locked && s.records_[0].handler==0,
+              "unlocking follows the original branch without cleaning up an active handler");
+        s.records_[0].handler = -1;
+        s.positions_[0].flag = 2; s.cursor_ = 9;
+        check(s.setSafehouseLock(at,true) && s.records_[0].locked && s.active_==25 && s.cursor_==0 &&
+              s.positions_[0].id==26 && s.positions_[25].id==0 && s.positions_[25].flag==0,
+              "locking an inactive handler clears its leave flag and swaps the last active packed record into its slot");
+        check(s.forSafehouse(at)==-1 && s.setSafehouseLock(at,false) && s.active_==26 && s.positions_[25].id==0,
+              "unlock reinstates a locked safehouse at the active prefix's end");
+        check(s.closest(at,true,true,0,0)==-1,
+              "a garage exactly at the unsigned squared-distance limit is not selected");
+        s.records_[3].centre[0]=0; s.records_[3].centre[1]=0x4CCC; s.records_[3].centre[2]=0x1000;
+        check(s.forSafehouse(at)==0, "equal-distance typed garages retain the first entry");
+        s.records_[3].centre[0]=1<<28;
+        at[0]=1;
+        check(s.forSafehouse(at)==0, "typed lookup retains the original unsigned truncated distance metric");
+        at[0]=0; s.records_[0].centre[0]=4096;
+        check(s.forSafehouse(at)==3 && s.lockTarget(at)==-1,
+              "lookup narrows after the logical 24-bit shift, while the lock's full signed distance rejects that aliased far garage");
+        check(s.setSafehouseLock(at,true) && !s.records_[3].locked,
+              "a full-distance-rejected lock is the original no-op rather than a fabricated nearby match");
+        s.records_[0].centre[0]=0; s.records_[3].centre[0]=300*4096;
+        at[0]=6*4096;
+        check(s.lockTarget(at)==-1, "the lock radius excludes squared distance 0x24000000");
+        --at[0];
+        check(s.lockTarget(at)==0, "the immediately preceding fixed coordinate is within the original lock radius");
+        check(s.lockAllSafehouses() && s.records_[0].locked && s.records_[3].locked && !s.records_[21].locked,
+              "locking all safehouses changes type-zero entries only within the first 21 records");
+        s.records_[0].locked=false; s.records_[3].handler=1;
+        check(!s.lockAllSafehouses() && !s.records_[0].locked,
+              "an unavailable active-handler dependency prevents a partially applied all-house lock");
+        ScriptGarages missing;
+        check(!missing.setSafehouseLock(at,false), "missing typed definitions are an explicit boundary, not successful unlocks");
+    }
+};
+
+struct ScreenFadeTestAccess {
+    static void run() {
+        ScreenFade fade;
+        check(fade.tick() == 0 && !fade.fading() && !fade.renderColour(), "a clear native fade has no process event or rendered quad");
+        fade.toBlack(4);
+        check(fade.tick() == 1 && fade.level() == 0x4000 && fade.renderColour() == 0x40,
+              "fade rendering truncates the fixed level to an alpha byte rather than multiplying a normalized float by 255");
+        check(fade.tick() == 1 && fade.renderColour() == 0x80, "a half-black fade has alpha 128");
+        check(fade.tick() == 1 && fade.tick() == 3 && fade.fullyFaded() && fade.renderColour() == 0xFF,
+              "reaching the fade-out endpoint returns process event three");
+        fade.in(4);
+        check(fade.tick() == 1 && fade.level() == 0xC000, "fade-in uses the current level and a signed truncated step");
+        fade.tick(); fade.tick();
+        check(fade.tick() == 2 && !fade.level() && !fade.fading(), "fade-in completion returns event two and clears the movement state");
+        fade.toBlack(4,false,true);
+        check(fade.tick() == 1 && fade.renderColour() == 0xFFFFFF40, "a nonblack fade draws white with the same quantized alpha");
+        fade.tick(); fade.tick();
+        check(fade.tick() == 3 && fade.step_ == -0x4000 && fade.target_ == 0 && fade.returnFrames_ == 0 && fade.mode_ == 0xFF,
+              "an automatic return installs its negative step at the endpoint and switches to the original black mode");
+        for (int i = 0; i < 3; ++i) fade.tick();
+        check(fade.tick() == 2 && !fade.fading(), "an automatic return completes without a second explicit fade-in command");
+        fade.in(30,true,true);
+        for (int i = 0; i < 28; ++i) check(fade.tick() == 1, "the fixed fade-in remains active before its early endpoint clamp");
+        check(fade.tick() == 2 && !fade.fading(), "a thirty-frame interpolation finishes on frame 29; camera callbacks must use their own timer");
+        fade.fade(8,4);
+        for (int i = 0; i < 3; ++i) fade.tick();
+        check(fade.tick() == 3 && fade.level() == 0x8000, "general Fade reaches a partial fixed-point target");
+        fade.fade(257,2);
+        check(fade.target_ == 1 && fade.tick() == 3 && fade.level() == 0x1000,
+              "general Fade calculates its step before truncating the stored target to a byte");
+        fade.returnFrames_ = 7;
+        fade.reset();
+        check(fade.level() == 0x10000 && fade.step_ == -0x10000 && fade.returnFrames_ == 7 && fade.mode_ == 0xFF &&
+              fade.tick() == 2 && fade.returnFrames_ == 7,
+              "Reset keeps the automatic-return field and starts the original one-frame fade-in");
+        fade.returnFrames_ = 0;
+        fade.toBlack(0,false); fade.clear();
+        check(fade.step_ == 0x10000 && fade.tick() == 3 && fade.renderColour() == 0xFFFFFFFF,
+              "zero-duration commands use one frame and Clear preserves the original no-op behavior");
+        fade.in(0); fade.tick();
+        fade.toBlack(0x7FFFFFFF,true,true);
+        check(fade.tick() == 3 && fade.step_ == -0x10000 && fade.tick() == 2,
+              "a step that truncates to zero uses the full remainder, including automatic return's unsigned-division fallback");
+        fade.phase_ = 1;
+        check(fade.fading(), "IsFading includes the auxiliary phase byte even when the numeric step is zero");
+        fade.setBlendAlpha(0,1,2,3);
+        check(fade.blendAlpha_ == 0x03020140, "blend-alpha packing preserves the original shifts and forced bit six");
+        fade.level_ = 0x7FFFFFFF; fade.step_ = 1; fade.target_ = 16;
+        check(fade.tick() == 1 && fade.level() == (int32_t)0x80000000 && !fade.renderColour(),
+              "fade stepping wraps word arithmetic before its signed endpoint comparison");
+    }
+};
+
+struct DoorTestAccess {
+    static void run() {
+        const int32_t zero[3]{};
+        DoorProp prop(zero, -69, 0x2800, 0x4000, 0);
+        check(prop.fwd[0] == -3823 && prop.fwd[1] == 1468 &&
+              prop.right[0] == 1468 && prop.right[1] == 3823,
+              "a script door's matrix uses quantized sine for both heading components");
+        const struct { uint8_t progress; int32_t fraction; } fractions[] = {
+            {100,0}, {99,164}, {90,1640}, {80,3278}, {75,4096}, {74,4096},
+            {51,4096}, {50,4096}, {26,4096}, {25,4096}, {24,3932}, {1,162}, {0,0}
+        };
+        for (const auto& sample : fractions) {
+            prop.progress_ = sample.progress;
+            check(prop.openFraction() == sample.fraction,
+                  "door opening reaches full width at progress 75 and closes below progress 25");
+        }
+        DoorProp wide(zero,0,0x8001,0xFFFF,0);
+        check(wide.halfWidth_ == (int16_t)0xC000 && wide.height_ == -1,
+              "door dimensions sign-extend the low short before the logical right shift and short store");
+        int32_t local[3] = {0x2345,-0x3456,0x4567}, separate[3];
+        prop.offsetInWorld(local,separate);
+        prop.offsetInWorld(local,local);
+        check(std::equal(local,local+3,separate), "a door offset loads its whole input before writing an aliased result");
+        DoorProp wrapped(zero,0,0x2800,0x4000,0);
+        wrapped.pos[0] = 0x7FFFFFFF; wrapped.pos[1] = (int32_t)0x80000000;
+        const int32_t step[3] = {1,-1,0};
+        wrapped.offsetInWorld(step,separate);
+        check(separate[0] == (int32_t)0x80000000 && separate[1] == 0x7FFFFFFF,
+              "door world offsets wrap 32-bit position additions");
+
+        Game g;
+        DoorHandler handler;
+        std::copy(zero,zero+3,g.player.pos);
+        const int32_t turn[3] = {-30,-25,0};
+        handler.turnTo(g,turn);
+        check(g.player.fwd[0] == -3146 && g.player.fwd[1] == -2621,
+              "script-door turning uses ATan2's 10430 constant and truncation before negation");
+
+        // Approach an enter door from beyond the initial two-unit circle. A vicinity event must not also
+        // consume the first frame of the one-frame FinishTurn wait it installs.
+        g.player.pos[0] = 0; g.player.pos[1] = 5*4096; g.player.pos[2] = 0;
+        handler.start(g,zero,0,DoorHandler::kEnter,[]{},true);
+        check(handler.nearState_ == &DoorHandler::doTurn && !handler.waitState_,
+              "an entry approach outside the circle waits for its one-unit vicinity callback");
+        g.player.pos[1] = 2*4096;
+        handler.tick(g);
+        check(handler.waitState_ == &DoorHandler::finishTurn && handler.waitFrames_ == 1 && !g.scriptWalk.on,
+              "a door vicinity event keeps the full newly scheduled one-frame turn wait");
+        handler.tick(g);
+        check(handler.waitState_ == &DoorHandler::openDoor && handler.waitFrames_ == 1,
+              "facing the far side and opening the door occur on separate frames");
+        handler.tick(g);
+        check(handler.waitState_ == &DoorHandler::finishWalking && handler.waitFrames_ == 5 &&
+              g.doors.back()->state_ == 1 && !g.player.collisionProof,
+              "opening starts the five-frame wait before collision-proof walking");
+        for (int i = 0; i < 4; ++i) handler.tick(g);
+        check(!g.player.collisionProof && !g.scriptWalk.on, "walking through the door cannot start a frame early");
+        handler.tick(g);
+        check(g.player.collisionProof && g.scriptWalk.on && handler.waitFrames_ == 90,
+              "the fifth frame begins walking through and the ninety-frame fallback");
+        std::copy(handler.through_,handler.through_+3,g.player.pos);
+        handler.waitFrames_ = 1; // both the vicinity event and the old fallback are due on this tick
+        handler.tick(g);
+        check(handler.waitState_ == &DoorHandler::finishClose && handler.waitFrames_ == 15 && !handler.nearState_,
+              "arriving through the door replaces the fallback with a complete fifteen-frame close wait");
+        bool completed = false;
+        handler.done_ = [&] { completed = true; };
+        for (int i = 0; i < 14; ++i) handler.tick(g);
+        check(!completed && handler.active(), "a door's completion callback waits all fifteen closing frames");
+        handler.tick(g);
+        check(completed && !handler.active() && !g.player.collisionProof && g.doors.empty(),
+              "finishing releases the door and collision flag before invoking its callback once");
+        handler.tick(g);
+        check(!handler.active(), "a completed handler has no surviving vicinity or timer callbacks");
+
+        DoorHandler leave;
+        leave.start(g,zero,0,DoorHandler::kLeave,[]{},true);
+        check(leave.nearState_ == &DoorHandler::doTurn && !leave.waitState_ && g.player.pos[1] == -3*4096,
+              "the leave branch registers a vicinity callback when its initial circle contains the player");
+        g.player.pos[1] = -10*4096;
+        DoorHandler outside;
+        outside.start(g,zero,0,DoorHandler::kLeave,[]{},false);
+        check(outside.waitState_ == &DoorHandler::finishTurn && outside.waitFrames_ == 1,
+              "the original leave branch starts turning immediately when its initial circle does not contain the player");
+
+        Game waiting;
+        waiting.player.pos[0] = 20*4096; waiting.player.pos[1] = 20*4096;
+        DoorHandler timeout;
+        int calls = 0;
+        timeout.start(waiting,zero,0,DoorHandler::kEnter,[&] { ++calls; },true);
+        timeout.finishWalking(waiting);
+        for (int i = 0; i < 89; ++i) timeout.tick(waiting);
+        check(timeout.waitState_ == &DoorHandler::closeDoor && timeout.waitFrames_ == 1,
+              "a player who never reaches the far side keeps the entire ninety-frame fallback wait");
+        timeout.tick(waiting);
+        check(timeout.waitState_ == &DoorHandler::finishClose && timeout.waitFrames_ == 15 && !timeout.nearState_,
+              "the timeout closes the door and invalidates its surviving vicinity callback");
+        for (int i = 0; i < 16; ++i) timeout.tick(waiting);
+        check(calls == 1 && waiting.doors.empty() && !timeout.active(),
+              "the timeout path completes exactly once without retaining a door or callback");
+    }
+};
+
+struct SafehouseTestAccess {
+    static void run() {
+        Game g;
+        std::vector<uint8_t> bytes(2040);
+        std::memcpy(bytes.data(),"CTWSH002",8);
+        Safehouses::Info entries[21]{};
+        for (int i = 0; i < 21; ++i) {
+            entries[i].index = i; entries[i].status = 3;
+            entries[i].marker[0] = i * 100 * 4096;
+        }
+        entries[0].status = entries[2].status = 2;
+        entries[1].status = 1; entries[1].price = 2500;
+        entries[1].sign[0] = 101*4096; entries[1].sign[1] = 2*4096; entries[1].sign[2] = 3*4096;
+        entries[1].signHeading = -90;
+        std::memcpy(bytes.data()+8,entries,sizeof entries);
+        const int32_t offset[2] = {0,4096};
+        std::memcpy(bytes.data()+2024,offset,sizeof offset);
+        const int32_t doorOffset[2] = {0,10*4096};
+        std::memcpy(bytes.data()+2032,doorOffset,sizeof doorOffset);
+        check(g.safehouses.load(bytes), "all synthetic safehouse definitions load without game data");
+        auto invalid = bytes; invalid[8+80+52] = 7;
+        check(!g.safehouses.load(invalid), "a malformed safehouse index cannot replace valid definitions");
+        g.saveGame.setSafehouseOwned(0,true); g.saveGame.setSafehouseOwned(2,true);
+        g.player.pos[0] = 100*4096; g.player.pos[1] = 10*4096; g.player.pos[2] = 0;
+        g.safehouses.tick(g);
+        Safehouses& s = g.safehouses;
+        check(s.active_ == 1 && s.saleProp_ && s.saleProp_->proofFlags == 0x294B && !s.saleProp_->targetable && s.saleMarker_ &&
+              s.saleProp_->position[0] == 101*4096 && s.saleProp_->position[2] == 3*4096 && s.saleProp_->heading == -90*0xB6,
+              "the nearby for-sale safehouse creates its non-targetable proofed sign and marker");
+        check(s.salePos_[0] == 100*4096 && s.salePos_[1] == 4096 && s.salePos_[2] == 0,
+              "the sale marker is the heading-rotated local offset from the door marker");
+        check(g.pickups.list().size() == 1 && g.pickups.list()[0].type == Pickups::Generic &&
+              g.pickups.list()[0].texture == 0x27 && g.pickups.list()[0].colour == 0x7FFF &&
+              g.pickups.list()[0].pos[2] == 0x2000 && g.pickups.list()[0].scriptOwned,
+              "the sale icon is a script-owned white generic pickup two units above the marker");
+        const uint32_t pickup = s.salePickup_;
+        s.setupForSaleMarker(g,true);
+        check(s.salePickup_ == pickup && g.pickups.list().size() == 1, "recreating a sale marker retains its valid pickup");
+        g.player.pos[0] = 10000*4096;
+        g.pickups.update(g);
+        check(g.pickups.list().size() == 1, "sector streaming does not discard a script-owned generic pickup");
+        std::copy(s.salePos_,s.salePos_+3,g.player.pos);
+        g.wanted.setLevel(2,false,true);
+        s.buyCheck(g);
+        check(s.saleWait_ == 10 && s.buyWait_ == 20 && s.saleMarker_ && !s.cleanupWatch_ && !s.saleVicinity_,
+              "wanted BuyCheck schedules both the twenty-frame buy callback and its ten-frame Setup fall-through, cancelling watches");
+        s.saleProp_->position[0]=INT32_MAX;
+        g.player.pos[0]=100*4096; g.player.pos[1]=10*4096; g.player.pos[2]=0;
+        for (int i=0;i<9;++i) s.tick(g);
+        check(s.saleWait_==1 && s.buyWait_==11 && !s.cleanupWatch_ && s.saleProp_->position[0]==INT32_MAX,
+              "the sale setup callback retains all ten frames while the older cleanup watcher is stopped");
+        s.tick(g);
+        check(s.saleWait_==0 && s.buyWait_==0 && s.cleanupWatch_ && s.saleVicinity_ &&
+              s.saleProp_->position[0]==101*4096 && s.salePickup_==pickup,
+              "the tenth-frame Setup refreshes the retained sign and pickup, and DefaultCallbacks invalidates the old buy timer");
+        for (int i=0;i<10;++i) s.tick(g);
+        check(s.buyWait_==0 && s.saleWait_==0 && s.state_==Safehouses::kForSale,
+              "the superseded twenty-frame BuyCheck cannot fire after Setup installed a new callback generation");
+        g.wanted.reset(); // the synthetic game has no wanted-rating table; reset supplies the zero-star state.
+        std::copy(s.salePos_,s.salePos_+3,g.player.pos);
+        g.player.pos[2] = 0x3001;
+        s.buyCheck(g);
+        check(s.saleWait_ == 10 && !s.buyWait_ && s.saleMarker_, "sale-marker containment checks height and schedules Setup alone on failure");
+        g.player.pos[2] = 0;
+        s.buyCheck(g);
+        check(s.state_ == Safehouses::kBuyBoundary && !s.saleMarker_ && !s.salePickup_ && g.pickups.list().empty() &&
+              !g.saveGame.safehouseOwned(1) && !g.cutscene,
+              "a valid buy check removes sale icons and stops before unavailable control and sale-app dependencies");
+        s.cleanup(g);
+        check(!s.saleProp_ && s.active_ == -1, "handler cleanup deletes the for-sale prop");
+        s.active_=1; s.setup(g);
+        s.setOnMission(g,false);
+        check(s.active_==1 && s.saleProp_, "clearing on-mission state leaves a supported safehouse handler intact");
+        s.setOnMission(g,true);
+        check(s.active_==-1 && !s.saleProp_ && !s.saleMarker_ && !s.saleWait_ && !s.buyWait_,
+              "mission launch cleans up a supported active safehouse and cancels all of its pending callbacks");
+
+        Game garageBoundary;
+        auto withGarage = bytes;
+        const int32_t garageX = 4096;
+        std::memcpy(withGarage.data()+8+80+60,&garageX,4);
+        check(garageBoundary.safehouses.load(withGarage), "synthetic safehouse with a garage loads");
+        garageBoundary.player.pos[0] = 100*4096; garageBoundary.player.pos[1] = 10*4096;
+        garageBoundary.safehouses.tick(garageBoundary);
+        check(garageBoundary.safehouses.state_ == Safehouses::kGarageBoundary &&
+              !garageBoundary.safehouses.saleProp_ && !garageBoundary.safehouses.saleMarker_ &&
+              garageBoundary.pickups.list().empty(),
+              "setup stops before sale props or markers when it needs an unavailable script-garage lock");
+
+        Game connected;
+        const std::vector<std::array<int32_t,3>> garagePoints = {{4096,0,0}};
+        check(connected.garages.load(GarageTestAccess::records(garagePoints)) &&
+              connected.scriptGarages.load(ScriptGarageTestAccess::table(garagePoints),connected.garages) &&
+              connected.safehouses.load(withGarage) && connected.safehouses.initializeGarageLocks(connected),
+              "safehouse initialization applies its locks to synthetic typed garage definitions");
+        connected.player.pos[0]=100*4096; connected.player.pos[1]=10*4096;
+        connected.safehouses.tick(connected);
+        check(connected.safehouses.state_==Safehouses::kForSale && connected.safehouses.saleProp_ &&
+              connected.safehouses.saleMarker_ && ScriptGarageTestAccess::locked(connected.scriptGarages,0),
+              "a for-sale house with an inactive garage creates its real sign and marker after the exact lock operation");
+        connected.money=10000;
+        check(connected.safehouses.purchase(connected,1,false) && connected.money==7500 &&
+              connected.saveGame.safehouseOwned(1) && !ScriptGarageTestAccess::locked(connected.scriptGarages,0),
+              "purchasing a garage-equipped house debits its price, unlocks the garage and persists ownership");
+        connected.safehouses.reset();
+        check(connected.safehouses.initializeGarageLocks(connected) && ScriptGarageTestAccess::locked(connected.scriptGarages,0),
+              "fresh manager initialization locks a saved owned house until LoadSaveInfo replays its purchase");
+        connected.saveGame.setCurrentSafehouse(0);
+        connected.safehouses.forcePlayerStart(connected);
+        check(!ScriptGarageTestAccess::locked(connected.scriptGarages,0),
+              "loading replays free purchases for owned houses, including their garage unlocks");
+        connected.safehouses.disable(connected,true);
+        check(ScriptGarageTestAccess::locked(connected.scriptGarages,0) && connected.safehouses.disabled_,
+              "disabling safehouses locks the supported script garages before handler cleanup");
+
+        g.money = 10000;
+        s.info_[1].garage[0] = 4096;
+        check(!s.purchase(g,1,false) && g.money == 10000 && !g.saveGame.safehouseOwned(1),
+              "a purchase requiring an unported garage unlock stops before money or ownership changes");
+        s.info_[1].garage[0] = 0;
+        const uint32_t spent = g.stats.data().spentOnProperty;
+        check(s.purchase(g,1,false) && g.money == 7500 && g.saveGame.safehouseOwned(1) &&
+              g.stats.data().spentOnProperty == spent+2500,
+              "a purchase without a garage debits its exact price, records property spending and persists ownership");
+        check(s.purchase(g,1,true) && g.money == 7500, "a free script purchase does not debit money again");
+        Game lastHouse;
+        check(lastHouse.safehouses.load(bytes), "the last-house boundary uses synthetic safehouse definitions");
+        for (int i=0;i<20;++i) lastHouse.saveGame.setSafehouseOwned(i,true);
+        lastHouse.money=10000;
+        check(!lastHouse.safehouses.purchase(lastHouse,20,false) && lastHouse.money==10000 &&
+              !lastHouse.saveGame.safehouseOwned(20),
+              "a purchase needing the unported final-house reward stops before charging or changing ownership");
+
+        g.player.pos[0] = 0; g.player.pos[1] = 0; g.player.pos[2] = 0;
+        s.info_[0].status = 1;
+        s.setNearestSafehouseBlipped(g,true,false);
+        check(s.nearest_ == 0, "nearest selection preserves the original entry-zero baseline even while it is unowned");
+        s.info_[0].marker[0] = 1000*4096;
+        s.info_[1].secluded = 0; s.info_[2].secluded = 1;
+        s.setNearestSafehouseBlipped(g,true,true);
+        check(s.nearest_ == 2, "secluded-only nearest selection excludes an owned, closer non-secluded safehouse");
+        bool selected = false, other = false;
+        for (const RadarBlip& b : g.blips) {
+            if (b.id == 0x7202) selected = b.longRange && b.palette == 11 && b.sprite == 0x74;
+            if (b.id == 0x7201) other = !b.longRange && b.palette == 11 && b.sprite == 0x74;
+        }
+        check(selected && other, "only the selected safehouse has a long-range blip, with the owned palette and safehouse sprite");
+        g.mission = Mission_Create("kena01");
+        s.updateBlips(g,true);
+        check(g.blips.empty(), "the first mission hides all safehouse radar blips");
+        g.mission.reset();
+        s.updateBlips(g,true); s.updateBlips(g,false);
+        check(g.blips.empty(), "disabling safehouse blips removes every unlocked entry's blip");
+
+        Game retry;
+        check(retry.safehouses.load(bytes), "save callback retry uses synthetic safehouse definitions");
+        Safehouses& retryHome = retry.safehouses;
+        retryHome.active_=0; retry.saveGame.setSafehouseOwned(0,true);
+        retry.player.pos[0]=5*4096;
+        retry.player.pos[1]=retry.player.pos[2]=0;
+        retryHome.setupOwned(retry);
+        retry.mission=Mission_Create("kena01"); // the existing Save prerequisites reject an active mission
+        retry.player.pos[0]=0;
+        retryHome.tick(retry);
+        check(retryHome.state_==Safehouses::kSaveRetry && retryHome.checkWait_==5 && !retryHome.cleanupWatch_,
+              "a failed Save cancels the old leave watcher and waits five frames for DefaultCallbacks");
+        retry.player.pos[0]=100*4096;
+        for (int i=0;i<4;++i) retryHome.tick(retry);
+        check(retryHome.active_==0 && retryHome.checkWait_==1,
+              "leaving during the stopped save retry does not invoke a cancelled cleanup callback");
+        retryHome.tick(retry);
+        check(retryHome.state_==Safehouses::kWatching && retryHome.cleanupWatch_,
+              "the fifth-frame DefaultCallbacks retry restores the outside-player cleanup watcher");
+        retryHome.tick(retry);
+        check(retryHome.active_==-1, "the newly registered leave watcher can clean up after the retry");
+
+        Game owned;
+        check(owned.safehouses.load(bytes), "owned-house synthetic definitions include the extracted heading offset");
+        Safehouses& home = owned.safehouses;
+        home.active_ = 0;
+        owned.player.pos[0] = 20*4096; owned.player.pos[1] = owned.player.pos[2] = 0;
+        check(home.setupDoorMarker(owned), "owned marker setup returns true for an outside player");
+        auto doorMarker = [&]() -> RadarBlip& {
+            return *std::find_if(owned.blips.begin(),owned.blips.end(),[](const RadarBlip& b) { return b.id == 0x7000; });
+        };
+        check(doorMarker().marker == 5 && doorMarker().markerSize == 0x3000 && doorMarker().inWorld &&
+              !doorMarker().onRadar && doorMarker().longRange && doorMarker().palette == 11 &&
+              doorMarker().markerColour == 6 && doorMarker().spriteScale == 0x1000,
+              "an owned door gets representation five, radius three, long range and green style two");
+        RadarBlip& retained = doorMarker();
+        retained.pos[0] = 2*4096; retained.markerAngle = 1234; retained.markerSize = 0x1001;
+        retained.chevronType = 2; retained.appear = 0x2345; retained.sprite = 17;
+        retained.inWorld = false; retained.onRadar = true; retained.palette = 7; retained.markerColour = 2;
+        retained.spriteScale = 0;
+        home.info_[0].marker[0] = 100*4096; // an already-valid marker keeps its own centre
+        check(home.setupDoorMarker(owned) && doorMarker().pos[0] == 2*4096 && doorMarker().markerAngle == 1234 &&
+              doorMarker().markerSize == 0x1001 && doorMarker().chevronType == 2 && doorMarker().appear == 0x2345 &&
+              doorMarker().sprite == 17 && doorMarker().inWorld && !doorMarker().onRadar &&
+              doorMarker().palette == 11 && doorMarker().markerColour == 6 && doorMarker().spriteScale == 0x1000,
+              "refreshing a valid owned marker changes only its style and preserves its centre, angle, radius and pop-in");
+        owned.player.pos[0] = 2*4096+0x1001;
+        check(home.setupDoorMarker(owned), "marker containment truncates radius squared before scaling, even at the exact fractional radius");
+        --owned.player.pos[0];
+        check(!home.setupDoorMarker(owned), "the preceding fixed-point position is inside the retained marker's sphere");
+        owned.player.pos[0] = 2*4096; owned.player.pos[2] = 0x1001;
+        check(home.setupDoorMarker(owned), "owned-marker containment also checks the player's height");
+        owned.removeBlip(0x7000); home.info_[0].marker[0] = 0;
+        owned.saveGame.setSafehouseOwned(0,true);
+        owned.player.pos[0] = owned.player.pos[1] = owned.player.pos[2] = 0;
+        home.setupOwned(owned);
+        auto hasDoor = [&] { return std::any_of(owned.blips.begin(),owned.blips.end(),[](const RadarBlip& b) { return b.id == 0x7000; }); };
+        check(home.state_ == Safehouses::kSetupOwned && home.checkWait_ == 5 && !hasDoor(),
+              "owned setup deletes the marker and waits five frames while the player is inside it");
+        for (int i = 0; i < 4; ++i) home.tick(owned);
+        check(home.state_ == Safehouses::kSetupOwned && home.checkWait_ == 1 && !hasDoor(),
+              "owned setup cannot show its marker or start saving before the retry deadline");
+        owned.player.pos[0] = 5*4096;
+        home.tick(owned);
+        check(home.state_ == Safehouses::kWatching && hasDoor() && doorMarker().inWorld,
+              "the fifth-frame retry shows the owned marker after the player has left its sphere");
+
+        doorMarker().inWorld = false; // Save's style three retains the Location for the later check.
+        owned.player.pos[0] = 4*4096; owned.player.pos[2] = 100*4096;
+        const uint32_t saves = owned.stats.timesSaved();
+        home.saveCheck(owned);
+        check(home.state_ == Safehouses::kSaveCheck && home.checkWait_ == 10 && !doorMarker().inWorld,
+              "post-save checking includes the four-unit XY boundary, ignores height and keeps the marker hidden");
+        owned.player.pos[0] = 100*4096;
+        for (int i = 0; i < 9; ++i) home.tick(owned);
+        check(home.state_ == Safehouses::kSaveCheck && home.checkWait_ == 1 && hasDoor() &&
+              owned.stats.timesSaved() == saves,
+              "post-save checking waits ten frames without saving again or running a cancelled cleanup watch");
+        home.tick(owned);
+        check(home.state_ == Safehouses::kWatching && doorMarker().inWorld && owned.stats.timesSaved() == saves,
+              "leaving the four-unit circle rearms owned setup rather than invoking Save");
+        owned.removeBlip(0x7000);
+        home.saveCheck(owned);
+        check(home.state_ == Safehouses::kMarkerBoundary,
+              "a missing owned Location stops the check instead of inventing its position");
+        auto old = bytes; old.resize(2032); std::memcpy(old.data(),"CTWSH001",8);
+        check(!home.load(old), "an old table without the owned heading offset cannot masquerade as the complete format");
+
+        Game rotated;
+        auto changedOffset = bytes;
+        const int32_t alongX[2] = {0x1000,0};
+        std::memcpy(changedOffset.data()+2032,alongX,sizeof alongX);
+        check(rotated.safehouses.load(changedOffset), "a synthetic owned heading offset loads independently of game data");
+        rotated.safehouses.active_ = 0; rotated.player.pos[0] = 20*4096;
+        rotated.safehouses.setupDoorMarker(rotated);
+        check(rotated.blips.back().markerAngle == 16380,
+              "owned marker direction uses the extracted local vector, including its X component");
+
+        Game styles;
+        const int32_t markerAt[3]{};
+        const struct { int style; bool world, radar; } visibility[] = {
+            {0,true,true}, {1,false,true}, {2,true,false}, {3,false,false}, {4,true,true}, {-1,true,true}
+        };
+        for (const auto& sample : visibility) {
+            styles.addChevron(markerAt,0xFFFFFFFF,0x7000,180,0,11,sample.style,0x3000);
+            check(styles.blips.back().inWorld == sample.world && styles.blips.back().onRadar == sample.radar,
+                  "chevron styles control world and radar rendering independently; unsigned styles above three keep defaults");
+        }
+
+        Game generic;
+        const int32_t zero[3]{};
+        std::copy(zero,zero+3,generic.player.pos);
+        generic.pickups.addGeneric(zero,0x27,0x7FFF);
+        generic.pickups.update(generic);
+        check(generic.pickups.list().size() == 1 && generic.pickups.list()[0].state == 1 &&
+              generic.pickups.list()[0].timer == 0 && generic.pickups.list()[0].hidden == 1,
+              "a generic pickup's collection hides it in state one with no respawn countdown");
+    }
+};
+
 int main() {
     SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
     check(Audio_Init() && Audio_Init(), "audio initialization is idempotent");
@@ -2078,7 +2763,7 @@ int main() {
     for (int i = 0; i < 50 && Audio_SfxPlaying(voice); ++i) SDL_Delay(20);
     check(!Audio_SfxPlaying(voice), "resumed sound effect finishes normally");
     hotwireIntro();
-    playerFrameIntegration(); vehicleEntry();
+    InteriorTestAccess::run(); GarageTestAccess::run(); ScriptGarageTestAccess::run(); ScreenFadeTestAccess::run(); DoorTestAccess::run(); SafehouseTestAccess::run(); playerFrameIntegration(); vehicleEntry();
     PlayerTestAccess::fightIdle(); SoundTestAccess::run(); CollisionTestAccess::run(); CollisionTestAccess::cameraTests(); CollisionTestAccess::minigameCamTests(); PropTestAccess::run(); PropDynamicsTestAccess::run();
     farDistance(); networkGoTo(); slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::lockedDoors(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); sinkingCarHelp(); straightLineDriving(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();
     Audio_Shutdown();

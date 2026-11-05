@@ -167,6 +167,7 @@ bool Game::startMission(const std::string& name) {
     std::unique_ptr<Mission> m = Mission_Create(name);
     if (!m) { std::fprintf(stderr, "no mission %s\n", name.c_str()); return false; }
     mission = std::move(m);
+    safehouses.setOnMission(*this,true); // mission launch cleans up an active non-purchasing safehouse handler
     mission->start(*this);
     return true;
 }
@@ -221,7 +222,10 @@ void Game::addChevron(const int32_t pos[3], uint32_t rgba, int id, int degrees, 
     RadarBlip& b = blips.back();
     b.markerColour = (uint8_t)(palette - 5);
     b.palette = (uint8_t)palette;   // ChangeBlipStyle(.., palette, style, 1, false): SetColour(palette - 5)
-    b.onRadar = style <= 3 && ((3 >> style) & 1);   // Marker::SetBlip
+    if ((uint32_t)style <= 3) { // ChangeBlipStyle leaves these flags unchanged for all other unsigned styles.
+        b.inWorld = !(style & 1);
+        b.onRadar = (3u >> style) & 1;
+    }
     b.markerAngle = (int16_t)((degrees - 180) * 0xB6);   // Marker::SetAngle(degrees - 180)
     b.chevronType = (uint8_t)type;
     b.markerSize = size;
@@ -275,9 +279,9 @@ void Game::renderWidescreenBars(int W, int H) const {
 }
 
 void Game::renderMissionHud(int W, int H) {
-    if (screenFade.alpha > 0.f) {   // cScreenFade: black over the picture
+    if (const uint32_t colour = screenFade.renderColour()) { // Render truncates level >>8, rather than alpha*255
         Hud_Begin(W, H);
-        Hud_Rect(0, 0, (float)W, (float)H, (uint32_t)(screenFade.alpha * 255.f));
+        Hud_Rect(0, 0, (float)W, (float)H, colour);
         Hud_End();
     }
     renderWidescreenBars(W, H);   // (cPda::Render: under every sprite list)

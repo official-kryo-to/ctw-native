@@ -33,6 +33,7 @@ public:
             setRoadNodesOff(roadsB_, false);
         }
     }
+    int id() const override { return SaveGame::kKenA01Id; }
     void start(Game& game) override {
         g_ = &game;
         loadText(game.dataDir, "KEN_A01");   // DoneIntro's InitMissionText("KEN_A01")
@@ -237,6 +238,7 @@ private:
     // DoPlaneIntro / cPreIntro::Begin: noon, Huang near the airport (so the city there is loaded), the plane over
     // the sea under the first camera, then his monologue on the plane (NewIntro1), faded in
     void doPlaneIntro() {
+        g_->safehouses.disable(*g_, true);   // FadedInit
         setTime(0xC000);
         placePlayer(1762.45f, -66.53f, 2.f);
         g_->scriptProps.push_back({kPlane, 8, {fx(1411.72f), fx(692.70f), fx(10.f)}, 0, 0});
@@ -1296,7 +1298,7 @@ private:
         if (garageOpened_) g_->garages.close(garage_);
         g_->removeBlip(4);
         // WorldImpl::PurchaseSafehouse((377.63, 22.86), true): the first safehouse, free (cSafehouseManager::Purchase)
-        g_->saveGame.setSafehouseOwned(0, true);
+        if (!g_->safehouses.purchase(*g_,0,true)) return; // stop at an unavailable required dependency
         // the apartment's building (group 13) bought: WorldImpl::SetSwapState(13, 1), its entry's state too
         if (g_->scriptSwaps.has(13, 1)) g_->scriptSwaps.set(*g_, 13, 1);
         g_->cutscene = g_->scriptCutscene = false;
@@ -1306,9 +1308,13 @@ private:
         wait(0x3C, [this] { passed(); });
     }
 
-    // SafehouseDoor: the safehouses are enabled again (not ported) and the garage gets its chevrons (CreateChevron at
+    // SafehouseDoor: the safehouses are enabled again and the garage gets its chevrons (CreateChevron at
     // -270 degrees, four, palette 11 (green), style 2: not on the radar; Marker::SetRadius(3))
-    void safehouseDoor() { g_->addChevron(kGarage, 0x40C040FF, 5, -270, 1, 11, 2, 0x3000); }
+    void safehouseDoor() {
+        g_->safehouses.disable(*g_, false);
+        g_->safehouses.setOnMission(*g_,false);
+        g_->addChevron(kGarage, 0x40C040FF, 5, -270, 1, 11, 2, 0x3000);
+    }
 
     void passed() {   // Passed: the markers go (the safehouse's chevrons), then WorldImpl::MissionFinished
         g_->removeBlip(5);
