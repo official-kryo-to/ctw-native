@@ -1580,6 +1580,14 @@ struct RadioTestAccess {
         radio.disableAmbientTrack(false);
         radio.stopPauseStream();
         check(radio.whichAmbience(game) != 0x16, "EndCutsceneMusic gives the stream back to the ambience");
+        // WhichAmbienceAmINear's x > 0x604000 test reads the player ped, not the car: the ped in the east, the car west;
+        // the rain test (cTimeCycle value 0x800) only picks between 23 and 24, or 1 and 3
+        game.playerCar = 0; game.cars[0].pos[0] = 0; game.player.pos[0] = 0x605000;
+        const int eastOfPed = radio.whichAmbience(game);
+        game.cars[0].pos[0] = 0x605000; game.player.pos[0] = 0;
+        const int westOfPed = radio.whichAmbience(game);
+        check((eastOfPed == 23 || eastOfPed == 24) && (westOfPed == 1 || westOfPed == 3),
+              "the airport or city ambience follows the player ped's x, not the car's");
         game.playerCar = 0; radio.key(SDL_SCANCODE_TAB,game);
         game.cars[0].act(Vehicle::Controls{},false,nullptr); game.cars[0].damage(255); radio.update(game);
         check(!radio.appOpen() && radio.playing_ == -1, "destroyed vehicle closes the radio and stops music");

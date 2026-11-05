@@ -202,14 +202,16 @@ void Radio::sync(Game& game) {
 // cWavStream::WhichAmbienceAmINear, for the music stream when no station plays: the pause stream (PlayPauseStream)
 // above all; else in the water (the player's cEntity +0x64 bit 1) the water loop 4; east of x = 1540 the airport (23,
 // 24 once the time cycle's rain value, cTimeCycle +0xE0, reaches 0x800), elsewhere the city (1, 3 in rain).
-// Not ported: the forced ambience (+0x10, ForceRadio), positional ambience (GetPositionalAmbience), a vehicle's own
-// in-water bit (the port has no boats) and the custom playlist (0x14, cSoundStreamOAL::StartCustom).
+// Not ported: the forced ambience (+0x10, ForceRadio) and the positional ambience (GetPositionalAmbience).
+// Not ported: a vehicle's own in-water bit (cPed::Vehicle: the port has no boats).
+// Not ported: the custom playlist (0x14: StartCustom and StopCustom need the device's playlist, which the port lacks).
+// Not ported: the saved-game code section the no-forced-ambience branch reads (GetCodeSectionOfSaveGame).
 int Radio::whichAmbience(Game& game) const {
     if (pauseStream_ != -1) return pauseStream_;
     if (game.player.inWater) return 4;
     const bool wet = game.world.timeCycle().value(28) >= 2048.f;
-    const int32_t x = game.playerCar >= 0 && game.playerCar < (int)game.cars.size()
-                        ? game.cars[game.playerCar].pos[0] : game.player.pos[0];
+    // the player ped's x (cPed +0x50, gPlayers[gLocalPlayerId]), not the car's: the listing reads the ped even in a car
+    const int32_t x = game.player.pos[0];
     return x > 0x604000 ? (wet ? 24 : 23) : (wet ? 3 : 1);
 }
 
