@@ -48,7 +48,8 @@ When a task says it is part of a fleet, AGENTS.md above still holds, and also:
   state (health, position, a flag something reads), not only the arithmetic of a helper. If the effect needs a part of the
   port that is missing and too big for this task, do not commit a shell: report it, with what is missing.
 - Do not write `Not ported` comments to satisfy the ledger. A ledger line for an iterator's internals or a compiler's helper
-  says `none: why`. A `Not ported` comment is for behaviour the player or the game would notice.
+  says `none: why`. A `Not ported` comment is for behaviour the player or the game would notice: one for a routine left
+  out, and its own calls' ledger lines say `not ported: in Class::Method` (that one comment covers them).
 - Do not build in your worktree. `python scripts/fleet_verify.py --syntax` to type-check, then commit, then
   `python scripts/fleet_verify.py` (run_in_background: it may queue for a build slot). Only `VERIFIED <sha>` counts.
 - `scripts/re/trace.py`, `callers.py` and `binread.py` read the local listing and binary from any worktree. Do not paste

@@ -224,10 +224,14 @@ def check(base):
                         errors.append(f'{LEDGER}: {what}: no such place {m2.group(1)}:{m2.group(2)}')
                 elif how.lower().startswith(('not ported', 'none:', 'stack', 'runtime')):
                     method = mangled_name(what)
-                    short = method.split('::')[-1]
+                    # a call inside a routine that is not ported as a whole ("not ported: in X::Y ...") is covered
+                    # by X::Y's one comment: no comment per helper
+                    inside = re.search(r'\bin (?:the )?([A-Za-z_]\w*::\w+|[A-Za-z_]\w+)', how)
+                    names = {method.split('::')[-1]} | ({inside.group(1).split('::')[-1]} if inside else set())
                     if how.lower().startswith('not ported') and not any(
-                            short in text and re.search(r'not ported', text, re.I) for text in code_text(code)):
-                        errors.append(f'{LEDGER}: {what}: no added Not ported comment names {short}')
+                            any(n in text for n in names) and re.search(r'not ported', text, re.I)
+                            for text in code_text(code)):
+                        errors.append(f'{LEDGER}: {what}: no added Not ported comment names {" or ".join(sorted(names))}')
                 else:
                     errors.append(f'{LEDGER}: {what}: "ported file:line" or "not ported: why"')
             else:
