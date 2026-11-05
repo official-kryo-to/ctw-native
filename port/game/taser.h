@@ -19,7 +19,7 @@
 //
 // Approximation: the original shocks again whenever the ped is not playing animation 0x10 (the shock animation
 // started by the hit's damage response, which the port does not have); the port waits that animation's length
-// from the ped sprite table instead. The shock scream (AddPedComment 9) is not ported.
+// from the ped sprite table instead.
 #pragma once
 #include <cstdint>
 

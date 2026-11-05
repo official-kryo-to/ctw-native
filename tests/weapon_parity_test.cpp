@@ -65,6 +65,17 @@ struct SoundTestAccess {
         }
         sound.stopSlots(sound.ped_);return count;
     }
+    static void armScream() {   // synthetic speech for comment type 9 (the shock scream), no game data
+        Sound& sound=TheSound();PedCommentTables& t=sound.commentTables_;
+        t.loaded=true;t.samples[0][9]={40,4};t.samples[1][9]={40,4};
+        t.timing[9].ownGap=t.timing[9].repeatGap=t.timing[9].randomGap=t.timing[9].peerGap=0;t.timing[9].nextAllowed=0;
+        std::fill_n(t.recentSmall,2,-1);std::fill_n(t.recentLarge,4,-1);
+        sound.commentHistory_.clear();sound.comments_[0].active=sound.comments_[1].active=false;
+    }
+    static int lastComment(uint32_t uid) {   // the comment type last queued for a ped, -1 if none
+        Sound& sound=TheSound();auto it=sound.commentHistory_.find(uid);
+        return it==sound.commentHistory_.end()?-1:it->second.type;
+    }
 };
 
 static void scene(Game& g) {
@@ -368,6 +379,7 @@ int main() {
         check(frames <= 4, "the dart crosses 6 units in a few frames (2.5 a frame)");
         check(g.peds.peds[0].body.health == 125, "the dart's hit is a jolt of the weapon's damage");
         const int charge = taser.tazer.charge;
+        SoundTestAccess::armScream();
         int shocks = 0;
         for (int i = 0; i < 300 && !Fires_PedOnFire(g, g.peds.peds[0].uid) && !g.peds.peds[0].body.dead; ++i) {
             const int before = g.peds.peds[0].body.health;
@@ -377,6 +389,7 @@ int main() {
             if (g.peds.peds[0].body.health < before) ++shocks;
         }
         check(Fires_PedOnFire(g, g.peds.peds[0].uid) && shocks == 6, "the sixth shock sets the ped on fire");
+        check(SoundTestAccess::lastComment(g.peds.peds[0].uid) == 9, "a shock makes the ped scream (comment type 9)");
         check(taser.tazer.charge < charge, "shocking drains the charge");
         check(taser.tazer.wireReady && taser.tazer.arcCount >= 10 && taser.tazer.arcCount < 30,
               "a shock draws the wire and a 10..29-point arc");

@@ -37,6 +37,9 @@ public:
     void playHud(int sample, int volume);                          // resident HUD channel, independent of world pause
     void conversation(Game& game, uint32_t uid);                    // native comment type 5, on-foot civilian speech
     void bulletHitPed(Game& game, uint32_t uid);                    // cAudioManager::AddBulletHitPed: a pain comment
+    // cAudioManager::AddPedComment(type, uid, true, volume, radius): the ped speaks the comment of that type (the
+    // taser's shock scream, type 9, volume 0x46, radius 0x258)
+    void addPedComment(Game& game, uint32_t uid, int type, int volume, int radius);
     void copWantsArrest(Game& game, uint32_t uid);
     // cAudioManager::PedThrownBackSfx: the player lands after being thrown (event 0x82, volume 0x1E, radius 200),
     // at most every 55 frames

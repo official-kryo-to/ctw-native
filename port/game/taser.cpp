@@ -122,6 +122,7 @@ void Tazer_Update(Game& g, Weapon& w, bool held) {   // cTazer::Update
                     if ((t.flags & 0x78) < 0x38) t.flags = (uint8_t)(((t.flags + 8) & 0x78) | (t.flags & 0x87));
                     if ((t.flags & 0x78) == 0x30) Fires_SetPedOnFire(g, ped->uid);   // the sixth shock
                     t.flags |= 0x80;
+                    TheSound().addPedComment(g, ped->uid, 9, 0x46, 0x258);   // the shock scream (cTazer::Update)
                     keep = true;
                 } else {   // let go: a zero-damage type-3 hit releases him
                     g.peds.fireHit(g, *ped, 0, g.player.pos);
