@@ -54,5 +54,10 @@ When a task says it is part of a fleet, AGENTS.md above still holds, and also:
 - `scripts/re/trace.py`, `callers.py` and `binread.py` read the local listing and binary from any worktree. Do not paste
   listings into comments or commits, and never commit what they print as data.
 - Do not commit to main, push, or merge. Leave your commits on your worktree's branch; the integrator takes them.
+- The steps: `scripts/re/find.py TEXT` finds symbols, `trace.py SYMBOL` prints instructions, `callers.py SYMBOL` the callers,
+  `binread.py ADDRESS COUNT [i32|q12..]` constants. Read the callees and the port code before writing. Fill in the ledger.
+  Keep the arithmetic exact. Test on synthetic data in `tests/`. `fleet_verify.py --syntax`, commit with sections `Ported:`,
+  `Not ported:` and `Verified:` ending `Co-Authored-By: Claude Haiku 5.5 <noreply@anthropic.com>`, then `fleet_verify.py` in
+  the background, fixing what it reports, until `VERIFIED <sha>` or you can say exactly why not.
 - Report only what happened: the branch and sha, what was ported, what was not and why, what `fleet_verify` printed last.
   If it is not verified, say so. Five lines at most.
