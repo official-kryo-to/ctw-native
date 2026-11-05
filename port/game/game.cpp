@@ -303,7 +303,7 @@ void Game::updateWorldObjects() {   // once per game frame, after the vehicles m
     for (auto& kv : fountains)
         for (auto& f : kv.second) f->process(*this);
     propDynamics.update(*this);
-    for (auto& d : doors) d->process();   // cDynDoorProp::Process
+    for (auto& d : doors) d->process();   // script-door animation; generic prop lifecycle: see doors-port.md
     for (int i = 0; i < garages.count(); ++i) {   // cGarage::Process: a moving door sounds (event 0x58) where it is
         const Garages::State st = garages.state(i);
         Collision::Prop door;

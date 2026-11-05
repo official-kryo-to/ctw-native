@@ -1881,6 +1881,109 @@ struct InteriorTestAccess {
     }
 };
 
+struct DoorTestAccess {
+    static void run() {
+        const int32_t zero[3]{};
+        DoorProp prop(zero, -69, 0x2800, 0x4000, 0);
+        check(prop.fwd[0] == -3823 && prop.fwd[1] == 1468 &&
+              prop.right[0] == 1468 && prop.right[1] == 3823,
+              "a script door's matrix uses quantized sine for both heading components");
+        const struct { uint8_t progress; int32_t fraction; } fractions[] = {
+            {100,0}, {99,164}, {90,1640}, {80,3278}, {75,4096}, {74,4096},
+            {51,4096}, {50,4096}, {26,4096}, {25,4096}, {24,3932}, {1,162}, {0,0}
+        };
+        for (const auto& sample : fractions) {
+            prop.progress_ = sample.progress;
+            check(prop.openFraction() == sample.fraction,
+                  "door opening reaches full width at progress 75 and closes below progress 25");
+        }
+        DoorProp wide(zero,0,0x8001,0xFFFF,0);
+        check(wide.halfWidth_ == (int16_t)0xC000 && wide.height_ == -1,
+              "door dimensions sign-extend the low short before the logical right shift and short store");
+        int32_t local[3] = {0x2345,-0x3456,0x4567}, separate[3];
+        prop.offsetInWorld(local,separate);
+        prop.offsetInWorld(local,local);
+        check(std::equal(local,local+3,separate), "a door offset loads its whole input before writing an aliased result");
+        DoorProp wrapped(zero,0,0x2800,0x4000,0);
+        wrapped.pos[0] = 0x7FFFFFFF; wrapped.pos[1] = (int32_t)0x80000000;
+        const int32_t step[3] = {1,-1,0};
+        wrapped.offsetInWorld(step,separate);
+        check(separate[0] == (int32_t)0x80000000 && separate[1] == 0x7FFFFFFF,
+              "door world offsets wrap 32-bit position additions");
+
+        Game g;
+        DoorHandler handler;
+        std::copy(zero,zero+3,g.player.pos);
+        const int32_t turn[3] = {-30,-25,0};
+        handler.turnTo(g,turn);
+        check(g.player.fwd[0] == -3146 && g.player.fwd[1] == -2621,
+              "script-door turning uses ATan2's 10430 constant and truncation before negation");
+
+        // Approach an enter door from beyond the initial two-unit circle. A vicinity event must not also
+        // consume the first frame of the one-frame FinishTurn wait it installs.
+        g.player.pos[0] = 0; g.player.pos[1] = 5*4096; g.player.pos[2] = 0;
+        handler.start(g,zero,0,DoorHandler::kEnter,[]{},true);
+        check(handler.nearState_ == &DoorHandler::doTurn && !handler.waitState_,
+              "an entry approach outside the circle waits for its one-unit vicinity callback");
+        g.player.pos[1] = 2*4096;
+        handler.tick(g);
+        check(handler.waitState_ == &DoorHandler::finishTurn && handler.waitFrames_ == 1 && !g.scriptWalk.on,
+              "a door vicinity event keeps the full newly scheduled one-frame turn wait");
+        handler.tick(g);
+        check(handler.waitState_ == &DoorHandler::openDoor && handler.waitFrames_ == 1,
+              "facing the far side and opening the door occur on separate frames");
+        handler.tick(g);
+        check(handler.waitState_ == &DoorHandler::finishWalking && handler.waitFrames_ == 5 &&
+              g.doors.back()->state_ == 1 && !g.player.collisionProof,
+              "opening starts the five-frame wait before collision-proof walking");
+        for (int i = 0; i < 4; ++i) handler.tick(g);
+        check(!g.player.collisionProof && !g.scriptWalk.on, "walking through the door cannot start a frame early");
+        handler.tick(g);
+        check(g.player.collisionProof && g.scriptWalk.on && handler.waitFrames_ == 90,
+              "the fifth frame begins walking through and the ninety-frame fallback");
+        std::copy(handler.through_,handler.through_+3,g.player.pos);
+        handler.waitFrames_ = 1; // both the vicinity event and the old fallback are due on this tick
+        handler.tick(g);
+        check(handler.waitState_ == &DoorHandler::finishClose && handler.waitFrames_ == 15 && !handler.nearState_,
+              "arriving through the door replaces the fallback with a complete fifteen-frame close wait");
+        bool completed = false;
+        handler.done_ = [&] { completed = true; };
+        for (int i = 0; i < 14; ++i) handler.tick(g);
+        check(!completed && handler.active(), "a door's completion callback waits all fifteen closing frames");
+        handler.tick(g);
+        check(completed && !handler.active() && !g.player.collisionProof && g.doors.empty(),
+              "finishing releases the door and collision flag before invoking its callback once");
+        handler.tick(g);
+        check(!handler.active(), "a completed handler has no surviving vicinity or timer callbacks");
+
+        DoorHandler leave;
+        leave.start(g,zero,0,DoorHandler::kLeave,[]{},true);
+        check(leave.nearState_ == &DoorHandler::doTurn && !leave.waitState_ && g.player.pos[1] == -3*4096,
+              "the leave branch registers a vicinity callback when its initial circle contains the player");
+        g.player.pos[1] = -10*4096;
+        DoorHandler outside;
+        outside.start(g,zero,0,DoorHandler::kLeave,[]{},false);
+        check(outside.waitState_ == &DoorHandler::finishTurn && outside.waitFrames_ == 1,
+              "the original leave branch starts turning immediately when its initial circle does not contain the player");
+
+        Game waiting;
+        waiting.player.pos[0] = 20*4096; waiting.player.pos[1] = 20*4096;
+        DoorHandler timeout;
+        int calls = 0;
+        timeout.start(waiting,zero,0,DoorHandler::kEnter,[&] { ++calls; },true);
+        timeout.finishWalking(waiting);
+        for (int i = 0; i < 89; ++i) timeout.tick(waiting);
+        check(timeout.waitState_ == &DoorHandler::closeDoor && timeout.waitFrames_ == 1,
+              "a player who never reaches the far side keeps the entire ninety-frame fallback wait");
+        timeout.tick(waiting);
+        check(timeout.waitState_ == &DoorHandler::finishClose && timeout.waitFrames_ == 15 && !timeout.nearState_,
+              "the timeout closes the door and invalidates its surviving vicinity callback");
+        for (int i = 0; i < 16; ++i) timeout.tick(waiting);
+        check(calls == 1 && waiting.doors.empty() && !timeout.active(),
+              "the timeout path completes exactly once without retaining a door or callback");
+    }
+};
+
 struct SafehouseTestAccess {
     static void run() {
         Game g;
@@ -2010,7 +2113,7 @@ int main() {
     Audio_SetSfxPaused(false);
     for (int i = 0; i < 50 && Audio_SfxPlaying(voice); ++i) SDL_Delay(20);
     check(!Audio_SfxPlaying(voice), "resumed sound effect finishes normally");
-    InteriorTestAccess::run(); SafehouseTestAccess::run(); playerFrameIntegration(); vehicleEntry();
+    InteriorTestAccess::run(); DoorTestAccess::run(); SafehouseTestAccess::run(); playerFrameIntegration(); vehicleEntry();
     PlayerTestAccess::fightIdle(); SoundTestAccess::run(); CollisionTestAccess::run(); CollisionTestAccess::cameraTests(); CollisionTestAccess::minigameCamTests(); PropTestAccess::run(); PropDynamicsTestAccess::run();
     slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();
     Audio_Shutdown();
