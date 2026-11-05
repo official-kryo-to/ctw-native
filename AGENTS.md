@@ -29,3 +29,24 @@ The port is 1:1 with the original `libGame.so`. Nothing is approximated or inven
 - Prove it: a regression test that needs no game data (synthetic inputs) and a headless run. The commit message lists
   what was ported and what was not, and why.
 - Write patch scripts with a file tool, not a shell heredoc (heredocs mangle `\n`).
+- Account for it in a ledger: `python scripts/re/port_check.py --skeleton SYMBOL...` lists every call and constant of the
+  routines, fill in where each went, and `python scripts/re/port_check.py` refuses names the binary does not have, calls
+  and constants nobody accounted for, words that admit a guess, and a change with no test.
+
+## Working as one of many agents
+
+When a task says it is part of a fleet, AGENTS.md above still holds, and also:
+
+- One family of routines, the one named in the task, at most 900 added lines. Found something else wrong? Say so in the
+  report; do not fix it here. Do not touch code the task does not need; no reformatting, no renames.
+- If what the task needs from the port is missing and it is more than the task itself, stop: make the part you can, with
+  `Not ported: <what> (<why>)` at the boundary, or report that nothing can be done. A commit that adds nothing true is
+  worse than no commit; "nothing to do, because ..." with evidence is a good result.
+- The port must reach it: a routine nothing calls is not ported. Name the caller. Same for a test: it runs in `ctest`.
+- Do not build in your worktree. `python scripts/fleet_verify.py --syntax` to type-check, then commit, then
+  `python scripts/fleet_verify.py` (run_in_background: it may queue for a build slot). Only `VERIFIED <sha>` counts.
+- `scripts/re/trace.py`, `callers.py` and `binread.py` read the local listing and binary from any worktree. Do not paste
+  listings into comments or commits, and never commit what they print as data.
+- Do not commit to main, push, or merge. Leave your commits on your worktree's branch; the integrator takes them.
+- Report only what happened: the branch and sha, what was ported, what was not and why, what `fleet_verify` printed last.
+  If it is not verified, say so. Five lines at most.

@@ -6,10 +6,20 @@ libGame.so.asm, not in the repository), labels kept, blank and comment lines dro
 as they start a line in the listing, e.g. _ZN4cGPS7ProcessEv."""
 import pickle
 import re
+import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+def repo_root():
+    """This checkout, or from a git worktree (which has no local analysis/) the main one."""
+    here = Path(__file__).resolve().parents[2]
+    if (here / 'analysis').exists():
+        return here
+    common = subprocess.run(['git', 'rev-parse', '--git-common-dir'], cwd=here, text=True, capture_output=True).stdout.strip()
+    return (here / common).resolve().parent if common else here
+
+
+ROOT = repo_root()
 ASM = ROOT / 'analysis' / '.i64_cache' / 'libGame.so.asm'
 CACHE = ROOT / 'analysis' / '.i64_cache' / 'asm_index.pkl'
 
