@@ -605,7 +605,7 @@ void Pedestrians::runOver(Game& g, Ped& p) {
         if (!wasDead && p.body.dead) {
             TheSound().pedDeath(p.body.pos, p.male, false);
             // cPed::HandlePreDead: a kill by the player's vehicle counts as the player's
-            if (g.playerCar >= 0 && &v == &g.cars[g.playerCar]) Stats_PedKilledByPlayer(g, p.subtype);
+            if (g.playerCar >= 0 && &v == &g.cars[g.playerCar]) Stats_PedKilledByPlayer(g, p.type, p.subtype);
         }
     }
 }
@@ -765,7 +765,7 @@ void Pedestrians::meleeHit(Game& g, Ped& p, int damage, int type, const int32_t 
         p.deadFrames = 0;
         p.rollFrames = -1;
         TheSound().pedDeath(p.body.pos, p.male, false);
-        if (fromPlayer) Stats_PedKilledByPlayer(g, p.subtype);   // cPed::HandlePreDead
+        if (fromPlayer) Stats_PedKilledByPlayer(g, p.type, p.subtype);   // cPed::HandlePreDead
         if (type == 0) Rand32Critical(100);
         if (fromPlayer) Stats_PlayerDamage(g, 0, type, effect);
         Plugins_EmitEvent(CTW_EVENT_PED_KNOCKED_DOWN, 0, -1, (int)p.uid);
@@ -797,7 +797,7 @@ void Pedestrians::bulletHit(Game& g, Ped& p, int damage, const int32_t dir[3], i
         p.deadFrames = 0;
         p.rollFrames = -1;
         TheSound().pedDeath(p.body.pos, p.male, false);   // cPed::SetDead -> PlayDeathSound
-        if (fromPlayer) Stats_PedKilledByPlayer(g, p.subtype);           // cPed::HandlePreDead
+        if (fromPlayer) Stats_PedKilledByPlayer(g, p.type, p.subtype);   // cPed::HandlePreDead
         if (fromPlayer) Stats_PlayerDamage(g, 0, type, effect);
         Plugins_EmitEvent(CTW_EVENT_PED_KNOCKED_DOWN, 0, -1, (int)p.uid);
         return;

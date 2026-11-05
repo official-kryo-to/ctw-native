@@ -287,11 +287,11 @@ void Fires::process(Game& g) {
                 if (p.body.dead || p.deadFrames >= 0) { f.out = true; break; }
                 if (g.frame & 1) break;
                 const int32_t from[3] = {f.pos[0], f.pos[1], f.pos[2]};
-                const int subtype = p.subtype;
+                const int type = p.type, subtype = p.subtype;
                 g.peds.fireHit(g, p, 1, f.byPlayer ? g.player.pos : from);
                 if (p.body.dead || p.deadFrames >= 0) {
                     f.out = true;
-                    if (f.byPlayer) Stats_PedKilledByPlayer(g, subtype);   // cPed::HandlePreDead: the fire's owner
+                    if (f.byPlayer) Stats_PedKilledByPlayer(g, type, subtype);   // cPed::HandlePreDead: the fire's owner
                 }
                 break;
             }

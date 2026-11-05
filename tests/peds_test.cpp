@@ -212,6 +212,22 @@ int main() {
     cop.subtype = 1;
     peds.dress(cop, 0);
     check(cop.male && cop.body.palUpper == 0x12, "cop subtypes use their uniform palette");
+    {   // cPed::HandlePreDead: the player's kill counts a gang kill when the ped's record has the gang flag (type 0 here)
+        const int32_t from[3] = {0, 4096, 0};
+        const uint16_t gangs = g.stats.data().gangKills, killed = g.stats.data().peopleKilled;
+        Pedestrians::Ped gangster, civilian;
+        gangster.type = 0;
+        civilian.type = 1;
+        g.peds.bulletHit(g, gangster, 200, from, 0, from, 1, true);
+        g.peds.bulletHit(g, civilian, 200, from, 0, from, 1, true);
+        check(gangster.body.dead && civilian.body.dead, "fatal player shots kill a gang member and a civilian");
+        check(g.stats.data().peopleKilled == killed + 2 && g.stats.data().gangKills == gangs + 1,
+              "a gang-flagged record counts a gang kill, a civilian's record does not");
+        Pedestrians::Ped gangsterByNpc;
+        gangsterByNpc.type = 0;
+        g.peds.bulletHit(g, gangsterByNpc, 200, from, 0, from, 1, false);
+        check(g.stats.data().gangKills == gangs + 1, "an NPC's kill of a gang member is not a player's gang kill");
+    }
 
     // Vehicle contact and damage have different thresholds in the original.
     g.vehicleInfos.resize(1);

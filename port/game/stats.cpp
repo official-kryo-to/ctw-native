@@ -327,10 +327,17 @@ void Stats_PlayerProcess(Game& g) {   // cPlayer::Process
     }
 }
 
-void Stats_PedKilledByPlayer(Game& g, int subtype) {   // cPed::HandlePreDead
+void Stats_PedKilledByPlayer(Game& g, int type, int subtype) {   // cPed::HandlePreDead
+    // Not ported: cStatsManager::IncFishesFed (cPed::HandlePreDead's first branch, taken for a ped whose virtual type
+    // query gives 0x36 and a damage effect 0xE). The attacker's virtual checks are not ported either: the callers
+    // pass fromPlayer instead.
     g.stats.incPeopleKilled();
     if (subtype == 1) g.stats.incCriminalsKilled();
-    // IncGangKills for ped types whose cPedInfoManager info has the gang flag (+0x25): not mapped yet
+    // cPedInfoManager::GetInfo(type, subtype)+0x25: a gang kill. Not ported: GetInfo does no bounds check, so a pair
+    // pedinfo.bin lacks reads a neighbouring record; here it counts no gang kill (CreateRandomPed gives a ped only
+    // records that exist, so this does not arise for the port's own peds).
+    const Pedestrians::Record* info = g.peds.record(type, subtype);
+    if (info && info->gangFlag()) g.stats.incGangKills();
 }
 
 void Stats_PlayerDamage(Game& g, int healthAfter, int type, int effect) {   // cPed::Damage

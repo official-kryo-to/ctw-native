@@ -184,6 +184,9 @@ public:
         std::array<uint8_t,7> enemies{}, friends{}; // cThreats: masks of native pedinfo record indices
         uint8_t weapons[2] = {0xFF, 0xFF}, chances[2] = {0, 0};   // sPedSubTypeInfo +0x20 / +0x22 (file +0x14 / +0x16)
         bool dropWeapon = true;                                  // +0x29 (file +0x1D)
+        // The gang flag: GetInfo's record +0x25 (file +0x19, the byte maleOnly reads). cPed::HandlePreDead counts a gang
+        // kill when it is set, and cPed::SetMale reads the same byte as male only. Init loads it; nothing here changes it.
+        bool gangFlag() const { return maleOnly; }
     };
     const Record* record(int type, int subtype) const;
     // cPed::cPed + SetPedType + SetMale (looks only); betweenTypeAndSex runs where CreateRandomPed's own work ends,
