@@ -1962,6 +1962,7 @@ void Game::updateHotwire() {
         for (Vehicle& v : cars) if (v.uid == uid) v.engineOn = false;
     };
     const bool showTimer = !suppressHotwireTimer && hotwireAttempts[cls] != 0;
+    hotwiring.hud = &hudText;   // the help text (HUDImpl::DisplayHelp: g_HelpText in g_DynamicHud)
     const bool started = hotwiring.start(dataDir, cls, showTimer, [this, uid, cls](bool success, bool quit) {
         Vehicle* car = nullptr;
         for (Vehicle& v : cars) if (v.uid == uid) car = &v;

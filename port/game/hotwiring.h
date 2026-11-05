@@ -23,11 +23,17 @@
 // has hotwired a car of the class before; when it runs out the alarm goes and the attempt fails.
 //
 // The camera is cMinigameCam (minigamecam.h, started by Game::updateHotwire).
-// Not ported yet: medium and hard mode (classes 2 and 3), the timer bar, the help text (HUDText's queue) and the
-// app's opening transition.
+// The app's intro (state 1) slides the transition offset (+0x17A) from (0x21E, 0) to (0, 0); the timer bar draws at
+// that offset. The help text (e_hwire.gxt string 4) goes to the HUD's queue on the first frame.
+// Not ported yet: medium and hard mode (classes 2 and 3); the outro (cPdaApp::ProcessMinigameOutro after
+// cHotWiringApp::Shutdown: the slide back, which needs the app to outlive its finish); the container's move with the
+// transition (cContainerWnd::SetPosition moves the dashboard and the sprite windows with the offset: here they stay at
+// rest and only the timer bar moves); the intro's 2-frame input delay (Gui::cPda::DelayInput); and HUDText::AddHelpToBrief
+// (the help text's mission brief entry: the port's HUD has no brief).
 #pragma once
 #include "stroke.h"
 #include "gfx/spriteset.h"
+#include "hudtext.h"
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -48,8 +54,22 @@ public:
     std::function<void(int sample, int volume)> playSfx;
     // the timer ran out (cHotWiringApp::Process: TryToTriggerAlarm, the engine off); it then finishes as hotwired
     std::function<void()> timedOut;
+    // the HUD the help text goes to (the game's hudText: HUDImpl::DisplayHelp / DeleteCurrentHelp)
+    HudText::Hud* hud = nullptr;
+
+    // cPdaApp's transition offset (+0x174 active, +0x176 start, +0x17A current, +0x17E target, +0x184 the t of the
+    // intro's ease, 0 to 4096 by 0xCC a frame)
+    struct Transition {
+        bool active = false;
+        int16_t start[2] = {0, 0}, cur[2] = {0, 0}, target[2] = {0, 0};
+        int32_t t = 0;
+        void set(int16_t ax, int16_t ay, int16_t bx, int16_t by);   // cPdaApp::SetTransitionOffset(Vec2d16, Vec2d16)
+        bool step();   // the intro's one frame; true when it is done (the app's state goes to 2)
+    };
+    const Transition& transition() const { return transition_; }
 
 private:
+    struct Tex { unsigned gl = 0; int w = 1, h = 1; };   // a sheet's texture and its size (cTexture::Width, +0x20)
     struct Sprite { int index = -1; float x = 0, y = 0; bool shown = true; float alpha = 1; uint16_t rotation = 0; int priority = 0; };
     void toApp(int x, int y, int W, int H, float& ax, float& ay) const;
     void drawSprite(const SpriteSet& set, unsigned tex, int tw, int th, const Sprite& s, int W, int H) const;
@@ -57,11 +77,17 @@ private:
     void winding(int sprite);                 // states 2..4: the turn and its arrow
     void ratchet();
     void finish(bool success, bool quit);
-    void drawTimer(int W, int H) const;       // MiniGameTimerBar::Render (RenderPostBGPreSprites, layer 5)
+    // MiniGameTimerBar::Render(ox, oy) (RenderPostBGPreSprites, layer 5 with the transition's offset)
+    void drawTimer(int ox, int oy, int W, int H) const;
 
     bool active_ = false;
     std::function<void(bool, bool)> done_;
     int state_ = 0;                            // +0x190
+    int pdaState_ = 0;                         // cPdaApp +0x138: 1 the intro, 2 running
+    Transition transition_;                    // +0x174 .. +0x184
+    bool helpShown_ = false;                   // +0x758
+    std::u16string help_;                      // the e_hwire.gxt string the help shows (+0x754 0x533 - 0x52F)
+    Tex timerFrame_, timerBar_;                // the frame (meta 1) and the bar (meta 0) textures
     bool touchDown_ = false;
     float touchX_ = 0, touchY_ = 0;
     // assets

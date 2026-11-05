@@ -2028,6 +2028,28 @@ static void sinkingCarHelp() {
           other.layout().pendingV() == 0, "under an app below 0x3C the alignment does not change");
 }
 
+// cHotWiringApp's intro: cPdaApp::SetTransitionOffset(0x21E, 0), then ProcessMinigameIntro a frame at a time. The
+// offset (the timer bar's offset) eases from the start to the target and stops there, the state going to 2.
+static void hotwireIntro() {
+    HotWiring::Transition t;
+    t.set(0x21E, 0, 0, 0);
+    check(t.cur[0] == 0x21E && t.cur[1] == 0 && !t.step() && t.cur[0] == 0x21E && t.t == 0xCC,
+          "the intro's first frame stays at the start and advances the ease by 0xCC");
+    int frames = 1, last = t.cur[0];
+    bool monotone = true;
+    while (!t.step() && frames < 60) {
+        ++frames;
+        if (t.cur[0] > last || t.cur[0] < 0) monotone = false;
+        last = t.cur[0];
+    }
+    check(t.cur[0] == 0 && t.cur[1] == 0 && frames < 60, "the intro ends on the target offset");
+    check(monotone, "the intro slides straight to the target without going past it");
+    check(t.step() && t.cur[0] == 0, "once there the intro is done and the offset stays put");
+    HotWiring::Transition still;
+    still.set(0, 0, 0, 0);
+    check(still.step(), "an intro with nothing to slide is done at once");
+}
+
 int main() {
     SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
     check(Audio_Init() && Audio_Init(), "audio initialization is idempotent");
@@ -2047,6 +2069,7 @@ int main() {
     Audio_SetSfxPaused(false);
     for (int i = 0; i < 50 && Audio_SfxPlaying(voice); ++i) SDL_Delay(20);
     check(!Audio_SfxPlaying(voice), "resumed sound effect finishes normally");
+    hotwireIntro();
     playerFrameIntegration(); vehicleEntry();
     PlayerTestAccess::fightIdle(); SoundTestAccess::run(); CollisionTestAccess::run(); CollisionTestAccess::cameraTests(); CollisionTestAccess::minigameCamTests(); PropTestAccess::run(); PropDynamicsTestAccess::run();
     farDistance(); networkGoTo(); slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::lockedDoors(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); sinkingCarHelp(); straightLineDriving(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();

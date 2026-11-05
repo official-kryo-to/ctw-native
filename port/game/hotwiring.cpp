@@ -6,6 +6,7 @@
 #include "gfx/assets.h"
 #include "os/gamefs.h"
 #include "os/pak.h"
+#include "text/gxt.h"
 #include <glad/gl.h>
 #include <algorithm>
 #include <cmath>
@@ -49,6 +50,18 @@ bool HotWiring::start(const std::string& dataDir, int hotwireClass, bool showTim
     if (!sheet_ || !Assets_TextureSize(sheet, &sheetW_, &sheetH_) || !alwaysSheet_ ||
         !Assets_TextureSize(alwaysSheet, &alwaysW_, &alwaysH_))
         return false;
+    // the timer's frame (meta 1) and bar (meta 0): each by its own sheet slot (a texture loaded or not: 0)
+    auto textureOf = [&slots](const SpriteDef& d, Tex& out) {
+        const int id = tableEntry(slots, d.sheetSlot + 1);
+        out.gl = Assets_Texture(id);
+        if (!Assets_TextureSize(id, &out.w, &out.h)) out.gl = 0;
+    };
+    textureOf(sprites_.sprites()[1], timerFrame_);
+    textureOf(sprites_.sprites()[0], timerBar_);
+    // the help text: e_hwire.gxt (InitAppText("HWIRE")), string 0x533 - 0x52F
+    GxtFile hwire;
+    if (!hwire.load(dataDir + "/e_hwire.gxt") || hwire.count() <= 4) return false;
+    std::u16string helpText = hwire.get(4);
     dashboard_ = tableEntry(backgrounds, 0x4E);
     frameLine_ = tableEntry(backgrounds, 0x4F);
     done_ = std::move(done);
@@ -87,8 +100,45 @@ bool HotWiring::start(const std::string& dataDir, int hotwireClass, bool showTim
     state_ = 0;
     finished_ = false;
     touchDown_ = false;
+    // the app's init (the intro, state 1), then the transition from (0x21E, 0) to (0, 0)
+    pdaState_ = 1;
+    transition_.set(0x21E, 0, 0, 0);
+    help_ = helpText;
+    helpShown_ = false;
     active_ = true;
     return true;
+}
+
+// cPdaApp::SetTransitionOffset(Vec2d16 a, Vec2d16 b): start and current at a, the target at b, the ease from 0
+void HotWiring::Transition::set(int16_t ax, int16_t ay, int16_t bx, int16_t by) {
+    active = true;
+    start[0] = cur[0] = ax;
+    start[1] = cur[1] = ay;
+    target[0] = bx;
+    target[1] = by;
+    t = 0;
+}
+
+// The intro's step. The ease is 3u^2 - 2u^3 with u = t / 4096 in 12 bits; each axis moves
+// start + trunc(ease x (target - start)) (the product's bits 12 and up, as the original's LSR #12 takes them).
+bool HotWiring::Transition::step() {
+    if (!active) return true;
+    if (cur[0] == target[0] && cur[1] == target[1]) return true;
+    const int64_t p = (int64_t)t * t;                               // SMULL X11, W10, W10
+    const int32_t a = (int32_t)(p >> 12);                          // SBFX X12, X11, #0xC, #0x20 (= LSR #0xC, low 32)
+    const int64_t q = (((int64_t)t * a) << 1) & 0xFFFFFFFE000LL;   // SMULL, LSL #1, AND with the 44-bit mask
+    const int64_t r = (int64_t)a * 0x3000 - q;                     // SMULL X11, W11, W13 (0x3000) then SUB
+    const uint32_t s = (uint32_t)((uint64_t)r >> 12);              // LSR #0xC: the ease, 0..4096
+    const int32_t dx = (int32_t)target[0] - start[0];
+    const int32_t dy = (int32_t)target[1] - start[1];
+    const int32_t nx = start[0] + (int32_t)((s * (uint32_t)dx) >> 12);   // MUL, ADD ... LSR#12 (32-bit)
+    const int32_t ny = start[1] + (int32_t)((s * (uint32_t)dy) >> 12);
+    cur[0] = (int16_t)nx;   // STRH to +0x17A
+    cur[1] = (int16_t)ny;   // STRH to +0x17C
+    t = (int32_t)((uint32_t)t + 0xCC);
+    // Not ported: cContainerWnd::SetPosition(cur) (the dashboard and the sprite windows move with the offset; here
+    // they stay at rest, and only the timer bar takes the offset)
+    return false;
 }
 
 void HotWiring::stop() {
@@ -134,6 +184,14 @@ void HotWiring::winding(int sprite) {
 void HotWiring::process(uint32_t frame, float timeOfDay) {
     (void)frame;
     if (!active_ || finished_) return;
+    // the intro (state 1) until it is done; the 2-frame input delay after it is not ported (see the header)
+    if (pdaState_ == 1 && transition_.step()) pdaState_ = 2;
+    // the help text, once: the original's DisplayHelp(text, 0, 0, false, true, false, true, null, 2, 3). Its
+    // justifications are not used by the port's HUD, and its brief entry is not ported (see the header)
+    if (!helpShown_ && !help_.empty()) {
+        if (hud) hud->displayHelp(help_, 0, false, true);
+        helpShown_ = true;
+    }
     exitAlpha_ = std::min(exitAlpha_ + 0.2f, 1.f);   // (the exit button fades in: cSprite +0x70 0.2 towards +0x7C 1)
     exit_.alpha = exitAlpha_;
     // cHotWiringApp::Process: the timer counts until the epilogue; when it runs out the alarm goes off, the engine
@@ -141,6 +199,7 @@ void HotWiring::process(uint32_t frame, float timeOfDay) {
     if (!epilogue_ && timer_) {
         if (++timerFrames_ >= timerLimit_) {
             if (timedOut) timedOut();
+            if (hud) hud->deleteCurrentHelp();   // the help's DeleteCurrentHelp, before the finish
             finish(true, false);
             return;
         }
@@ -297,32 +356,52 @@ void HotWiring::drawSprite(const SpriteSet& set, unsigned tex, int tw, int th, c
     glDisable(GL_TEXTURE_2D);
 }
 
-// MiniGameTimerBar::Render: the frame (meta 1) at the position, w x h of the sheet from (u, v); then
-// MiniGameTimerBar_LeftToRight::RenderBar, the bar (meta 0) at position + offset, trunc(w x passed / limit) wide.
-// SendVertices: texture coordinates in 1/2048 of the sheet, by 2048 / width (integer division). The app's transition
-// offset (+0x17A) is not ported (zero after the opening transition).
-void HotWiring::drawTimer(int W, int H) const {
-    if (!timer_ || finished_) return;
+// MiniGameTimerBar::Render(ox, oy): the frame and the bar are drawn only when both textures are loaded (the state 5
+// check). The frame is a strip of four vertices at the timer's position: (tx, ty), (tx, ty + h), (tx + w, ty),
+// (tx + w, ty + h), with the frame's texture coordinates. MiniGameTimerBar_LeftToRight::RenderBar then draws the bar
+// at the position + offset, trunc(bar w x frames / limit) wide, the same way. Every vertex is 16 bits (STRH) and
+// SendVertices adds the offset. The original stores y as 0x300 - oy - y (GL's y goes up); here y runs down, so y + oy
+// is the same place. The texture coordinates are 2048 / width (integer division) in 1/2048 of the sheet.
+void HotWiring::drawTimer(int ox, int oy, int W, int H) const {
+    if (!timer_ || finished_ || !timerFrame_.gl || !timerBar_.gl) return;
+    struct Vtx { uint16_t x, y, u, v; };
     const SpriteDef& frame = sprites_.sprites()[1];
     const SpriteDef& bar = sprites_.sprites()[0];
     const float left = appLeft(W, H), kx = W / (1024.f - left), ky = H / 768.f;
-    const int su = 0x800 / std::max(1, sheetW_), sv = 0x800 / std::max(1, sheetH_);
-    auto quad = [&](int x, int y, int w, int h, int u, int v) {
-        const float u0 = u * su / 2048.f, u1 = (u + w) * su / 2048.f, v0 = v * sv / 2048.f, v1 = (v + h) * sv / 2048.f;
-        glTexCoord2f(u0, v0); glVertex2f((x - left) * kx, y * ky);
-        glTexCoord2f(u1, v0); glVertex2f((x + w - left) * kx, y * ky);
-        glTexCoord2f(u1, v1); glVertex2f((x + w - left) * kx, (y + h) * ky);
-        glTexCoord2f(u0, v1); glVertex2f((x - left) * kx, (y + h) * ky);
+    // SendVertices: the four vertices of a strip, the offset added, the texture coordinates scaled
+    auto send = [&](const Vtx (&v)[4], const Tex& tex) {
+        const int su = 0x800 / std::max(1, tex.w), sv = 0x800 / std::max(1, tex.h);
+        glBindTexture(GL_TEXTURE_2D, tex.gl);
+        glBegin(GL_TRIANGLE_STRIP);
+        for (const Vtx& p : v) {
+            const int16_t x = (int16_t)(uint16_t)(p.x + ox), y = (int16_t)(uint16_t)(p.y + oy);
+            const uint16_t u = (uint16_t)(p.u * su), vv = (uint16_t)(p.v * sv);
+            glTexCoord2f((int16_t)u / 2048.f, (int16_t)vv / 2048.f);
+            glVertex2f((x - left) * kx, y * ky);
+        }
+        glEnd();
     };
-    const float f = (float)timerFrames_ / (float)timerLimit_;
-    const int width = std::clamp((int)(bar.w * f), -0x8000, 0x7FFF);
+    const int16_t tx = timerX_, ty = timerY_;
+    const uint16_t fw = frame.w, fh = frame.h, fu = frame.x, fv = frame.y;
+    const Vtx framed[4] = {
+        {(uint16_t)tx, (uint16_t)ty, fu, fv},
+        {(uint16_t)tx, (uint16_t)(ty + fh), fu, (uint16_t)(fv + fh)},
+        {(uint16_t)(tx + fw), (uint16_t)ty, (uint16_t)(fu + fw), fv},
+        {(uint16_t)(tx + fw), (uint16_t)(ty + fh), (uint16_t)(fu + fw), (uint16_t)(fv + fh)}};
+    // RenderBar: fraction = frames / limit (float), width = trunc(bar w x fraction), clamped to int16
+    const float fraction = (float)timerFrames_ / (float)timerLimit_;
+    const int bw = std::clamp((int)((float)bar.w * fraction), -0x8000, 0x7FFF);
+    const uint16_t bx = (uint16_t)(tx + timerOffX_), by = (uint16_t)(ty + timerOffY_);
+    const uint16_t bh = bar.h, bu = bar.x, bv = bar.y;
+    const Vtx barv[4] = {
+        {bx, by, bu, bv},
+        {bx, (uint16_t)(by + bh), bu, (uint16_t)(bv + bh)},
+        {(uint16_t)(bx + bw), by, (uint16_t)(bu + bw), bv},
+        {(uint16_t)(bx + bw), (uint16_t)(by + bh), (uint16_t)(bu + bw), (uint16_t)(bv + bh)}};
     glEnable(GL_TEXTURE_2D);
-    glBindTexture(GL_TEXTURE_2D, sheet_);
     glColor4f(1, 1, 1, 1);   // (xmmword_46AB40)
-    glBegin(GL_QUADS);
-    quad(timerX_, timerY_, frame.w, frame.h, frame.x, frame.y);
-    quad(timerX_ + timerOffX_, timerY_ + timerOffY_, (int16_t)width, bar.h, bar.x, bar.y);
-    glEnd();
+    send(framed, timerFrame_);
+    send(barv, timerBar_);
     glDisable(GL_TEXTURE_2D);
 }
 
@@ -336,7 +415,7 @@ void HotWiring::render(int W, int H) const {
     for (int layer = 6; layer >= 0; --layer) {
         if (layer == 6) drawBackground(dashboard_, 0x400 - 0x19F, 0x300 - 0x172, W, H);
         if (layer == 1) drawBackground(frameLine_, 0x400 - 0x1A2, 0x300 - 0x17A, W, H);
-        if (layer == 5) drawTimer(W, H);   // RenderPostBGPreSprites(+0x72C)
+        if (layer == 5) drawTimer(transition_.cur[0], transition_.cur[1], W, H);   // RenderPostBGPreSprites(+0x72C)
         for (const Sprite* s : all)
             if (s->priority == layer) drawSprite(sprites_, sheet_, sheetW_, sheetH_, *s, W, H);
         if (layer == 0) drawSprite(always_, alwaysSheet_, alwaysW_, alwaysH_, exit_, W, H);
