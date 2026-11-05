@@ -31,10 +31,11 @@ public:
     // false: stopped at an unavailable garage/achievement dependency before purchase side effects.
     bool purchase(Game& game, int index, bool free);
     void disable(Game& game, bool on);
+    void setOnMission(Game& game, bool on);
 
 private:
     enum State { kIdle, kWatching, kEntering, kSaving, kLeaving, kForSale, kBuyBoundary, kGarageBoundary,
-                 kSetupOwned, kSaveCheck, kMarkerBoundary };
+                 kSetupOwned, kSaveCheck, kMarkerBoundary, kSaveRetry };
     struct Info {
         int32_t marker[3], heading, delivery[3], deliveryHeading, sign[3], signHeading;
         int32_t price, index, status, garage[3], type;
@@ -52,6 +53,8 @@ private:
     void setupForSaleMarker(Game& game, bool on);
     void setupSaleProp();
     void buyCheck(Game& game);
+    void setup(Game& game);
+    void stopCallbacks();
     void cleanup(Game& game);
     void scan(Game& game);
     const Info& current() const { return info_[active_ >= 0 ? active_ : 0]; }
@@ -72,8 +75,9 @@ private:
     DoorHandler door_;
     Info initial_[21]{}, info_[21]{};
     int32_t doorPos_[21][3]{}, doorHeading_[21]{}, saleOffset_[2]{}, doorOffset_[2]{};
-    int count_ = 1, active_ = -1, nearest_ = -1, cursor_ = 0, managerWait_ = 0, saleWait_ = 0;
+    int count_ = 1, active_ = -1, nearest_ = -1, cursor_ = 0, managerWait_ = 0, saleWait_ = 0, buyWait_ = 0;
     bool loaded_ = false, saleMarker_ = false, disabled_ = false;
+    bool saleVicinity_ = false, cleanupWatch_ = false;
     std::unique_ptr<SaleProp> saleProp_;
     uint32_t salePickup_ = 0;
     int32_t salePos_[3]{};

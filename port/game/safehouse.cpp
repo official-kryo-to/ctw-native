@@ -103,7 +103,8 @@ void Safehouses::reset() {
     forced_ = false;
     waitFrames_ = 0;
     std::copy(std::begin(initial_), std::end(initial_), info_);
-    active_ = nearest_ = -1; cursor_ = managerWait_ = saleWait_ = checkWait_ = 0;
+    active_ = nearest_ = -1; cursor_ = managerWait_ = saleWait_ = buyWait_ = checkWait_ = 0;
+    saleVicinity_ = cleanupWatch_ = false;
     saleProp_.reset(); saleMarker_ = disabled_ = false; salePickup_ = 0;
 }
 
@@ -187,12 +188,13 @@ void Safehouses::setupForSaleMarker(Game& game, bool on) {
 
 // cSafehouseHandler::BuyCheck
 void Safehouses::buyCheck(Game& game) {
-    saleWait_ = 0;
+    stopCallbacks();
     if (current().status == 1 && saleMarker_ &&
         (int64_t)distanceSquared(game.player.pos,salePos_,3) <= (int64_t)0x3000*0x3000 && game.playerCar < 0) {
         if (game.wanted.level() > 1 || game.wanted.showCopIndicator(game.frame)) {
             game.contextHelp.displayMissionHelpKey(game,game.mainText(0xF8),true,0,true);
-            saleWait_ = 20;
+            buyWait_ = 20;
+            saleWait_ = 10; // the original falls through to Wait(10,Setup) after also queuing Wait(20,BuyCheck)
             return;
         }
         setupForSaleMarker(game,false);
@@ -210,6 +212,7 @@ void Safehouses::buyCheck(Game& game) {
 
 void Safehouses::cleanup(Game& game) {
     if (busy()) return;
+    stopCallbacks();
     game.removeBlip(kBlip);
     setupForSaleMarker(game,false);
     saleProp_.reset();
@@ -223,27 +226,44 @@ void Safehouses::disable(Game& game, bool on) {
     if (on && active_ >= 0) cleanup(game);
 }
 
+void Safehouses::setOnMission(Game& game, bool on) {
+    if (on && active_>=0) cleanup(game);
+    // Not ported: Cleanup while the legacy save continuation is busy (its AI/control and callback ownership
+    // are incomplete). Cleanup's existing busy boundary applies; sale and ordinary owned handlers stop normally.
+}
+
+void Safehouses::stopCallbacks() {
+    saleWait_ = buyWait_ = checkWait_ = 0;
+    saleVicinity_ = cleanupWatch_ = false;
+}
+
+void Safehouses::setup(Game& game) {
+    const Info& info = current();
+    if ((info.garage[0] || info.garage[1] || info.garage[2]) &&
+        !game.scriptGarages.setSafehouseLock(info.garage,info.status==1)) {
+        stopCallbacks();
+        state_ = kGarageBoundary;
+        return;
+    }
+    if (info.status!=1) { setupOwned(game); return; }
+    setupSaleProp();
+    state_ = kForSale;
+    if (!game.mission) setupForSaleMarker(game,true);
+    // Not ported: SetBeenNearForSaleSafehouse (the context tutorial's near-sale field is absent).
+    // SetState(DefaultCallbacks) invalidates the previous callback proxy, including an outstanding BuyCheck.
+    stopCallbacks();
+    if (game.mission) saleWait_ = 60;
+    else saleVicinity_ = true;
+    cleanupWatch_ = true;
+}
+
 void Safehouses::scan(Game& game) {
     if (disabled_ || state_ != kIdle) return;
     for (int check = 0; check < 5; ++check) {
         const Info& info = info_[cursor_];
         if ((uint32_t)(info.status-1) <= 1 && (int64_t)distanceSquared(info.marker,game.player.pos,2) < 0x1900000000LL) {
             active_ = cursor_;
-            if ((info.garage[0] || info.garage[1] || info.garage[2]) &&
-                !game.scriptGarages.setSafehouseLock(info.garage,info.status==1)) {
-                // Not ported: a required active garage-handler cleanup or unavailable definitions (see scriptgarages).
-                state_ = kGarageBoundary;
-                return;
-            }
-            if (info.status == 1) {
-                setupSaleProp();
-                state_ = kForSale;
-                if (!game.mission) setupForSaleMarker(game,true);
-                // Not ported: SetBeenNearForSaleSafehouse (the context tutorial's near-sale field is absent).
-                saleWait_ = game.mission ? 60 : 0;
-            } else if (!game.mission) {
-                setupOwned(game);
-            }
+            setup(game);
             return;
         }
         cursor_ = (cursor_+1)%count_;
@@ -314,7 +334,8 @@ void Safehouses::setupOwned(Game& game) {
         state_ = kMarkerBoundary;
         return;
     }
-    if (setupDoorMarker(game)) { state_ = kWatching; checkWait_ = 0; }
+    stopCallbacks();
+    if (setupDoorMarker(game)) { state_ = kWatching; cleanupWatch_ = true; }
     else {
         game.removeBlip(kBlip);
         state_ = kSetupOwned; checkWait_ = 5;
@@ -323,6 +344,7 @@ void Safehouses::setupOwned(Game& game) {
 
 // cSafehouseHandler::SaveCheck
 void Safehouses::saveCheck(Game& game) {
+    stopCallbacks();
     const auto marker = std::find_if(game.blips.begin(),game.blips.end(),[](const RadarBlip& b) { return b.id == kBlip; });
     if (marker == game.blips.end()) {
         // Stop at the missing owned Location; never substitute Info.marker for an unavailable handle's Position.
@@ -332,7 +354,7 @@ void Safehouses::saveCheck(Game& game) {
     // SetToCircularArea creates the XY area type: radius four, Contains scale one, signed 64-bit comparison.
     if ((int64_t)distanceSquared(game.player.pos,marker->pos,2) <= (int64_t)0x4000*0x4000) {
         state_ = kSaveCheck; checkWait_ = 10;
-    } else setupOwned(game);
+    } else setup(game);
 }
 
 // Legacy native save checks. Not ported: Save's full AI order, standing/control and world occupancy predicates
@@ -372,6 +394,7 @@ void Safehouses::forcePlayerStart(Game& game) {
 }
 
 void Safehouses::save(Game& game, bool forced) {
+    stopCallbacks();
     if (!loaded_) { state_ = kMarkerBoundary; return; } // owned marker needs the extracted heading offset
     setupDoorMarker(game);
     for (RadarBlip& b : game.blips) if (b.id == kBlip) { b.inWorld = false; b.onRadar = false; } // style 3
@@ -428,6 +451,10 @@ void Safehouses::walkOut(Game& game) {
 void Safehouses::tick(Game& game) {
     const State atStart = state_;
     const bool checkDue = checkWait_ > 0 && --checkWait_ == 0;
+    const bool setupDue = saleWait_ > 0 && --saleWait_ == 0;
+    const bool buyDue = buyWait_ > 0 && --buyWait_ == 0;
+    if (buyDue) buyCheck(game);
+    else if (setupDue) setup(game);
     door_.tick(game);
     if (state_ == kLeaving && waitFrames_ > 0 && --waitFrames_ == 0 && game.screenFade.level() != 0)
         game.screenFade.in(30);   // DelayFadeOnWalkout: FadeIn(30) while it is black
@@ -438,7 +465,7 @@ void Safehouses::tick(Game& game) {
         if (!game.mission) setNearestSafehouseBlipped(game,true,false);
         managerWait_ = 7;
     }
-    if (active_ >= 0 && !busy() && state_ != kSetupOwned && state_ != kSaveCheck &&
+    if (active_ >= 0 && cleanupWatch_ && !busy() &&
         (int64_t)distanceSquared(current().marker,game.player.pos,2) > (int64_t)0x53000*0x53000) {
         cleanup(game); return;
     }
@@ -448,28 +475,31 @@ void Safehouses::tick(Game& game) {
             state_ = kBuyBoundary;
             return;
         }
-        if (saleWait_ > 0 && --saleWait_ > 0) return;
-        if (game.mission) { setupForSaleMarker(game,false); saleWait_ = 60; return; }
-        if (!saleMarker_) setupForSaleMarker(game,true);
-        if ((int64_t)distanceSquared(game.player.pos,salePos_,2) <= (int64_t)0x7000*0x7000) buyCheck(game);
+        if (saleVicinity_ && (int64_t)distanceSquared(game.player.pos,salePos_,2) <= (int64_t)0x7000*0x7000) buyCheck(game);
         return;
     }
     if (state_ == kSetupOwned) {
-        if (atStart == kSetupOwned && checkDue) setupOwned(game);
+        if (atStart == kSetupOwned && checkDue) setup(game);
         return;
     }
     if (state_ == kSaveCheck) {
         if (atStart == kSaveCheck && checkDue) saveCheck(game);
         return;
     }
+    if (state_ == kSaveRetry) {
+        if (!checkDue) return;
+        state_ = kWatching; // Wait(5,DefaultCallbacks), not Setup and not the post-save SaveCheck
+        cleanupWatch_ = !doorMarkerContains(game);
+    }
     if (state_ != kWatching) return;
-    if (current().status != 2 || game.mission) {   // (cSafehouseManager::SetOnMission: the marker goes)
+    if (current().status != 2) {
         cleanup(game);
         return;
     }
     // DefaultCallbacks invokes Save immediately when contained, otherwise on entry. Save's failed checks wait
     // five frames before reinstalling DefaultCallbacks. The post-save ten-frame loop never invokes Save.
     if (checkWait_ > 0 || !doorMarkerContains(game)) return;
+    stopCallbacks(); // Save cancels the old leave watcher even when its prerequisites fail
     if (saveConditions(game)) save(game, false);
-    else checkWait_ = 5;
+    else { state_ = kSaveRetry; checkWait_ = 5; }
 }

@@ -156,6 +156,7 @@ bool Game::startMission(const std::string& name) {
     std::unique_ptr<Mission> m = Mission_Create(name);
     if (!m) { std::fprintf(stderr, "no mission %s\n", name.c_str()); return false; }
     mission = std::move(m);
+    safehouses.setOnMission(*this,true); // mission launch cleans up an active non-purchasing safehouse handler
     mission->start(*this);
     return true;
 }

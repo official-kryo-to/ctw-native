@@ -2243,11 +2243,25 @@ struct SafehouseTestAccess {
         std::copy(s.salePos_,s.salePos_+3,g.player.pos);
         g.wanted.setLevel(2,false,true);
         s.buyCheck(g);
-        check(s.saleWait_ == 20 && s.saleMarker_, "buy checking keeps the marker and waits twenty frames above one wanted star");
+        check(s.saleWait_ == 10 && s.buyWait_ == 20 && s.saleMarker_ && !s.cleanupWatch_ && !s.saleVicinity_,
+              "wanted BuyCheck schedules both the twenty-frame buy callback and its ten-frame Setup fall-through, cancelling watches");
+        s.saleProp_->position[0]=INT32_MAX;
+        g.player.pos[0]=100*4096; g.player.pos[1]=10*4096; g.player.pos[2]=0;
+        for (int i=0;i<9;++i) s.tick(g);
+        check(s.saleWait_==1 && s.buyWait_==11 && !s.cleanupWatch_ && s.saleProp_->position[0]==INT32_MAX,
+              "the sale setup callback retains all ten frames while the older cleanup watcher is stopped");
+        s.tick(g);
+        check(s.saleWait_==0 && s.buyWait_==0 && s.cleanupWatch_ && s.saleVicinity_ &&
+              s.saleProp_->position[0]==101*4096 && s.salePickup_==pickup,
+              "the tenth-frame Setup refreshes the retained sign and pickup, and DefaultCallbacks invalidates the old buy timer");
+        for (int i=0;i<10;++i) s.tick(g);
+        check(s.buyWait_==0 && s.saleWait_==0 && s.state_==Safehouses::kForSale,
+              "the superseded twenty-frame BuyCheck cannot fire after Setup installed a new callback generation");
         g.wanted.reset(); // the synthetic game has no wanted-rating table; reset supplies the zero-star state.
+        std::copy(s.salePos_,s.salePos_+3,g.player.pos);
         g.player.pos[2] = 0x3001;
         s.buyCheck(g);
-        check(s.saleWait_ == 10 && s.saleMarker_, "sale-marker containment checks height through its spherical vtable target");
+        check(s.saleWait_ == 10 && !s.buyWait_ && s.saleMarker_, "sale-marker containment checks height and schedules Setup alone on failure");
         g.player.pos[2] = 0;
         s.buyCheck(g);
         check(s.state_ == Safehouses::kBuyBoundary && !s.saleMarker_ && !s.salePickup_ && g.pickups.list().empty() &&
@@ -2255,6 +2269,12 @@ struct SafehouseTestAccess {
               "a valid buy check removes sale icons and stops before unavailable control and sale-app dependencies");
         s.cleanup(g);
         check(!s.saleProp_ && s.active_ == -1, "handler cleanup deletes the for-sale prop");
+        s.active_=1; s.setup(g);
+        s.setOnMission(g,false);
+        check(s.active_==1 && s.saleProp_, "clearing on-mission state leaves a supported safehouse handler intact");
+        s.setOnMission(g,true);
+        check(s.active_==-1 && !s.saleProp_ && !s.saleMarker_ && !s.saleWait_ && !s.buyWait_,
+              "mission launch cleans up a supported active safehouse and cancels all of its pending callbacks");
 
         Game garageBoundary;
         auto withGarage = bytes;
@@ -2332,6 +2352,28 @@ struct SafehouseTestAccess {
         g.mission.reset();
         s.updateBlips(g,true); s.updateBlips(g,false);
         check(g.blips.empty(), "disabling safehouse blips removes every unlocked entry's blip");
+
+        Game retry;
+        check(retry.safehouses.load(bytes), "save callback retry uses synthetic safehouse definitions");
+        Safehouses& retryHome = retry.safehouses;
+        retryHome.active_=0; retry.saveGame.setSafehouseOwned(0,true);
+        retry.player.pos[0]=5*4096;
+        retry.player.pos[1]=retry.player.pos[2]=0;
+        retryHome.setupOwned(retry);
+        retry.mission=Mission_Create("kena01"); // the existing Save prerequisites reject an active mission
+        retry.player.pos[0]=0;
+        retryHome.tick(retry);
+        check(retryHome.state_==Safehouses::kSaveRetry && retryHome.checkWait_==5 && !retryHome.cleanupWatch_,
+              "a failed Save cancels the old leave watcher and waits five frames for DefaultCallbacks");
+        retry.player.pos[0]=100*4096;
+        for (int i=0;i<4;++i) retryHome.tick(retry);
+        check(retryHome.active_==0 && retryHome.checkWait_==1,
+              "leaving during the stopped save retry does not invoke a cancelled cleanup callback");
+        retryHome.tick(retry);
+        check(retryHome.state_==Safehouses::kWatching && retryHome.cleanupWatch_,
+              "the fifth-frame DefaultCallbacks retry restores the outside-player cleanup watcher");
+        retryHome.tick(retry);
+        check(retryHome.active_==-1, "the newly registered leave watcher can clean up after the retry");
 
         Game owned;
         check(owned.safehouses.load(bytes), "owned-house synthetic definitions include the extracted heading offset");

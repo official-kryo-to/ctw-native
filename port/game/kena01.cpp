@@ -1130,6 +1130,7 @@ private:
     // -270 degrees, four, palette 11 (green), style 2: not on the radar; Marker::SetRadius(3))
     void safehouseDoor() {
         g_->safehouses.disable(*g_, false);
+        g_->safehouses.setOnMission(*g_,false);
         g_->addChevron(kGarage, 0x40C040FF, 5, -270, 1, 11, 2, 0x3000);
     }
 
