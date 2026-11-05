@@ -31,9 +31,9 @@ void Sound::bulletHitPed(Game& game,uint32_t uid) {
 void Sound::addPedComment(Game& game,uint32_t uid,int type,int volume,int radius) {
     // cAudioManager::AddPedComment with its bool set: the ped whose 16-bit id is 0x38 gets nothing (CMP W2,#0x38);
     // the sound system being up (+0x2D90, as in bulletHitPed) and comments on (+0x30C5) are checked in commentAt.
-    // Not ported: cPedComment::GetComment's sample choice by the speaker's gender, ethnicity and cop flag (GetInfo,
-    // GetEthnicType): commentAt takes the range of the ped's body set instead; the bool-clear form of cPedComment::Add
-    // (a speaker that is not a ped) has no caller in the port yet
+    // Not ported: cPedComment::GetComment's sample choice by gender, cop flag (GetInfo), ethnicity (GetEthnicType):
+    // commentAt takes the range of the ped's body set instead.
+    // Not ported: the bool-clear form of cPedComment::Add (a speaker that is not a ped); no caller in the port passes it.
     if((uint16_t)uid==0x38)return;
     commentAt(game,uid,type,volume,radius,(uint32_t)(OS_TimeAccurate()*1000.0));
 }
