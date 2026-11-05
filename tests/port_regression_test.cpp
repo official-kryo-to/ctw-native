@@ -1975,6 +1975,74 @@ struct GarageTestAccess {
     }
 };
 
+struct ScriptGarageTestAccess {
+    static bool locked(const ScriptGarages& s,int id) { return s.records_[id].locked; }
+    static std::vector<uint8_t> table(const std::vector<std::array<int32_t,3>>& points) {
+        std::vector<uint8_t> b(456);
+        std::memcpy(b.data(),"CTWGAR01",8);
+        for (int i=0;i<27;++i) {
+            std::memcpy(b.data()+24+i*16,points[i%points.size()].data(),12);
+            const int32_t type = i==1 ? 3 : i==0 || i==3 ? 0 : 2;
+            std::memcpy(b.data()+36+i*16,&type,4);
+        }
+        return b;
+    }
+    static void run() {
+        const std::vector<std::array<int32_t,3>> points = {{0,0,0},{100*4096,0,0},{200*4096,0,0},{300*4096,0,0}};
+        Garages physical;
+        check(physical.load(GarageTestAccess::records(points)), "typed garage tests have synthetic physical areas");
+        ScriptGarages s;
+        check(s.load(table(points),physical) && s.count()==27 && s.active_==26 && s.total_==27,
+              "typed definitions add all 27 records and remove the initially locked type-three entry");
+        check(s.positions_[0].id==0 && s.positions_[1].id==2 && s.positions_[2].id==3 && s.positions_[26].id==1 &&
+              s.positions_[0].z==0x100 && s.records_[0].centre[1]==0x4CCC,
+              "adding after removal preserves the displaced inactive position and packs Z by logical shift four");
+        int32_t at[3] = {0,0x4CCC,0x1000};
+        check(s.forSafehouse(at)==0 && s.closest(at,false,false,3,UINT32_MAX)==-1 &&
+              s.closest(at,false,true,3,UINT32_MAX)==1,
+              "typed lookup filters types and includes locked records only when requested");
+        s.records_[0].handler = 0; s.records_[0].locked = true;
+        check(s.closest(at,false,true,0,0xE10)==-1 && s.forSafehouse(at)==0,
+              "active records require includeActive but bypass the inactive locked filter");
+        const uint8_t active = s.active_;
+        check(!s.setSafehouseLock(at,true) && s.active_==active && s.records_[0].handler==0 && s.records_[0].locked,
+              "locking an active storage handler stops before any lock or position-list mutation");
+        check(s.setSafehouseLock(at,false) && !s.records_[0].locked && s.records_[0].handler==0,
+              "unlocking follows the original branch without cleaning up an active handler");
+        s.records_[0].handler = -1;
+        s.positions_[0].flag = 2; s.cursor_ = 9;
+        check(s.setSafehouseLock(at,true) && s.records_[0].locked && s.active_==25 && s.cursor_==0 &&
+              s.positions_[0].id==26 && s.positions_[25].id==0 && s.positions_[25].flag==0,
+              "locking an inactive handler clears its leave flag and swaps the last active packed record into its slot");
+        check(s.forSafehouse(at)==-1 && s.setSafehouseLock(at,false) && s.active_==26 && s.positions_[25].id==0,
+              "unlock reinstates a locked safehouse at the active prefix's end");
+        check(s.closest(at,true,true,0,0)==-1,
+              "a garage exactly at the unsigned squared-distance limit is not selected");
+        s.records_[3].centre[0]=0; s.records_[3].centre[1]=0x4CCC; s.records_[3].centre[2]=0x1000;
+        check(s.forSafehouse(at)==0, "equal-distance typed garages retain the first entry");
+        s.records_[3].centre[0]=1<<28;
+        at[0]=1;
+        check(s.forSafehouse(at)==0, "typed lookup retains the original unsigned truncated distance metric");
+        at[0]=0; s.records_[0].centre[0]=4096;
+        check(s.forSafehouse(at)==3 && s.lockTarget(at)==-1,
+              "lookup narrows after the logical 24-bit shift, while the lock's full signed distance rejects that aliased far garage");
+        check(s.setSafehouseLock(at,true) && !s.records_[3].locked,
+              "a full-distance-rejected lock is the original no-op rather than a fabricated nearby match");
+        s.records_[0].centre[0]=0; s.records_[3].centre[0]=300*4096;
+        at[0]=6*4096;
+        check(s.lockTarget(at)==-1, "the lock radius excludes squared distance 0x24000000");
+        --at[0];
+        check(s.lockTarget(at)==0, "the immediately preceding fixed coordinate is within the original lock radius");
+        check(s.lockAllSafehouses() && s.records_[0].locked && s.records_[3].locked && !s.records_[21].locked,
+              "locking all safehouses changes type-zero entries only within the first 21 records");
+        s.records_[0].locked=false; s.records_[3].handler=1;
+        check(!s.lockAllSafehouses() && !s.records_[0].locked,
+              "an unavailable active-handler dependency prevents a partially applied all-house lock");
+        ScriptGarages missing;
+        check(!missing.setSafehouseLock(at,false), "missing typed definitions are an explicit boundary, not successful unlocks");
+    }
+};
+
 struct ScreenFadeTestAccess {
     static void run() {
         ScreenFade fade;
@@ -2200,6 +2268,32 @@ struct SafehouseTestAccess {
               garageBoundary.pickups.list().empty(),
               "setup stops before sale props or markers when it needs an unavailable script-garage lock");
 
+        Game connected;
+        const std::vector<std::array<int32_t,3>> garagePoints = {{4096,0,0}};
+        check(connected.garages.load(GarageTestAccess::records(garagePoints)) &&
+              connected.scriptGarages.load(ScriptGarageTestAccess::table(garagePoints),connected.garages) &&
+              connected.safehouses.load(withGarage) && connected.safehouses.initializeGarageLocks(connected),
+              "safehouse initialization applies its locks to synthetic typed garage definitions");
+        connected.player.pos[0]=100*4096; connected.player.pos[1]=10*4096;
+        connected.safehouses.tick(connected);
+        check(connected.safehouses.state_==Safehouses::kForSale && connected.safehouses.saleProp_ &&
+              connected.safehouses.saleMarker_ && ScriptGarageTestAccess::locked(connected.scriptGarages,0),
+              "a for-sale house with an inactive garage creates its real sign and marker after the exact lock operation");
+        connected.money=10000;
+        check(connected.safehouses.purchase(connected,1,false) && connected.money==7500 &&
+              connected.saveGame.safehouseOwned(1) && !ScriptGarageTestAccess::locked(connected.scriptGarages,0),
+              "purchasing a garage-equipped house debits its price, unlocks the garage and persists ownership");
+        connected.safehouses.reset();
+        check(connected.safehouses.initializeGarageLocks(connected) && ScriptGarageTestAccess::locked(connected.scriptGarages,0),
+              "fresh manager initialization locks a saved owned house until LoadSaveInfo replays its purchase");
+        connected.saveGame.setCurrentSafehouse(0);
+        connected.safehouses.forcePlayerStart(connected);
+        check(!ScriptGarageTestAccess::locked(connected.scriptGarages,0),
+              "loading replays free purchases for owned houses, including their garage unlocks");
+        connected.safehouses.disable(connected,true);
+        check(ScriptGarageTestAccess::locked(connected.scriptGarages,0) && connected.safehouses.disabled_,
+              "disabling safehouses locks the supported script garages before handler cleanup");
+
         g.money = 10000;
         s.info_[1].garage[0] = 4096;
         check(!s.purchase(g,1,false) && g.money == 10000 && !g.saveGame.safehouseOwned(1),
@@ -2210,6 +2304,13 @@ struct SafehouseTestAccess {
               g.stats.data().spentOnProperty == spent+2500,
               "a purchase without a garage debits its exact price, records property spending and persists ownership");
         check(s.purchase(g,1,true) && g.money == 7500, "a free script purchase does not debit money again");
+        Game lastHouse;
+        check(lastHouse.safehouses.load(bytes), "the last-house boundary uses synthetic safehouse definitions");
+        for (int i=0;i<20;++i) lastHouse.saveGame.setSafehouseOwned(i,true);
+        lastHouse.money=10000;
+        check(!lastHouse.safehouses.purchase(lastHouse,20,false) && lastHouse.money==10000 &&
+              !lastHouse.saveGame.safehouseOwned(20),
+              "a purchase needing the unported final-house reward stops before charging or changing ownership");
 
         g.player.pos[0] = 0; g.player.pos[1] = 0; g.player.pos[2] = 0;
         s.info_[0].status = 1;
@@ -2349,7 +2450,7 @@ int main() {
     Audio_SetSfxPaused(false);
     for (int i = 0; i < 50 && Audio_SfxPlaying(voice); ++i) SDL_Delay(20);
     check(!Audio_SfxPlaying(voice), "resumed sound effect finishes normally");
-    InteriorTestAccess::run(); GarageTestAccess::run(); ScreenFadeTestAccess::run(); DoorTestAccess::run(); SafehouseTestAccess::run(); playerFrameIntegration(); vehicleEntry();
+    InteriorTestAccess::run(); GarageTestAccess::run(); ScriptGarageTestAccess::run(); ScreenFadeTestAccess::run(); DoorTestAccess::run(); SafehouseTestAccess::run(); playerFrameIntegration(); vehicleEntry();
     PlayerTestAccess::fightIdle(); SoundTestAccess::run(); CollisionTestAccess::run(); CollisionTestAccess::cameraTests(); CollisionTestAccess::minigameCamTests(); PropTestAccess::run(); PropDynamicsTestAccess::run();
     slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();
     Audio_Shutdown();

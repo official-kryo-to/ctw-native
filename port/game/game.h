@@ -45,6 +45,7 @@
 #include "hotwiring.h"
 #include "doors.h"
 #include "garages.h"
+#include "scriptgarages.h"
 #include "markers.h"
 #include "hudtext.h"
 #include "contexthelp.h"
@@ -76,6 +77,7 @@ public:
     Collision collision;
     PropLibrary props;                       // street furniture (cDynamicPropManager)
     Garages garages;                         // cGarageManager: garages.dat and the doors (kind-1 props)
+    ScriptGarages scriptGarages;             // typed garage definitions and inactive safehouse locks
     Markers markers;                         // the mission markers in the world (iPosition's shapes)
     void stepBlips();                        // the radar blips' pop-in, once a frame
     int16_t blipStagger_ = 0;                // cAreaManager +8: how long the next new blip waits to pop in

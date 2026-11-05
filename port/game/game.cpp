@@ -118,6 +118,8 @@ bool Game::init(const std::string& data, const std::string& mods) {
         fprintf(stderr, "wanted_tables.bin missing or invalid: no wanted level (run scripts/setup_game.py)\n");
     if (!markers.load(dataDir)) fprintf(stderr, "marker_tables.bin missing or invalid: markers are white (run scripts/setup_game.py)\n");
     if (!garages.load(dataDir)) fprintf(stderr, "garages.dat missing: no garages\n");
+    if (!scriptGarages.load(dataDir,garages) || !safehouses.initializeGarageLocks(*this))
+        fprintf(stderr, "script garage definitions unavailable: safehouse garage operations stop at that boundary\n");
     if (!weather.init(dataDir))
         fprintf(stderr, "weather_tables.bin missing or invalid: the weather does not change (run scripts/setup_game.py)\n");
     weather.reset(*this, 0);

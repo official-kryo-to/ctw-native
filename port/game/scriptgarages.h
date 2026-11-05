@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Kryo.to
+// See LICENSE in the repository root.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+class Garages;
+
+// Typed script garage definitions and their lock/position-list operations. These are separate from the
+// physical door manager. Not ported: CheckGarages, the two vehicle-storage handlers and car preserver
+// (their vehicle/control/resource dependencies are incomplete). An operation requiring them returns false
+// before mutation; an inactive garage can still be locked/unlocked exactly. See scriptgarages-port.md.
+class ScriptGarages {
+public:
+    bool load(const std::string& dataDir, const Garages& physical);
+    bool load(const std::vector<uint8_t>& bytes, const Garages& physical);
+    int count() const { return count_; }
+    bool ready() const { return ready_; }
+    int closest(const int32_t pos[3], bool includeActive, bool includeLocked, int type, uint32_t limit) const;
+    int forSafehouse(const int32_t pos[3]) const;
+    bool canSetSafehouseLock(const int32_t pos[3], bool locked) const;
+    bool setSafehouseLock(const int32_t pos[3], bool locked);
+    bool lockAllSafehouses();
+
+private:
+    struct Record {
+        int physical = -1, type = 0, handler = -1;
+        bool locked = false;
+        int32_t centre[3]{};
+    };
+    struct Position {
+        int32_t x = 0, y = 0;
+        int16_t z = 0;
+        uint8_t id = 0, flag = 0;
+    };
+    static_assert(sizeof(Position) == 12, "packed script position");
+    int add(const int32_t pos[3], int type, const Garages& physical);
+    void addPosition(const int32_t pos[3]);
+    int positionIndex(int id) const;
+    bool canRemove(int id) const;
+    void remove(int id);
+    void reinstate(int id);
+    int lockTarget(const int32_t pos[3]) const;
+    std::array<Record,27> records_{};
+    std::array<Position,27> positions_{};
+    int count_ = 0;
+    uint8_t total_ = 0, active_ = 0;
+    uint16_t cursor_ = 0;
+    bool ready_ = false;
+    friend struct ScriptGarageTestAccess;
+};

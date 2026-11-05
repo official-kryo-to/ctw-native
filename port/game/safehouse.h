@@ -13,9 +13,8 @@ class Game;
 // leave a four-unit XY circle before rearming setup. See safehouses-port.md for the full disassembly inventory.
 // Not ported: the PDA save-slot app and Save's full AI-order/control/occupancy prerequisites (those native APIs
 // are incomplete). The existing direct-slot save/door continuation remains partial. Its walk-out fade and
-// control timing also need the missing secondary fade, camera restore and entity-area cleanup dependencies.
-// Not ported: script-garage locks/storage and the sale app/control handoff (those subsystems are absent);
-// the other-house setup and purchase paths stop at those boundaries.
+// control timing still need camera restore and entity-area cleanup dependencies.
+// Not ported: active script-garage storage handlers and the sale app/control handoff (those subsystems are absent).
 class Safehouses {
 public:
     Safehouses();
@@ -25,10 +24,11 @@ public:
     void forcePlayerStart(Game& game);      // the existing partial save/load continuation starts here
     bool busy() const { return state_ == kEntering || state_ == kSaving || state_ == kLeaving; }
     void reset();                           // native initialization state
+    bool initializeGarageLocks(Game& game);
     void render(Game& game) const;
     void updateBlips(Game& game, bool on);
     void setNearestSafehouseBlipped(Game& game, bool on, bool secludedOnly);
-    // false: stopped at the unported script-garage dependency, before applying any purchase side effect.
+    // false: stopped at an unavailable garage/achievement dependency before purchase side effects.
     bool purchase(Game& game, int index, bool free);
     void disable(Game& game, bool on);
 

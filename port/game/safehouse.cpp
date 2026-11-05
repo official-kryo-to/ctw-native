@@ -77,8 +77,24 @@ bool Safehouses::load(const std::vector<uint8_t>& bytes) {
     std::memcpy(saleOffset_, bytes.data()+2024, sizeof saleOffset_);
     std::memcpy(doorOffset_, bytes.data()+2032, sizeof doorOffset_);
     count_ = 21; loaded_ = true;
-    // Not ported: Init's script-garage lock calls (GarageManager's typed positions, handlers and storage are absent).
     reset();
+    return true;
+}
+
+bool Safehouses::initializeGarageLocks(Game& game) {
+    if (!loaded_ || !game.scriptGarages.ready()) return false;
+    for (int i=0;i<count_;++i) {
+        const Info& info = info_[i];
+        if ((info.garage[0] || info.garage[1] || info.garage[2]) &&
+            !game.scriptGarages.canSetSafehouseLock(info.garage,info.status!=2)) return false;
+    }
+    for (int i=0;i<count_;++i) {
+        const Info& info = info_[i];
+        if (info.garage[0] || info.garage[1] || info.garage[2])
+            game.scriptGarages.setSafehouseLock(info.garage,info.status!=2);
+    }
+    // Init repeats locks when overwriting some initial statuses with 3. With no live handlers, removing an
+    // already-inactive position does nothing, so replaying each final lock in definition order is equivalent.
     return true;
 }
 
@@ -203,7 +219,7 @@ void Safehouses::cleanup(Game& game) {
 
 void Safehouses::disable(Game& game, bool on) {
     disabled_ = on;
-    // Not ported: SetAllSafehouseGaragesLocked (the script garage position/handler subsystem is absent).
+    if (on && !game.scriptGarages.lockAllSafehouses()) return; // stop before required active-handler cleanup
     if (on && active_ >= 0) cleanup(game);
 }
 
@@ -213,9 +229,9 @@ void Safehouses::scan(Game& game) {
         const Info& info = info_[cursor_];
         if ((uint32_t)(info.status-1) <= 1 && (int64_t)distanceSquared(info.marker,game.player.pos,2) < 0x1900000000LL) {
             active_ = cursor_;
-            if (active_ != 0 && (info.garage[0] || info.garage[1] || info.garage[2])) {
-                // Not ported: Setup's required script-garage lock/unlock (the typed garage handlers are absent).
-                // Stop before creating a prop or door marker. Entry zero keeps its pre-existing save path.
+            if ((info.garage[0] || info.garage[1] || info.garage[2]) &&
+                !game.scriptGarages.setSafehouseLock(info.garage,info.status==1)) {
+                // Not ported: a required active garage-handler cleanup or unavailable definitions (see scriptgarages).
                 state_ = kGarageBoundary;
                 return;
             }
@@ -238,16 +254,22 @@ void Safehouses::scan(Game& game) {
 bool Safehouses::purchase(Game& game, int index, bool free) {
     if (!loaded_ || index < 0 || index >= count_) return false;
     Info& info = info_[index];
-    if (info.garage[0] || info.garage[1] || info.garage[2]) {
-        // Not ported: typed script-garage lookup, unlock, handler cleanup and position-list reinstate.
-        // Stop before deducting money: the required operation cannot be completed by the native garage renderer.
+    const bool garage = info.garage[0] || info.garage[1] || info.garage[2];
+    if (garage && !game.scriptGarages.canSetSafehouseLock(info.garage,false)) return false;
+    int owned = 0;
+    for (int i=0;i<21;++i) owned += game.saveGame.safehouseOwned(i) || i==index;
+    if (!(game.saveGame.data()[SaveGame::kScript + 0x7AE + 7]&1) && owned==21) {
+        // Not ported: achievement 7's DisplayRewardMessage and CheckFor100PercentComplete (reward/completion
+        // subsystems are absent). Stop before this purchase instead of silently omitting its required reward.
         return false;
     }
     if (!free) { game.giveMoney(0u-(uint32_t)info.price); game.stats.addSpentOnProperty((uint32_t)info.price); }
+    if (garage) game.scriptGarages.setSafehouseLock(info.garage,false);
     info.status = 2;
     game.saveGame.setSafehouseOwned(index,true);
+    if (active_==index && state_!=kIdle && garage) game.scriptGarages.setSafehouseLock(current().garage,false);
+    // UpdateBlips has the same signed count/status loop as Purchase's final Info.Blip loop.
     updateBlips(game,true);
-    // Not ported: trade-achievement 7 after exactly 21 owned safehouses (trade achievement save API is absent).
     return true;
 }
 
@@ -333,10 +355,15 @@ bool Safehouses::saveConditions(Game& game) const {
 }
 
 void Safehouses::forcePlayerStart(Game& game) {
+    for (int i=0;i<count_;++i) if (game.saveGame.safehouseOwned(i) && !purchase(game,i,true)) {
+        state_ = kGarageBoundary;
+        return; // LoadSaveInfo replays free purchases, including each owned garage's unlock.
+    }
     const int saved = game.saveGame.currentSafehouse();
+    if (saved==-1) game.saveGame.setCurrentSafehouse(0);
     active_ = saved >= 0 && saved < count_ ? saved : 0;
-    if (active_ != 0 && (current().garage[0] || current().garage[1] || current().garage[2])) {
-        // Not ported: LoadSaveInfo's required garage unlock before starting this handler (script garages absent).
+    if (current().status==2 && (current().garage[0] || current().garage[1] || current().garage[2]) &&
+        !game.scriptGarages.setSafehouseLock(current().garage,false)) {
         state_ = kGarageBoundary;
         return;
     }
