@@ -136,8 +136,7 @@ bool HotWiring::Transition::step() {
     cur[0] = (int16_t)nx;   // STRH to +0x17A
     cur[1] = (int16_t)ny;   // STRH to +0x17C
     t = (int32_t)((uint32_t)t + 0xCC);
-    // Not ported: cContainerWnd::SetPosition(cur) (the dashboard and the sprite windows move with the offset; here
-    // they stay at rest, and only the timer bar takes the offset)
+    // cContainerWnd::SetPosition(cur): the container's offset is cur; drawnPosition reads it for every window
     return false;
 }
 
@@ -317,6 +316,9 @@ void HotWiring::ratchet() {
 }
 
 void HotWiring::drawBackground(int texture, float x, float y, int W, int H) const {   // cBg::Render
+    const auto at = drawnPosition(x, y);   // the window tree moves with the container's offset
+    x = at.first;
+    y = at.second;
     int tw = 1, th = 1;
     const unsigned gl = texture ? Assets_Texture(texture) : 0;
     if (!gl || !Assets_TextureSize(texture, &tw, &th)) return;
@@ -350,7 +352,8 @@ void HotWiring::drawSprite(const SpriteSet& set, unsigned tex, int tw, int th, c
     for (int i = 0; i < 4; ++i) {
         const float px = vx[i] * c + vy[i] * sn, py = -vx[i] * sn + vy[i] * c;
         glTexCoord2f(u[i] / tw, v[i] / th);
-        glVertex2f((s.x + px - left) * kx, (s.y + py) * ky);
+        const auto at = drawnPosition(s.x + px, s.y + py);   // the sprite window's offset (cContainerWnd::SetPosition)
+        glVertex2f((at.first - left) * kx, at.second * ky);
     }
     glEnd();
     glDisable(GL_TEXTURE_2D);

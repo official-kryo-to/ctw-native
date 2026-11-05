@@ -2048,6 +2048,14 @@ static void hotwireIntro() {
     HotWiring::Transition still;
     still.set(0, 0, 0, 0);
     check(still.step(), "an intro with nothing to slide is done at once");
+    // mid-intro, the dashboard is drawn where it rests plus the container's offset (the whole app slides in)
+    HotWiring app;
+    app.intro().set(0x21E, 0, 0, 0);
+    for (int i = 0; i < 3; ++i) app.intro().step();
+    const int16_t mid = app.transition().cur[0];
+    const auto dash = app.drawnPosition(0x400 - 0x19F, 0x300 - 0x172);
+    check(mid != 0x21E && mid != 0 && dash.first == (0x400 - 0x19F) + mid && dash.second == 0x300 - 0x172,
+          "mid-intro the dashboard is drawn at its rest position plus the container's offset");
 }
 
 int main() {

@@ -25,11 +25,10 @@
 // The camera is cMinigameCam (minigamecam.h, started by Game::updateHotwire).
 // The app's intro (state 1) slides the transition offset (+0x17A) from (0x21E, 0) to (0, 0); the timer bar draws at
 // that offset. The help text (e_hwire.gxt string 4) goes to the HUD's queue on the first frame.
+// The whole app slides with the offset: the dashboard, the sprite windows and the timer bar.
 // Not ported yet: medium and hard mode (classes 2 and 3); the outro (cPdaApp::ProcessMinigameOutro after
-// cHotWiringApp::Shutdown: the slide back, which needs the app to outlive its finish); the container's move with the
-// transition (cContainerWnd::SetPosition moves the dashboard and the sprite windows with the offset: here they stay at
-// rest and only the timer bar moves); the intro's 2-frame input delay (Gui::cPda::DelayInput); and HUDText::AddHelpToBrief
-// (the help text's mission brief entry: the port's HUD has no brief).
+// cHotWiringApp::Shutdown: the slide back, which needs the app to outlive its finish); the intro's 2-frame input delay
+// (Gui::cPda::DelayInput); and HUDText::AddHelpToBrief (the help text's mission brief entry: the port's HUD has no brief).
 #pragma once
 #include "stroke.h"
 #include "gfx/spriteset.h"
@@ -37,6 +36,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 
 class HotWiring {
 public:
@@ -67,6 +67,12 @@ public:
         bool step();   // the intro's one frame; true when it is done (the app's state goes to 2)
     };
     const Transition& transition() const { return transition_; }
+    Transition& intro() { return transition_; }   // (the intro's steps; the tests drive it frame by frame)
+    // where a window drawn at (x, y) in the app's space is drawn: the container's offset is added to every window (the
+    // original's cWnd::PositionScreenSpace sums the chain, and cContainerWnd::SetPosition moves the chain)
+    std::pair<float, float> drawnPosition(float x, float y) const {
+        return {x + transition_.cur[0], y + transition_.cur[1]};
+    }
 
 private:
     struct Tex { unsigned gl = 0; int w = 1, h = 1; };   // a sheet's texture and its size (cTexture::Width, +0x20)
