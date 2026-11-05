@@ -592,18 +592,15 @@ bool Traffic::setWandering(Game& g, Vehicle& v, uint32_t flags, int32_t factor, 
     return true;
 }
 
-// Not ported, in this routine's Process and its callees:
-//  - cWanderRoadsUnderPhysics::AddRejoin, with its cRejoinNetworkInVehicle, the cSeats::Get of the seat's ped and the
-//    sTaskIn it builds: the pending rejoin (+0xF3) is set only by cWanderRoadsUnderPhysics::Reset, which no caller in
-//    the listing reaches; the port's driver starts with its rejoin.
-//  - cWanderRoadsUnderPhysics::GetNextNode with a target (+0x18), with its cTarget::GetWorldPos, cBaseNode::Pos,
-//    Normalise, cNodeId::NeighbourCount, cNodeId::NeighbourIndex and cWorldNodeData::GetRandomNode: the port's task has
-//    no target, and the spline picks its own nodes. Its no-node result, the +0xF2 finish (sTaskOut 0x101), is never raised.
-//  - cNodeId::Node and the flags bit 17 clear (AND 0xFFFDFFFF) in the target branch: it needs the node the target sits
-//    on, which the port does not look up.
-//  - cAISpline::Extract: the rails start from the spline's position and direction, not from its node pair.
-//  - the helicopter radius limits 0x5000 and 0x1400: the car's ClassId 0x2C is cHeli's, and the port has no AI helicopters.
-//  - iAITask::HandleDriveBy: no drive-by in the port.
+// Each target's radius is clamp(speed / 2, 0x2800, 0xA000) x factor, from the spline's target (SetRadius).
+// Not ported: cWanderRoadsUnderPhysics::AddRejoin, with cRejoinNetworkInVehicle, the rejoin object it makes: the pending rejoin (+0xF3) is set only by Reset, which no caller reaches.
+// Not ported: cSeats::Get, the seat's ped that AddRejoin hands its sTaskIn: the port has no subtask objects.
+// Not ported: cTarget::GetWorldPos, cBaseNode::Pos, Normalise, cNodeId::NeighbourCount, cNodeId::NeighbourIndex and cWorldNodeData::GetRandomNode in GetNextNode's target branch: the port's task has no target (+0x18), and the spline picks its own nodes.
+// Not ported: the +0xF2 finish (sTaskOut 0x101), GetNextNode's no-node result, which is never raised.
+// Not ported: cNodeId::Node and the flags bit 17 clear (AND 0xFFFDFFFF) in the target branch: it needs the node the target sits on.
+// Not ported: cAISpline::Extract: the rails start from the spline's position and direction, not from its node pair.
+// Not ported: the helicopter radius limits 0x5000 and 0x1400: the car's ClassId 0x2C is cHeli's, and the port has no AI helicopters.
+// Not ported: iAITask::HandleDriveBy at this+0x98: no drive-by in the port.
 void Traffic::wanderUnderPhysics(Game& g, Vehicle& v, Driver& d) {   // cWanderRoadsUnderPhysics::Process
     d.cop = v.playerDriving() || v.driverIsCop();   // +0xF4, read each frame: the player drives it, or a cop does
     if (!drivingProps_.ok()) { d.lastFrame = g.frame; return; }
