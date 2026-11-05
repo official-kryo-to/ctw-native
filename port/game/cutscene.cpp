@@ -148,10 +148,11 @@ bool Game::startSinkingCar(int style, std::function<void(bool)> done) {
     // view's left (qword_47F010), the app's own camera until a script restores the player's (EndCutscene)
     // cSinkingCarApp::Init (the car's branch): HUDImpl::DisplayHelp(0x19C, font 0, frames 999999999, showNow, clear,
     // false, no callback, h 1, v 3), with the app of type 0x55 (its cPdaApp +0x144) running.
-    // Not ported: the mission brief entry, HUDText::AddHelpToBrief (its cScriptTextTree, cScriptText and their SameAsLastItem,
-    // GetHead, Init, Add and CloseBranch, plus the heading GlobalText 0x11E); and the MissionText fallback, taken
-    // when GetNumberOfGlobalStrings is below 0x19C (a text that is not there is not shown). Both are behaviour the
-    // player can see in the mission brief, so they stay out of this change until the brief tree is ported.
+    // Not ported: the mission brief entry, HUDText::AddHelpToBrief: cScriptTextTree::SameAsLastItem, cScriptText::cScriptText,
+    //   cScriptTextTree::GetHead, cScriptText::Init, cScriptTextTree::Add, cScriptTextTree::CloseBranch and the heading
+    //   GlobalText 0x11E (the mission brief tree is not in the port, and the player reads it).
+    // Not ported: the MissionText fallback, taken when GetNumberOfGlobalStrings is below 0x19C (MissionText, index
+    //   id - count - 1); a text that is not there is not shown.
     if (started) {
         const std::u16string help = mainText(0x19C);
         if (!help.empty())
