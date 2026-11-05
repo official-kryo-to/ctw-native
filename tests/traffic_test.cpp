@@ -80,10 +80,18 @@ struct TrafficTestAccess {
         driver.spline.set(game.roads,0,1,0,0,1,false,vehicle.uid&255);
         driver.underPhysics=driver.following=driver.aimValid=true;driver.noSlowing=noSlowing;
         driver.lineActive=true;   // a straight line under way: its flags are the ones given (no AddGoto this frame)
+        driver.reacting=true;     // keeps the speed value given (no GetRoadSpeed this frame)
         driver.speedValue=255;driver.lastFrame=game.frame;
         traffic.drivers_[vehicle.uid]=driver;
         traffic.wanderUnderPhysics(game,vehicle,traffic.drivers_.at(vehicle.uid));
         return traffic.drivers_.at(vehicle.uid).controls;
+    }
+    // AIDriving::towards at the spline's target, speed value 255, with the given avoiding flag: what the line must yield
+    static Vehicle::Controls expected(Traffic& traffic,Game& game,Vehicle& vehicle,bool avoiding) {
+        int32_t aim[3];
+        AISpline::worldPos(game.roads,traffic.drivers_.at(vehicle.uid).spline.target(2),vehicle.uid&255,aim);
+        aim[2]=0;
+        return AIDriving::towards(vehicle,traffic.drivingProps_,aim,255<<12,nullptr,avoiding);
     }
     static bool props(Traffic& traffic,const std::string& path) { return traffic.drivingProps_.load(path); }
     static bool stuck(const Traffic& traffic,uint32_t uid) { return traffic.drivers_.at(uid).stuck; }
@@ -408,9 +416,12 @@ int main() {
     for (int i=0;i<3;++i) game.traffic.update(game);
     check(npc.physicsActive() && game.traffic.controls(npc.uid).throttle>0,
           "a driver driving away follows the road under physics instead of returning to rails");
-    const auto slowing=TrafficTestAccess::approach(game.traffic,game,npc,false).throttle;
-    const auto straight=TrafficTestAccess::approach(game.traffic,game,npc,true).throttle;
-    check(straight>slowing,"a straight line with flags bit 29 does not slow for its target (AIDriving::towards avoiding)");
+    for (bool avoiding : {false,true}) {
+        const auto controls=TrafficTestAccess::approach(game.traffic,game,npc,avoiding);
+        const auto expected=TrafficTestAccess::expected(game.traffic,game,npc,avoiding);
+        check(controls.throttle==expected.throttle && controls.steer==expected.steer && controls.noReverse==expected.noReverse,
+              "a straight line passes its flags bit 29 to AIDriving::towards as avoiding (no slowing for its target)");
+    }
     npc.seatUser[0]=-1;game.traffic.update(game);
     check(game.traffic.count()==0,"traffic releases a driver task when its seat becomes empty");
     {   // cPopulationManager::Update rolls Rand32Critical(Total()) even for an empty profile: the generator moves on
