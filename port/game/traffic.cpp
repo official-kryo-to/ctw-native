@@ -480,44 +480,10 @@ Vehicle::Controls Traffic::controls(uint32_t uid) const {
     return it==drivers_.end() ? Vehicle::Controls{} : it->second.controls;
 }
 
-// Global-road branch of CopyInfoTo / GetClosestNode. Sector and dynamic vehicle networks are not present here.
+// cRejoinNetworkInVehicle::CopyInfoTo with the task's flags (iAITask +0xC): the spline from the link the car is on,
+// with its parameter there. The link is remembered for ten frames (see CopyInfoTo).
 bool Traffic::copyRoadPosition(Game& g,const Vehicle& v,Driver& d,int32_t& distance) {
-    const RoadNetwork& rn=g.roads;
-    int from=-1,to=-1; int32_t ratio=0;
-    for (int pass=0;pass<3 && from<0;++pass) {
-        int32_t best=0xFA0000;
-        const int32_t extent=pass==2 ? 0xFA0000 : 0x12C000;
-        for (int i=0;i<rn.count();++i) {
-            const auto& n=rn.node(i);
-            if (n.flags & 0x800) continue;
-            int32_t a[3]; rn.pos(i,a);
-            if (std::abs((int64_t)a[0]-v.pos[0])>=extent || std::abs((int64_t)a[1]-v.pos[1])>=extent) continue;
-            for (int k=0;k<rn.linkCount(i);++k) {
-                const int j=rn.link(i,k);
-                if (j<0 || j>=rn.count() || (rn.node(j).flags&0x800)) continue;
-                int32_t b[3], delta[3],direction[3]; rn.pos(j,b);
-                int64_t forward=0,square=0;
-                for (int t=0;t<3;++t) { delta[t]=b[t]-a[t]; square+=(int64_t)delta[t]*delta[t]; forward+=(int64_t)v.fwd[t]*(b[t]-v.pos[t]); }
-                if ((!pass && forward<1) || !square) continue;
-                const int32_t length=isqrt64(square);
-                int64_t projection=0;
-                for (int t=0;t<3;++t) { direction[t]=(int32_t)(((int64_t)delta[t]*4294967296LL/length)>>20); projection+=(int64_t)direction[t]*(v.pos[t]-a[t]); }
-                const int32_t along=std::clamp((int32_t)(projection>>12),0,length);
-                const int32_t x=a[0]+mulq(direction[0],along), y=a[1]+mulq(direction[1],along);
-                const int32_t metric=(int32_t)std::max(std::abs((int64_t)x-v.pos[0]),std::abs((int64_t)y-v.pos[1]));
-                if (metric>=best) continue;
-                best=metric; from=i; to=j;
-                ratio=(int32_t)(((int64_t)along*4294967296LL/length)>>20);
-            }
-        }
-    }
-    if (from<0) { distance=-4096; return false; }
-    int32_t a[3],b[3]; rn.pos(from,a);rn.pos(to,b);
-    int64_t forward=0;
-    for (int k=0;k<3;++k) forward+=(int64_t)v.fwd[k]*(b[k]-a[k]);
-    d.spline.set(rn,from,to,(int16_t)ratio,forward<0 ? 5 : 0,6,d.cop,v.uid&255);
-    distance=d.spline.project(rn,v.pos);
-    return true;
+    return CopyInfoTo(g,d.spline,v,nullptr,d.flags,distance);
 }
 
 bool Traffic::computeAim(Game& g,const Vehicle& v,Driver& d) {
@@ -599,6 +565,7 @@ bool Traffic::driveAway(Game& g, Vehicle& v) {   // cVehicle::HandleReaction, re
     if (it == drivers_.end()) return false;
     Driver& d = it->second;
     v.setToPhysics(true);
+    d.flags = 0x221;   // HandleReaction: cWanderRoadsUnderPhysics(vehicle, 0x221, target)
     d.speedValue = 0x78;
     d.reacting = true;
     if (d.underPhysics) return true;
@@ -618,6 +585,7 @@ bool Traffic::setWandering(Game& g, Vehicle& v, uint32_t flags, int32_t factor, 
     d.underPhysics = true;
     d.dynamicAvoidance = flags & 1;
     d.factor = factor;
+    d.flags = flags;
     d.recovery = recovery;
     d.recovery.newTask();
     drivers_[v.uid] = d;

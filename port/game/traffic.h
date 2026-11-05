@@ -98,6 +98,7 @@ private:
         bool reacting = false;               // ... from HandleReaction: its speed fixed (flag bit 29), a target
         bool dynamicAvoidance = false;       // ... Vehicle::SetWandering's flag 1 (without its flag 4's queuing)
         int32_t factor = 0x1000;             // ... +0xF0
+        uint32_t flags = 0;                  // ... the task's flags (iAITask +0xC): CopyInfoTo reads bit 17
         bool following = false;              // ... past its rejoin: driving at the spline's targets
         Vehicle::Controls controls;
         DrivingRecovery recovery;

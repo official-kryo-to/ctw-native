@@ -4,6 +4,7 @@
 #define SDL_MAIN_HANDLED
 #include "game.h"
 #include "driving.h"
+#include "gototask.h"
 #include "random.h"
 #include <SDL.h>
 #include <algorithm>
@@ -90,6 +91,28 @@ struct TrafficTestAccess {
         const uint32_t frame=game.frame;game.frame=8;
         const bool completed=traffic.completedAim(game,vehicle,driver);
         game.frame=frame;return completed;
+    }
+    // CopyInfoTo: the link found is kept for ten frames (qword_105ADC0 / dword_105ADC8), then looked up again
+    static void copyInfoCache(Traffic& traffic,Game& game) {
+        ResetRejoinCache();
+        Vehicle probe;probe.uid=73;probe.fwd[0]=0;probe.fwd[1]=4096;probe.fwd[2]=0;
+        int32_t p0[3],p1[3],p2[3];game.roads.pos(0,p0);game.roads.pos(1,p1);game.roads.pos(2,p2);
+        for (int t=0;t<3;++t) probe.pos[t]=(p0[t]+p1[t])/2;
+        Traffic::Driver driver;int32_t distance=0;
+        game.frame=100;
+        check(traffic.copyRoadPosition(game,probe,driver,distance) &&
+              driver.spline.target(2).a==0 && driver.spline.target(2).b==1,
+              "a car on the first link is put on that link");
+        for (int t=0;t<3;++t) probe.pos[t]=(p1[t]+p2[t])/2;
+        game.frame=105;
+        check(traffic.copyRoadPosition(game,probe,driver,distance) &&
+              driver.spline.target(2).a==0 && driver.spline.target(2).b==1,
+              "within ten frames the car stays on the link it was found on");
+        game.frame=111;
+        check(traffic.copyRoadPosition(game,probe,driver,distance) &&
+              driver.spline.target(2).a==1 && driver.spline.target(2).b==2,
+              "after ten frames the car is put on the link it is now on");
+        ResetRejoinCache();
     }
 };
 
@@ -330,6 +353,7 @@ int main() {
           "straight road projection preserves the native fraction truncation within one unit");
     const int32_t beyond[3]={0,200*4096,0};spline.project(game.roads,beyond);
     check(spline.param()==4091,"rejoin projection stops short of the segment endpoint as in SetRatio");
+    TrafficTestAccess::copyInfoCache(game.traffic,game);
     check(TrafficTestAccess::props(game.traffic,file.string()),"traffic uses the user-local driving table");
     game.cars.push_back(vehicle);auto& npc=game.cars.back();
     game.peds.peds.emplace_back();auto& occupant=game.peds.peds.back();
