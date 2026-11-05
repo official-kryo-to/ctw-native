@@ -165,6 +165,11 @@ def check(base):
                 name = m.group(1) + '::' + m.group(2)
                 if name not in names:
                     errors.append(f'{p}:{n}: {name} is not in the binary')
+            before = text.split('//')[0]
+            if re.match(r'\s*\(void\)\s*\w+\s*;', before) and p.startswith('port/'):
+                errors.append(f'{p}:{n}: a result thrown away: a value nothing uses is not ported. Use it, or do not compute it')
+            if re.search(r'\bprintf\s*\(', before) and p.startswith('port/'):
+                errors.append(f"{p}:{n}: printf in the game: the original's debug Printf is not ported, say so in a comment")
             if re.search(r'\d\.\d+f?\b', text.split('//')[0]) and p.startswith('port/'):
                 warnings.append(f'{p}:{n}: a float in new code: the original is fixed point unless its listing says otherwise')
 
