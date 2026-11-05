@@ -53,7 +53,8 @@ def syntax():
     failed = 0
     for rel in sorted(set(changed)):
         entry = by_file.get(rel, sample)
-        args = entry.get('arguments') or shlex.split(entry['command'], posix=True)
+        # (posix=False: the compiler's path has backslashes)
+        args = entry.get('arguments') or [a.strip('"') for a in shlex.split(entry['command'], posix=False)]
         if 'ccache' in Path(args[0]).name:
             args = args[1:]
         out, skip = [], False
