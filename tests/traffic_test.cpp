@@ -372,6 +372,16 @@ int main() {
           "a driver driving away follows the road under physics instead of returning to rails");
     npc.seatUser[0]=-1;game.traffic.update(game);
     check(game.traffic.count()==0,"traffic releases a driver task when its seat becomes empty");
+    {   // cPopulationManager::Update rolls Rand32Critical(Total()) even for an empty profile: the generator moves on
+        Game empty;
+        TrafficTestAccess::roads(empty.roads);
+        const Traffic::ZoneInfo none{};
+        RandInit(7); Rand32Critical(0);
+        const uint32_t next=Rand32Critical(0);
+        RandInit(7);
+        empty.traffic.generateRandom(empty,none,true);
+        check(Rand32Critical(0)==next && empty.cars.empty(),"an empty zone profile still makes its roll and creates nothing");
+    }
     game.cars.clear();
     TrafficTestAccess::spawnRegressions(game);
     TrafficTestAccess::police(file.string());

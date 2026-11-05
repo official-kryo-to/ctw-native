@@ -764,11 +764,13 @@ void Traffic::generateRandom(Game& g, const ZoneInfo& z, bool room) {
     }
     int total = 0;
     for (int v : fields) total += v;
-    if (!total) return;   // (Rand32Critical(0) is not made)
-    int r = (int)Rand32Critical(total), type = -1;
+    // (made even for a total of 0: Rand32Critical(0) advances the generator and returns its whole value, which no
+    // field then takes; the compare is unsigned, SUBS / B.CC)
+    uint32_t r = Rand32Critical((uint32_t)total);
+    int type = -1;
     for (int i = 0; i < 20; ++i) {
-        if (r < fields[i]) { type = i; break; }
-        r -= fields[i];
+        if (r < (uint32_t)fields[i]) { type = i; break; }
+        r -= (uint32_t)fields[i];
     }
     if (tdbg()) printf("traffic: roll type %d (count %d max %d)\n", type, population, maxCars);
     if (type < 0) return;   // (type 20, a vehicle without a driver type, is not ported)
