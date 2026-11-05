@@ -15,6 +15,7 @@ The ledger (.port-ledger.txt, local, not committed) has one line for each thing 
   call _ZN7cScreen4FlipEv | not ported: the port has no second screen
   const 0x3B33 | port/game/vehicle.cpp:1612
   const 0x8000 | not a value: the target's flag bit, tested in port/game/gpsroute.cpp:88
+  call _ZN5cPool4FreeEPv | none: the pool's memory (a std::vector here)
 
 A `ported` line's file and line must exist, and that line must be near code the commits added or changed. A `not ported`
 call's Class::Method must appear in a `Not ported` comment the commits added. A constant must appear in the added lines
@@ -72,10 +73,14 @@ def things(body):
     calls, consts = [], []
     for ins in body[1:]:
         m = re.match(r'(BL|B)\s+\.?(_Z\w+)', ins)
-        if m and m.group(2) not in calls:
-            calls.append(m.group(2))
+        if m:
+            # (the allocators and weak pointers have no counterpart to account for)
+            if m.group(2) not in calls and not re.search(r'cMemoryManager|dlEPv$|cWeakProxy|cWeakPtrBase|cPool8Allocate', m.group(2)):
+                calls.append(m.group(2))
             continue
         if re.search(r'\[(SP|X29)\b', ins):       # the stack frame
+            continue
+        if re.match(r'(ADD|SUB)\s+X\d+, X\d+, #', ins):   # the address of a field
             continue
         if re.match(r'(ADD|SUB)\s+\w+, (SP|X29)\b', ins):
             continue
