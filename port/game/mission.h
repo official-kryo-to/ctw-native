@@ -59,20 +59,30 @@ public:
     virtual int id() const = 0;           // cMission +0x18; appended after the existing virtual methods.
 };
 
-// cScreenFade (CameraImpl::FadeToBlack / FadeIn): black over the picture, with a callback when it is done. The
-// level is 0 (clear) .. 0x10000 (black). FadeOut steps (0x10000 - level) / frames a frame, FadeIn -level / frames
-// (all of it when that rounds to 0); Process adds the step and stops at the end, or a step early when the next
-// would pass it (a fade-in once the level is below 0x1000).
+// The player's two cScreenFade states. Camera callbacks use a separate frames+1 timer; this object does not
+// dispatch a callback when its numeric interpolation reaches the end. Native initialization starts clear;
+// reset() exposes the original Reset state (black, with a one-frame step to clear).
 struct ScreenFade {
-    float alpha = 0.f;   // level / 0x10000, for drawing
-    void toBlack(int frames, std::function<void()> done = nullptr);   // cScreenFade::FadeOut
-    void in(int frames, std::function<void()> done = nullptr);        // cScreenFade::FadeIn
-    void tick();                                                      // cScreenFade::Process
-    bool fading() const { return step_ != 0; }
+    float alpha = 0.f;   // normalized level, for native clients; renderColour uses the original byte quantization
+    void toBlack(int frames, bool black = true, bool returnAfter = false); // cScreenFade::FadeOut
+    void in(int frames, bool black = true, bool fromBlack = false);        // cScreenFade::FadeIn
+    void fade(int target, int frames);                                    // cScreenFade::Fade
+    int tick();                                                          // cScreenFade::Process
+    void reset();                                                        // cScreenFade::Reset
+    void clear() {}                                                      // cScreenFade::Clear: original RET
+    bool fading() const { return step_ != 0 || phase_ != 0; }              // cScreenFade::IsFading
+    void setBlendAlpha(int a, int b, int c, int d);                        // cScreenFade::SetBlendAlpha
+    uint32_t renderColour() const; // Render's RGBA calculation; PDA scissor/orthographic submission is external
+    bool fullyFaded() const { return ((uint32_t)level_ & 0xFFFFF000u) == 0x10000; }
     int32_t level() const { return level_; }
 private:
-    int32_t level_ = 0, step_ = 0, target_ = 0;   // +8, +0xC, +0x16 (16 or 0)
-    std::function<void()> done_;
+    uint8_t phase_ = 0;                          // +0
+    int32_t returnFrames_ = 0;                    // +4: automatic return duration, retained until used
+    int32_t level_ = 0, step_ = 0;                // +8, +0xC
+    uint32_t blendAlpha_ = 0;                     // +0x10
+    uint16_t mode_ = 0xFF;                        // +0x14: FF black, BF white
+    uint8_t target_ = 0;                          // +0x16
+    friend struct ScreenFadeTestAccess;
 };
 
 // HUDImpl::AddBlip for the mission: a radar marker (the original's eMarkerRepresentation sprites are drawn as a dot

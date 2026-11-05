@@ -267,9 +267,9 @@ void Game::renderWidescreenBars(int W, int H) const {
 }
 
 void Game::renderMissionHud(int W, int H) {
-    if (screenFade.alpha > 0.f) {   // cScreenFade: black over the picture
+    if (const uint32_t colour = screenFade.renderColour()) { // Render truncates level >>8, rather than alpha*255
         Hud_Begin(W, H);
-        Hud_Rect(0, 0, (float)W, (float)H, (uint32_t)(screenFade.alpha * 255.f));
+        Hud_Rect(0, 0, (float)W, (float)H, colour);
         Hud_End();
     }
     renderWidescreenBars(W, H);   // (cPda::Render: under every sprite list)

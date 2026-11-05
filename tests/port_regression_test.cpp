@@ -1881,6 +1881,59 @@ struct InteriorTestAccess {
     }
 };
 
+struct ScreenFadeTestAccess {
+    static void run() {
+        ScreenFade fade;
+        check(fade.tick() == 0 && !fade.fading() && !fade.renderColour(), "a clear native fade has no process event or rendered quad");
+        fade.toBlack(4);
+        check(fade.tick() == 1 && fade.level() == 0x4000 && fade.renderColour() == 0x40,
+              "fade rendering truncates the fixed level to an alpha byte rather than multiplying a normalized float by 255");
+        check(fade.tick() == 1 && fade.renderColour() == 0x80, "a half-black fade has alpha 128");
+        check(fade.tick() == 1 && fade.tick() == 3 && fade.fullyFaded() && fade.renderColour() == 0xFF,
+              "reaching the fade-out endpoint returns process event three");
+        fade.in(4);
+        check(fade.tick() == 1 && fade.level() == 0xC000, "fade-in uses the current level and a signed truncated step");
+        fade.tick(); fade.tick();
+        check(fade.tick() == 2 && !fade.level() && !fade.fading(), "fade-in completion returns event two and clears the movement state");
+        fade.toBlack(4,false,true);
+        check(fade.tick() == 1 && fade.renderColour() == 0xFFFFFF40, "a nonblack fade draws white with the same quantized alpha");
+        fade.tick(); fade.tick();
+        check(fade.tick() == 3 && fade.step_ == -0x4000 && fade.target_ == 0 && fade.returnFrames_ == 0 && fade.mode_ == 0xFF,
+              "an automatic return installs its negative step at the endpoint and switches to the original black mode");
+        for (int i = 0; i < 3; ++i) fade.tick();
+        check(fade.tick() == 2 && !fade.fading(), "an automatic return completes without a second explicit fade-in command");
+        fade.in(30,true,true);
+        for (int i = 0; i < 28; ++i) check(fade.tick() == 1, "the fixed fade-in remains active before its early endpoint clamp");
+        check(fade.tick() == 2 && !fade.fading(), "a thirty-frame interpolation finishes on frame 29; camera callbacks must use their own timer");
+        fade.fade(8,4);
+        for (int i = 0; i < 3; ++i) fade.tick();
+        check(fade.tick() == 3 && fade.level() == 0x8000, "general Fade reaches a partial fixed-point target");
+        fade.fade(257,2);
+        check(fade.target_ == 1 && fade.tick() == 3 && fade.level() == 0x1000,
+              "general Fade calculates its step before truncating the stored target to a byte");
+        fade.returnFrames_ = 7;
+        fade.reset();
+        check(fade.level() == 0x10000 && fade.step_ == -0x10000 && fade.returnFrames_ == 7 && fade.mode_ == 0xFF &&
+              fade.tick() == 2 && fade.returnFrames_ == 7,
+              "Reset keeps the automatic-return field and starts the original one-frame fade-in");
+        fade.returnFrames_ = 0;
+        fade.toBlack(0,false); fade.clear();
+        check(fade.step_ == 0x10000 && fade.tick() == 3 && fade.renderColour() == 0xFFFFFFFF,
+              "zero-duration commands use one frame and Clear preserves the original no-op behavior");
+        fade.in(0); fade.tick();
+        fade.toBlack(0x7FFFFFFF,true,true);
+        check(fade.tick() == 3 && fade.step_ == -0x10000 && fade.tick() == 2,
+              "a step that truncates to zero uses the full remainder, including automatic return's unsigned-division fallback");
+        fade.phase_ = 1;
+        check(fade.fading(), "IsFading includes the auxiliary phase byte even when the numeric step is zero");
+        fade.setBlendAlpha(0,1,2,3);
+        check(fade.blendAlpha_ == 0x03020140, "blend-alpha packing preserves the original shifts and forced bit six");
+        fade.level_ = 0x7FFFFFFF; fade.step_ = 1; fade.target_ = 16;
+        check(fade.tick() == 1 && fade.level() == (int32_t)0x80000000 && !fade.renderColour(),
+              "fade stepping wraps word arithmetic before its signed endpoint comparison");
+    }
+};
+
 struct DoorTestAccess {
     static void run() {
         const int32_t zero[3]{};
@@ -2202,7 +2255,7 @@ int main() {
     Audio_SetSfxPaused(false);
     for (int i = 0; i < 50 && Audio_SfxPlaying(voice); ++i) SDL_Delay(20);
     check(!Audio_SfxPlaying(voice), "resumed sound effect finishes normally");
-    InteriorTestAccess::run(); DoorTestAccess::run(); SafehouseTestAccess::run(); playerFrameIntegration(); vehicleEntry();
+    InteriorTestAccess::run(); ScreenFadeTestAccess::run(); DoorTestAccess::run(); SafehouseTestAccess::run(); playerFrameIntegration(); vehicleEntry();
     PlayerTestAccess::fightIdle(); SoundTestAccess::run(); CollisionTestAccess::run(); CollisionTestAccess::cameraTests(); CollisionTestAccess::minigameCamTests(); PropTestAccess::run(); PropDynamicsTestAccess::run();
     slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();
     Audio_Shutdown();

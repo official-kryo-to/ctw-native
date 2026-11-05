@@ -87,34 +87,71 @@ std::u16string Mission::text(int id) const {
     return s;
 }
 
-void ScreenFade::toBlack(int frames, std::function<void()> done) {
-    done_ = std::move(done);
+void ScreenFade::toBlack(int frames, bool black, bool returnAfter) {
+    mode_ = black ? 0xFF : 0xBF;
+    const int32_t rest = (int32_t)(0x10000u - (uint32_t)level_);
+    const int32_t step = rest / std::max(frames, 1);
     target_ = 0x10;
-    const int32_t rest = 0x10000 - level_, step = rest / std::max(frames, 1);
+    step_ = step ? step : rest;
+    if (returnAfter) returnFrames_ = frames;
+    alpha = level_ / 65536.f;
+}
+
+void ScreenFade::in(int frames, bool black, bool fromBlack) {
+    mode_ = black ? 0xFF : 0xBF;
+    if (fromBlack) level_ = 0x10000;
+    const int32_t rest = (int32_t)(0u - (uint32_t)level_);
+    const int32_t step = rest / std::max(frames, 1);
+    target_ = 0;
     step_ = step ? step : rest;
     alpha = level_ / 65536.f;
-    if (step_ == 0 && done_) { auto fn = std::move(done_); done_ = nullptr; fn(); }
 }
 
-void ScreenFade::in(int frames, std::function<void()> done) {
-    done_ = std::move(done);
-    target_ = 0;
-    const int32_t step = -level_ / std::max(frames, 1);
-    step_ = step ? step : -level_;
-    alpha = level_ / 65536.f;
-    if (step_ == 0 && done_) { auto fn = std::move(done_); done_ = nullptr; fn(); }
+void ScreenFade::fade(int target, int frames) {
+    const int32_t rest = (int32_t)(((uint32_t)target << 12) - (uint32_t)level_);
+    const int32_t step = rest / std::max(frames, 1);
+    target_ = (uint8_t)target;
+    step_ = step ? step : rest;
 }
 
-void ScreenFade::tick() {
-    if (step_ == 0) return;
-    level_ += step_;
-    const int32_t end = target_ << 12;
-    const bool over = step_ > 0 ? ((level_ >> 12) >= target_ || end - step_ < level_)
-                                : ((level_ >> 12) <= target_ || level_ < end + step_);
-    if (over) {
+void ScreenFade::reset() {
+    phase_ = target_ = 0;
+    level_ = 0x10000; step_ = -0x10000;
+    mode_ = 0xFF;
+    alpha = 1.f;
+}
+
+void ScreenFade::setBlendAlpha(int a, int b, int c, int d) {
+    blendAlpha_ = (uint32_t)a | (uint32_t)b << 8 | (uint32_t)c << 16 | (uint32_t)d << 24 | 0x40u;
+}
+
+uint32_t ScreenFade::renderColour() const {
+    const int a = std::clamp(level_ >> 8, 0, 255);
+    if (!a) return 0;
+    return ((mode_ & 0xC0) == 0xC0 ? 0u : 0xFFFFFF00u) | (unsigned)a;
+}
+
+int ScreenFade::tick() {
+    if (!step_) return 0;
+    const int32_t step = step_, end = (int32_t)target_ << 12;
+    level_ = (int32_t)((uint32_t)level_ + (uint32_t)step);
+    if (step >= 0) {
+        const int32_t beforeEnd = (int32_t)((uint32_t)end - (uint32_t)step);
+        if ((level_ >> 12) < target_ && beforeEnd >= level_) { alpha = level_ / 65536.f; return 1; }
         level_ = end;
-        step_ = 0;
+        step_ = 0; phase_ = 0;
+        if (returnFrames_) {
+            const uint32_t duration = (uint32_t)std::max(returnFrames_, 1);
+            target_ = 0; returnFrames_ = 0; mode_ = 0xFF;
+            const uint32_t amount = duration > (uint32_t)end ? (uint32_t)end : (uint32_t)end / duration;
+            step_ = (int32_t)(0u - amount);
+        }
+        alpha = level_ / 65536.f;
+        return 3;
     }
+    const int32_t afterEnd = (int32_t)((uint32_t)end + (uint32_t)step);
+    if ((level_ >> 12) > target_ && level_ >= afterEnd) { alpha = level_ / 65536.f; return 1; }
+    level_ = end; step_ = 0; phase_ = 0;
     alpha = level_ / 65536.f;
-    if (over && done_) { auto fn = std::move(done_); done_ = nullptr; fn(); }
+    return 2;
 }

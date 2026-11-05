@@ -1414,6 +1414,7 @@ void Game::tick() {
     multiplayerWorld.advanceVehicles(*this, OS_TimeAccurate());
     updateSequence();
     screenFade.tick();
+    secondaryFade.tick();
     widescreen.update();   // cCamera::Update
     contextHelp.tick(*this);
     safehouses.tick(*this);
