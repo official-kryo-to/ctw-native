@@ -45,7 +45,7 @@ for opt in O1 O2 Os; do
     python3 "$here/parity.py" tables "$so" > "$work/py.txt"
     "$rust" tables "$so" > "$work/rs.txt"
     grep -q ERROR "$work/py.txt" && { echo "fixture $opt did not extract"; fail=1; }
-    for table in population navigation sound render gameplay radio restart weather weapon interior safehouse; do
+    for table in population navigation sound render gameplay radio restart weather weapon interior safehouse garage; do
         grep -q "^${table}_tables.bin " "$work/py.txt"
         grep -q "^${table}_tables.bin " "$work/rs.txt"
     done
@@ -65,6 +65,9 @@ assert table[-12:] == struct.pack('<8sI', b'TAILEND', 2)
 row = next(line for line in open(sys.argv[1]) if line.startswith('safehouse_tables.bin '))
 table = bytes.fromhex(row.split()[1])
 assert len(table) == 2040 and table[:8] == b'CTWSH002'
+row = next(line for line in open(sys.argv[1]) if line.startswith('garage_tables.bin '))
+table = bytes.fromhex(row.split()[1])
+assert len(table) == 456 and table[:8] == b'CTWGAR01'
 PY
     compare "tables, fixture -$opt" "$work/py.txt" "$work/rs.txt"
 done

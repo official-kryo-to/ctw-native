@@ -514,6 +514,10 @@ struct CollisionTestAccess {
         g.collision.cells_[2020] = std::move(cell);
     }
     static bool solid(const Game& g) { return g.collision.cells_.at(2020)->propShapes[0].solid; }
+    static Collision::Prop garagePlacement(Game& g) {
+        auto& p = g.collision.cells_.at(2020)->props[0]; p.kind = 1;
+        return p;
+    }
     static void physical(Game& g,bool on) { g.collision.cells_.at(2020)->propShapes[0].physical=on; }
     static void wall(Game& g) {
         const auto& p=g.collision.cells_.at(2020)->props[0];
@@ -1881,6 +1885,96 @@ struct InteriorTestAccess {
     }
 };
 
+struct GarageTestAccess {
+    static std::vector<uint8_t> records(const std::vector<std::array<int32_t,3>>& positions, int16_t heading = 0) {
+        std::vector<uint8_t> bytes(positions.size()*16);
+        for (size_t i=0;i<positions.size();++i) {
+            std::memcpy(bytes.data()+i*16,positions[i].data(),12);
+            std::memcpy(bytes.data()+i*16+12,&heading,2);
+        }
+        return bytes;
+    }
+    static void run() {
+        Garages garages;
+        check(garages.load(records({{0,0,0},{0,8*4096,0}})), "synthetic physical garage records load without game data");
+        const auto& first = garages.garages_[0];
+        check(first.front.centre[0] == 0 && first.front.centre[1] == 0 && first.front.centre[2] == 0 &&
+              first.front.half[0] == 0x6000 && first.front.half[1] == 0xA000,
+              "front areas use the garage record centre and the original heading-scaled half dimensions");
+        check(first.inside.centre[0] == 0 && first.inside.centre[1] == 0x4CCC && first.inside.centre[2] == 0x1000 &&
+              first.inside.half[0] == 0x7332 && first.inside.half[1] == 0x4CCC && first.inside.half[2] == 0x800,
+              "inside areas retain the multiply/shift truncation and both vertical half-height additions");
+        const int32_t nearSecond[3] = {0,0x4800,0};
+        check(garages.closest(nearSecond) == 1, "nearest-garage selection measures front areas rather than shifted inside areas");
+        Collision::Prop p{}; p.kind = 1; p.y = 0x4CCC;
+        check(garages.doorOf(p) == 1, "a door beyond the first front-area sum limit is considered against the next record");
+        p.y = -100*4096;
+        check(garages.doorOf(p) == 0, "door assignment preserves the original one-sided signed sum comparison");
+        p.kind = 0;
+        check(garages.doorOf(p) == -1, "ordinary world props cannot bind as garage doors");
+        auto& moving = garages.garages_[0];
+        moving.bound = true; moving.height = 0x100; moving.state = Garages::kClosing;
+        garages.process();
+        check(moving.height == -0x233 && moving.state == Garages::kClosing && moving.shownZ == 0x100,
+              "a low closing height takes the unsigned-underflow branch and displays its pre-step position");
+        garages.process();
+        check(moving.height == 0 && moving.state == Garages::kShut && moving.shownZ == -0x233,
+              "the following negative-height frame clamps the garage shut after positioning its door");
+        int opens = 0;
+        garages.whenOpen(0,[&] { ++opens; });
+        moving.height = 0x2CCD; garages.open(0);
+        check(!garages.doorCollides(0), "Open clears a linked door's collision immediately");
+        garages.process();
+        check(opens == 1 && moving.state == Garages::kOpen && moving.height == 0x3000 &&
+              moving.shownZ == 0x2CCD && garages.doorCollides(0),
+              "the opening threshold invokes its callback before state/height completion and retains this frame's collision");
+        garages.process();
+        check(!garages.doorCollides(0) && moving.shownZ == 0x3000, "the subsequent open frame disables collision at the fully raised position");
+        garages.open(0); garages.process();
+        check(opens == 2, "the WhenOpen callback remains installed for a later Open command");
+        garages.close(0);
+        check(garages.doorCollides(0), "Close itself does not change the collision flag left by the preceding Process");
+
+        Game world;
+        PropTestAccess::furniture(world,0);
+        CollisionTestAccess::propScene(world);
+        const Collision::Prop placement = CollisionTestAccess::garagePlacement(world);
+        check(world.garages.load(records({{placement.x,placement.y,placement.z}})), "a synthetic garage binds a synthetic streamed door");
+        std::vector<uint8_t> table(456);
+        std::memcpy(table.data(),"CTWGAR01",8);
+        const int32_t box[4] = {0x1000,0x2000,0,0x2800};
+        std::memcpy(table.data()+8,box,sizeof box);
+        check(world.garages.loadTables(table), "garage runtime collision uses an extracted dedicated box instead of its model's shapes");
+        const size_t cells = world.collision.cachedCells();
+        world.garages.process(world);
+        check(world.garages.controls(0,placement) && !CollisionTestAccess::solid(world) && world.collision.cachedCells() == cells,
+              "garage binding replaces static placement collision without streaming distant sectors");
+        const int32_t at[3] = {placement.x,placement.y,placement.z};
+        Collision::Candidates candidates;
+        world.collision.candidates(at,4096,false,candidates,false);
+        check(candidates.boxes.size() == 1 && candidates.boxes[0]->cz == 0x2800 && candidates.boxes[0]->hx == 0x800,
+              "a closed garage contributes a runtime collision box even when ordinary physical props are excluded");
+        world.garages.open(0);
+        world.collision.candidates(at,4096,false,candidates,false);
+        check(candidates.boxes.empty(), "the Open command immediately removes the linked runtime collider");
+        world.garages.process(world);
+        world.collision.candidates(at,4096,false,candidates,false);
+        check(candidates.boxes.size() == 1 && candidates.boxes[0]->cz == 0x2800 && world.garages.doorZ(0) == 0,
+              "the first opening Process restores collision at the pre-step door position");
+        for (int i=0;i<16;++i) world.garages.process(world);
+        world.collision.candidates(at,4096,false,candidates,false);
+        check(world.garages.state(0) == Garages::kOpen && candidates.boxes.empty() && world.garages.doorZ(0) == 0x3000,
+              "an open streamed garage raises its rendered door and removes its collider");
+        world.garages.close(0); world.garages.process(world);
+        world.collision.candidates(at,4096,false,candidates,false);
+        check(candidates.boxes.size() == 1 && candidates.boxes[0]->cz == 0x5800,
+              "closing collision follows the same raised position as the rendered door");
+        world.collision.setPropState(20,20,0,1); world.garages.process(world);
+        world.collision.candidates(at,4096,false,candidates,false);
+        check(!world.garages.controls(0,placement) && candidates.boxes.empty(), "releasing the streamed door removes the bound runtime shapes");
+    }
+};
+
 struct ScreenFadeTestAccess {
     static void run() {
         ScreenFade fade;
@@ -2255,7 +2349,7 @@ int main() {
     Audio_SetSfxPaused(false);
     for (int i = 0; i < 50 && Audio_SfxPlaying(voice); ++i) SDL_Delay(20);
     check(!Audio_SfxPlaying(voice), "resumed sound effect finishes normally");
-    InteriorTestAccess::run(); ScreenFadeTestAccess::run(); DoorTestAccess::run(); SafehouseTestAccess::run(); playerFrameIntegration(); vehicleEntry();
+    InteriorTestAccess::run(); GarageTestAccess::run(); ScreenFadeTestAccess::run(); DoorTestAccess::run(); SafehouseTestAccess::run(); playerFrameIntegration(); vehicleEntry();
     PlayerTestAccess::fightIdle(); SoundTestAccess::run(); CollisionTestAccess::run(); CollisionTestAccess::cameraTests(); CollisionTestAccess::minigameCamTests(); PropTestAccess::run(); PropDynamicsTestAccess::run();
     slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();
     Audio_Shutdown();

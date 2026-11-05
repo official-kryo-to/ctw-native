@@ -32,6 +32,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -58,6 +59,8 @@ public:
     static void cellOfPos(int32_t x, int32_t y, int& cx, int& cy);
 
     struct Prop { uint16_t prop, kind; int16_t heading; uint16_t state; int32_t x, y, z; };   // sPackedPropData; kind 1 uses the garage controller
+    // Visit cached placements without loading distant cells (streamed script controllers use their stable IDs).
+    void visitLoadedProps(const std::function<void(int,int,int,const Prop&)>& visitor) const;
     static_assert(sizeof(Prop) == 20, "sPackedPropData");
     const std::vector<Prop>* props(int cx, int cy);        // the props of a 50-unit cell (nullptr: none)
     struct CityEmitter { uint8_t type, pad[3]; int32_t x, y, z; };                     // sSectorEmitterData

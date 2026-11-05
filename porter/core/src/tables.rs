@@ -511,6 +511,22 @@ impl<'a> GameBinary<'a> {
         Ok(out)
     }
 
+    /// Dedicated garage-door collision and the script manager's 27 typed Add calls.
+    pub fn garages(&self) -> Result<Vec<u8>, TableError> {
+        let rows: [(u64,u32);27] = [
+            (0x47b910,0),(0x479288,0),(0x47c018,0),(0x479290,0),(0x479e68,0),(0x47b748,0),
+            (0x47f408,0),(0x47a658,0),(0x479e70,0),(0x47aef0,0),(0x47e900,0),(0x479620,0),
+            (0x47dd88,0),(0x4802c0,0),(0x47e388,3),(0x47c0f0,3),(0x479580,3),(0x47c918,3),
+            (0x47ad88,3),(0x47ebb0,3),(0x47c020,2),(0x47a660,2),(0x478b30,2),(0x47a248,2),
+            (0x47a250,2),(0x47a258,2),(0x479a10,1)];
+        let mut out = b"CTWGAR01".to_vec();
+        out.extend(self.read(0x47c708,8)?); out.extend(self.read(0x479ac0,8)?);
+        for (address,kind) in rows {
+            out.extend(self.read(address,8)?); out.extend(0u32.to_le_bytes()); out.extend(kind.to_le_bytes());
+        }
+        Ok(out)
+    }
+
     /// GPS palettes, route colours and the terminated position rectangles.
     pub fn gps(&self) -> Result<Vec<u8>, TableError> {
         let mut out = b"CTWGPS01".to_vec();
@@ -774,6 +790,7 @@ pub fn extract_tables(binary: &[u8]) -> Result<Vec<(&'static str, Vec<u8>)>, Tab
         ("save_tables.bin", game.saves()?),
         ("interior_tables.bin", game.interiors()?),
         ("safehouse_tables.bin", game.safehouses()?),
+        ("garage_tables.bin", game.garages()?),
         ("gps_tables.bin", game.gps()?),
     ])
 }

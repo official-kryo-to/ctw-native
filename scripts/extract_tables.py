@@ -298,6 +298,16 @@ class GameBinary:
         return (bytes(out) + self.read(0x4acb50,21*12) + self.read(0x4acc4c,21*4) +
                 self.read(0x47ec70,8) + self.read(0x47ca50,8))
 
+    def garages(self):
+        # SpawnProp's dedicated garage box/offset, then GarageManager.Init's 27 Add calls (z is stored as zero).
+        rows = ((0x47b910,0),(0x479288,0),(0x47c018,0),(0x479290,0),(0x479e68,0),(0x47b748,0),
+                (0x47f408,0),(0x47a658,0),(0x479e70,0),(0x47aef0,0),(0x47e900,0),(0x479620,0),
+                (0x47dd88,0),(0x4802c0,0),(0x47e388,3),(0x47c0f0,3),(0x479580,3),(0x47c918,3),
+                (0x47ad88,3),(0x47ebb0,3),(0x47c020,2),(0x47a660,2),(0x478b30,2),(0x47a248,2),
+                (0x47a250,2),(0x47a258,2),(0x479a10,1))
+        return (b'CTWGAR01' + self.read(0x47c708,8) + self.read(0x479ac0,8) +
+                b''.join(self.read(address,8)+struct.pack('<II',0,kind) for address,kind in rows))
+
     def gps(self):
         # cGPS::SetupSpritePalettes' palette map (13 bytes), cGPS::Render's route colours (red, green and blue for
         # palettes 1..12, floats), then CalculateRoute's ResolvePos rectangles: 24-byte entries {x, y, xmin, xmax,
@@ -405,4 +415,4 @@ def extract_tables(binary):
             'driving_props.bin': game.driving(), 'ped_comments.bin': game.ped_comments(),
             'marker_tables.bin': game.markers(), 'font_tables.bin': game.fonts(),
             'save_tables.bin': game.saves(), 'gps_tables.bin': game.gps(), 'interior_tables.bin': game.interiors(),
-            'safehouse_tables.bin': game.safehouses()}
+            'safehouse_tables.bin': game.safehouses(), 'garage_tables.bin': game.garages()}

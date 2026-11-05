@@ -219,10 +219,8 @@ void Game::renderProps(const WorldCamera& cam, bool draw) {   // cDynamicPropMan
                 if (!draw) { props.lights(p, world.propLights); continue; }
                 const int32_t at[3] = {p.x, p.y, p.z};
                 const int garage = garages.doorOf(p);
-                if (garage >= 0) {   // a garage's door is where cGarage::Process puts it
-                    Collision::Prop door = p;
-                    door.z = garages.doorZ(garage);
-                    if (canSee(at, props.radius(p.prop))) props.draw(door);
+                if (garage >= 0 && garages.controls(garage,p)) { // the linked door uses Process's pre-step position
+                    if (canSee(at, props.radius(p.prop))) garages.draw(*this,garage);
                 } else if (canSee(at, props.radius(p.prop))) props.draw(p);
             }
         }
@@ -304,15 +302,7 @@ void Game::updateWorldObjects() {   // once per game frame, after the vehicles m
         for (auto& f : kv.second) f->process(*this);
     propDynamics.update(*this);
     for (auto& d : doors) d->process();   // script-door animation; generic prop lifecycle: see doors-port.md
-    for (int i = 0; i < garages.count(); ++i) {   // cGarage::Process: a moving door sounds (event 0x58) where it is
-        const Garages::State st = garages.state(i);
-        Collision::Prop door;
-        if ((st == Garages::kOpening || st == Garages::kClosing) && garageDoor(i, door)) {
-            const int32_t at[3] = {door.x, door.y, garages.doorZ(i)};
-            TheSound().objectEvent(0x47000000u | (uint32_t)i, at, 0x58, 0x7F, 0x5DC);
-        }
-    }
-    garages.process();
+    garages.process(*this);
 }
 
 void Game::addBlood(const int32_t pos[3], int count) {
