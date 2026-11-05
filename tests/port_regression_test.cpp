@@ -2013,6 +2013,21 @@ static void gpsRoutes() {
     check(std::abs(tilted[0] - 0x99A) <= 1 && std::abs(tilted[1] - 0xCCD) <= 1, "Normalise(tv2d) gives a Q12 unit");
 }
 
+// cSinkingCarApp::Init's HUDImpl::DisplayHelp(0x19C ..., h 1, v 3) with the app of type 0x55 running: the help queued
+// and the global alignment (1, table[2] = 4) pending; under an app below 0x3C only the help changes
+static void sinkingCarHelp() {
+    HudText::Hud hud;
+    hud.displayHelpAligned(u"help", 999999999u, true, true, nullptr, 1, 3, 0x55);
+    const std::u16string* help = hud.currentHelp();
+    check(help && *help == u"help", "the sinking car's help is the one showing");
+    check(hud.layout().pendingH() == 1 && hud.layout().pendingV() == 4,
+          "the sinking car's help switches the global alignment to 1, 4 under the 0x55 app");
+    HudText::Hud other;
+    other.displayHelpAligned(u"help", 5, true, true, nullptr, 1, 3, 0x20);
+    check(other.currentHelp() && *other.currentHelp() == u"help" && other.layout().pendingH() == 0 &&
+          other.layout().pendingV() == 0, "under an app below 0x3C the alignment does not change");
+}
+
 int main() {
     SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
     check(Audio_Init() && Audio_Init(), "audio initialization is idempotent");
@@ -2034,7 +2049,7 @@ int main() {
     check(!Audio_SfxPlaying(voice), "resumed sound effect finishes normally");
     playerFrameIntegration(); vehicleEntry();
     PlayerTestAccess::fightIdle(); SoundTestAccess::run(); CollisionTestAccess::run(); CollisionTestAccess::cameraTests(); CollisionTestAccess::minigameCamTests(); PropTestAccess::run(); PropDynamicsTestAccess::run();
-    farDistance(); networkGoTo(); slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::lockedDoors(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); straightLineDriving(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();
+    farDistance(); networkGoTo(); slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::lockedDoors(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); sinkingCarHelp(); straightLineDriving(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();
     Audio_Shutdown();
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

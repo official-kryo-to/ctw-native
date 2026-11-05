@@ -146,7 +146,16 @@ bool Game::startSinkingCar(int style, std::function<void(bool)> done) {
     });
     // cSinkingCarApp::ProcessIntro (or Process), once its backgrounds are loaded: cMinigameCam 10 units along the
     // view's left (qword_47F010), the app's own camera until a script restores the player's (EndCutscene)
-    if (started) startMinigameCam(-0xA000);
+    // cSinkingCarApp::Init (the car's branch): HUDImpl::DisplayHelp(0x19C, font 0, frames 999999999, showNow, clear,
+    // false, no callback, h 1, v 3), with the app of type 0x55 (its cPdaApp +0x144) running. Not ported: the mission
+    // brief entry (HUDText::AddHelpToBrief, cScriptTextTree is not in the port) and the MissionText fallback when
+    // the global table is shorter than 0x19C; a text that is not there is not shown.
+    if (started) {
+        const std::u16string help = mainText(0x19C);
+        if (!help.empty())
+            hudText.displayHelpAligned(help, 999999999u, true, true, nullptr, 1, 3, 0x55);
+        startMinigameCam(-0xA000);
+    }
     return started;
 }
 

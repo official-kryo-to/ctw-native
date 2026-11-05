@@ -217,6 +217,8 @@ public:
     void updateAndLayout(bool paused, const int* touch = nullptr);
     void switchGlobalAlignment(int h, int v);
     int lastBottomY() const { return lastBottom_; }
+    int pendingH() const { return pendingH_; }   // the alignment the next switch applies (tests)
+    int pendingV() const { return pendingV_; }
 private:
     struct Dims { int x = 0, y = 0, w = 0, h = 0; };
     std::vector<Element*> elements_;
@@ -274,11 +276,16 @@ public:
     // only refreshes it
     void displayHelp(const std::u16string& text, unsigned frames, bool showNow, bool clear,
                      std::function<void()> callback = nullptr);
+    // HUDText::DisplayHelp's justification with the cPda app of type runningAppType running: at 0x3C or more the
+    // global alignment switches to h and the entry of v in the table (the sinking car's call: h 1, v 3)
+    void displayHelpAligned(const std::u16string& text, unsigned frames, bool showNow, bool clear,
+                            std::function<void()> callback, int h, int v, int runningAppType);
     void clearHelp();                      // HUDText::ClearHelp
     void deleteCurrentHelp();              // HUDText::DeleteCurrentHelp
     const std::u16string* currentHelp() const;   // HUDText::GetCurrentHelp
     void resetCurrentHelpTimer();          // HUDText::ResetCurrentHelpTimer
     HelpText& help() { return help_; }
+    const Layout& layout() const { return layout_; }   // g_DynamicHud (tests)
     // HUDText::DisplayWinLose(text, reason, font, frames, now, clearObjectives, ..): centred on the screen at the
     // phone text scale 1.5 (the reason line under it: no mission here gives one)
     void displayWinLose(const std::u16string& text, int font, unsigned frames, bool now, bool clearObjectives);

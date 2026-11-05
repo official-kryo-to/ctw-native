@@ -23,8 +23,8 @@
 // The camera is cMinigameCam (minigamecam.h, started by Game::startSinkingCar). Process also scrolls the sea
 // background (+0x1D0) by |sin| - 0.3 of a phase rising 0x1C7 a frame; that background has no texture here, so
 // nothing shows it.
-// Not ported yet: the help text (HUDImpl::DisplayHelp(0x19C) goes through HUDText's cHudTextQueue and
-// cDynamicHudLayout, which the port does not have) and the app's opening transition.
+// The help text (HUDImpl::DisplayHelp(0x19C) in Game::startSinkingCar) is shown. Not ported yet: the app's opening
+// transition (cPdaApp::ProcessMinigameIntro slides the app's window in from SetTransitionOffset's (-1800, -1800)).
 #pragma once
 #include "gfx/spriteset.h"
 #include <cstdint>
