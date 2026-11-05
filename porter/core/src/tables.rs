@@ -499,7 +499,7 @@ impl<'a> GameBinary<'a> {
 
     pub fn driving(&self) -> Result<Vec<u8>, TableError> {
         // gDrivingProps: 103 vehicles, five acceleration/deceleration byte pairs each.
-        let mut out = b"CTWDRIV3".to_vec();
+        let mut out = b"CTWDRIV4".to_vec();
         out.extend(self.symbol_data("gDrivingProps", 1030)?);
         out.extend(self.symbol_data("stuckReverse1", 8)?);
         out.extend(self.symbol_data("stuckReverse2", 8)?);
@@ -508,6 +508,10 @@ impl<'a> GameBinary<'a> {
         out.extend(self.symbol_data("_ZN18cAggressiveDriving5mNextE", 120)?);
         out.extend(self.read(0x481e00, 64)?);
         out.extend(self.read(0x487198, 20)?);
+        // sub_8EC19C's cVehicle collision damage scale; cGotoTargetInVehicleOnNetwork's way points and end mark
+        out.extend(self.read(0x469300, 16)?);
+        out.extend(self.read(0x4676c0, 16)?);
+        out.extend(self.read(0x482134, 88)?);
         Ok(out)
     }
 

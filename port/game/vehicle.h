@@ -91,6 +91,7 @@ public:
     uint32_t lastDamagedBy = 0;   // cEntity::LastDamagedBy (0 nobody, Game::kPlayerOnFoot, else a vehicle uid)
     bool playerDriving() const { return playerDriving_; }   // the player holds it (cEntity +0x77 bit 0)
     void damage(int amount);                      // cVehicle::Damage (collision damage)
+    void loseHealth(int amount);                  // ... its health (the player's car only ever catches fire)
     // SetHealth(health, false) below full health: at 31 or more the burn timer restarts (190 or more would also
     // release the smoke, 255 close the flaps and 0 kill the vehicle; no caller needs those yet)
     void setHealthBelowSmoke(unsigned health);
@@ -162,6 +163,14 @@ public:
     // (cGotoTargetInVehicleStraightLine::OnCollision, +0x26), hit head on by the player's car (DoOnCollisionWorking,
     // cVehicle +0x962)
     bool hitBehind = false, headOnBump = false;
+    // cGotoTargetInVehicleOnNetwork::OnCollision: a collision with more than 400 in cPhysical +0x110
+    bool hardHit = false;
+    int8_t avoidanceFat = 1;                  // +0x958: Vehicle::SetFatForAvoidancePurposes
+    bool playerDamageOnly = false;            // +0x6E bit 4: Entity::SetPlayerDamageStatus(1), cEntity::CanBeHit
+    int32_t collisionDamageScale = 0x1000;    // +0x948 bits 17-19 through xmmword_10807A0
+    bool copDriver = false;                   // the driver the port made is a cop (+0x34C of the seat's ped)
+    bool driverIsCop() const { return copDriver && seatUser[0] >= 0; }   // GetDriverPedType == 0xA
+    bool doorsLocked = false;                 // cSeats +0x23 (cSeats::LockDoors)
 
     // entity matrix (cEntity +0x3C): rows right, forward, up (Q12), position +0x50
     int16_t right[3], fwd[3], up[3];

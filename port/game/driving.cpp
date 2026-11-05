@@ -39,13 +39,15 @@ int16_t targetAngle(int32_t dp, bool negative) {
 }
 
 bool DrivingProps::load(const std::string& path) {
-    loaded_ = policeLoaded_ = false;
+    loaded_ = policeLoaded_ = version4_ = false;
     std::vector<uint8_t> data;
     const size_t size=sizeof values_+sizeof reverseFirst_+sizeof reverseSecond_+sizeof reverseSteering_;
     if (!Data_ReadAll(path, data) || data.size()<8) return false;
-    const bool version3 = std::memcmp(data.data(),"CTWDRIV3",8)==0;
+    const bool version4 = std::memcmp(data.data(),"CTWDRIV4",8)==0;
+    const bool version3 = version4 || std::memcmp(data.data(),"CTWDRIV3",8)==0;
     const size_t policeSize=sizeof pursuitOffsets_+sizeof pursuitNext_+sizeof pursuitRemap_+sizeof speedValues_;
-    if ((!version3 && std::memcmp(data.data(),"CTWDRIV2",8)) || data.size()!=8+size+(version3?policeSize:0)) return false;
+    const size_t extraSize=version4 ? sizeof collisionDamage_+sizeof wayPoints_+4 : 0;
+    if ((!version3 && std::memcmp(data.data(),"CTWDRIV2",8)) || data.size()!=8+size+(version3?policeSize:0)+extraSize) return false;
     std::memcpy(values_, data.data() + 8, sizeof values_);
     size_t offset=8+sizeof values_;
     std::memcpy(reverseFirst_,data.data()+offset,sizeof reverseFirst_);offset+=sizeof reverseFirst_;
@@ -55,7 +57,15 @@ bool DrivingProps::load(const std::string& path) {
         std::memcpy(pursuitOffsets_,data.data()+offset,sizeof pursuitOffsets_);offset+=sizeof pursuitOffsets_;
         std::memcpy(pursuitNext_,data.data()+offset,sizeof pursuitNext_);offset+=sizeof pursuitNext_;
         std::memcpy(pursuitRemap_,data.data()+offset,sizeof pursuitRemap_);offset+=sizeof pursuitRemap_;
-        std::memcpy(speedValues_,data.data()+offset,sizeof speedValues_);
+        std::memcpy(speedValues_,data.data()+offset,sizeof speedValues_);offset+=sizeof speedValues_;
+        if (version4) {
+            std::memcpy(collisionDamage_,data.data()+offset,sizeof collisionDamage_);offset+=sizeof collisionDamage_;
+            std::memcpy(wayPoints_,data.data()+offset,sizeof wayPoints_);offset+=sizeof wayPoints_;
+            int32_t terminator;
+            std::memcpy(&terminator,data.data()+offset,4);
+            if (terminator!=-0x1000) return false;   // (GetClosest stops at this x)
+            version4_=true;
+        }
         for (const auto& pair:pursuitOffsets_) for (int32_t value:pair)
             if (value < -100*4096 || value > 100*4096) return false;
         for (int32_t value:pursuitNext_) if (value<0 || value>=15) return false;
@@ -115,7 +125,7 @@ bool DrivingProps::accelDecel(int vehicle, int gear, int32_t& acceleration, int3
 // Fixed-position target branch of the native driving-data constructor, with ComputeDrivingIK's planar flag.
 DrivingData::DrivingData(const Vehicle& vehicle, const int32_t target[3], const int32_t* targetMotion) {
     if (targetMotion) std::copy(targetMotion,targetMotion+3,targetVelocity);
-    int32_t delta[3], direction[3];
+    int32_t delta[3];
     for (int i=0;i<3;++i) delta[i] = target[i] - vehicle.pos[i];
     delta[2]=0;
     distance = length3(delta);
@@ -249,7 +259,15 @@ Vehicle::Controls AIDriving::towards(const Vehicle& vehicle, const DrivingProps&
     const DrivingData data(vehicle,target,targetMotion);
     result.steerDirect = true;
     result.steer = data.steering(c);
-    const int32_t wanted = std::min({avoiding ? 0x80000 : data.speedForDeceleration(c),speedLimit,data.speedForSteering(c)});
+    // (W27: no slowing for a way round; a moving target's speed along the way there counts on top of the stopping speed)
+    int32_t stopping = 0x80000;
+    if (!avoiding) {
+        stopping = data.speedForDeceleration(c);
+        if (targetMotion)
+            stopping += (int32_t)(uint32_t)((uint64_t)((int64_t)targetMotion[0]*data.direction[0]+(int64_t)targetMotion[1]*data.direction[1]+
+                                                       (int64_t)targetMotion[2]*data.direction[2])>>12);
+    }
+    const int32_t wanted = std::min({stopping,speedLimit,data.speedForSteering(c)});
     result.noReverse = wanted >= 1;
     result.throttle = data.gas(c,std::max(0,wanted));
     return result;

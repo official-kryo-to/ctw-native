@@ -456,7 +456,7 @@ void Vehicle::act(const Controls& yIn, bool playerDriving, Collision* col) {
         for (Tyre& t : tyre_) { t.skid = t.spinning = t.slide = t.rimSparks = false; }
     } else updatePhysics(col, y);
     if (bike_) bikeAct(y);
-    hitBehind = headOnBump = false;   // (the driving tasks have read them, cVehicle::ProcessAlways for +0x962)
+    hitBehind = headOnBump = hardHit = false;   // (the driving tasks have read them, cVehicle::ProcessAlways for +0x962)
 }
 
 // ============================================================================================== bikes
@@ -1563,6 +1563,10 @@ void Vehicle::onCollision(const int32_t F[3], const Vehicle* other, const int32_
                               (int64_t)fwd[2] * (int32_t)((uint32_t)contact[2] - (uint32_t)pos[2]);
         if (along < 0) hitBehind = true;
     }
+    {   // cGotoTargetInVehicleOnNetwork::OnCollision
+        const int64_t size = (int64_t)torque_[0] * torque_[0] + (int64_t)torque_[1] * torque_[1] + (int64_t)torque_[2] * torque_[2];
+        if ((int32_t)(uint32_t)std::sqrt((double)(uint64_t)size) > 0x190000) hardHit = true;
+    }
     // cVehicle::OnCollision: the crash sound (strength 50..80 from the closing speed, above 2 units/s)
     int64_t v[3] = {vel[0], vel[1], vel[2]};
     if (other) for (int k = 0; k < 3; ++k) v[k] += other->vel[k];
@@ -1590,15 +1594,33 @@ void Vehicle::onCollision(const int32_t F[3], const Vehicle* other, const int32_
     int64_t k = (int64_t)((double)invMass_ * invMass_ * s / 16777216.0 / 4096.0);   // (dv)^2
     int64_t dmg = otherIsVehicle ? k - 0x1000 : ((k - 0xA000) * 0x333) >> 12;
     if (dmg <= 0) return;
+    // cVehicle::CanBeHit: with SetPlayerDamageStatus(1), only something the player drives can hurt it
+    if (playerDamageOnly && !(other && other->playerDriving_)) return;
     if (other && (int)(dmg >> 12) > 0 && (int)(dmg >> 12) >= hitBy.damage)
         hitBy = {true, other->uid, (int)(dmg >> 12)};
-    damage((int)(dmg >> 12));
+    // cVehicle::Damage, type 8: a cop's car rammed by the player takes 0x3B33 / 4096 of it and is left with 0x1F health
+    // at least; anything else takes the scale of SetCollisionDamageMultiplier, one at least
+    const int amount = (int)(dmg >> 12);
+    if (dead_ || amount <= 0) return;
+    damageDoors((unsigned)amount);
+    if (driverIsCop() && other && other->playerDriving_) {
+        const int32_t reduced = (int32_t)(uint32_t)((uint64_t)((int64_t)(amount << 12) * 0x3B33) >> 24);
+        const uint32_t room = (uint32_t)health_ - 0x1F;
+        loseHealth((int)(room < (uint32_t)reduced ? room : (uint32_t)reduced));
+    } else {
+        const int32_t scaled = (int32_t)(uint32_t)((uint64_t)((int64_t)(amount << 12) * collisionDamageScale) >> 24);
+        loseHealth(scaled > 1 ? scaled : 1);
+    }
 }
 
 void Vehicle::damage(int amount) {   // cVehicle::Damage (collision damage, 100 %)
     if (dead_ || amount <= 0) return;
     damageDoors((unsigned)amount);
-    int d = amount < 2 ? 1 : amount;
+    loseHealth(amount < 2 ? 1 : amount);
+}
+
+void Vehicle::loseHealth(int d) {
+    if (d <= 0) return;
     if ((int)health_ <= d) {
         if (playerDriving_) health_ = 0x1E;   // the player's car does not blow up at once: it catches fire
         else { health_ = 0; setDead(); return; }

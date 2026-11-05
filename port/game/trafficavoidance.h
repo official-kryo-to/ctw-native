@@ -27,8 +27,9 @@ public:
     void reset();
     void update(Game& game); // after LocalArea::update, before physical drivers query their surroundings
     void setTarget(uint32_t vehicle, const int32_t target[3]);
+    // ignore: the entity of cLocalAreaKnowledge::GetIntercept's last argument (a vehicle's uid), a task's own target
     bool intercept(Game& game, const Vehicle& vehicle, Intercept& out,
-                   bool vehicles = true, bool pedestrians = true);
+                   bool vehicles = true, bool pedestrians = true, uint32_t ignore = 0);
     bool interceptPed(Game& game, uint32_t uid, Intercept& out);
     bool queue(Game& game, const Vehicle& vehicle, int32_t target[3]);
 
@@ -57,7 +58,7 @@ private:
     static void resetEntries(Game& game, std::vector<Entry>& entries);
     static void dimensions(const Vehicle& vehicle, const int32_t direction[3], int32_t out[3]);
     void avoidanceVelocity(Entry& entry, const Entity& entity);
-    void compute(Game& game, Entry& entry, const Entity& source, const std::vector<Entry>& candidates);
-    bool query(Game& game, Entry& entry, Intercept& out, bool vehicles, bool pedestrians);
+    void compute(Game& game, Entry& entry, const Entity& source, const std::vector<Entry>& candidates, uint32_t ignore = 0);
+    bool query(Game& game, Entry& entry, Intercept& out, bool vehicles, bool pedestrians, uint32_t ignore = 0);
     friend struct TrafficAvoidanceTestAccess;
 };

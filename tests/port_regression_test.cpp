@@ -3,7 +3,8 @@
 // See LICENSE in the repository root.
 #define SDL_MAIN_HANDLED
 #include "game.h"
-#include "straightline.h"
+#include "gototask.h"
+#include "gpsroute.h"
 #include "padinput.h"
 #include "sound.h"
 #include "particles.h"
@@ -1765,24 +1766,53 @@ static void straightLineDriving() {
     const auto target = [](float x, float y) {
         return std::array<int32_t, 3>{(int32_t)(x * 4096), (int32_t)(y * 4096), 0};
     };
+    Game game;
+    const auto pointTarget = [&](float x, float y) {
+        AITarget t;
+        t.set(target(x, y).data());
+        return t;
+    };
     // frame 3: (3 + uid) & 7 is 4, so only the radius counts
-    PointTarget near(target(0, 2.9f).data()), far(target(0, 3.1f).data());
-    check(near.willComplete(v, 3) && !far.willComplete(v, 3), "a slow car completes within 3 units");
+    game.frame = 3;
+    AITarget near = pointTarget(0, 2.9f), far = pointTarget(0, 3.1f);
+    check(near.willComplete(game, v) && !far.willComplete(game, v), "a slow car completes within 3 units");
+    AITarget ringed = pointTarget(0, 5.f);
+    ringed.setRadius(0x2800);
+    check(ringed.willComplete(game, v), "SetRadius adds to the 3 units");
     v.vel[1] = 40 << 12;   // half the speed is 20 units a second: 1 unit, and 0x88 x 20 / 4096 = 0.664 of one
-    PointTarget nearFast(target(0, 1.6f).data()), farFast(target(0, 1.7f).data());
-    check(nearFast.willComplete(v, 3) && !farFast.willComplete(v, 3), "from 15 units a second the radius tightens");
+    AITarget nearFast = pointTarget(0, 1.6f), farFast = pointTarget(0, 1.7f);
+    check(nearFast.willComplete(game, v) && !farFast.willComplete(game, v), "from 15 units a second the radius tightens");
     // passing the target within 20 units between samples, every 8th frame ((6 + uid) & 7 == 7)
-    PointTarget passed(target(0, 0).data());
+    AITarget passed = pointTarget(0, 0);
     v.vel[1] = 0;
     v.pos[0] = -50 << 12; v.pos[1] = 10 << 12;
-    check(!passed.willComplete(v, 6), "the first sample only records where it was");
+    game.frame = 6;
+    check(!passed.willComplete(game, v), "the first sample only records where it was");
     v.pos[0] = 50 << 12; v.pos[1] = 11 << 12;
-    check(passed.willComplete(v, 14), "the next one finds it has gone past within 20 units");
-    PointTarget missed(target(0, 0).data());
+    game.frame = 14;
+    check(passed.willComplete(game, v), "the next one finds it has gone past within 20 units");
+    AITarget missed = pointTarget(0, 0);
     v.pos[0] = -50 << 12; v.pos[1] = 30 << 12;
-    missed.willComplete(v, 6);
+    game.frame = 6;
+    missed.willComplete(game, v);
     v.pos[0] = 50 << 12; v.pos[1] = 31 << 12;
-    check(!missed.willComplete(v, 14), "more than 20 units off it does not count");
+    game.frame = 14;
+    check(!missed.willComplete(game, v), "more than 20 units off it does not count");
+    AITarget orbit = pointTarget(0, 0);
+    orbit.setRadius(10 << 12);   // the radius x ORBIT_SCALE: 30 units
+    v.pos[0] = -50 << 12; v.pos[1] = 25 << 12;
+    game.frame = 6;
+    orbit.willComplete(game, v);
+    v.pos[0] = 50 << 12; v.pos[1] = 26 << 12;
+    game.frame = 14;
+    check(orbit.willComplete(game, v), "a radius widens what counts as having passed it");
+    AITarget unsampled = pointTarget(0, 0);
+    v.pos[0] = -50 << 12; v.pos[1] = 10 << 12;
+    game.frame = 6;
+    unsampled.willComplete(game, v, true);
+    v.pos[0] = 50 << 12; v.pos[1] = 11 << 12;
+    game.frame = 14;
+    check(!unsampled.willComplete(game, v, true), "flag bit 12 never samples the path");
 
     // the way round an obstacle 30 units dead ahead, on the way to a target 100 away: past it by the tangent
     v.pos[0] = v.pos[1] = 0;
@@ -1811,9 +1841,9 @@ static void straightLineDriving() {
     check(!c.hitBehind, "no hit yet");
 
     // the task: at its target it brakes without reversing and is done
-    Game game;
+    game.frame = 0;
     Vehicle car; car.init(VehicleInfo{},0,at,0,0); car.uid = 1;
-    StraightLineDriver driver;
+    VehicleGoTo driver;
     const auto close = target(0, 1);
     driver.setGoTo(close.data(), 0);
     Vehicle::Controls y;
@@ -1825,10 +1855,58 @@ static void straightLineDriving() {
     car.damage(0xFF);
     car.damage(0xFF);
     check(!car.dead() || driver.process(game, car, 10, y), "a dead car ends the task");
+
+    // bit 30 (Vehicle::SetGoTo's follow): on the brakes at the target, and still going
+    Vehicle holding; holding.init(VehicleInfo{},0,at,0,0); holding.uid = 1;
+    VehicleGoTo keeping;
+    keeping.setGoTo(close.data(), 0, true);
+    check(!keeping.process(game, holding, 10, y) && y.throttle == -0x1000 && keeping.active(), "a follow never finishes");
+    // the car the task aims at moves: where they will meet (at 30 units a second it covers 30 units in a second)
+    game.cars.clear();
+    const int32_t atTarget[3] = {0, 30 << 12, 0};
+    Vehicle moving; moving.init(VehicleInfo{},0,atTarget,0,0); moving.uid = 2;
+    moving.vel[0] = 10 << 12;
+    game.cars.push_back(moving);
+    Vehicle mover; mover.init(VehicleInfo{},0,at,0,0); mover.uid = 3;
+    mover.vel[1] = 30 << 12;
+    AITarget onCar;
+    onCar.setEntity(2);
+    check(onCar.valid(game), "the entity is there");
+    int32_t met[3];
+    onCar.worldPos(game, nullptr, -1, met);
+    check(met[0] == 0 && met[1] == 30 << 12, "without a mover, as it is");
+    onCar.worldPos(game, &mover, 3, met);
+    check(met[1] == 30 << 12 && met[0] > 5 << 12, "with one, ahead by the time they meet");
+    AITarget gone;
+    gone.setEntity(99);
+    check(!gone.valid(game), "an entity no longer there is not a target");
+
+    // cVehicle::Damage, type 8: only the player's car hurts a car with SetPlayerDamageStatus(1), at its scale
+    Vehicle a, b;
+    a.init(VehicleInfo{},0,at,0,0); b.init(VehicleInfo{},0,at,0,0);
+    a.uid = 4; b.uid = 5;
+    check(a.avoidanceFat == 1 && a.collisionDamageScale == 0x1000, "the constructor's fat and damage scale");
+}
+
+// the way points are the shape of dword_482134, in a line 500 units apart
+static void farDistance() {
+    int32_t w[7][3] = {};
+    for (int i = 0; i < 7; ++i) w[i][0] = (i * 500) << 12;
+    int last = 0;
+    const int32_t at[3] = {100 << 12, 0, 0};
+    check(GetClosestWayPoint(w, at, last, nullptr) == 0 && last == 6, "the nearest, and the last index");
+    int32_t near[3] = {600 << 12, 0, 0};
+    const int32_t from[3] = {0, 0, 0};
+    check(!HandleFarDistance(w, near, from) && near[0] == 600 << 12, "under 750 units the target stands");
+    int32_t far[3] = {1500 << 12, 0, 0};
+    check(HandleFarDistance(w, far, from) && far[0] == 1000 << 12, "beyond them the way round: from 500 one point on");
+    int32_t back[3] = {3000 << 12, 0, 0};
+    check(HandleFarDistance(w, back, from) && back[0] == 0, "half way round or more goes the other way");
 }
 
 // RoadNetwork's friend: a small network of two-way roads, built here
 struct TrafficTestAccess {
+    static void setFlags(RoadNetwork& rn, int node, uint16_t bits) { rn.nodes_[(size_t)node].flags |= bits; }
     static void build(RoadNetwork& rn, const std::vector<std::array<int16_t, 2>>& at,
                       const std::vector<std::vector<uint16_t>>& links) {
         rn.nodes_.clear();
@@ -1844,6 +1922,47 @@ struct TrafficTestAccess {
         }
     }
 };
+
+// a plus of two-way roads: 0 - 1 - 2, with 3 off 1; 100 units a side
+static void networkGoTo() {
+    const auto roads = [](RoadNetwork& rn) {
+        TrafficTestAccess::build(rn, {{0, 0}, {800, 0}, {1600, 0}, {800, 800}}, {{1}, {0, 2, 3}, {1}, {1}});
+    };
+    RoadNetwork rn;
+    roads(rn);
+    int attempts = 0, next = -1;
+    check(Gps::NetworkAStarHelper(rn, 0, 2, false, attempts, 0, next) && next == 1 && attempts == 3, "the node after the start");
+    check(!Gps::NetworkAStarHelper(rn, 2, 2, false, attempts, 0, next) && next == -1, "no node after a start at the goal");
+    rn.incOffRef(1);
+    check(!Gps::NetworkAStarHelper(rn, 0, 2, false, attempts, 0, next), "a node switched off bars the way");
+    check(Gps::NetworkAStarHelper(rn, 0, 2, true, attempts, 0, next) && next == 1, "except to a cop or a script's car");
+    rn.decOffRef(1);
+    check(!(rn.node(1).flags & 3), "the count comes back");
+    TrafficTestAccess::setFlags(rn, 1, 0x800);
+    check(!Gps::NetworkAStarHelper(rn, 0, 2, true, attempts, 0, next), "a restricted road bars the world's path control");
+    check(Gps::NetworkAStarHelper(rn, 0, 2, true, attempts, 0x20000, next) && next == 1, "not the GPS's (flag 0x20000)");
+
+    // on the link 0 -> 1, the target out at 2: straight is too far, so the network; it rejoins where it stands
+    Game game;
+    roads(game.roads);
+    const int32_t at[3] = {50 << 12, 0, 0};
+    game.cars.resize(1);
+    Vehicle& car = game.cars[0];
+    car.init(VehicleInfo{}, 0, at, (int16_t)-0x4000, 0);
+    car.uid = 1;
+    const int32_t target[3] = {200 << 12, 0, 0};
+    VehicleGoTo driver;
+    driver.setGoTo(target, 0x21, true, true, 0x28000, 0x1000);
+    Vehicle::Controls yoke;
+    const auto network = [&] { return dynamic_cast<const OnNetworkTask*>(driver.task()->subTask()); };
+    check(!driver.process(game, car, 0x78, yoke) && network() && network()->state() == 0, "too far for a straight line");
+    for (int i = 0; i < 4 && network() && network()->state() == 0; ++i) { ++game.frame; driver.process(game, car, 0x78, yoke); }
+    check(network() && network()->state() == 1, "rejoined, it follows the spline");
+    check(network() && network()->spline().target(2).valid(), "with a target on the road");
+    car.pos[0] = 180 << 12;
+    for (int i = 0; i < 2; ++i) { ++game.frame; driver.process(game, car, 0x78, yoke); }
+    check(dynamic_cast<const OnNetworkTask*>(driver.task()->subTask()) == nullptr, "within 40 units x 1 the straight line takes over");
+}
 
 static void gpsRoutes() {
     Game game;
@@ -1888,7 +2007,7 @@ int main() {
     check(!Audio_SfxPlaying(voice), "resumed sound effect finishes normally");
     playerFrameIntegration(); vehicleEntry();
     PlayerTestAccess::fightIdle(); SoundTestAccess::run(); CollisionTestAccess::run(); CollisionTestAccess::cameraTests(); CollisionTestAccess::minigameCamTests(); PropTestAccess::run(); PropDynamicsTestAccess::run();
-    slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); straightLineDriving(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();
+    farDistance(); networkGoTo(); slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); straightLineDriving(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();
     Audio_Shutdown();
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

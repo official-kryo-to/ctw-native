@@ -285,12 +285,14 @@ class GameBinary:
 
     def driving(self):
         # gDrivingProps: 103 vehicles, five {acceleration, deceleration} byte pairs each.
-        return (b'CTWDRIV3' + self.symbol_data('gDrivingProps', 1030) +
+        return (b'CTWDRIV4' + self.symbol_data('gDrivingProps', 1030) +
                 self.symbol_data('stuckReverse1', 8) + self.symbol_data('stuckReverse2', 8) +
                 self.symbol_data('stuckReverseSteer', 80) +
                 self.symbol_data('_ZN18cAggressiveDriving8mOffsetsE', 120) +
                 self.symbol_data('_ZN18cAggressiveDriving5mNextE', 120) +
-                self.read(0x481e00, 64) + self.read(0x487198, 20))
+                self.read(0x481e00, 64) + self.read(0x487198, 20) +
+                # sub_8EC19C's cVehicle collision damage scale; cGotoTargetInVehicleOnNetwork's way points and end mark
+                self.read(0x469300, 16) + self.read(0x4676c0, 16) + self.read(0x482134, 88))
 
     def radio(self):
         # cRadioApp::InitStationIconsAndText and cWavStream's fixed-width filename table, then cWavStream's fade

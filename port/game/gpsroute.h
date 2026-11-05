@@ -59,8 +59,20 @@ struct RouteResult { std::vector<uint32_t> nodes; bool direct = false; bool link
 bool CalculateRoute(Game& g, const int32_t start[3], const int32_t dest[3], RouteResult& out);
 
 // cWorldNodeData::GetClosestNode with the GPS's constraints
+struct Constraints;
 bool GetClosestNode(Game& g, const int32_t pos[3], ClosestNode& out, const int32_t* dir, const int32_t* minDist,
                     bool far);
+bool GetClosestNode(Game& g, const int32_t pos[3], ClosestNode& out, const int32_t* dir, const int32_t* minDist,
+                    bool far, const Constraints& constraints);
+
+// cPositionConstraints for GetClosestNode: `network` +0 (0 any, 1 water, 2 land), `restricted` +0xB. The default is the
+// GPS's.
+struct Constraints { int network = 2; bool restricted = true; };
+
+// NetworkAStarHelper(from, goal, cop, attempts, flags, next): the node after `from` on the way to `goal`, over a cAStarEngine
+// with 255 nodes and then twice with the GPS's 850 (attempts ends at 2 when all three ran out; 3 when found), with
+// cWorldNodePathControl (the GPS's control for flag 0x20000). cop (cAStarRequest +0x22) also takes nodes switched off.
+bool NetworkAStarHelper(const RoadNetwork& rn, int from, int goal, bool cop, int& attempts, uint32_t flags, int& next);
 
 bool same(uint32_t a, uint32_t b);   // cNodeId::operator==
 void Normalise2(int32_t v[2]);       // Normalise(tv2d &, tv2d const &)

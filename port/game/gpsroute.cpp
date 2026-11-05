@@ -49,9 +49,11 @@ int linkMetaNode(const RoadNetwork& rn, int a, int b) {
 // ---- iAStarPathControl ------------------------------------------------------------------------------------------
 struct ChildInfo { uint32_t id; uint16_t cost; };
 
+enum class Control { Gps, Manhattan, World };   // cGPSNodePathControl, cGPSNodeManhattenPathControl, cWorldNodePathControl
+
 class PathControl {
 public:
-    PathControl(const RoadNetwork& rn, bool manhattan) : rn_(rn), manhattan_(manhattan) {}
+    PathControl(const RoadNetwork& rn, Control control) : rn_(rn), control_(control) {}
     // GetCost: the 2D length in whole units (cGPSNodePathControl, cWorldNodePathControl)
     uint16_t cost(uint32_t a, uint32_t b) const {
         int32_t p[2], q[2];
@@ -64,7 +66,7 @@ public:
         int32_t c[2], g[2];
         pos2d(rn_, cur, c);
         pos2d(rn_, goal, g);
-        if (manhattan_) {   // cWorldNodePathControl::GetEstimatedCost
+        if (control_ != Control::Gps) {   // cWorldNodePathControl::GetEstimatedCost
             const int32_t dx = std::abs((c[0] - g[0]) >> 12), dy = std::abs((c[1] - g[1]) >> 12);
             return (uint16_t)(dx + dy);
         }
@@ -89,13 +91,14 @@ public:
         const int n = (int)(uint16_t)id;
         for (int k = 0; k < rn_.linkCount(n); ++k) {
             const uint32_t child = (uint32_t)rn_.link(n, k);   // cNodeId::NeighbourIndex
-            if (manhattan_ && !all && (rn_.node((int)child).flags & 3)) continue;
+            if (control_ != Control::Gps && !all && (rn_.node((int)child).flags & 3)) continue;
+            if (control_ == Control::World && (rn_.node((int)child).flags >> 11 & 1)) continue;
             out.push_back({child, cost(id, child)});
         }
     }
 private:
     const RoadNetwork& rn_;
-    bool manhattan_;
+    Control control_;
 };
 
 // ---- cAStarEngine -------------------------------------------------------------------------------------------------
@@ -140,7 +143,7 @@ public:
         if (!best) { q.status = 2; return true; }
         q.goalCost = r_[best].g;
         if (same(r_[best].id, q.goal)) { q.status = 1; insert(open_, best); return true; }
-        control_->children(r_[best].id, kids_, !q.b22 && !q.b23);
+        control_->children(r_[best].id, kids_, q.b22 || !q.b23);
         for (const ChildInfo& c : kids_) {
             const uint16_t n = allocate();
             if (!n) { q.status = 3; insert(open_, best); return true; }
@@ -301,11 +304,22 @@ void ResolvePos(int32_t p[3]) {
 
 bool GetClosestNode(Game& g, const int32_t p[3], ClosestNode& out, const int32_t* dir, const int32_t* minDist,
                     bool far) {
+    return GetClosestNode(g, p, out, dir, minDist, far, Constraints{});
+}
+
+bool GetClosestNode(Game& g, const int32_t p[3], ClosestNode& out, const int32_t* dir, const int32_t* minDist,
+                    bool far, const Constraints& c) {
     const RoadNetwork& rn = g.roads;
     out.point[0] = out.point[1] = out.point[2] = 0;
+    // cPositionConstraints::IsNodesValid: not restricted roads unless allowed, and the network from the first node
+    const auto nodesValid = [&](int a, int b) {
+        if (!c.restricted && ((rn.node(a).flags | rn.node(b).flags) >> 11 & 1)) return false;
+        if (c.network == 0) return true;
+        return c.network == 1 ? rn.node(a).z < -4 : rn.node(a).z >= -4;
+    };
     if (!dir && !far) {   // cLocalAreaKnowledge::GetNearestNodePosition within 25 units
         LocalArea::NodeRef a, b;
-        if (g.localArea.nearestNodePosition(g, p, 25 << 12, a, b, out.point, out.t, 0, true)) {
+        if (g.localArea.nearestNodePosition(g, p, 25 << 12, a, b, out.point, out.t, 0, c.restricted, c.network == 2)) {
             out.a = a.index;
             out.b = b.index;
             return true;
@@ -325,13 +339,13 @@ bool GetClosestNode(Game& g, const int32_t p[3], ClosestNode& out, const int32_t
     for (int idx = 0; idx < count; ++idx) {
         const int n = list ? (int)(*list)[(size_t)idx] : idx;
         if (n >= rn.count()) continue;
-        if (rn.node(n).z < -4) continue;   // IsNodesValid (land: z of -2 or above)
+        if (!nodesValid(n, n)) continue;
         int32_t A[3];
         rn.pos(n, A);
         if (std::abs(A[0] - p[0]) >= extent || std::abs(A[1] - p[1]) >= extent) continue;
         for (int k = 0; k < rn.linkCount(n); ++k) {
             const int m = rn.link(n, k);
-            if (m >= rn.count()) continue;
+            if (m >= rn.count() || !nodesValid(n, m)) continue;
             int32_t B[3];
             rn.pos(m, B);
             if (dir && (int64_t)dir[0] * (B[0] - p[0]) + (int64_t)dir[1] * (B[1] - p[1]) +
@@ -376,7 +390,7 @@ bool CalculateRoute(Game& g, const int32_t startIn[3], const int32_t destIn[3], 
                         GetClosestNode(g, start, s, nullptr, nullptr, true);
     if (!found) return false;
     resetRepository();
-    const PathControl gps(rn, false), manhattan(rn, true);
+    const PathControl gps(rn, Control::Gps), manhattan(rn, Control::Manhattan);
     std::vector<uint32_t>& out = r.nodes;
     bool retried = false, firstPass = true;
     int32_t minDist = 0;
@@ -470,6 +484,40 @@ bool CalculateRoute(Game& g, const int32_t startIn[3], const int32_t destIn[3], 
     }
     out.resize((size_t)count);
     return true;
+}
+
+bool NetworkAStarHelper(const RoadNetwork& rn, int from, int goal, bool cop, int& attempts, uint32_t flags, int& next) {
+    attempts = -1;
+    next = -1;
+    std::vector<Node> stack(0xFF);   // cAStarNodeRepository over its stack
+    for (int i = 0; i < 0xFF; ++i) stack[(size_t)i].next = (uint16_t)((i + 1) % 0xFF);
+    const PathControl gps(rn, Control::Gps), world(rn, Control::World);
+    Engine engine(stack, (flags & 0x20000) ? &gps : &world);
+    Request q{(uint32_t)from, (uint32_t)goal};
+    q.b22 = cop;
+    q.b23 = true;
+    while (true) {
+        ++attempts;
+        engine.begin(q);
+        while (!engine.update(q)) {}
+        if (q.status == 3) {   // out of nodes: again with the GPS's (cGPS::NodeStore, NodeCount)
+            engine.end();
+            stack.assign(kRepository, Node{});
+            for (int i = 0; i < kRepository; ++i) stack[(size_t)i].next = (uint16_t)((i + 1) % kRepository);
+            if (attempts >= 2) return false;
+            continue;
+        }
+        if (q.status == 2) { engine.end(); return false; }
+        break;
+    }
+    attempts = 3;
+    engine.beginRecordPath();
+    for (uint32_t cur = engine.pathCurrent(); valid(cur) && !same(cur, (uint32_t)from); cur = engine.pathCurrent()) {
+        next = (int)(uint16_t)cur;
+        engine.moveToNextInPath();
+    }
+    engine.end();
+    return next >= 0;
 }
 
 }   // namespace Gps

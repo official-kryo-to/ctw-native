@@ -8,13 +8,12 @@
 // texts. At the port and the
 // pier the people are puppets the scene moves (getting in and out of cars without the door animations, Ped::SetDive
 // as a step out and a walk) and only the bodyguards' deaths are decided, as the story has them; their cars' goto
-// (Vehicle::SetGoTo) at a point is StraightLineDriver. Not ported: the police chase's gotos, which follow entities and
-// the road network (cGotoTargetInVehicle and its subtasks): AIDriving::towards stands at that boundary.
+// (Vehicle::SetGoTo) is VehicleGoTo.
 #include "mission.h"
 #include "game.h"
 #include "intro.h"
 #include "driving.h"
-#include "straightline.h"
+#include "gototask.h"
 #include "hud.h"
 #include "sound.h"
 #include "text/gxt.h"
@@ -28,6 +27,12 @@ enum { kPlane = 1, kShadow = 2 };                // the script's props
 
 class KenA01 : public Mission {
 public:
+    ~KenA01() override {   // sAreaPrimitive's destructor: the road nodes come back with the mission's end
+        if (g_) {
+            setRoadNodesOff(roadsA_, false);
+            setRoadNodesOff(roadsB_, false);
+        }
+    }
     void start(Game& game) override {
         g_ = &game;
         loadText(game.dataDir, "KEN_A01");   // DoneIntro's InitMissionText("KEN_A01")
@@ -51,6 +56,8 @@ private:
         findCarHelp_.tick();
         secondHelp_.tick();
         safehouseWatch_.tick();
+        chase_.tick();
+        chaseDrive();
     }
 
     bool inVehicle() const { return g_->playerCar >= 0; }   // Ped::GetVehicle().IsValid()
@@ -357,7 +364,7 @@ private:
         bool driving = false, finishing = false;
         int32_t goal[3] = {0, 0, 0};
         int speed = 0;                 // cVehicle +0x955
-        StraightLineDriver driver;
+        VehicleGoTo driver;
     };
     Actor actors_[kActors];
     SceneCar sceneCars_[kCars];
@@ -874,97 +881,249 @@ private:
         finish();
     }
 
-    // FindACar: cCarToSteal's car on the street behind the jetty, marked on the radar
-    // ---- cPoliceChase: on the way to Kenny's, a getaway car (83, a criminal at the wheel) and two police cars (18)
-    // race south past the player and turn east, then go their own way ----
+    // ---- cPoliceChase: on the way to Kenny's, a getaway car (83, a criminal at the wheel) and two police cars (18) race
+    // south past the player and turn east, then go their own way. A script's process: its callbacks (Stop drops them).
+    // Not ported: Entity::~Entity's ped handle (the driver stays in the car, nothing else holds it) and
+    // Entity::SetTimeSlicing(false) (the port steps every vehicle every frame).
     enum { kChaseCar, kCop1, kCop2, kChaseCars };
-    SceneCar chase_[kChaseCars];
-    bool chaseOn_ = false;
-    int chaseFrames_ = 0, chaseStage_ = 0;
+    struct ScriptArea {   // Area::SetToRectangularArea(centre, half sizes): sAreaPrimitive::IsInArea looks at x and y
+        int32_t cx, cy, hx, hy;
+        bool roadsOff = false;   // +0x68 bit 2
+        bool contains(const int32_t p[3]) const {
+            const int32_t dx = (int32_t)((uint32_t)p[0] - (uint32_t)cx), dy = (int32_t)((uint32_t)p[1] - (uint32_t)cy);
+            return dx >= -hx && dx <= hx && dy >= -hy && dy <= hy;
+        }
+    };
+    static constexpr int32_t kChaseSpeed = 0x78;
+    SceneCar chaseCars_[kChaseCars];                                        // +0xE8, the peds at +0x118
+    ScriptArea roadsA_{-288440, -414207, 31457, 394465};                    // +0x158 (qword_478CE8, qword_47CFF0)
+    ScriptArea roadsB_{189296, -794255, 490679, 27197};                     // +0x168 (qword_47DB80, qword_47B918)
+    ScriptArea chaseTrigger_{-492175, -530861, 25887, 59207};               // +0x178 (qword_47A038, qword_47E348)
+    ScriptArea chaseTurn_{-273408, -811274, 102277, 82637};                 // +0x188 (qword_47F910, qword_47F5F0)
+    ScriptProcess chase_;
+    bool chaseStarted_ = false;
+    bool chaseOver_ = false;      // +0x198: past the turn
 
-    Vehicle* chaseCar(int which) {
-        if (!chase_[which].uid) return nullptr;
-        for (Vehicle& c : g_->cars) if (c.uid == chase_[which].uid) return &c;
+    Vehicle* chaseCar(int which) {   // Entity::IsValid: the car is still there
+        if (!chaseCars_[which].uid) return nullptr;
+        for (Vehicle& c : g_->cars) if (c.uid == chaseCars_[which].uid) return &c;
         return nullptr;
     }
-    // cPoliceChase::Init / WaitForTrigger: the player fully inside the area east of the jetty
-    void policeChaseInit() {
-        when([this] {
-            int32_t p[3];
-            g_->focus(p);
-            return p[0] > fx(-120.16f) && p[0] < fx(-6.32f) && p[1] > fx(-129.605f) && p[1] < fx(-14.455f);
-        }, [this] { policeChaseCreate(); });
-    }
-    void policeChaseCreate() {   // CreateStuff / CreateACar: from the positions table, heading south, at full speed
-        static const float at[kChaseCars][2] = {{-72.73f, -96.95f}, {-67.76f, -78.04f}, {-72.51f, -36.69f}};
-        static const int info[kChaseCars] = {0x53, 0x12, 0x12};
-        for (int i = 0; i < kChaseCars; ++i) {
-            const int32_t p[3] = {fx(at[i][0]), fx(at[i][1]), 0};
-            chase_[i] = SceneCar{};
-            const int j = g_->spawnCar(info[i], p, (int16_t)deg(0xB4));
-            if (j < 0) continue;
-            Vehicle& c = g_->cars[j];
-            c.keep = true;
-            c.engineOn = true;
-            if (i != kChaseCar && c.hasSiren()) c.siren = true;
-            chase_[i].uid = c.uid;
-            chase_[i].driving = true;
-            chase_[i].goal[0] = fx(-70.69f);
-            chase_[i].goal[1] = fx(-278.39f);
-            chase_[i].speed = 0x78;
+    // Area::SetRoadNodesOff (sAreaPrimitive::SetRoadNodesOff): every road node in the area, counted
+    void setRoadNodesOff(ScriptArea& area, bool off) {
+        if (area.roadsOff == off) return;
+        area.roadsOff = off;
+        for (int i = 0; i < g_->roads.count(); ++i) {
+            int32_t at[3];
+            g_->roads.pos(i, at);
+            if (!area.contains(at)) continue;
+            if (off) g_->roads.incOffRef(i);
+            else g_->roads.decOffRef(i);
         }
-        chaseOn_ = true;
-        chaseFrames_ = 0;
-        chaseStage_ = 0;
-        wait(1, [this] { policeChaseStep(); });
     }
-    void policeChaseStep() {
-        if (!chaseOn_) return;
-        ++chaseFrames_;
-        Vehicle* lead = chaseCar(kChaseCar);
-        // Turn: once the getaway car reaches the corner, everyone heads east
-        if (chaseStage_ == 0 && lead && lead->pos[1] < fx(-190.f)) {
-            chaseStage_ = 1;
-            for (SceneCar& c : chase_) { c.goal[0] = fx(786.27f); c.goal[1] = fx(-208.91f); }
-        }
-        int32_t me[3];
-        g_->focus(me);
-        bool anyNear = false;
-        for (int i = 0; i < kChaseCars; ++i) {
-            Vehicle* c = chaseCar(i);
-            if (!c) continue;
-            const int64_t dx = (int64_t)c->pos[0] - me[0], dy = (int64_t)c->pos[1] - me[1];
-            anyNear |= dx * dx + dy * dy < (int64_t)0x96000 * 0x96000;   // 150 units
-            // the police follow the getaway car itself, the getaway car its route
-            const int32_t* goal = chase_[i].goal;
-            if (i != kChaseCar && lead) goal = lead->pos;
-            g_->scriptCarControls[c->uid] = AIDriving::towards(*c, g_->traffic.drivingProps(), goal, chase_[i].speed << 12);
-        }
-        // CleanUp: after a minute, or once they are far away, they are gone
-        if (!anyNear || chaseFrames_ > 30 * 60) { policeChaseEnd(); return; }
-        wait(1, [this] { policeChaseStep(); });
+    // cEntity's callbacks, polled by the script process as the entity's listener polls them. cAreaCallback: WhenEnters
+    // and WhenLeaves note whether it is inside when asked, and only a change from there counts; cVicinityCallback: on x
+    // and y, at the radius squared in Q12.
+    void whenEnters(int which, const ScriptArea& area, std::function<void()> fn) {
+        const Vehicle* c = chaseCar(which);
+        if (!c || area.contains(c->pos)) return;
+        chase_.when([this, which, &area] { const Vehicle* v = chaseCar(which); return v && area.contains(v->pos); }, std::move(fn));
     }
-    void policeChaseEnd() {
-        chaseOn_ = false;
+    void whenLeaves(int which, const ScriptArea& area, std::function<void()> fn) {
+        const Vehicle* c = chaseCar(which);
+        if (!c || !area.contains(c->pos)) return;
+        chase_.when([this, which, &area] { const Vehicle* v = chaseCar(which); return v && !area.contains(v->pos); }, std::move(fn));
+    }
+    static int64_t vicinity(int32_t radius) {
+        return (int64_t)(int32_t)(uint32_t)((uint64_t)((int64_t)radius * radius) >> 12) << 12;
+    }
+    static int64_t flatDistance(const int32_t a[3], const int32_t b[3]) {
+        const int64_t dx = (int32_t)((uint32_t)a[0] - (uint32_t)b[0]), dy = (int32_t)((uint32_t)a[1] - (uint32_t)b[1]);
+        return dy * dy + dx * dx;
+    }
+    void whenDead(int which, std::function<void()> fn) {
+        chase_.when([this, which] { const Vehicle* v = chaseCar(which); return v && v->dead(); }, std::move(fn));
+    }
+    void whenLeavesPlayer(int which, int32_t radius, std::function<void()> fn) {   // WhenLeavesVicinityOf(gScriptPlayer, ..)
+        chase_.when([this, which, radius] {
+            const Vehicle* v = chaseCar(which);
+            if (!v) return false;
+            int32_t me[3];
+            g_->focus(me);
+            return vicinity(radius) < flatDistance(me, v->pos);
+        }, std::move(fn));
+    }
+    // Vehicle::SetGoTo(target, true, sensible, flags, 0x28000, 0x1000); WhenEntersVicinityOf and SetSpeed are the caller's
+    void chaseGoTo(int which, const int32_t point[3], bool sensible, uint32_t flags) {
+        if (Vehicle* v = chaseCar(which)) v->setToPhysics(true);
+        SceneCar& c = chaseCars_[which];
+        c.driving = true;
+        c.driver.setGoTo(point, flags, true, sensible, 0x28000, 0x1000);
+    }
+    void chaseGoToCar(int which, uint32_t flags) {   // Vehicle::SetGoTo(SimpleMover(the chase car), true, false, flags, ..)
+        if (Vehicle* v = chaseCar(which)) v->setToPhysics(true);
+        SceneCar& c = chaseCars_[which];
+        c.driving = true;
+        c.driver.setGoToEntity(chaseCars_[kChaseCar].uid, flags, true, false, 0x28000, 0x1000);
+    }
+    void chaseWander(int which) {   // Vehicle::SetWandering(true, 0x21, 0x1000)
+        Vehicle* v = chaseCar(which);
+        if (!v) return;
+        SceneCar& c = chaseCars_[which];
+        if (g_->traffic.setWandering(*g_, *v, 0x21, 0x1000, c.speed, c.driver.carState().recovery)) {
+            c.driving = false;
+            c.driver.clear();
+            g_->scriptCarControls.erase(v->uid);
+        }
+    }
+    void chaseRelease(int which) {   // the script's Ped and Vehicle let go
+        if (Vehicle* v = chaseCar(which)) {
+            if (chaseCars_[which].driving) g_->scriptCarControls.erase(v->uid);
+            v->keep = false;
+        }
+        chaseCars_[which] = SceneCar{};
+    }
+    void chaseDrive() {   // the cars' goto tasks, once a frame
         for (int i = 0; i < kChaseCars; ++i) {
-            if (!chase_[i].uid) continue;
-            g_->scriptCarControls.erase(chase_[i].uid);
-            if (Vehicle* c = chaseCar(i)) {
-                const int32_t* p = c->pos;
-                int32_t me[3];
-                g_->focus(me);
-                const int64_t dx = (int64_t)p[0] - me[0], dy = (int64_t)p[1] - me[1];
-                if (dx * dx + dy * dy > (int64_t)0x50000 * 0x50000 || !g_->view.canSee(p, 0x5000))
-                    g_->removeCar((int)(c - g_->cars.data()));
-                else c->keep = false;   // (left to be removed when out of sight)
-            }
-            chase_[i] = SceneCar{};
+            SceneCar& c = chaseCars_[i];
+            Vehicle* v = chaseCar(i);
+            if (!v || !c.driving) continue;
+            Vehicle::Controls yoke;
+            if (c.driver.process(*g_, *v, c.speed, yoke)) c.driving = false;
+            g_->scriptCarControls[v->uid] = yoke;
         }
     }
 
+    void policeChaseInit() {   // Init: its vehicles load (the port's are there), then WaitForTrigger
+        chaseStarted_ = true;
+        chase_.stop();
+        setRoadNodesOff(roadsA_, true);
+        setRoadNodesOff(roadsB_, true);
+        chase_.when([this] {   // gScriptPlayer.WhenFullyInside(+0x178)
+            int32_t p[3];
+            g_->focus(p);
+            return chaseTrigger_.contains(p);
+        }, [this] { policeChaseCreate(); });
+    }
+    void chaseCreateCar(int which, int info, int pedType) {   // CreateACar
+        static const int32_t at[kChaseCars][3] = {{-297943, -396410, 0}, {-277913, -319651, 0}, {-295526, -150159, 0}};   // dword_495B8C
+        static const int32_t south[3] = {-289546, -1140285, 0};   // qword_47E750
+        chaseCars_[which] = SceneCar{};
+        const int j = g_->spawnCar(info, at[which], (int16_t)deg(0xB4));
+        if (j < 0) return;
+        Vehicle& c = g_->cars[j];
+        c.keep = true;
+        c.engineOn = true;
+        chaseCars_[which].uid = c.uid;
+        c.playerDamageOnly = true;   // SetPlayerDamageStatus(1)
+        if (!g_->peds.createDriver(*g_, c, pedType, g_->traffic.zoneOrDefault(c.pos[0], c.pos[1], false), 0))
+            fprintf(stderr, "cPoliceChase: no ped type %d in pedinfo.bin\n", pedType);
+        c.doorsLocked = true;        // SetDoorsLocked(true)
+        c.avoidanceFat = 3;          // SetFatForAvoidancePurposes(3)
+        c.collisionDamageScale = g_->traffic.drivingProps().collisionDamageScale(6);   // SetCollisionDamageMultiplier(6)
+        if (which == kChaseCar) chaseGoTo(which, south, false, 0);
+        else if (which == kCop1) { chaseGoToCar(which, 0x20000021); c.siren = true; }   // ActivateRoofLights(true)
+        else { chaseGoTo(which, south, true, 0x20000021); c.siren = true; }
+        chaseCars_[which].speed = kChaseSpeed;
+        launch(c, 60);   // SetVelocity(GetForward() x 60)
+    }
+    static void launch(Vehicle& c, int unitsPerSecond) {
+        for (int k = 0; k < 3; ++k) c.vel[k] = c.fwd[k] * unitsPerSecond;
+    }
+    void policeChaseCreate() {   // CreateStuff
+        chase_.stop();
+        chaseOver_ = false;
+        chaseCreateCar(kChaseCar, 0x53, 0x13);
+        chaseCreateCar(kCop1, 0x12, 0xA);
+        chaseCreateCar(kCop2, 0x12, 0xA);
+        chaseDefaultCallbacks();
+        whenEnters(kChaseCar, chaseTurn_, [this] { chaseTurn(); });
+    }
+    void chaseDefaultCallbacks() {   // DefaultCallbacks
+        if (chaseCar(kChaseCar)) {
+            whenDead(kChaseCar, [this] { chaseCarDead(); });
+            whenLeavesPlayer(kChaseCar, chaseOver_ ? 0x64000 : 0xAA000, [this] { chaseCarDead(); });
+        }
+        if (chaseCar(kCop1)) {
+            whenDead(kCop1, [this] { chaseCleanUp(); });
+            whenLeavesPlayer(kCop1, chaseOver_ ? 0x4B000 : 0x7D000, [this] { copLeft(kCop1, kCop2); });
+        }
+        if (chaseCar(kCop2)) {
+            whenDead(kCop2, [this] { chaseCleanUp(); });
+            whenLeavesPlayer(kCop2, chaseOver_ ? 0x4B000 : 0x96000, [this] { copLeft(kCop2, kCop1); });
+        }
+    }
+    void chaseTurn() {   // Turn
+        static const int32_t east[3] = {3220561, -855695, 0};   // qword_478CF0
+        chase_.stop();
+        chaseDefaultCallbacks();
+        if (chaseCar(kChaseCar)) {
+            chaseCars_[kChaseCar].speed = 0xF;
+            chaseGoTo(kChaseCar, east, false, 0);
+            whenLeaves(kChaseCar, chaseTurn_, [this] { chaseTurnOver(); });
+        }
+        if (chaseCar(kCop1)) chaseCars_[kCop1].speed = 6;
+        if (chaseCar(kCop2)) {
+            whenEnters(kChaseCar, chaseTurn_, [this] { chaseSlowSecondCop(); });
+            chaseCars_[kCop2].speed = 0x2D;
+        }
+    }
+    void chaseTurnOver() {   // TurnOver
+        static const int32_t east[3] = {3220561, -855695, 0};   // qword_478CF0
+        chase_.stop();
+        chaseOver_ = true;
+        chaseDefaultCallbacks();
+        if (chaseCar(kChaseCar)) {
+            chaseGoTo(kChaseCar, east, true, 0x20000021);
+            chaseCars_[kChaseCar].speed = kChaseSpeed;
+            chase_.when([this] {   // WhenEntersVicinityOf(the point, 10)
+                const Vehicle* v = chaseCar(kChaseCar);
+                return v && vicinity(0xA000) >= flatDistance(east, v->pos);
+            }, [this] { chaseCarWander(); });
+        }
+        if (chaseCar(kCop1)) { chaseGoToCar(kCop1, 0x20000021); chaseCars_[kCop1].speed = kChaseSpeed; }
+        if (chaseCar(kCop2)) { chaseGoToCar(kCop2, 0x20000021); chaseCars_[kCop2].speed = kChaseSpeed; }
+    }
+    void chaseSlowSecondCop() {   // SlowDownSecondCop
+        chaseCars_[kCop2].speed = 6;
+        chaseGoToCar(kCop2, 0x20000021);
+    }
+    void chaseCarWander() {   // ChaseCarWander
+        chase_.stop();
+        chaseWander(kChaseCar);
+        chaseDefaultCallbacks();
+    }
+    void copLeft(int cop, int other) {   // CopOneLeft, CopTwoLeft
+        chaseWander(cop);
+        chaseRelease(cop);
+        if (!chaseCar(other)) chaseCleanUp();
+    }
+    void chaseCarDead() {   // ChaseCarDead
+        chase_.stop();
+        for (int cop : {kCop1, kCop2})
+            if (Vehicle* v = chaseCar(cop)) {
+                v->siren = false;   // ActivateRoofLights(false)
+                chaseCars_[cop].speed = 6;
+                chaseWander(cop);
+            }
+        chaseCleanUp();
+    }
+    void chaseCleanUp() {   // CleanUp
+        chaseWander(kChaseCar);
+        chaseRelease(kChaseCar);
+        chaseWander(kCop1);
+        chaseRelease(kCop1);
+        chaseWander(kCop2);
+        chaseRelease(kCop2);
+        setRoadNodesOff(roadsA_, false);
+        setRoadNodesOff(roadsB_, false);
+        chase_.stop();
+    }
+
+    // FindACar: cCarToSteal's car on the street behind the jetty, marked on the radar
     void findACar() {
         g_->cutscene = g_->scriptCutscene = false;
-        if (!chaseOn_ && !chase_[kChaseCar].uid) policeChaseInit();   // GetToShoreComplete: cPoliceChase::Init
+        if (!chaseStarted_) policeChaseInit();   // GetToShoreComplete: cPoliceChase::Init
         if (const Vehicle* c = car()) g_->addBlip(c->pos, 0x4080FFFF, 1);
         g_->suppressHotwireTimer = true;   // ScriptPlayer::SuppressHotwireTimelimit (and EnableMoreTextForEasyHotwire)
         g_->showObjective(text(hotwireFailed_ ? 0x53D : 0x53B));   // "Get back in the car." / "Get a car."

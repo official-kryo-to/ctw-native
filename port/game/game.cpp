@@ -645,6 +645,7 @@ void Game::startEnter(int target) {   // FindSuitableVehicles (within 10 units) 
     for (int i = 0; i < (int)cars.size(); ++i) {
         if (target >= 0 && i != target) continue;
         if (cars[i].dead()) continue;
+        if (cars[i].doorsLocked) continue;   // cVehicle::CheckSeatValidity: cSeats +0x23
         if (cars[i].seatUser[0] >= 0) {   // (another player's vehicle in a multiplayer game cannot be taken)
             const Pedestrians::Ped* driver = peds.find((uint32_t)cars[i].seatUser[0]);
             if (driver && driver->puppet.on && !driver->puppet.world) {

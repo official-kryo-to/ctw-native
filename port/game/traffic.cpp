@@ -4,6 +4,7 @@
 #include "traffic.h"
 #include "fixedmath.h"
 #include "game.h"
+#include "gototask.h"
 #include "os/gamefs.h"
 #include "lookups.h"
 #include "sound.h"
@@ -26,6 +27,7 @@ bool Traffic::init(const std::string& dataDir) {
     linkCursor_ = 0;
     spawnFallback_ = 0;
     avoidance_.reset();
+    ResetRejoinCache();
     if (!drivingProps_.load(dataDir + "/driving_props.bin"))
         fprintf(stderr,"driving_props.bin missing or invalid: traffic rejoining needs scripts/setup_game.py\n");
     if (!zones_.init(dataDir)) return false;
@@ -521,7 +523,7 @@ bool Traffic::copyRoadPosition(Game& g,const Vehicle& v,Driver& d,int32_t& dista
 bool Traffic::computeAim(Game& g,const Vehicle& v,Driver& d) {
     int32_t distance;
     if (!copyRoadPosition(g,v,d,distance)) return false;
-    d.spline.inc(g.roads,std::min(mulq(distance,11252),0x32000),d.cop);
+    d.spline.inc(g.roads,std::min(mulq(distance,11252),0x32000),d.cop,true);
     int32_t direction[2];
     d.spline.getPosAndDir(g.roads,d.aim,direction);
     d.aim[2]=0;
@@ -606,6 +608,22 @@ bool Traffic::driveAway(Game& g, Vehicle& v) {   // cVehicle::HandleReaction, re
     return true;
 }
 
+bool Traffic::setWandering(Game& g, Vehicle& v, uint32_t flags, int32_t factor, int speed, const DrivingRecovery& recovery) {
+    if (v.seatUser[0] <= 0) return false;   // +0x8E0 & 0x110: no driver
+    v.setToPhysics(true);
+    Driver d;
+    d.cop = v.driverIsCop();
+    d.lastFrame = g.frame;
+    d.speedValue = (uint8_t)speed;
+    d.underPhysics = true;
+    d.dynamicAvoidance = flags & 1;
+    d.factor = factor;
+    d.recovery = recovery;
+    d.recovery.newTask();
+    drivers_[v.uid] = d;
+    return true;
+}
+
 void Traffic::wanderUnderPhysics(Game& g, Vehicle& v, Driver& d) {   // cWanderRoadsUnderPhysics::Process
     if (!drivingProps_.ok()) { d.lastFrame = g.frame; return; }
     int32_t aim[3];
@@ -622,7 +640,7 @@ void Traffic::wanderUnderPhysics(Game& g, Vehicle& v, Driver& d) {   // cWanderR
     if (d.following) {
         // the target is the spline's T2; SetRadius(0x1000 x clamp(speed / 2, 2.5, 10)); WillComplete moves it on
         const int32_t half = v.speed() >> 1;
-        const int32_t radius = std::clamp(half, 0x2800, 0xA000);
+        const int32_t radius = (int32_t)(((int64_t)std::clamp(half, 0x2800, 0xA000) * d.factor) >> 12);
         for (int guard = 0; guard < 4; ++guard) {
             AISpline::worldPos(g.roads, d.spline.target(2), v.uid & 255, aim);
             const int64_t dx = (int64_t)aim[0] - v.pos[0], dy = (int64_t)aim[1] - v.pos[1];
@@ -650,8 +668,10 @@ void Traffic::wanderUnderPhysics(Game& g, Vehicle& v, Driver& d) {   // cWanderR
         v.setIndicatorsFromYoke(left, right);
     }
     d.movementRequested = true;
-    avoidance_.queue(g, v, aim);
-    d.controls = AIDriving::towards(v, drivingProps_, aim, (int32_t)d.speedValue << 12);
+    bool avoiding = false;
+    if (d.dynamicAvoidance) avoiding = ApplyDynamicAvoidance(g, v, aim);
+    else avoidance_.queue(g, v, aim);
+    d.controls = AIDriving::towards(v, drivingProps_, aim, (int32_t)d.speedValue << 12, nullptr, avoiding);
     const DrivingData data(v, aim);
     d.recovery.update(v, drivingProps_, data, d.stuck, d.controls, v.headOnBump && !d.cop);
     d.lastFrame = g.frame;

@@ -57,6 +57,9 @@ public:
     void forget(uint32_t uid) { drivers_.erase(uid); }
     // cVehicle::HandleReaction for reaction 3: SetToPhysics, speed value 0x78, cWanderRoadsUnderPhysics
     bool driveAway(Game& g, Vehicle& v);
+    // Vehicle::SetWandering(true, flags, factor) on a car with a driver: under physics, a cWanderRoadsUnderPhysics as its
+    // order (its first subtask the rejoin); speed is its +0x955, recovery the vehicle's reversing counts
+    bool setWandering(Game& g, Vehicle& v, uint32_t flags, int32_t factor, int speed, const DrivingRecovery& recovery);
     bool drivingAway(uint32_t uid) const { const auto it = drivers_.find(uid); return it != drivers_.end() && it->second.underPhysics; }
     const DrivingProps& drivingProps() const { return drivingProps_; }
     // the vehicle part of cPopulationManager::Update (Game::updatePopulation): room = below the cap
@@ -93,6 +96,8 @@ private:
         uint8_t speedValue = 6;              // the vehicle's +0x955 (cVehicle constructor default)
         bool underPhysics = false;           // cWanderRoadsUnderPhysics
         bool reacting = false;               // ... from HandleReaction: its speed fixed (flag bit 29), a target
+        bool dynamicAvoidance = false;       // ... Vehicle::SetWandering's flag 1 (without its flag 4's queuing)
+        int32_t factor = 0x1000;             // ... +0xF0
         bool following = false;              // ... past its rejoin: driving at the spline's targets
         Vehicle::Controls controls;
         DrivingRecovery recovery;

@@ -473,6 +473,7 @@ bool Pedestrians::createDriver(Game& g, Vehicle& car, int type, const Traffic::Z
     p.body.setHeading(car.heading());
     p.body.hidden=p.body.attached=true;
     car.seatUser[0]=(int)p.uid;
+    car.copDriver=type==10;
     peds.push_back(std::move(p));
     return true;
 }

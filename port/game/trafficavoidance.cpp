@@ -205,7 +205,7 @@ bool TrafficAvoidance::predict(const int32_t source[3], const int32_t velocity[3
     return true;
 }
 
-void TrafficAvoidance::compute(Game& game, Entry& entry, const Entity& source, const std::vector<Entry>& candidates) {
+void TrafficAvoidance::compute(Game& game, Entry& entry, const Entity& source, const std::vector<Entry>& candidates, uint32_t ignore) {
     if (!source.valid() || !source.alive() || source.attached() ||
         (source.car && !driverSeated(game,*source.car))) return;
     avoidanceVelocity(entry, source);
@@ -213,18 +213,19 @@ void TrafficAvoidance::compute(Game& game, Entry& entry, const Entity& source, c
     if (direction[0] || direction[1]) Normalise3(direction);
     int32_t sizes[3];
     if (source.car) dimensions(*source.car,direction,sizes);
-    const int32_t ownRadius=source.car ? sizes[0]+204 : Player::kRadius;
+    const int32_t ownRadius=source.car ? sizes[0]+source.car->avoidanceFat*0xCC : Player::kRadius;   // cVehicle::AvoidanceRadius
     const int32_t factor=source.car ? (source.car->simple() ? -205 : 819) : 205;
     const int32_t ownInflated=ownRadius+radiusMargin(ownRadius,factor);
     for (const Entry& candidate : candidates) {
         if (candidate.ref == entry.ref) continue;
+        if (ignore && candidate.ref.kind==Kind::Vehicle && candidate.ref.uid==ignore) continue;
         const Entity other=resolve(game,candidate.ref);
         if (!other.valid() || !other.alive() || other.attached()) continue;
         const int32_t difference[3]={source.pos[0]-other.pos[0],source.pos[1]-other.pos[1],source.pos[2]-other.pos[2]};
         if (squareLength(difference)>0x9C3FFFFFFLL ||
             (int64_t)source.fwd[0]*difference[0]+(int64_t)source.fwd[1]*difference[1]+(int64_t)source.fwd[2]*difference[2]>=0) continue;
         int32_t radius=Player::kRadius;
-        if (other.car) { dimensions(*other.car,direction,sizes); radius=sizes[0]+204; }
+        if (other.car) { dimensions(*other.car,direction,sizes); radius=sizes[0]+other.car->avoidanceFat*0xCC; }
         const int32_t margin=radiusMargin(radius,factor);
         Prediction prediction;
         prediction.duration=radius;
@@ -240,10 +241,10 @@ void TrafficAvoidance::compute(Game& game, Entry& entry, const Entity& source, c
     }
 }
 
-bool TrafficAvoidance::intercept(Game& game, const Vehicle& vehicle, Intercept& out, bool vehicles, bool pedestrians) {
+bool TrafficAvoidance::intercept(Game& game, const Vehicle& vehicle, Intercept& out, bool vehicles, bool pedestrians, uint32_t ignore) {
     auto found=std::find_if(cars_.begin(),cars_.end(),[&](const Entry& entry){return entry.ref.uid==vehicle.uid;});
     if (found==cars_.end()) return false;
-    return query(game,*found,out,vehicles,pedestrians);
+    return query(game,*found,out,vehicles,pedestrians,ignore);
 }
 
 bool TrafficAvoidance::interceptPed(Game& game, uint32_t uid, Intercept& out) {
@@ -253,20 +254,22 @@ bool TrafficAvoidance::interceptPed(Game& game, uint32_t uid, Intercept& out) {
     return found!=peds_.end() && query(game,*found,out,true,false);
 }
 
-bool TrafficAvoidance::query(Game& game, Entry& entry, Intercept& out, bool vehicles, bool pedestrians) {
-    if (!entry.computed) {
+bool TrafficAvoidance::query(Game& game, Entry& entry, Intercept& out, bool vehicles, bool pedestrians, uint32_t ignore) {
+    // what it found was the entity to ignore: all of them again without it
+    const bool foundIgnored=ignore && entry.obstacle.kind==Kind::Vehicle && entry.obstacle.uid==ignore;
+    if (!entry.computed || foundIgnored) {
         entry.computed=true;
         entry.found=false;
         entry.hit.time=2621440;
         const Entity source=resolve(game,entry.ref);
-        if (entry.force) {
+        if (entry.force || foundIgnored) {
             entry.force=false;
-            if (vehicles) compute(game,entry,source,cars_);
-            if (pedestrians) compute(game,entry,source,peds_);
+            if (vehicles) compute(game,entry,source,cars_,ignore);
+            if (pedestrians) compute(game,entry,source,peds_,ignore);
         } else if (resolve(game,entry.obstacle).valid()) {
             // Between rebuilds, the native cache recomputes only its previous intercept entity.
             Entry candidate; candidate.ref=entry.obstacle;
-            compute(game,entry,source,std::vector<Entry>{candidate});
+            compute(game,entry,source,std::vector<Entry>{candidate},ignore);
         }
     }
     if (!entry.found || !resolve(game,entry.obstacle).valid()) return false;

@@ -96,7 +96,7 @@ public:
     // Road links (network 0) keep to land (z >= -2) and leave out restricted roads unless `allowRestricted`
     // (cPositionConstraints +0xB, which the GPS sets).
     bool nearestNodePosition(Game& g, const int32_t p[3], int32_t range, NodeRef& a, NodeRef& b, int32_t point[3],
-                             int32_t& t, int network = 1, bool allowRestricted = false) const;
+                             int32_t& t, int network = 1, bool allowRestricted = false, bool landOnly = true) const;
     const std::vector<Link>& pavement() const { return links_; }
     const std::vector<Link>& roads() const { return roadLinks_; }
     bool rebuiltEntities() const { return rebuiltEntities_; } // Update rebuilt the entity-cache half this frame

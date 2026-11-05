@@ -22,7 +22,8 @@ int pickCourse() {
 }
 // maths::InterceptPoint's Q24 roots at 0x6df524. Keep the native division-before-shift truncation, including
 // its bounded horizon for distant targets and its near-linear/discriminant branches.
-bool interceptTime(const int32_t delta[3],const int32_t velocity[3],int64_t sourceSpeedSquared,int32_t maximum,int32_t& time) {
+}
+bool InterceptTime(const int32_t delta[3],const int32_t velocity[3],int64_t sourceSpeedSquared,int32_t maximum,int32_t& time) {
     const int32_t zero[3]{};
     const int64_t c=distanceSquared(delta,zero);
     if (c>0x2710000000LL) { time=maximum;return true; }
@@ -44,6 +45,7 @@ bool interceptTime(const int32_t delta[3],const int32_t velocity[3],int64_t sour
     }
     time=(int32_t)(std::min(root,(int64_t)maximum*4096)>>12);return true;
 }
+namespace {
 }
 
 // Supported entity-target branches of aggressive driving (0x6fab04): select the target-relative side, follow
@@ -75,9 +77,12 @@ void Traffic::pursuitTarget(const Game& g,const Vehicle& v,Driver::Pursuit& stat
     if (ahead>0 || alignment>0) {
         const int32_t maximum=ahead>0 ? (alignment<0 ? 0x1000 : 0x2800) : 0x2000;
         const int32_t zero[3]{};int32_t time=0;
-        if (!interceptTime(delta,velocity,distanceSquared(v.vel,zero),maximum,time)) {
-            const int32_t speed=(int32_t)std::sqrt((double)distanceSquared(velocity,zero));
-            time=speed ? std::clamp((int32_t)(std::sqrt((double)distanceSquared(delta,zero))*4096/speed),0,maximum) : 0;
+        const int64_t moverSpeed=distanceSquared(v.vel,zero);
+        if (!InterceptTime(delta,velocity,moverSpeed,maximum,time)) {
+            // cTarget::GetWorldPos: the time at the chaser's own speed
+            const int32_t speed=(int32_t)std::sqrt((double)moverSpeed);
+            const int64_t length=(int64_t)(uint32_t)std::sqrt((double)distanceSquared(delta,zero));
+            time=speed ? std::clamp((int32_t)(((length<<32)/speed)>>20),0,maximum) : 0;
         }
         for (int k=0;k<3;++k) out[k]+=(int32_t)(((int64_t)velocity[k]*time)>>12);
     }

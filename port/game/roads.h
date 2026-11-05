@@ -31,6 +31,9 @@ public:
     void pos(int i, int32_t out[3]) const;      // cBaseNode::Pos (20.12)
     void pos2d(int i, int32_t out[2]) const;    // cBaseNode::Pos2D
     RoadMeta meta(int i) const;                 // cBaseNode::GetMetaData
+    // cBaseNode::IncOffRef / DecOffRef (Area::SetRoadNodesOff): the count in the flags' low two bits
+    void incOffRef(int i) { nodes_[i].flags = (uint16_t)((nodes_[i].flags & ~3u) | ((nodes_[i].flags + 1u) & 3u)); }
+    void decOffRef(int i) { nodes_[i].flags = (uint16_t)((nodes_[i].flags & ~3u) | ((nodes_[i].flags - 1u) & 3u)); }
 
     // debug: the links around (x, y) as lines (arrow heads at the far end)
     void debugDraw(float x, float y, float range) const;

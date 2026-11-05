@@ -143,7 +143,9 @@ void AISpline::fixUpTuplet(const RoadNetwork& rn, int a, int b, int c, int slot,
     setLink(rn, t_[slot + 1], b, c, r2, laneConvert(m0.lanes, lane, m1.lanes, m1.flag5), true);
 }
 
-void AISpline::set(const RoadNetwork& rn, int a, int b, int16_t ratio, int lane, int lanes, bool cop, int seed) {
+void AISpline::set(const RoadNetwork& rn, int a, int b, int16_t ratio, int lane, int lanes, bool cop, int seed,
+                   NodeProvider* provider) {
+    provider_ = provider;
     seed_ = seed;
     water_ = rn.node(a).z < -4; // native Set at 0x6ec0c0, before lane direction can swap A/B
     dirty_ = true;
@@ -161,7 +163,8 @@ void AISpline::set(const RoadNetwork& rn, int a, int b, int16_t ratio, int lane,
     setLink(rn, t_[2], from, to, 0x1000, l, true);
     int lane2 = t_[2].lane;
     int next = to;
-    if (!randomNode(rn, next, from, &lane2, t_[2].metaB ? t_[2].b : t_[2].a, cop, false)) next = from;
+    if (provider_) next = provider_->nextNode(from, to, &lane2, t_[2].metaB ? t_[2].b : t_[2].a);
+    else if (!randomNode(rn, next, from, &lane2, t_[2].metaB ? t_[2].b : t_[2].a, cop, false)) next = from;
     setLink(rn, t_[3], to, next, 0, 0, true);
     RoadMeta m2 = rn.meta(t_[2].metaB ? t_[2].b : t_[2].a), m3 = rn.meta(t_[3].metaB ? t_[3].b : t_[3].a);
     setLink(rn, t_[3], to, next, 0, laneConvert(m2.lanes, lane2, m3.lanes, m3.flag5), true);
@@ -304,7 +307,8 @@ void AISpline::shuffleDown(const RoadNetwork& rn, bool cop) {   // cAISpline::Sh
     if (sameLink(1, 2)) {
         int lane = t_[2].lane;
         int next = t_[2].b;
-        if (!randomNode(rn, next, t_[2].a, &lane, t_[2].metaB ? t_[2].b : t_[2].a, cop, false)) next = t_[2].a;
+        if (provider_) next = provider_->nextNode(t_[2].a, t_[2].b, &lane, t_[2].metaB ? t_[2].b : t_[2].a);
+        else if (!randomNode(rn, next, t_[2].a, &lane, t_[2].metaB ? t_[2].b : t_[2].a, cop, false)) next = t_[2].a;
         fixUpTuplet(rn, t_[2].a, t_[2].b, next, 2, t_[2].lane);
     } else {
         setLink(rn, t_[3], t_[2].a, t_[2].b, 0x1000, t_[2].lane, true);
@@ -354,7 +358,7 @@ void AISpline::getPosAndDir(const RoadNetwork& rn, int32_t pos[2], int32_t dir[2
     }
 }
 
-bool AISpline::inc(const RoadNetwork& rn, int32_t dist, bool cop) {   // cAISpline::Inc
+bool AISpline::inc(const RoadNetwork& rn, int32_t dist, bool cop, bool stopAtJunction) {   // cAISpline::Inc
     bool shuffled = len_ == 0;
     int32_t t = param_;
     if (!len_) {
@@ -362,6 +366,16 @@ bool AISpline::inc(const RoadNetwork& rn, int32_t dist, bool cop) {   // cAISpli
         t = 0;
     }
     if (len_) t += (int32_t)((((int64_t)(uint32_t)dist << 32) / len_) >> 20);
+    if (stopAtJunction) {
+        const RoadMeta m = rn.meta(t_[2].metaB ? t_[2].b : t_[2].a);
+        int32_t A[2], B[2];
+        rn.pos2d(t_[2].a, A);
+        rn.pos2d(t_[2].b, B);
+        const int64_t length = (int32_t)(uint32_t)std::sqrt((double)((int64_t)(B[1] - A[1]) * (B[1] - A[1]) + (int64_t)(B[0] - A[0]) * (B[0] - A[0])));
+        const int32_t room = (int32_t)length - m.width * 0x1000;
+        const int32_t limit = length ? (int32_t)(uint32_t)((uint64_t)(((int64_t)room << 32) / length) >> 20) : 0;
+        if (t > limit && param_ < (int16_t)limit) t = limit;
+    }
     if (t > 0x1000) {
         int32_t oldLen = len_;
         for (int guard = 0; t > 0x1000 && guard < 8; ++guard) {

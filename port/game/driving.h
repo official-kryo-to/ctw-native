@@ -21,6 +21,11 @@ public:
     int pursuitNext(int index) const;
     int pursuitRemap(int index) const;
     int speedValue(int index) const;
+    // CTWDRIV4: Vehicle::SetCollisionDamageMultiplier's scale (xmmword_10807A0, set from xmmword_469300 and
+    // xmmword_4676C0 at start-up, Q12) and cGotoTargetInVehicleOnNetwork's way points (dword_482134)
+    bool wayPointsLoaded() const { return version4_; }
+    const int32_t (*wayPoints() const)[3] { return wayPoints_; }
+    int32_t collisionDamageScale(int index) const { return version4_ && index >= 0 && index < 8 ? collisionDamage_[index] : 0x1000; }
 private:
     int8_t values_[103][5][2]{};
     uint16_t reverseFirst_[4]{}, reverseSecond_[4]{};
@@ -29,6 +34,8 @@ private:
     int32_t pursuitOffsets_[15][2]{}, pursuitNext_[30]{}, speedValues_[5]{};
     int64_t pursuitRemap_[8]{};
     bool policeLoaded_ = false;
+    int32_t collisionDamage_[8]{}, wayPoints_[7][3]{};
+    bool version4_ = false;
 };
 
 struct DrivingConstraints {
@@ -39,6 +46,7 @@ struct DrivingConstraints {
 struct DrivingData {
     int32_t distance = 0, forwardSpeed = 0;
     int32_t targetVelocity[3]{};
+    int32_t direction[3]{};   // +0x5C: the unit way to the target
     int16_t angle = 0;
     int32_t side = 0;
     DrivingData(const Vehicle& vehicle, const int32_t target[3], const int32_t* targetMotion = nullptr);
@@ -73,6 +81,9 @@ struct DrivingStuck {
     int32_t origin[2] = {0, 0};
     void update(const Vehicle& vehicle, bool requested, const int32_t before[3]);
 };
+
+// maths::InterceptPoint's time (cTarget::GetWorldPos): false when the two never meet
+bool InterceptTime(const int32_t delta[3], const int32_t velocity[3], int64_t sourceSpeedSquared, int32_t maximum, int32_t& time);
 
 class AIDriving {
 public:
