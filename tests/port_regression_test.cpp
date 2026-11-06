@@ -2113,6 +2113,23 @@ struct InteriorTestAccess {
         g.collision.candidates(zero, 4096, false, candidates);
         check(candidates.boxes.empty(), "deleting a script door removes its collision immediately");
 
+        std::vector<int32_t> colourData(8*38*24);
+        for (int weather=0;weather<8;++weather)
+            std::fill(colourData.begin()+weather*38*24,colourData.begin()+(weather+1)*38*24,(weather+1)*4096);
+        std::vector<uint8_t> colourBytes(colourData.size()*sizeof(int32_t));
+        std::memcpy(colourBytes.data(),colourData.data(),colourBytes.size());
+        TimeCycle& cycle = g.world.timeCycle();
+        check(cycle.load(colourBytes), "interior lighting uses synthetic weather tables");
+        cycle.setTime(0); cycle.setWeathers(2,4); cycle.evaluate();
+        InteriorHandler lighting;
+        lighting.group_=8; lighting.info_.locked=true;
+        lighting.swapToggle(g);
+        check(cycle.weather()==7 && cycle.nextWeather()==7 && cycle.value(13)==8*0x800,
+              "entering an interior immediately selects its weather-seven ambient colours");
+        lighting.swapToggle(g);
+        check(cycle.weather()==2 && cycle.nextWeather()==4 && !cycle.extraColours() && cycle.value(13)==3*0x800,
+              "leaving the interior restores both outdoor weather indices and ambient colours");
+
         InteriorHandler h;
         InteriorHandler::DoorInfo info;
         info.count = 1; info.model[0] = 60; info.travel[0][2] = 0x5000;
@@ -2303,6 +2320,7 @@ struct ScriptGarageTestAccess {
         check(s.lockTarget(at)==-1, "the lock radius excludes squared distance 0x24000000");
         --at[0];
         check(s.lockTarget(at)==0, "the immediately preceding fixed coordinate is within the original lock radius");
+        s.records_[21].type=0; s.records_[21].locked=false;
         check(s.lockAllSafehouses() && s.records_[0].locked && s.records_[3].locked && !s.records_[21].locked,
               "locking all safehouses changes type-zero entries only within the first 21 records");
         s.records_[0].locked=false; s.records_[3].handler=1;
@@ -2489,6 +2507,20 @@ struct SafehouseTestAccess {
         const int32_t doorOffset[2] = {0,10*4096};
         std::memcpy(bytes.data()+2032,doorOffset,sizeof doorOffset);
         check(g.safehouses.load(bytes), "all synthetic safehouse definitions load without game data");
+        {
+            auto fadeProbe = std::make_unique<Game>();
+            check(fadeProbe->safehouses.load(bytes), "save-fade regression uses synthetic safehouse definitions");
+            fadeProbe->safehouses.active_=0;
+            fadeProbe->safehouses.save(*fadeProbe,false);
+            for (int frame=0;frame<10;++frame) {
+                fadeProbe->screenFade.tick();
+                fadeProbe->secondaryFade.tick();
+                check(fadeProbe->screenFade.renderColour()==0,
+                      "ordinary safehouse entry leaves the rendered world clear during its secondary-screen fade");
+            }
+            check(fadeProbe->secondaryFade.fullyFaded() && fadeProbe->safehouses.state_==Safehouses::kEntering,
+                  "the ten-frame safehouse fade changes the secondary state while the door continuation remains active");
+        }
         auto invalid = bytes; invalid[8+80+52] = 7;
         check(!g.safehouses.load(invalid), "a malformed safehouse index cannot replace valid definitions");
         g.saveGame.setSafehouseOwned(0,true); g.saveGame.setSafehouseOwned(2,true);

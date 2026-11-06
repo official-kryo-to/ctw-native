@@ -107,7 +107,8 @@ void Weather::lightning(Game& g) {   // cTimeCycle::UpdateLightning
     if (state_ != 2) return;
     if (flashes_) {
         for (int i = 0; i < flashes_; ++i) {
-            if (frame >= flash_[i] && frame <= flash_[i] + 3) flashing_ = true;   // (the PDA and fades are not ported)
+            // Not ported: UpdateLightning's fade/PDA suppression predicates (native lightning lacks that control gating).
+            if (frame >= flash_[i] && frame <= flash_[i] + 3) flashing_ = true;
             if (flashing_) tc.brightness = 3686;
             if (frame == thunderDelay_ + flash_[i]) {
                 const int volume = std::max(50, 129 - (int)thunderDelay_);
@@ -117,17 +118,11 @@ void Weather::lightning(Game& g) {   // cTimeCycle::UpdateLightning
     }
     if (flashing_) {
         if (tc.weather() != 7) {   // the flash colours: weather 7 at 13:00 or 14:00
-            savedWeather_ = tc.weather();
-            savedNext_ = tc.nextWeather();
             tc.setExtraColours(true, hourToggle_ ? 0xD000u : 0xE000u);
-            tc.setWeather(7);
-            tc.evaluate();
             hourToggle_ = !hourToggle_;
         }
     } else if (tc.weather() == 7) {   // ClearExtraColours
         tc.setExtraColours(false);
-        tc.setWeathers(savedWeather_, savedNext_);
-        tc.evaluate();
     }
     if (frame >= start_ + 140) state_ = 3;
     if (tc.brightness <= 3685) tc.brightness += 13;

@@ -29,3 +29,11 @@ Not ported: mission-specific changes to the kind-0 locked flags (the correspondi
 Not ported: the original shared dynamic-prop pool's allocation accounting and its exhaustion path (the native engine has no shared script/world prop pool). The frozen doors use native owned objects; this does not claim a complete general DynamicProp factory.
 
 Verification: synthetic regression coverage for table validation, unsigned/signed scan edges, ignored height, area margins, sliding/rising states, swap colours, linked group eleven and cleanup; full CMake build and CTest; Python unit tests; Python/Rust table parity on the supported binary; local headless closed/open/interior screenshots. Generated files stay ignored under port/build and the data directory.
+
+The extra-colour dependency now saves both current/next weather indices, selects table 7 for both, and immediately
+rebuilds interpolators. Clearing restores the shared saved pair and rebuilds interpolators. Original SetExtraColours
+stores its whole-hour argument shifted 12; the native API already receives that Q12 hour. Lightning uses the same
+saved pair instead of keeping a separate copy in Weather. A synthetic SwapToggle regression verifies the actual
+ambient colour output switches to table 7 and returns to the prior outdoor weather blend. Not ported: the clear
+operation's RenderLightShadows toggle (the native renderer has no corresponding switch); its original enable test
+uses the wrapped clock subtraction by 0x14000 and unsigned comparison against -0xD000.

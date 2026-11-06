@@ -49,5 +49,4 @@ private:
     uint32_t flash_[3] = {};                        // +0x1DF8
     uint8_t sound_[3] = {}, flashes_ = 0;           // +0x1E04, +0x1E07
     bool hourToggle_ = false, flashing_ = false;    // +0x1E08, +0x1E09
-    int savedWeather_ = 0, savedNext_ = 0;          // +0x1DD0
 };

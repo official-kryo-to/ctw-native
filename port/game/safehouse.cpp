@@ -412,7 +412,10 @@ void Safehouses::save(Game& game, bool forced) {
         doSave(game, true);
         return;
     }
-    game.screenFade.toBlack(10);   // CameraImpl::FadeToBlack(10, true, false)
+    // Save passes (10,true,false): the camera selects player +0x1168, leaving the world fade at +0x114C alone.
+    // Not ported: Save's remaining AI/control/occupancy, camera positioning, PDA text and fallback callbacks
+    // (the legacy native save continuation lacks those dependencies; this corrects only its selected fade).
+    game.secondaryFade.toBlack(10);
     state_ = kEntering;
     door_.start(game, doorPos_[active_], doorHeading_[active_], DoorHandler::kEnter, [this, &game] { doSave(game, false); }, true);
 }

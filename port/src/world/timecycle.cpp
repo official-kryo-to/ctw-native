@@ -63,6 +63,20 @@ bool TimeCycle::load(const std::vector<uint8_t>& dat) {
     return true;
 }
 
+void TimeCycle::setExtraColours(bool on, uint32_t time) {
+    if (on) {
+        savedWeather_ = weather_; savedNext_ = next_;
+        weather_ = next_ = 7;
+        extraTime_ = time;
+        extra_ = true;
+    } else {
+        extra_ = false;
+        weather_ = savedWeather_; next_ = savedNext_;
+        // Not ported: cRenderWorld::RenderLightShadows on leaving extra colours (the renderer has no corresponding toggle).
+    }
+    evaluate(); // InitInterpolators immediately recomputes colours after either branch.
+}
+
 void TimeCycle::evaluate() {
     if (!ok_) return;
     const uint32_t time = extra_ ? extraTime_ : time_;

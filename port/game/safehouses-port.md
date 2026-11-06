@@ -69,6 +69,12 @@ placeOnGround call performs a different ground query. StartCutscene/EndCutscene 
 control, ignored-by flags, PDA control, taxi availability, sound fade/comment state and HUD alignment. These
 dependencies remain explicit; no synthetic success or replacement timer is introduced across them.
 
+The ordinary save entry's FadeToBlack(10,true,false) now targets the player's secondary fade (+1168). The camera
+wrapper tests its third flag for the world fade (+114C), then its second flag for the secondary fade. Previously
+the native entry faded the rendered world incorrectly. The synthetic entry test advances both fade states for
+ten frames and checks that the world remains clear while the secondary state reaches black. This corrects that
+call within the existing partial save continuation; it does not claim the remaining Save dependencies.
+
 ## Buying continuation: explicit stop
 
 Not ported: Buy. Its missing control and restart dependencies are reached before applying their effects. Original inventory: Stop; IsInControl false -> BuyCheck; otherwise PDA.SetControl(false), EnableControls(false,true), SetIdle(0,false), Stop, purchasing +295=true, DeleteCurrentObjective, SetupEnvEvents(false); restart handler Stop, +118=false, conditional +119/DeleteCurrentHelp, +119=false, valid Location +108/Delete; Wait(5,DelayedBuy). The native script-player control flags, PDA control ownership and restart handler are absent. No controls are disabled on the assumption that a sale app will finish.
