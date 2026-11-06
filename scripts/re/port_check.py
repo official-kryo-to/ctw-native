@@ -157,9 +157,9 @@ def check(base):
         errors.append(f'{lines_added} lines added: one routine family at a time, at most {limit} lines')
     for sha in git('rev-list', base + '..HEAD').split():
         stat = git('show', '--numstat', '--format=', sha)
-        added = sum(int(l.split()[0]) for l in stat.splitlines() if l.split() and l.split()[0].isdigit())
-        if added > 900:
-            errors.append(f'commit {sha[:9]} adds {added} lines: split it, 900 at most per commit')
+        commit_added = sum(int(l.split()[0]) for l in stat.splitlines() if l.split() and l.split()[0].isdigit())
+        if commit_added > 900:
+            errors.append(f'commit {sha[:9]} adds {commit_added} lines: split it, 900 at most per commit')
 
     listing_lines, index = listing.load()
     names = demangled_names(listing_lines)
