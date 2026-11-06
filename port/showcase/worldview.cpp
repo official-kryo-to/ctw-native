@@ -60,7 +60,7 @@ void WorldView_Key(int k) {
 
 void WorldView_Tick() {   // one 30 fps game frame: water UVs, model animations, the clock
     g_world.tick();
-    if (g_timeRuns) { g_world.timeCycle().advanceFrames(1); g_world.timeCycle().evaluate(); }
+    if (g_timeRuns) g_world.timeCycle().advanceFrames(1);
 }
 
 void WorldView_Update(float dt) {

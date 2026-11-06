@@ -425,14 +425,21 @@ void Safehouses::doSave(Game& game, bool forced) {
     // Keep the hidden door Location alive: SaveCheck obtains its Position after the walk-out.
     game.saveGame.setCurrentSafehouse(active_);   // SaveGameImpl::CurrentSafehouse
     if (!forced) {   // the app's save (SaveSlot), in a safehouse
+        // Not ported: SaveSlot's PDA/save-result display and AdvanceTime's shadow-chain toggle, phone clock/day
+        // refresh and end-of-day email processing (native interfaces absent). The save-context effects follow.
         const int slot = game.saveGame.slot() >= 0 && game.saveGame.slot() < SaveGame::kSlots ? game.saveGame.slot() : 0;
         game.saveGame.saveCurrent(game, slot, false, false);
         game.player.health = 0x7F;                   // cPlayer::SetHealth(0x7F)
         game.wanted.setLevel(0, false, false);       // cWantedManager::SetLevel(0)
         TimeCycle& tc = game.world.timeCycle();      // cTimeCycle::AdvanceTime(6 hours)
-        const uint32_t t = tc.time() + (6u << 12);
-        if (t >= (24u << 12)) tc.day = tc.day + 1 == 7 ? 0 : tc.day + 1;
+        const uint32_t oldTime = tc.time();
+        const uint32_t t = oldTime + (6u << 12);
         tc.setTime(t);
+        tc.evaluate();
+        if ((int32_t)tc.time() < (int32_t)oldTime) {
+            tc.day = tc.day + 1 == 7 ? 0 : tc.day + 1;
+            game.stats.incDaysPassedInGame();
+        }
     }
     walkOut(game);
 }

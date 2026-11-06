@@ -12,6 +12,7 @@
 #include "os/os.h"
 #include <SDL.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -2129,6 +2130,22 @@ struct InteriorTestAccess {
         lighting.swapToggle(g);
         check(cycle.weather()==2 && cycle.nextWeather()==4 && !cycle.extraColours() && cycle.value(13)==3*0x800,
               "leaving the interior restores both outdoor weather indices and ambient colours");
+        std::fill(colourData.begin(),colourData.end(),0);
+        colourData[3*24+1]=4096;
+        for (int hour=0;hour<24;++hour) colourData[4*24+hour]=64*4096;
+        std::memcpy(colourBytes.data(),colourData.data(),colourBytes.size());
+        check(cycle.load(colourBytes), "sun interpolation uses synthetic hourly angle tables");
+        cycle.setTime(0); cycle.setWeathers(0,0); cycle.evaluate();
+        for (int frame=0;frame<20;++frame) g.tick();
+        float lightDirection[3]; cycle.sunDirection(lightDirection);
+        check(cycle.time()==40 && cycle.value(3)==2.5f && lightDirection[0]==0.f,
+              "running clock retains fractional increments before converting the rendered sun angle");
+        cycle.setTime(0xFFE); cycle.evaluate(); cycle.advanceFrames(1);
+        check(cycle.time()==0x1000 && cycle.value(3)==256.f,
+              "an hour boundary rebuilds interpolators at the new hour");
+        cycle.advanceFrames(1);
+        check(cycle.value(3)==255.875f,
+              "the next running frame uses the newly rebuilt negative angle slope");
 
         InteriorHandler h;
         InteriorHandler::DoorInfo info;
@@ -2461,13 +2478,22 @@ struct DoorTestAccess {
 
         DoorHandler leave;
         leave.start(g,zero,0,DoorHandler::kLeave,[]{},true);
-        check(leave.nearState_ == &DoorHandler::doTurn && !leave.waitState_ && g.player.pos[1] == -3*4096,
-              "the leave branch registers a vicinity callback when its initial circle contains the player");
+        check(leave.waitState_ == &DoorHandler::finishTurn && leave.waitFrames_ == 1 && !leave.nearState_ &&
+              !g.scriptWalk.on && g.player.pos[1] == -3*4096,
+              "a leaving player on the inclusive approach-circle boundary turns immediately");
         g.player.pos[1] = -10*4096;
         DoorHandler outside;
         outside.start(g,zero,0,DoorHandler::kLeave,[]{},false);
-        check(outside.waitState_ == &DoorHandler::finishTurn && outside.waitFrames_ == 1,
-              "the original leave branch starts turning immediately when its initial circle does not contain the player");
+        check(outside.nearState_ == &DoorHandler::doTurn && !outside.waitState_ && g.scriptWalk.on &&
+              g.scriptWalk.target[1] == -2*4096,
+              "a leaving player outside the approach circle keeps walking until the vicinity callback");
+        g.player.pos[1] = -2*4096;
+        outside.tick(g);
+        check(outside.waitState_ == &DoorHandler::finishTurn && outside.waitFrames_ == 1 && !g.scriptWalk.on,
+              "reaching the leaving approach point starts the full one-frame turn wait");
+        outside.tick(g);
+        check(outside.waitState_ == &DoorHandler::openDoor && outside.waitFrames_ == 1,
+              "a leaving approach turns and opens on separate timer ticks");
 
         Game waiting;
         waiting.player.pos[0] = 20*4096; waiting.player.pos[1] = 20*4096;
@@ -2507,6 +2533,42 @@ struct SafehouseTestAccess {
         const int32_t doorOffset[2] = {0,10*4096};
         std::memcpy(bytes.data()+2032,doorOffset,sizeof doorOffset);
         check(g.safehouses.load(bytes), "all synthetic safehouse definitions load without game data");
+        {
+            namespace fs = std::filesystem;
+            const fs::path saveDir = fs::temp_directory_path() /
+                ("ctw_safehouse_rewards_"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            OS_SetDocumentsRoot(saveDir.string().c_str());
+            auto reward = std::make_unique<Game>();
+            check(reward->safehouses.load(bytes), "safehouse rewards use synthetic definitions");
+            reward->safehouses.active_=0;
+            std::vector<int32_t> hours(8*38*24);
+            for (size_t i=0;i<hours.size();++i) hours[i]=(i%24)*4096;
+            std::vector<uint8_t> colourBytes(hours.size()*sizeof(int32_t));
+            std::memcpy(colourBytes.data(),hours.data(),colourBytes.size());
+            TimeCycle& cycle = reward->world.timeCycle();
+            check(cycle.load(colourBytes), "save-time colour test loads synthetic hourly tables");
+            cycle.setWeather(0); cycle.setTime(23u<<12); cycle.day=6; cycle.evaluate();
+            reward->stats.data().wordC0 = 4095ULL<<52;
+            reward->player.health=12;
+            reward->safehouses.doSave(*reward,false);
+            check(cycle.time()==(5u<<12) && cycle.day==0 && reward->stats.daysPassed()==0 && reward->player.health==127,
+                  "saving across midnight wraps the weekday and twelve-bit days-passed counter, then heals the player");
+            check(cycle.value(0)==5*0x800,
+                  "save time advancement rebuilds the visible colour interpolation immediately");
+            uint64_t savedDays=0;
+            std::memcpy(&savedDays,reward->saveGame.data()+SaveGame::kStats+offsetof(StatsData,wordC0),sizeof savedDays);
+            check((savedDays>>52)==4095,
+                  "the save snapshot precedes the safehouse's day and health rewards");
+            cycle.setTime(12u<<12); cycle.day=2; reward->stats.data().wordC0=9ULL<<52;
+            reward->safehouses.doSave(*reward,false);
+            check(cycle.time()==(18u<<12) && cycle.day==2 && reward->stats.daysPassed()==9,
+                  "a same-day save does not count an additional day");
+            reward->safehouses.doSave(*reward,true);
+            check(cycle.time()==(18u<<12) && cycle.day==2 && reward->stats.daysPassed()==9,
+                  "the forced load continuation does not apply ordinary save rewards");
+            OS_SetDocumentsRoot("saves");
+            std::error_code ec; fs::remove_all(saveDir,ec);
+        }
         {
             auto fadeProbe = std::make_unique<Game>();
             check(fadeProbe->safehouses.load(bytes), "save-fade regression uses synthetic safehouse definitions");

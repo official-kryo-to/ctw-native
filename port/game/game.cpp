@@ -1234,6 +1234,7 @@ void Game::shakeNearExplosion(const int32_t at[3]) {
 }
 
 void Game::processTimeCycle() {   // cTimeCycle::Process: the clock, the weather each hour, rain and lightning
+    // Not ported: Process RenderLightShadows toggles and email/PDA clock notifications (native shadow chains and phone/email systems are absent).
     TimeCycle& tc = world.timeCycle();
     if (clockRunning) {
         const uint32_t before = tc.time();
@@ -1254,7 +1255,6 @@ void Game::processTimeCycle() {   // cTimeCycle::Process: the clock, the weather
             stats.updateTime(minutes);   // cStatsManager::UpdateTime, whose last step is the chase timers:
             wanted.updateChaseTime(minutes);   // cPlayer::UpdateChaseTime (the local player is this Game's player)
         }
-        tc.evaluate();
     }
     weather.tick(*this);
 }

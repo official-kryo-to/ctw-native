@@ -37,3 +37,10 @@ saved pair instead of keeping a separate copy in Weather. A synthetic SwapToggle
 ambient colour output switches to table 7 and returns to the prior outdoor weather blend. Not ported: the clear
 operation's RenderLightShadows toggle (the native renderer has no corresponding switch); its original enable test
 uses the wrapped clock subtraction by 0x14000 and unsigned comparison against -0xD000.
+
+Running interpolators now retain the original second float (the per-frame slope), rather than rebuilding rounded
+fixed values each frame. Initialization retains its signed integer multiply/add/shift rounding, then stores the
+float value and the signed delta divided by 2048. Each running frame adds its slope with one float addition; an
+hour crossing rebuilds the values and slopes. Game and showcase clock callers use this progression. A synthetic
+game-clock test checks the rendered sun direction at a fractional angle and both sides of an hourly boundary.
+PDA clock/day sprites, email scheduling and the renderer's original shadow chains remain absent dependencies.

@@ -75,6 +75,12 @@ the native entry faded the rendered world incorrectly. The synthetic entry test 
 ten frames and checks that the world remains clear while the secondary state reaches black. This corrects that
 call within the existing partial save continuation; it does not claim the remaining Save dependencies.
 
+Ordinary save rewards now rebuild time interpolators immediately after the six-hour change, then update the
+weekday and twelve-bit days-passed statistic on signed normalized-time wrap. The save snapshot still precedes
+health/wanted/time rewards; forced loading does not apply them. Synthetic tests cover midnight, weekday/counter
+wrap, immediate lighting, same-day advancement and snapshot order. Not ported: full save-slot UI/result display,
+time advance's shadow-chain toggle, phone clock/day refresh and end-of-day emails (native interfaces are absent).
+
 ## Buying continuation: explicit stop
 
 Not ported: Buy. Its missing control and restart dependencies are reached before applying their effects. Original inventory: Stop; IsInControl false -> BuyCheck; otherwise PDA.SetControl(false), EnableControls(false,true), SetIdle(0,false), Stop, purchasing +295=true, DeleteCurrentObjective, SetupEnvEvents(false); restart handler Stop, +118=false, conditional +119/DeleteCurrentHelp, +119=false, valid Location +108/Delete; Wait(5,DelayedBuy). The native script-player control flags, PDA control ownership and restart handler are absent. No controls are disabled on the assumption that a sale app will finish.

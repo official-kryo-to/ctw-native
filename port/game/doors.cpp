@@ -161,7 +161,7 @@ void DoorHandler::start(Game& g, const int32_t pos[3], int heading, Action actio
 }
 
 void DoorHandler::doMainStuff(Game& g, Action action, bool placeInside) {
-    // Not ported: the full SetGoTo/SetIdle AI-order machinery (scriptWalk is the existing native movement path).
+    // Not ported: DoMainStuff's full SetGoTo/SetIdle AI-order machinery (scriptWalk is the existing native movement path).
     Player& p = g.player;
     static const int32_t kFront[3] = {0, 0x2000, 0}, kBehind[3] = {0, -0x2000, 0};   // qword_479EF8, qword_47CAB8
     static const int32_t kOut[3] = {0, 0x3000, 0}, kIn[3] = {0, -0x3000, 0};        // qword_478B50, qword_479B00
@@ -186,8 +186,8 @@ void DoorHandler::doMainStuff(Game& g, Action action, bool placeInside) {
     const int32_t dx = sub32(p.pos[0], to[0]), dy = sub32(p.pos[1], to[1]);
     const int64_t squared = (int64_t)((uint64_t)((int64_t)dx * dx) + (uint64_t)((int64_t)dy * dy));
     const bool contains = squared <= (int64_t)mul12(area, 0x1000) * area;
-    // The entry and leave branches have opposite tests in DoMainStuff: leave's TBZ selects DoTurn outside.
-    if (action == kEnter ? contains : !contains) {
+    // Entry's TBNZ and leave's TBZ both reach DoTurn when contained; leave's taken TBZ goes to the vicinity wait.
+    if (contains) {
         stop();
         doTurn(g);
     } else {
