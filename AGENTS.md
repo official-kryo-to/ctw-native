@@ -37,7 +37,8 @@ The port is 1:1 with the original `libGame.so`. Nothing is approximated or inven
 
 When a task says it is part of a fleet, AGENTS.md above still holds, and also:
 
-- One family of routines, the one named in the task, at most 900 added lines. Found something else wrong? Say so in the
+- One family of routines, the one named in the task, at most 900 added lines (a foundation task says so in its brief
+  and sets `CTW_PORT_MAX_LINES`; each of its commits still adds 900 at most). Found something else wrong? Say so in the
   report; do not fix it here. Do not touch code the task does not need; no reformatting, no renames.
 - If what the task needs from the port is missing and it is more than the task itself, stop: make the part you can, with
   `Not ported: <what> (<why>)` at the boundary, or report that nothing can be done. A commit that adds nothing true is

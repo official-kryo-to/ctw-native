@@ -22,6 +22,7 @@ call's Class::Method must appear in a `Not ported` comment the commits added. A 
 (in hex or decimal) or say why not. A line still saying TODO fails.
 """
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -150,8 +151,15 @@ def check(base):
         if p.startswith(LOCAL_ONLY) or BINARY.search(p):
             errors.append(f'{p}: local data or a binary does not belong in a commit')
     lines_added = sum(len(t) for t in added.values())
-    if lines_added > 900:
-        errors.append(f'{lines_added} lines added: one routine family at a time, at most 900 lines')
+    # a foundation task (the brief says so) sets CTW_PORT_MAX_LINES; each of its commits still stays at 900 or less
+    limit = int(os.environ.get('CTW_PORT_MAX_LINES', '900'))
+    if lines_added > limit:
+        errors.append(f'{lines_added} lines added: one routine family at a time, at most {limit} lines')
+    for sha in git('rev-list', base + '..HEAD').split():
+        stat = git('show', '--numstat', '--format=', sha)
+        added = sum(int(l.split()[0]) for l in stat.splitlines() if l.split() and l.split()[0].isdigit())
+        if added > 900:
+            errors.append(f'commit {sha[:9]} adds {added} lines: split it, 900 at most per commit')
 
     listing_lines, index = listing.load()
     names = demangled_names(listing_lines)
