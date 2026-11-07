@@ -59,6 +59,12 @@ Fires::Fire* Fires::start(Game& g, const int32_t pos[3], Attach attach, uint32_t
         case 6: f.sx = 0x4CC; f.sy = 0x800; break;
         default: break;
     }
+    // style 5: unless the running fires (this one counted) have bit 0 or 3 set, a smoke 2 units above the fire,
+    // life 5, colour 1 (cSmoke::CreateSmoke with the fire's owner)
+    if (style == 5 && (((int)fires_.size() + 1) & 9) == 0) {
+        const int32_t above[3] = {pos[0], pos[1], pos[2] + 0x2000};
+        g.smokes.create(above, 5, 1);
+    }
     f.emitterWanted = emitter;
     if (emitter) {   // cParticleEmitterFire::CreateFireEmitter and its first flame
         f.emitter = TheParticles().add<FireEmitter>(pos);

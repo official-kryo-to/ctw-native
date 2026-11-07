@@ -33,6 +33,7 @@
 #include "weapons.h"
 #include "particles.h"
 #include "fire.h"
+#include "smoke.h"
 #include "sniper.h"
 #include "stats.h"
 #include "projectiles.h"
@@ -131,6 +132,7 @@ public:
     SkidSmokeEmitter* skidSmoke = nullptr;   // its cParticleEmitterSkidSmoke (AddSkidSmoke)
     void addSkidSmoke(const int32_t pos[3], const int16_t velocity[3], bool dark);   // AddSkidSmoke
     Fires fires;                             // cFire
+    Smokes smokes;                           // cSmoke (fire style 5, water explosions)
     SniperScope scope;                       // cPlayerAsSniper / cSniperCam
     Stats stats;                             // gStatsManager (cStatsManager)
     WantedManager wanted;                    // the player's wanted level (cPlayer +0x400, wanted.h)

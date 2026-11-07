@@ -249,6 +249,8 @@ void Game::dazeEntities(const int32_t at[3], int32_t radius, int32_t reach, uint
 }
 
 bool Game::queueExplosion(const Explosion& explosion) {
+    // Explosion::AddExplosion: "Cannot add any more explosions!" when the Explosion pool has no free unit
+    if ((int)explosions_.size() >= GamePool_Count(GamePool::Explosion)) return false;
     if (explosionRadiusCheck_) {
         // AddExplosion queries a half-unit cell rectangle, then applies this raw Q24 distance cutoff.
         // Retained final-state explosions still suppress additions. The currently ported types are generic

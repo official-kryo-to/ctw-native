@@ -312,6 +312,7 @@ void Game::updateWorldObjects() {   // once per game frame, after the vehicles m
     traces.update();
     pickups.update(*this);
     fires.process(*this);
+    smokes.process(frame);
     if (blood) {   // the general particle controller follows the player, like the rain
         int32_t at[3];
         focus(at);
@@ -1143,6 +1144,7 @@ bool Game::addBigExplosion(const int32_t at[3], int type, int16_t scale, const i
                (int64_t)velocity[2] * velocity[2] > 0x28000;
     // AddExplosion's duplicate check only applies to stationary explosions
     if (e.moving) {
+        if ((int)explosions_.size() >= GamePool_Count(GamePool::Explosion)) return false;   // the Explosion pool
         multiplayerWorld.captureExplosion(type, at, scale / 4096.f, velocity);
         explosions_.push_back(e); stats.incExplosions(); return true;
     }

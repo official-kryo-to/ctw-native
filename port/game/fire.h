@@ -19,7 +19,9 @@
 //
 // Water jets (CWaterCannon::PutOutFires) wear down a fire's health; at zero it goes out.
 //
-// Not ported yet: the burnt colours, style 5's smoke and the scripted fire styles.
+// A style-5 fire puts a short smoke (smoke.h) 2 units above itself unless the running fire count has bit 0 or 3 set.
+//
+// Not ported yet: the burnt colours and the scripted fire styles.
 #pragma once
 #include <cstddef>
 #include <cstdint>
