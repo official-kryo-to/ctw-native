@@ -40,6 +40,7 @@ public:
     bool start(const std::string& dataDir, int style, std::function<void(bool escaped)> done);
     void stop();
     bool active() const { return active_; }
+    int hudBottom() const { return 0x1AC; } // Init stores this app HUD boundary at +0x188 before displaying help.
     void process(uint32_t frame);                 // cSinkingCarApp::Process, once per 30 Hz frame
     void press(float x, float y, int W, int H);   // OnPress: a tap at window pixels
     void shoulder(int which);                     // ProcessController: L (0) and R (1) pressed in turn

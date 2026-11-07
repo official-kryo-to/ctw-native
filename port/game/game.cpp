@@ -1423,7 +1423,8 @@ void Game::tick() {
             Host_GetMouse(&mx, &my);
             HudText::ScreenToHud(mx, my, (int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight(), touch);
         }
-        hudText.update(false, pressed ? touch : nullptr);
+        const int appBottom = sinkingCar.hudBottom();
+        hudText.update(false, pressed ? touch : nullptr, sinkingCar.active() ? &appBottom : nullptr);
     }
     // RefreshSprite's typing: in a cutscene at cutSceneScale (2 on a screen 1501 or more wide), else 1.5
     HudText::UpdatePrinting(cutscene ? (OS_ScreenGetWidth() >= 0x5DD ? 2.f : 1.5f) : 1.5f);

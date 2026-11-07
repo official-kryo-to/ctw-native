@@ -655,7 +655,11 @@ void ScreenToHud(int sx, int sy, int width, int height, int out[2]) {
     out[1] = (int)((int64_t)sy * 768 / (height ? height : 1));
 }
 
-void Layout::updateAndLayout(bool paused, const int* touch) {
+void Layout::updateAndLayout(bool paused, const int* touch, const int* runningAppBottom) {
+    // Not ported: UpdateAndLayout's wanted-star top adjustment and kudos-text placement
+    // (native app visibility ownership and kudos layout interfaces are absent).
+    // Not ported: UpdateAndLayout's global-top wanted-star adjustment and final kudos-text placement
+    // (native PDA app/wanted-star visibility and kudos layout interfaces remain incomplete).
     if (state_ == 1) {   // collapse everything for the new alignment
         for (Element* e : elements_) e->beginCollapse();
         state_ = 2;
@@ -698,6 +702,7 @@ void Layout::updateAndLayout(bool paused, const int* touch) {
         case 1: y = total + 8; upward = true; break;   // (lower by the top when the wanted stars show: not ported)
         case 2: y = 0x300 - total; break;
         case 3: { const int t = 0x300 - total; y = (t < 0 ? t + 1 : t) >> 1; break; }
+        case 4: y = runningAppBottom ? (int32_t)((uint32_t)*runningAppBottom - (uint32_t)total) : top_; break;
         default: break;
     }
     for (size_t i = 0; i < elements_.size(); ++i) {

@@ -57,6 +57,9 @@ void SinkingCar::BubbleArea::init(int x, int y, int w, int h, int count, int eve
 }
 
 bool SinkingCar::start(const std::string& dataDir, int style, std::function<void(bool)> done) {
+    // Not ported: Init's replay/PDA/pause/screensaver/trade ownership and player minigame-task hooks
+    // (native interfaces absent); streamed ambience 6, palette/tile background-memory protocol and tank setup
+    // also remain absent.
     stop();
     style_ = std::clamp(style, 0, 3);
     done_ = std::move(done);

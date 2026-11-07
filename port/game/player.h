@@ -67,6 +67,8 @@ public:
     // cPed::ForcePedOnGround changes +338 bit29; its Integrate consumer applies only to an unattached
     // ped moved without static collision. Construction enables it; Reset does not overwrite it.
     void forcePedOnGround(bool enabled) { forceGround_ = enabled; }
+    // cSimpleMover::DeadStop: the base entity hook returns without effects, then all three velocity words clear.
+    void deadStop() { vel[0] = vel[1] = vel[2] = 0; }
     // Ped::StartOpenDoorAnim (cPed +0xEB = 0xCA): cPed::AnimateReactionAnims puts the one-shot 275 x body set + 0xF5
     // on the upper body from its first frame until it has played through
     void startOpenDoorAnim() { doorReaction_ = 0xCA; }

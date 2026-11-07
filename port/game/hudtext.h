@@ -213,8 +213,9 @@ class Layout {
 public:
     explicit Layout(std::vector<Element*> elements, int top) : elements_(std::move(elements)), dims_(elements_.size()),
                                                                top_(top) {}
-    // touch: a press this frame in the HUD's aspect-corrected 1024 x 768 space (y down), or null
-    void updateAndLayout(bool paused, const int* touch = nullptr);
+    // touch: a press this frame in the HUD's aspect-corrected 1024 x 768 space (y down), or null.
+    // runningAppBottom: the active PDA app's +0x188 HUD boundary; null when no app is running.
+    void updateAndLayout(bool paused, const int* touch = nullptr, const int* runningAppBottom = nullptr);
     void switchGlobalAlignment(int h, int v);
     int lastBottomY() const { return lastBottom_; }
     int pendingH() const { return pendingH_; }   // the alignment the next switch applies (tests)
@@ -293,10 +294,10 @@ public:
     // just above the middle with a win / lose line up (which then sits at the middle)
     void displayBustedWasted(const std::u16string& text, int font, unsigned frames, bool now, bool clearObjectives);
     // HUDText::UpdateText: the script-text queues, then g_DynamicHud
-    void update(bool paused, const int* touch = nullptr) {
+    void update(bool paused, const int* touch = nullptr, const int* runningAppBottom = nullptr) {
         winLose_.update(paused);
         bustedWasted_.update(paused);
-        layout_.updateAndLayout(paused, touch);
+        layout_.updateAndLayout(paused, touch, runningAppBottom);
     }
 private:
     ObjectiveText objective_;

@@ -2929,6 +2929,54 @@ static void forceGrounding() {
     }
 }
 
+static void stoppingMovement() {
+    Player player;
+    const int32_t at[3] = {9*4096,-12*4096,3*4096};
+    std::copy(at,at+3,player.pos);
+    player.vel[0] = 7*4096; player.vel[1] = -11*4096; player.vel[2] = 5*4096;
+    player.setHeading(12345);
+    const int16_t heading = player.heading();
+    player.inWater = player.attached = player.collisionProof = true;
+    PlayerTestAccess::gait(player,0,0,false);
+    player.deadStop();
+    check(!player.vel[0] && !player.vel[1] && !player.vel[2] && std::equal(at,at+3,player.pos),
+          "DeadStop clears all three velocity words without changing position");
+    check(player.inWater && player.attached && player.collisionProof && !player.onGround() && player.heading() == heading,
+          "DeadStop leaves water, attachment, collision, standing and heading state untouched");
+    player.advance(nullptr,false);
+    check(std::equal(at,at+3,player.pos), "a stopped mover cannot carry stale velocity into its next movement step");
+}
+
+static void appHudLayout() {
+    struct Element : HudText::Element {
+        explicit Element(int height, int align = 0) : height(height), align(align) {}
+        int height, align, y = 0;
+        void updateDimensions(int& w, int& h, int, bool) override { w=20; h=height; }
+        void reposition(int, int py, int, int) override { y=py; }
+        void beginCollapse() override {}
+        bool hasCollapsed() override { return true; }
+        void endCollapse() override {}
+        int horizontalAlignment() override { return 0; }
+        int verticalAlignment() override { return align; }
+        int xCoordWhenNotAligned() override { return 0; }
+    } first(11), second(37), explicitTop(19,1);
+    HudText::Layout layout({&first,&second,&explicitTop},40);
+    int appBottom = SinkingCar{}.hudBottom();
+    layout.switchGlobalAlignment(1,4);
+    layout.updateAndLayout(false,nullptr,&appBottom);
+    layout.updateAndLayout(false,nullptr,&appBottom);
+    check(first.y == 0x1AC-48 && second.y == 0x1AC-37 && layout.lastBottomY() == 0x1AC,
+          "app-aligned HUD elements stack above the sinking app's recorded bottom edge");
+    check(explicitTop.y == 40, "an explicitly aligned element keeps its own position and consumes no app-aligned height");
+    appBottom = 500;
+    layout.updateAndLayout(false,nullptr,&appBottom);
+    check(first.y == 452 && second.y == 463 && layout.lastBottomY() == 500,
+          "app alignment reads the current app boundary on each layout pass");
+    layout.updateAndLayout(false);
+    check(first.y == 40 && second.y == 51 && layout.lastBottomY() == 88,
+          "an app-aligned layout falls back to its top margin when no app is running");
+}
+
 static void scriptCallbackLifetime() {
     int calls = 0;
     std::function<void()> retained;
@@ -2977,6 +3025,8 @@ int main() {
     hotwireIntro();
     scriptCallbackLifetime();
     forceGrounding();
+    stoppingMovement();
+    appHudLayout();
     InteriorTestAccess::run(); GarageTestAccess::run(); ScriptGarageTestAccess::run(); ScreenFadeTestAccess::run(); DoorTestAccess::run(); SafehouseTestAccess::run(); playerFrameIntegration(); vehicleEntry();
     PlayerTestAccess::fightIdle(); SoundTestAccess::run(); CollisionTestAccess::run(); CollisionTestAccess::cameraTests(); CollisionTestAccess::minigameCamTests(); PropTestAccess::run(); PropDynamicsTestAccess::run();
     farDistance(); networkGoTo(); slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::lockedDoors(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); sinkingCarHelp(); straightLineDriving(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();

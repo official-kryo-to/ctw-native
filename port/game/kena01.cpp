@@ -183,7 +183,9 @@ private:
         goToSafehouse();
     }
 
-    void placePlayer(float x, float y, float z) {   // Ped::SetPosition
+    // Not ported: placement's world safety/entity clearing, occupied-vehicle routing and sector hooks
+    // (the legacy adapter only stores position; the two audited on-foot placements also call DeadStop).
+    void placePlayer(float x, float y, float z) {
         const int32_t at[3] = {fx(x), fx(y), fx(z)};
         std::copy(at, at + 3, g_->player.pos);
     }
@@ -575,7 +577,8 @@ private:
         });
         s->setCallback(1, [this] {   // PlayerBottomOfStairs: he walks towards the car
             placePlayer(1763.47f, -66.42f, 0.f);
-            g_->player.placeOnGround(&g_->collision);
+            g_->player.deadStop();
+            g_->player.setHeading((int16_t)deg(0x5A));
             g_->scriptWalk.on = true;
             g_->scriptWalk.target[0] = fx(1776.98f);
             g_->scriptWalk.target[1] = fx(-63.74f);
@@ -734,9 +737,11 @@ private:
     void doneIntroFaded() {
         TheSound().pedCommentsActive = true;   // UnloadDrivingSequence: SoundImpl::PedCommentsActive(true)
         g_->seqCamera.active = false;
+        // Not ported: Callback_FadedOutInit's vehicle-type preloads, script control flags and resource-loaded
+        // callback barrier (the legacy native path proceeds directly to Setup).
         // Callback_FadedOutInit: Huang at the pier's end (-294.74, 31.44) facing 135 degrees, then Setup
         placePlayer(-294.74f, 31.44f, 0.f);
-        g_->player.placeOnGround(&g_->collision);
+        g_->player.deadStop();
         g_->player.setHeading((int16_t)deg(0x87));
         g_->camera.reset(g_->player.pos, g_->player.heading());
         setup();
