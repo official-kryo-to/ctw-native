@@ -7,13 +7,26 @@
 #include "text/gxt.h"
 #include <cctype>
 
-void Mission::wait(int frames, std::function<void()> fn) { waits_.push_back({frames, std::move(fn)}); }
+std::function<void()> ScriptCallbackOwner::bind(std::function<void()> fn) const {
+    if (!fn) return {};
+    return [proxy=std::weak_ptr<const Proxy>(proxy_), fn=std::move(fn)] {
+        if (!proxy.expired()) fn();
+    };
+}
+
+void ScriptCallbackOwner::invalidate() {
+    proxy_.reset();
+    proxy_ = std::make_shared<const Proxy>();
+}
+
+void Mission::wait(int frames, std::function<void()> fn) { waits_.push_back({frames, callback(std::move(fn))}); }
 
 void Mission::when(std::function<bool()> test, std::function<void()> fn) {
-    whens_.push_back({std::move(test), std::move(fn)});
+    whens_.push_back({std::move(test), callback(std::move(fn))});
 }
 
 void Mission::cancelAll() {
+    callbacks_.invalidate();
     waits_.clear();
     whens_.clear();
     ++generation_;
@@ -40,13 +53,14 @@ void Mission::tick(Game& game) {
     }
 }
 
-void ScriptProcess::wait(int frames, std::function<void()> fn) { waits_.push_back({frames, std::move(fn)}); }
+void ScriptProcess::wait(int frames, std::function<void()> fn) { waits_.push_back({frames, callback(std::move(fn))}); }
 
 void ScriptProcess::when(std::function<bool()> test, std::function<void()> fn) {
-    whens_.push_back({std::move(test), std::move(fn)});
+    whens_.push_back({std::move(test), callback(std::move(fn))});
 }
 
 void ScriptProcess::stop() {
+    callbacks_.invalidate();
     waits_.clear();
     whens_.clear();
     ++generation_;

@@ -56,6 +56,7 @@ public:
     // CreateDoor + DoMainStuff for the native player; see the AI-order and pool boundaries in doors-port.md.
     void start(Game& game, const int32_t pos[3], int heading, Action action, std::function<void()> done, bool placeInside);
     void tick(Game& game);   // its waits and vicinity checks, once a frame
+    void stopCallbacks() { stop(); } // stop waiting without releasing the independently owned door
     bool active() const { return door_ != nullptr || state_ != nullptr; }
 
 private:

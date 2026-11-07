@@ -99,6 +99,7 @@ bool Safehouses::initializeGarageLocks(Game& game) {
 }
 
 void Safehouses::reset() {
+    stopCallbacks();
     state_ = kIdle;
     forced_ = false;
     waitFrames_ = 0;
@@ -211,8 +212,8 @@ void Safehouses::buyCheck(Game& game) {
 }
 
 void Safehouses::cleanup(Game& game) {
-    if (busy()) return;
     stopCallbacks();
+    if (busy()) return;
     game.removeBlip(kBlip);
     setupForSaleMarker(game,false);
     saleProp_.reset();
@@ -228,11 +229,13 @@ void Safehouses::disable(Game& game, bool on) {
 
 void Safehouses::setOnMission(Game& game, bool on) {
     if (on && active_>=0) cleanup(game);
-    // Not ported: Cleanup while the legacy save continuation is busy (its AI/control and callback ownership
-    // are incomplete). Cleanup's existing busy boundary applies; sale and ordinary owned handlers stop normally.
+    // Not ported: Cleanup's busy-save control handoff (its AI/control ownership is incomplete). Callback
+    // invalidation still precedes that boundary, including the independently running child door's completion.
 }
 
 void Safehouses::stopCallbacks() {
+    doorCallbacks_.invalidate();
+    waitFrames_ = 0;
     saleWait_ = buyWait_ = checkWait_ = 0;
     saleVicinity_ = cleanupWatch_ = false;
 }
@@ -401,6 +404,8 @@ void Safehouses::save(Game& game, bool forced) {
     game.cutscene = game.scriptCutscene = true;   // StartCutscene(true)
     game.widescreen.set(true);
     if (forced) {
+        // Not ported: PutPlayerAtSafehouseDoor's index7/8 force-ground clear and fixed offset/ground placement
+        // (the existing forced-entry placement below remains a separate dependency).
         // the player at the marker facing out, then PutPlayerAtSafehouseDoor: 7 units behind it, on the ground
         std::copy(current().marker, current().marker + 3, game.player.pos);
         game.player.setHeading(angle16(current().heading));
@@ -417,10 +422,13 @@ void Safehouses::save(Game& game, bool forced) {
     // (the legacy native save continuation lacks those dependencies; this corrects only its selected fade).
     game.secondaryFade.toBlack(10);
     state_ = kEntering;
-    door_.start(game, doorPos_[active_], doorHeading_[active_], DoorHandler::kEnter, [this, &game] { doSave(game, false); }, true);
+    door_.start(game, doorPos_[active_], doorHeading_[active_], DoorHandler::kEnter,
+                doorCallbacks_.bind([this, &game] { doSave(game, false); }), true);
 }
 
 void Safehouses::doSave(Game& game, bool forced) {
+    stopCallbacks();
+    door_.stopCallbacks();
     state_ = kSaving;
     // Keep the hidden door Location alive: SaveCheck obtains its Position after the walk-out.
     game.saveGame.setCurrentSafehouse(active_);   // SaveGameImpl::CurrentSafehouse
@@ -446,16 +454,18 @@ void Safehouses::doSave(Game& game, bool forced) {
 
 void Safehouses::walkOut(Game& game) {
     state_ = kLeaving;
-    waitFrames_ = 0x15;   // DelayFadeOnWalkout
-    door_.start(game, doorPos_[active_], doorHeading_[active_], DoorHandler::kLeave, [this, &game] {
-        // SaveFinished: on the ground, the screen in over 30 frames, then the cutscene ends (WaitForFade)
-        game.player.placeOnGround(&game.collision);
+    waitFrames_ = active_ == 7 ? 0x15 : 5; // WalkoutDelay selects twenty-one frames only for index seven.
+    door_.start(game, doorPos_[active_], doorHeading_[active_], DoorHandler::kLeave, doorCallbacks_.bind([this, &game] {
+        // SaveFinished enables its force-ground flag only for index8; this does not move the player immediately.
+        if (active_ == 8) game.player.forcePedOnGround(true);
+        // Not ported: SaveFinished's print-text clear and separate secondary-fade callback timer
+        // (the existing door-completion continuation still lacks the full walk-out state machine).
         if (game.screenFade.level() != 0) game.screenFade.in(30);
         game.cutscene = game.scriptCutscene = false;
         game.widescreen.set(false);
         forced_ = false;
         saveCheck(game);
-    }, true);
+    }), true);
 }
 
 void Safehouses::tick(Game& game) {
@@ -466,7 +476,7 @@ void Safehouses::tick(Game& game) {
     if (buyDue) buyCheck(game);
     else if (setupDue) setup(game);
     door_.tick(game);
-    if (state_ == kLeaving && waitFrames_ > 0 && --waitFrames_ == 0 && game.screenFade.level() != 0)
+    if (atStart == kLeaving && state_ == kLeaving && waitFrames_ > 0 && --waitFrames_ == 0 && game.screenFade.level() != 0)
         game.screenFade.in(30);   // DelayFadeOnWalkout: FadeIn(30) while it is black
     for (int i = 0; i < count_; ++i) if (game.saveGame.safehouseOwned(i)) info_[i].status = 2;
     if (managerWait_ > 0) --managerWait_;

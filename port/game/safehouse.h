@@ -3,6 +3,7 @@
 // See LICENSE in the repository root.
 #pragma once
 #include "doors.h"
+#include "mission.h"
 #include <string>
 #include <vector>
 
@@ -72,6 +73,7 @@ private:
     bool forced_ = false;   // +0x2A8
     int waitFrames_ = 0;
     int checkWait_ = 0;     // owned setup/save retry and post-save check, in separate states
+    ScriptCallbackOwner doorCallbacks_;
     DoorHandler door_;
     Info initial_[21]{}, info_[21]{};
     int32_t doorPos_[21][3]{}, doorHeading_[21]{}, saleOffset_[2]{}, doorOffset_[2]{};

@@ -239,6 +239,7 @@ struct WaterTestAccess {
 };
 
 struct PlayerTestAccess {
+    static void requireFullIntegration(Player& player) { player.clearance_ = 0; }
     static void fightIdle() {
         Player player;int upper=0,legs=1;
         player.upperAim=true;
@@ -536,6 +537,7 @@ struct CollisionTestAccess {
         g.collision.cells_[2020] = std::move(cell);
     }
     static bool solid(const Game& g) { return g.collision.cells_.at(2020)->propShapes[0].solid; }
+    static void sea(Game& g) { g.collision.cells_.at(2020)->groundMap.assign(400,0); }
     static Collision::Prop garagePlacement(Game& g) {
         auto& p = g.collision.cells_.at(2020)->props[0]; p.kind = 1;
         return p;
@@ -2402,6 +2404,9 @@ struct ScreenFadeTestAccess {
 };
 
 struct DoorTestAccess {
+    static std::function<void()> completion(const DoorHandler& handler) { return handler.done_; }
+    static void finish(Game& game, DoorHandler& handler) { handler.finished(game); }
+    static void finishNextTick(DoorHandler& handler) { handler.stop(); handler.waitThen(1,&DoorHandler::finished); }
     static void run() {
         const int32_t zero[3]{};
         DoorProp prop(zero, -69, 0x2800, 0x4000, 0);
@@ -2533,6 +2538,45 @@ struct SafehouseTestAccess {
         const int32_t doorOffset[2] = {0,10*4096};
         std::memcpy(bytes.data()+2032,doorOffset,sizeof doorOffset);
         check(g.safehouses.load(bytes), "all synthetic safehouse definitions load without game data");
+        for (int index : {0,7,8}) {
+            auto ground = std::make_unique<Game>();
+            check(ground->safehouses.load(bytes), "safehouse completion uses synthetic definitions");
+            CollisionTestAccess::propScene(*ground);
+            const int32_t x = ground->player.pos[0], y = ground->player.pos[1];
+            ground->safehouses.active_ = index;
+            ground->safehouses.walkOut(*ground);
+            ground->player.forcePedOnGround(false);
+            ground->player.pos[0] = x; ground->player.pos[1] = y; ground->player.pos[2] = 4096;
+            DoorTestAccess::finish(*ground,ground->safehouses.door_);
+            check(ground->player.pos[2] == 4096, "save completion never performs an immediate grounding query");
+            ground->player.playerControlled = false; ground->player.collisionProof = true;
+            PlayerTestAccess::requireFullIntegration(ground->player);
+            ground->player.advance(&ground->collision,false);
+            check(ground->player.pos[2] == (index == 8 ? 0 : 4096),
+                  "only house eight's completion reenables the force-ground flag used by subsequent movement");
+        }
+        {
+            auto cancelled = std::make_unique<Game>();
+            check(cancelled->safehouses.load(bytes), "callback cancellation uses synthetic safehouse definitions");
+            Safehouses& house = cancelled->safehouses;
+            house.active_ = 0;
+            house.forced_ = true;
+            cancelled->cutscene = cancelled->scriptCutscene = true;
+            house.walkOut(*cancelled);
+            auto retained = DoorTestAccess::completion(house.door_);
+            check(retained && house.waitFrames_ > 0, "walk-out installs its retained child callback and fade countdown");
+            house.cleanup(*cancelled);
+            check(house.waitFrames_ == 0 && house.state_ == Safehouses::kLeaving,
+                  "busy cleanup stops the parent's callbacks before reaching the control-handoff boundary");
+            retained();
+            DoorTestAccess::finish(*cancelled,house.door_);
+            check(cancelled->cutscene && cancelled->scriptCutscene && house.forced_ &&
+                  house.state_ == Safehouses::kLeaving && !house.door_.active() && cancelled->doors.empty(),
+                  "a child door still releases itself after parent Stop without invoking the expired save continuation");
+            house.walkOut(*cancelled);
+            DoorTestAccess::finish(*cancelled,house.door_);
+            check(!cancelled->cutscene && !house.forced_, "a newly bound continuation remains valid after Stop");
+        }
         {
             namespace fs = std::filesystem;
             const fs::path saveDir = fs::temp_directory_path() /
@@ -2566,6 +2610,22 @@ struct SafehouseTestAccess {
             reward->safehouses.doSave(*reward,true);
             check(cycle.time()==(18u<<12) && cycle.day==2 && reward->stats.daysPassed()==9,
                   "the forced load continuation does not apply ordinary save rewards");
+            reward->screenFade.toBlack(1); reward->screenFade.tick();
+            reward->safehouses.save(*reward,false);
+            DoorTestAccess::finishNextTick(reward->safehouses.door_);
+            reward->safehouses.tick(*reward);
+            check(reward->safehouses.state_ == Safehouses::kLeaving && reward->safehouses.waitFrames_ == 5,
+                  "an entry door completion keeps all five newly scheduled walk-out delay frames");
+            for (int i=0;i<4;++i) reward->safehouses.tick(*reward);
+            reward->screenFade.tick();
+            check(reward->safehouses.waitFrames_ == 1 && reward->screenFade.fullyFaded(),
+                  "ordinary walk-out waits four full subsequent ticks without starting its fade");
+            reward->safehouses.tick(*reward); reward->screenFade.tick();
+            check(reward->safehouses.waitFrames_ == 0 && !reward->screenFade.fullyFaded(),
+                  "ordinary walk-out starts its fade on the fifth subsequent tick");
+            reward->safehouses.active_ = 7;
+            reward->safehouses.walkOut(*reward);
+            check(reward->safehouses.waitFrames_ == 0x15, "only index seven retains the twenty-one-frame walk-out delay");
             OS_SetDocumentsRoot("saves");
             std::error_code ec; fs::remove_all(saveDir,ec);
         }
@@ -2837,6 +2897,64 @@ struct SafehouseTestAccess {
     }
 };
 
+static void forceGrounding() {
+    for (int mode = 0; mode < 6; ++mode) {
+        auto game = std::make_unique<Game>();
+        CollisionTestAccess::propScene(*game);
+        if (mode == 5) CollisionTestAccess::sea(*game);
+        Player& player = game->player;
+        player.pos[2] = 4096;
+        player.playerControlled = false;
+        player.collisionProof = mode != 3;
+        player.attached = mode == 4;
+        PlayerTestAccess::requireFullIntegration(player);
+        if (mode < 2) player.forcePedOnGround(mode == 1);
+        check(player.pos[2] == 4096, "changing force-ground never performs an immediate position query");
+        player.advance(&game->collision,false);
+        const int32_t expected = mode == 1 || mode == 2 ? 0 : 4096;
+        check(player.pos[2] == expected,
+              "default or enabled force-ground snaps only unattached collision-proof full movement to the ground");
+    }
+    {
+        auto game = std::make_unique<Game>();
+        CollisionTestAccess::propScene(*game);
+        game->player.pos[0] = game->player.pos[1] = 0; // no synthetic sector at the origin
+        game->player.pos[2] = 4096;
+        game->player.collisionProof = true;
+        game->player.playerControlled = false;
+        PlayerTestAccess::requireFullIntegration(game->player);
+        game->player.advance(&game->collision,false);
+        check(game->player.pos[2] == 4096+0x2800,
+              "a missing sector preserves GetGround's input probe height, distinct from the loaded sea sentinel");
+    }
+}
+
+static void scriptCallbackLifetime() {
+    int calls = 0;
+    std::function<void()> retained;
+    {
+        ScriptProcess script;
+        retained = script.callback([&] { ++calls; });
+        auto copy = retained;
+        retained(); copy();
+        check(calls == 2, "retained script callbacks may dispatch repeatedly before invalidation");
+        script.stop(); retained(); copy();
+        check(calls == 2, "Stop invalidates every copy of an external callback");
+        retained = script.callback([&] { ++calls; });
+        retained();
+        check(calls == 3, "callbacks created after Stop use a fresh live target");
+    }
+    retained();
+    check(calls == 3, "script destruction invalidates external callbacks without retaining the script");
+    ScriptProcess process;
+    process.wait(1,[&] { ++calls; process.stop(); process.wait(1,[&] { calls += 10; }); });
+    process.wait(1,[&] { calls += 100; });
+    process.tick();
+    check(calls == 4, "Stop during dispatch invalidates other due callbacks while retaining newly scheduled work");
+    process.tick();
+    check(calls == 14, "a new callback generation starts on the following tick");
+}
+
 int main() {
     SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
     check(Audio_Init() && Audio_Init(), "audio initialization is idempotent");
@@ -2857,6 +2975,8 @@ int main() {
     for (int i = 0; i < 50 && Audio_SfxPlaying(voice); ++i) SDL_Delay(20);
     check(!Audio_SfxPlaying(voice), "resumed sound effect finishes normally");
     hotwireIntro();
+    scriptCallbackLifetime();
+    forceGrounding();
     InteriorTestAccess::run(); GarageTestAccess::run(); ScriptGarageTestAccess::run(); ScreenFadeTestAccess::run(); DoorTestAccess::run(); SafehouseTestAccess::run(); playerFrameIntegration(); vehicleEntry();
     PlayerTestAccess::fightIdle(); SoundTestAccess::run(); CollisionTestAccess::run(); CollisionTestAccess::cameraTests(); CollisionTestAccess::minigameCamTests(); PropTestAccess::run(); PropDynamicsTestAccess::run();
     farDistance(); networkGoTo(); slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::lockedDoors(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); sinkingCarHelp(); straightLineDriving(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();

@@ -26,7 +26,7 @@ Math details: Math's TransformCoords sums its 64-bit products before shifting by
 
 Not ported: the shared dynamic-prop and pickup pool allocation accounting/exhaustion (native owned prop objects and pickup storage replace those pools). No general DynamicProp factory is claimed. The sign object's supported behavior is backed by the prop definition; it is not a moving-body substitute.
 
-Sale retries now call the actual supported Setup path, including the garage lock, retained sign proof/position/heading refresh and sale-marker/pickup setup. A mission-active Setup waits sixty frames for Setup again; it does not manufacture a marker-deletion call. DefaultCallbacks reinstalls the sale vicinity and cleanup watches and invalidates previous waits. Mission launch calls the supported SetOnMission cleanup at the original launch boundary, before starting the mission, and KEN_A01's SafehouseDoor calls it with false. False and inactive-manager paths do nothing. Not ported: Cleanup during the legacy busy save continuation (its AI/control/callback ownership is incomplete); ordinary sale/owned handlers clean up their objects and cancel their waits.
+Sale retries now call the actual supported Setup path, including the garage lock, retained sign proof/position/heading refresh and sale-marker/pickup setup. A mission-active Setup waits sixty frames for Setup again; it does not manufacture a marker-deletion call. DefaultCallbacks reinstalls the sale vicinity and cleanup watches and invalidates previous waits. Mission launch calls the supported SetOnMission cleanup at the original launch boundary, before starting the mission, and KEN_A01's SafehouseDoor calls it with false. False and inactive-manager paths do nothing. Cleanup now invalidates callbacks before the legacy busy-save control boundary, including completion retained by the independently running door and the walk-out fade countdown. Ordinary sale/owned handlers also clean up their objects. Not ported: the busy-save AI/control handoff, whose ownership interfaces remain incomplete. See callbacks-port.md.
 
 ## Owned marker audit
 
@@ -53,7 +53,9 @@ walk-out continuation now enters SaveCheck rather than Idle. Its separate fade/c
 claimed complete: WalkoutDelay uses5 frames except index7's21; the original door has a null completion callback;
 DelayFadeOnWalkout performs entity-area cleanup and camera restore/follow, and SaveFinished schedules the
 EndCutscene continuation after Camera.FadeIn(30)'s31-frame timer on the other fade state. The native code still
-uses its existing door-completion and single-fade path. Those camera, player/PDA control and area-cleanup
+uses its existing door-completion and single-fade path. Its countdown now preserves the original five-frame
+delay except index seven's twenty-one frames, and retains the full duration when an entry callback creates it
+during the current tick. Those camera, player/PDA control and area-cleanup
 dependencies need a separate port; this audit does not invent their results or count those routines as complete.
 
 The walk-out dependency audit additionally traced Area.ClearEntities through iPosition's virtual +78:
@@ -64,8 +66,10 @@ entities lack that ownership/deletion protocol, so deleting nearby native object
 Camera restore is RestoreCamera(0,true,180,true): multiply180 by B6, preserve FOV, RestoreCam(player,0,true,
 short heading,true,true), enable cycle camera and restore FOV. RestoreCam selects the actual next camera type,
 conditionally inherits the previous camera and deletes it. The existing native minigame-camera restore is
-not an equivalent dependency. ForcePedOnGround(bool) only changes bit29 of cPed+338; the existing generic
-placeOnGround call performs a different ground query. StartCutscene/EndCutscene additionally own script-player
+not an equivalent dependency. ForcePedOnGround(bool) only changes bit29 of cPed+338; that flag and its guarded
+movement consumer are now implemented. Save completion enables it only for index eight and performs no
+immediate ground placement. The forced-entry positioning and index-seven/eight flag clear remain unported;
+see grounding-port.md. StartCutscene/EndCutscene additionally own script-player
 control, ignored-by flags, PDA control, taxi availability, sound fade/comment state and HUD alignment. These
 dependencies remain explicit; no synthetic success or replacement timer is introduced across them.
 

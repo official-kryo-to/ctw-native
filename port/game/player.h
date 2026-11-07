@@ -64,6 +64,9 @@ public:
     // Entity::Set(eScriptCollisionFlags) 1: cEntity +0x6D set with +0x6E bit 2, so cEntity::IsCollidable is false and
     // cPed::Integrate moves the ped without ConstrainByCollision (through walls) and stops its fall; 0 clears it
     bool collisionProof = false;
+    // cPed::ForcePedOnGround changes +338 bit29; its Integrate consumer applies only to an unattached
+    // ped moved without static collision. Construction enables it; Reset does not overwrite it.
+    void forcePedOnGround(bool enabled) { forceGround_ = enabled; }
     // Ped::StartOpenDoorAnim (cPed +0xEB = 0xCA): cPed::AnimateReactionAnims puts the one-shot 275 x body set + 0xF5
     // on the upper body from its first frame until it has played through
     void startOpenDoorAnim() { doorReaction_ = 0xCA; }
@@ -145,6 +148,7 @@ public:
     static constexpr int32_t kSphere = (int32_t)((0x1400LL * 0xB33) >> 12);   // GetStaticCollsiionRadius
 
 private:
+    bool forceGround_ = true;
     void updateSpeed(const Input& in);
     void turnTo(int16_t target, int16_t maxStep);
     void integrate(Collision* col);

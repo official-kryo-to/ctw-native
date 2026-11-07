@@ -10,9 +10,28 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 class Game;
+
+// Native ownership for callbacks retained outside their script's local wait/watch queues. The original
+// callback holds a weak proxy: Stop replaces its generation, and destruction clears the target. A copied
+// callback must therefore stop dispatching after either event, while a newly bound callback remains usable.
+// Native std::function dispatch replaces member-function IDs and shared/weak storage owns the proxy memory.
+// Not ported: script member-function interning and optional stop-handler/virtual reset hooks (the native
+// ScriptProcess/Mission interfaces do not expose them). This supplies callback validity, not those hooks.
+class ScriptCallbackOwner {
+public:
+    ScriptCallbackOwner() = default;
+    ScriptCallbackOwner(const ScriptCallbackOwner&) = delete;
+    ScriptCallbackOwner& operator=(const ScriptCallbackOwner&) = delete;
+    std::function<void()> bind(std::function<void()> fn) const;
+    void invalidate();
+private:
+    struct Proxy {};
+    std::shared_ptr<const Proxy> proxy_ = std::make_shared<const Proxy>();
+};
 
 // cScriptProcessBase for a mission's helper scripts (cInWaterHelpText, ...): their own waits and watches, which
 // Stop drops
@@ -22,12 +41,14 @@ public:
     void when(std::function<bool()> test, std::function<void()> fn);    // polled every frame until true
     void stop();                                                        // cScriptProcessBase::Stop
     void tick();                                                        // once per 30 Hz frame
+    std::function<void()> callback(std::function<void()> fn) const { return callbacks_.bind(std::move(fn)); }
 private:
     struct Wait { int frames; std::function<void()> fn; };
     struct When { std::function<bool()> test; std::function<void()> fn; };
     std::vector<Wait> waits_;
     std::vector<When> whens_;
     unsigned generation_ = 0;
+    ScriptCallbackOwner callbacks_;
 };
 
 class Mission {
@@ -46,6 +67,7 @@ protected:
     void when(std::function<bool()> test, std::function<void()> fn);   // polled every frame until true
     void cancelAll();                                       // cScriptProcessBase::Stop
     void finish() { finished_ = true; cancelAll(); }
+    std::function<void()> callback(std::function<void()> fn) const { return callbacks_.bind(std::move(fn)); }
 
 private:
     struct Wait { int frames; std::function<void()> fn; };
@@ -55,6 +77,7 @@ private:
     std::vector<std::u16string> text_;
     bool finished_ = false;
     unsigned generation_ = 0;   // bumps when everything is cancelled, so a running callback's queue is dropped
+    ScriptCallbackOwner callbacks_;
 public:
     virtual int id() const = 0;           // cMission +0x18; appended after the existing virtual methods.
 };

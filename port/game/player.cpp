@@ -444,6 +444,9 @@ void Player::resetReaction() {
 }
 
 void Player::integrate(Collision* col) {
+    // Not ported: Integrate's vehicle-handle/high-altitude recovery, configurable collide masks and virtual
+    // movement/standing callbacks (the existing native movement path lacks those object/dispatch interfaces).
+    // The force-ground consumer below covers the supported unattached collision-proof movement path.
     int32_t speed = (int32_t)std::sqrt((double)vel[0] * vel[0] + (double)vel[1] * vel[1] + (double)vel[2] * vel[2]);
     int32_t moveLen = (int32_t)(((int64_t)speed * 0x11) >> 9);
     int32_t vz0 = vel[2], z0 = pos[2];
@@ -462,8 +465,17 @@ void Player::integrate(Collision* col) {
         bool walkable = false, hit = false;
         aheadValid_ = inWater;
         if (inWater) climbAhead();
-        if (collisionProof) freeMove();   // cSimpleMover::Integrate only (not cEntity::IsCollidable)
-        else constrainByCollision(col, moveLen, walkable, hit);
+        if (collisionProof) {
+            freeMove(); // cSimpleMover::Integrate only (not cEntity::IsCollidable)
+            // Integrate's +338 bit29 consumer follows this move, before the ordinary ground classification.
+            // The attached +6C branch skips it. This is a 2.5-unit probe, not an immediate grounding command.
+            if (!attached && forceGround_) {
+                const int32_t probeZ = (int32_t)((uint32_t)pos[2] + 0x2800u);
+                const Collision::Ground ground = col->ground(pos[0]/4096.f,pos[1]/4096.f,probeZ/4096.f);
+                const int32_t groundZ = (int32_t)lroundf(ground.z*4096.f);
+                if (groundZ >= (int32_t)0xFFFF8801u) pos[2] = groundZ;
+            }
+        } else constrainByCollision(col, moveLen, walkable, hit);
         // cPed::Integrate's vertical/full path applies gravity after the
         // constrained move. Being within 0.6 units of ground does not cancel
         // it: that distance marks standing, it is not a vertical impulse.
