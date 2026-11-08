@@ -3794,6 +3794,75 @@ static void kenA01Escape() {
     }
 }
 
+// cKEN_A01's FindACar family on cCarToSteal: IsPlayerNear (80 units), AlarmGoneOff (CheckForHotwiring then goes
+// straight to GetToKennys) and Cleanup (the car dying), seen in the radar markers and the player's hotwire listener
+static void kenA01CarToSteal() {
+    EventManager& events = gEventManager();
+    events.init();
+    auto blip = [](Game& g, int id) { for (const RadarBlip& b : g.blips) if (b.id == id) return true; return false; };
+    auto setUp = [](Game& g, int playerUnits) {
+        g.cars.emplace_back();
+        g.cars[0].uid = 7;
+        g.cars[0].setHotWireMode(1);
+        g.player.pos[0] = playerUnits * 4096;
+        g.player.pos[1] = g.player.pos[2] = 0;
+    };
+    auto frame = [&](Mission& m, Game& g) { ++events.frameCounter; events.process(); m.tick(g); };
+    {   // within 80 units: the car is marked; getting in is FindACarComplete, then CheckForHotwiring waits on the outcome
+        Game g;
+        std::unique_ptr<Mission> m = Mission_Create("kena01");
+        setUp(g, 79);
+        Mission_KenA01Enter(*m, g, KenA01Entry::FindACar);
+        check(blip(g, 1) && !blip(g, 2) && g.suppressHotwireTimer, "FindACar marks the car within 80 units of the player");
+        g.playerCar = 0;
+        frame(*m, g);
+        check(!blip(g, 1) && !blip(g, 2) && g.onHotwire, "in the car to steal: its marker goes and the hotwire outcome is awaited");
+        g.onHotwire(true);
+        check(blip(g, 2) && !g.onHotwire && !g.suppressHotwireTimer, "a hotwired car is HotwiringComplete: GetToKennys");
+    }
+    {   // beyond 80 units: IsPlayerNear is false and FindACar is FindACarComplete at once, on foot GetToKennys
+        Game g;
+        std::unique_ptr<Mission> m = Mission_Create("kena01");
+        setUp(g, 81);
+        Mission_KenA01Enter(*m, g, KenA01Entry::FindACar);
+        check(!blip(g, 1) && blip(g, 2), "a player further than 80 units from the car goes straight on to Kenny's");
+    }
+    {   // the alarm going off (AlarmGoneOff, queued by the event manager) skips the hotwire watch
+        Game g;
+        std::unique_ptr<Mission> m = Mission_Create("kena01");
+        setUp(g, 10);
+        Mission_KenA01Enter(*m, g, KenA01Entry::FindACar);
+        g.cars[0].tryToTriggerAlarm(true);
+        frame(*m, g);
+        g.playerCar = 0;
+        frame(*m, g);
+        check(blip(g, 2) && !g.onHotwire, "after the alarm CheckForHotwiring is GetToKennys");
+    }
+    {   // a failed hotwire is FindACar again; the second time in the car is no hotwire watch (+0x28D2)
+        Game g;
+        std::unique_ptr<Mission> m = Mission_Create("kena01");
+        setUp(g, 10);
+        Mission_KenA01Enter(*m, g, KenA01Entry::FindACar);
+        g.playerCar = 0;
+        frame(*m, g);
+        check(g.onHotwire && !blip(g, 1), "the first time in the car it waits for the hotwire");
+        g.onHotwire(false);
+        check(blip(g, 1) && !blip(g, 2) && !g.onHotwire, "HotwiringFailed is FindACar: the car is marked again");
+        g.playerCar = 0;
+        frame(*m, g);
+        check(blip(g, 2) && !g.onHotwire, "after a failed hotwire the car is no longer one to hotwire");
+    }
+    {   // the car dying (WhenDead): Cleanup, and FindACarComplete for a player on foot
+        Game g;
+        std::unique_ptr<Mission> m = Mission_Create("kena01");
+        setUp(g, 10);
+        Mission_KenA01Enter(*m, g, KenA01Entry::FindACar);
+        g.cars[0].setReplicatedHealth(0, true);
+        frame(*m, g);
+        check(!blip(g, 1) && blip(g, 2), "the car to steal dying sends the player on to Kenny's");
+    }
+}
+
 int main() {
     SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
     check(Audio_Init() && Audio_Init(), "audio initialization is idempotent");
@@ -3815,6 +3884,7 @@ int main() {
     check(!Audio_SfxPlaying(voice), "resumed sound effect finishes normally");
     hotwireIntro();
     kenA01Escape();
+    kenA01CarToSteal();
     scriptCallbackLifetime();
     forceGrounding();
     cameraFollowing();

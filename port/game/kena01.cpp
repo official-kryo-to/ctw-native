@@ -59,6 +59,8 @@ private:
         findCarHelp_.tick();
         secondHelp_.tick();
         safehouseWatch_.tick();
+        stateWatch_.tick();
+        carToSteal_.tick();
         chase_.tick();
         chaseDrive();
     }
@@ -684,19 +686,59 @@ private:
         g_->camera.reset(g_->player.pos, g_->player.heading());
         setup();
     }
-    // Setup (its first car): the car to steal, vehicle 5 at (-281.78, -64.5) facing 100 degrees in colour 4, hotwire
-    // class 1 (cCarToSteal::Start), then cCarInWater::Start(EscapeCar)
+    // cCarToSteal (a cScriptProcess at +0x15A8): +0xE8 the alarm has not gone off, +0xE9 the car is still the one to
+    // steal, +0xF0 its handle on the car and +0x100 the circle IsPlayerNear sets round it. Its Call()s (the alarm, the
+    // car dying) are carToSteal_'s, which its Stop drops.
+    ScriptProcess carToSteal_;
+    bool carAlarmUnrung_ = false;   // +0xE8
+    bool carToStealOn_ = false;     // +0xE9
+
+    // Setup's first car: the car to steal, vehicle 5 at (-281.78, -64.5) facing 100 degrees in colour 4, hotwire class 1
+    // (SetHotWireMode(1) on the car at +0x14B8), then cCarToSteal::Start
+    void makeCarToSteal() {
+        if (car()) return;
+        const int32_t at[3] = {fx(-281.78f), fx(-64.5f), 0};
+        const int i = g_->spawnCar(5, at, (int16_t)deg(0x64), 4);
+        if (i < 0) return;
+        g_->cars[i].keep = true;
+        g_->cars[i].setHotWireMode(1);   // (easy, whatever the vehicle's own class)
+        carUid_ = g_->cars[i].uid;
+        carToStealStart(g_->cars[i]);
+    }
+    // cCarToSteal::Start: both flags up; the alarm going off is AlarmGoneOff, the car dying or being in the water is
+    // Cleanup (Entity::WhenDead registers nothing for a car that is dead already)
+    // Not ported: Entity::WhenInWater (the port's vehicles have no water state, so a car sunk in the sea cannot reach
+    // Cleanup); the Vehicle copy at +0xF0 is the car's uid (carUid_). Entity::WhenDead is polled by the process, as the
+    // port's other entity watches are, not queued by the car's death.
+    void carToStealStart(Vehicle& v) {
+        carAlarmUnrung_ = carToStealOn_ = true;
+        v.whenAlarmTriggers(carToSteal_.call([this] { carAlarmGoneOff(); }));
+        if (!v.dead()) carToSteal_.when([this] { const Vehicle* c = car(); return c && c->dead(); }, [this] { carToStealCleanup(); });
+    }
+    void carAlarmGoneOff() { carAlarmUnrung_ = false; }   // cCarToSteal::AlarmGoneOff
+    // cCarToSteal::Cleanup: Stop (the alarm and the death watch go), +0xE9 down, Entity::Release on the copy at +0xF0
+    // (none: the car is still held by the entity at +0x14B8, the port's keep, so the release reaches no SetRandom)
+    void carToStealCleanup() {
+        carToSteal_.stop();
+        carToStealOn_ = false;
+    }
+    // cCarToSteal::IsPlayerNear: the circle of radius 80 (0x50000) round the car's position (Area::SetToCircularArea), and
+    // Location::Contains(gScriptPlayer, 1.0): sAreaPrimitive::IsInArea on x and y, (scale * radius >> 12) squared
+    // against the squared distance, signed 64-bit
+    bool carToStealIsPlayerNear() const {
+        const Vehicle* c = car();
+        if (!c) return false;
+        int32_t p[3];
+        g_->focus(p);
+        const int64_t dx = (int32_t)((uint32_t)p[0] - (uint32_t)c->pos[0]), dy = (int32_t)((uint32_t)p[1] - (uint32_t)c->pos[1]);
+        const int64_t r = (int32_t)(((int64_t)0x1000 * 0x50000) >> 12);
+        return r * r >= dy * dy + dx * dx;
+    }
+
+    // setup: the first car (its car to steal), then cCarInWater::Start(EscapeCar)
     void setup() {
         TheSound().splashActive = true;   // SoundImpl::SetSplashActive(true)
-        if (!car()) {
-            const int32_t at[3] = {fx(-281.78f), fx(-64.5f), 0};
-            const int i = g_->spawnCar(5, at, (int16_t)deg(0x64), 4);
-            if (i >= 0) {
-                g_->cars[i].keep = true;
-                g_->cars[i].setHotWireMode(1);   // (easy, whatever the vehicle's own class)
-                carUid_ = g_->cars[i].uid;
-            }
-        }
+        makeCarToSteal();
         // Setup's world: the time at 16:18 (0x104CC) with the weather forced to 0 (Failed and Passed release it)
         // Not ported: WorldImpl::ClearExtraColours, the Setup areas (+0x1568: car generators, road nodes and ped
         // nodes off, its entities cleared; +0x1578: road nodes off),
@@ -941,7 +983,12 @@ private:
         g_->cutscene = g_->scriptCutscene = false;
         g_->seqCamera.active = false;
         // (SetPrimaryObjective(0x543): the mission brief, not on screen)
-        findACar();
+        // Not ported: WorldImpl::EnableAmbientBoats(true) (the port has no ambient boats)
+        // +0x14E8 (the car's slot) is 0 for the one car Setup makes; +0x28D1 down so FindACar's first objective is the
+        // first one
+        findCarObjectiveShown_ = false;
+        if (!chaseStarted_) policeChaseInit();   // cPoliceChase::Init
+        setState(&KenA01::findACar);
     }
     // cKEN_A01::SetDefaultCallbacks, which cScriptProcessBase::SetState runs on every state change (and LeftWater,
     // BackInWater and GetToKennysCheckCar run after their Stop): while the player is alive, PlayerDead
@@ -961,6 +1008,8 @@ private:
     void failed() {
         deathWatch_.stop();
         shoreWatch_.stop();
+        stateWatch_.stop();
+        g_->onHotwire = nullptr;
         chaseCleanUp();
         g_->weather.force(*g_, 8);   // ReleaseWeather: gTimeCycle's forced weather back to 8 (none)
         g_->removeBlip(4);
@@ -1208,44 +1257,77 @@ private:
         chase_.stop();
     }
 
-    // FindACar: cCarToSteal's car on the street behind the jetty, marked on the radar
-    void findACar() {
-        g_->cutscene = g_->scriptCutscene = false;
-        if (!chaseStarted_) policeChaseInit();   // GetToShoreComplete: cPoliceChase::Init
-        if (const Vehicle* c = car()) g_->addBlip(c->pos, 0x4080FFFF, 1);
-        g_->suppressHotwireTimer = true;   // ScriptPlayer::SuppressHotwireTimelimit (and EnableMoreTextForEasyHotwire)
-        g_->showObjective(text(hotwireFailed_ ? 0x53D : 0x53B));   // "Get back in the car." / "Get a car."
-        findCarHelpInit();
-        when([this] { return g_->playerCar >= 0; }, [this] { checkForHotwiring(); });
+    // cScriptProcessBase::SetState for the states from FindACar to GetToKennys: the process's Call()s of the old state
+    // are dropped (stateWatch_, and the player's hotwire listener, onHotwire), SetDefaultCallbacks, and the state runs
+    ScriptProcess stateWatch_;
+    void setState(void (KenA01::*state)()) {
+        stateWatch_.stop();
+        g_->onHotwire = nullptr;
+        setDefaultCallbacks();
+        (this->*state)();
     }
 
-    // CheckForHotwiring: in the car to steal while it still needs hotwiring, wait for the outcome (WhenSucceedsHotwire,
-    // WhenFailsHotwire, WhenExitsVehicle); in any other car, or once it is hotwired, on to Kenny's
-    bool hotwireFailed_ = false;
+    // FindACar: cCarToSteal's car on the street behind the jetty, marked on the radar. Only while the car is still the
+    // one to steal (+0xE9), the player is within 80 of it and it is there and alive; else FindACarComplete. The
+    // car's marker (+0x14C8) and the objective ("Get a car.", then "Get back in the car." from +0x28D1 up) come when
+    // there is no marker; the help process starts once (+0x28D0). Entering a vehicle, or the car dying, is
+    // FindACarComplete.
+    // Not ported: ScriptPlayer::EnableMoreTextForEasyHotwire (it stores Pda +0x1738, which no code in the listing
+    // reads), Entity::WhenInWater of the car (see carToStealStart), and the marker following the car (the port's blip is
+    // a point; the car is parked until the player is in it, when FindACarComplete deletes it).
+    bool findCarHelpStarted_ = false;    // +0x28D0
+    bool findCarObjectiveShown_ = false; // +0x28D1
+    bool hotwireFailed_ = false;         // +0x28D2
+    void findACar() {
+        const Vehicle* c = car();
+        if (!(carToStealOn_ && carToStealIsPlayerNear() && c && !c->dead())) {
+            setState(&KenA01::findACarComplete);
+            return;
+        }
+        g_->suppressHotwireTimer = true;   // ScriptPlayer::SuppressHotwireTimelimit(true)
+        bool marked = false;
+        for (const RadarBlip& b : g_->blips) marked |= b.id == 1;
+        if (!marked) {
+            g_->addBlip(c->pos, 0x4080FFFF, 1, 4);   // HUDImpl::AddBlip(car, 4, 1)
+            RadarBlip& mark = g_->blips.back();      // ChangeBlipStyle(marker, 9, 0, 1.0, false): palette 9, colour 9 - 5
+            mark.palette = 9;
+            mark.markerColour = 4;
+            g_->showObjective(text(findCarObjectiveShown_ ? 0x53D : 0x53B));   // "Get back in the car." / "Get a car."
+            findCarObjectiveShown_ = true;
+        }
+        if (!findCarHelpStarted_) {
+            findCarHelpInit();
+            findCarHelpStarted_ = true;
+        }
+        stateWatch_.when([this] { return g_->playerCar >= 0; }, [this] { setState(&KenA01::findACarComplete); });   // WhenEntersVehicle
+        stateWatch_.when([this] { const Vehicle* v = car(); return v && v->dead(); }, [this] { setState(&KenA01::findACarComplete); });   // WhenDead
+    }
+
+    // cKEN_A01::CheckForHotwiring: in the car to steal, with its alarm not gone off, the car still the one to steal and the player
+    // within 80 of it, and not after a failed hotwire (+0x28D2): wait for the outcome (WhenSucceedsHotwire,
+    // WhenFailsHotwire, WhenExitsVehicle). Any other car, or any other case: on to Kenny's.
     void checkForHotwiring() {
         const Vehicle* c = g_->playerCar >= 0 ? &g_->cars[g_->playerCar] : nullptr;
-        if (!c || c->uid != carUid_ || !c->needsHotwiring()) { findACarComplete(); return; }
+        if (!c || c->uid != carUid_ || hotwireFailed_ || !carAlarmUnrung_ || !carToStealOn_ || !carToStealIsPlayerNear()) {
+            setState(&KenA01::getToKennys);
+            return;
+        }
         g_->onHotwire = [this](bool success) {
             g_->onHotwire = nullptr;
-            if (success) hotwiringComplete();
-            else hotwiringFailed();
+            if (success) setState(&KenA01::hotwiringComplete);
+            else setState(&KenA01::hotwiringFailed);
         };
-        // (got out before the outcome: failed; once there is an outcome this check ends without doing anything)
-        when([this] { return !g_->onHotwire || g_->playerCar < 0; }, [this] {
-            if (!g_->onHotwire) return;
-            g_->onHotwire = nullptr;
-            hotwiringFailed();
-        });
+        stateWatch_.when([this] { return g_->playerCar < 0; }, [this] { setState(&KenA01::hotwiringFailed); });   // WhenExitsVehicle
     }
-    void hotwiringComplete() {   // HotwiringComplete: the queue cleared, the time limit back, on to Kenny's
+    void hotwiringComplete() {   // cKEN_A01::HotwiringComplete: the queue cleared, the time limit back, on to Kenny's
         g_->hudText.deleteQueue();
-        g_->suppressHotwireTimer = false;
-        findACarComplete();
+        g_->suppressHotwireTimer = false;   // SuppressHotwireTimelimit(false) (EnableMoreTextForEasyHotwire: see findACar)
+        setState(&KenA01::getToKennys);
     }
-    void hotwiringFailed() {     // HotwiringFailed: the queue cleared, back to FindACar
+    void hotwiringFailed() {     // cKEN_A01::HotwiringFailed: the queue cleared, +0x28D2 up, back to FindACar
         g_->hudText.deleteQueue();
         hotwireFailed_ = true;
-        findACar();
+        setState(&KenA01::findACar);
     }
 
     const Vehicle* car() const {
@@ -1253,17 +1335,27 @@ private:
         return nullptr;
     }
 
-    // FindACarComplete -> GetToKennys: the restaurant's chevrons
+    // cKEN_A01::FindACarComplete: the car's marker, the queue and the help go; in a vehicle CheckForHotwiring, else GetToKennys
     void findACarComplete() {
         g_->removeBlip(1);
         g_->hudText.deleteQueue();
         findCarHelp_.stop();
         g_->hudText.clearHelp();
+        setState(inVehicle() ? &KenA01::checkForHotwiring : &KenA01::getToKennys);
+    }
+
+    // GetToKennys: the car to steal is no more (cCarToSteal's Stop and +0xE9), the restaurant's chevrons
+    // Not ported: the Setup area at +0x1568 given back (SetCarGensOff, SetRoadNodesOff, SetPedNodesOff and
+    // Location::Delete): the port's Setup does not make it; Entity::Release of the copy at +0xF0 (see carToStealCleanup)
+    // Not ported: cKEN_A01::SetupEnteredKennysCallback, which the watch at the end only partly is
+    void getToKennys() {
+        carToSteal_.stop();
+        carToStealOn_ = false;
         const int32_t kenny[3] = {fx(325.86f), fx(-57.59f), 0};
         g_->addChevron(kenny, 0xFFE000FF, 2, 180, 2, 7, 0);   // CreateChevron(.., 180, two, palette 7, style 0)
         const int32_t restaurant[3] = {0x145DC2, -0x39970, 0};   // qword_47C1B0
-        g_->gps.plot(*g_, restaurant, false, 0x545);              // HUDImpl::PlotGPSRoute
-        g_->showObjective(text(0x53E));   // "Meet Uncle Kenny at his restaurant."
+        g_->gps.plot(*g_, restaurant, false, 0x545);              // HUDImpl::PlotGPSRoute(restaurant, false, 0x545)
+        g_->showObjective(text(0x53E));   // DisplayObjective(0x53E): "Meet Uncle Kenny at his restaurant."
         secondCount_ = 0;                 // GetToKennys: cSecondHelpText::Pause(210)
         secondHelpPause(0xD2);
         // GetToKennysCheckCar: on foot in the chevrons
@@ -1407,6 +1499,8 @@ private:
     // Not ported: SetAmbientTrucksEnabled(true) and SetEnableAmbientCriminal(true) (the port's Setup does not turn them off)
     void passed() {
         deathWatch_.stop();
+        stateWatch_.stop();
+        g_->onHotwire = nullptr;
         chaseCleanUp();
         g_->weather.force(*g_, 8);   // ReleaseWeather
         g_->removeBlip(5);
@@ -1432,5 +1526,12 @@ void Mission_KenA01Enter(Mission& mission, Game& game, KenA01Entry entry) {
     switch (entry) {
         case KenA01Entry::PlayerSurfaces: m->playerSurfaces(); break;
         case KenA01Entry::GetToShore: m->getToShore(); break;
+        case KenA01Entry::FindACar:
+            if (!game.cars.empty()) {
+                m->carUid_ = game.cars[0].uid;
+                m->carToStealStart(game.cars[0]);
+            }
+            m->setState(&KenA01::findACar);
+            break;
     }
 }
