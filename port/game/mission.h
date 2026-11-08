@@ -139,5 +139,6 @@ std::unique_ptr<Mission> Mission_Create(const std::string& name);
 // Test entries into the first mission (kena01.cpp): the routine runs directly, as if the script had reached it, so a
 // test can follow what it does to the game without the cutscenes and game data that lead up to it
 // FindACar: Game::cars[0] stands for the car Setup made (cCarToSteal::Start on it), then SetState(FindACar)
-enum class KenA01Entry { PlayerSurfaces, GetToShore, FindACar };
+// PortIntroEnd, PortIntroEndSkipped: the port intro sequence ends (SequenceEnd) or is skipped with B (SequenceEndSkipped)
+enum class KenA01Entry { PlayerSurfaces, GetToShore, FindACar, PortIntroEnd, PortIntroEndSkipped };
 void Mission_KenA01Enter(Mission& mission, Game& game, KenA01Entry entry);

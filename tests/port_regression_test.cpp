@@ -3744,6 +3744,7 @@ static void kenA01Escape() {
         frame(*m, g);
         for (const RadarBlip& b : g.blips) shoreBlip |= b.id == 4;
         check(shoreBlip && !m->finished(), "GetToShore marks the jetty's circle");
+        g.player.inWater = false;
         frame(*m, g);   // (out of the water: LeftWater's state change re-arms the watch while he is alive)
         g.player.dead = true;
         frame(*m, g);
@@ -3858,6 +3859,35 @@ static void kenA01CarToSteal() {
     }
 }
 
+// cKenA01Intro's ending: SequenceEnd -> DoFadeOutBeforeEnd -> FadedOutBeforeEnd -> End at once (the screen fades to
+// black in no frames, the scene's cutscene is over), then DonePortIntro (SetState: the death watch of
+// SetDefaultCallbacks is armed) or, after a skip with B, StartIntro directly (it is not)
+static void kenA01PortIntroEnd() {
+    EventManager& events = gEventManager();
+    auto frame = [&events](Mission& m, Game& g) { ++events.frameCounter; events.process(); m.tick(g); };
+    {
+        Game g;
+        g.startupScreens = false;
+        std::unique_ptr<Mission> m = Mission_Create("kena01");
+        g.cutscene = false;
+        Mission_KenA01Enter(*m, g, KenA01Entry::PortIntroEnd);
+        check(g.screenFade.fading() && g.cutscene, "the port intro's end fades the screen out and starts the movie's cutscene");
+        g.player.dead = true;
+        frame(*m, g);
+        check(m->finished(), "DonePortIntro is SetState: the player's death then fails the mission");
+    }
+    {
+        Game g;
+        g.startupScreens = false;
+        std::unique_ptr<Mission> m = Mission_Create("kena01");
+        Mission_KenA01Enter(*m, g, KenA01Entry::PortIntroEndSkipped);
+        check(g.screenFade.fading() && g.cutscene, "a skip with B fades out and starts the movie as well");
+        g.player.dead = true;
+        frame(*m, g);
+        check(!m->finished(), "a skip with B reaches StartIntro without SetDefaultCallbacks");
+    }
+}
+
 int main() {
     SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
     check(Audio_Init() && Audio_Init(), "audio initialization is idempotent");
@@ -3880,6 +3910,7 @@ int main() {
     hotwireIntro();
     kenA01Escape();
     kenA01CarToSteal();
+    kenA01PortIntroEnd();
     scriptCallbackLifetime();
     forceGrounding();
     cameraFollowing();

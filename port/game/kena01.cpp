@@ -493,6 +493,7 @@ private:
     void doPortIntro() {   // cKenA01Intro::Begin
         endScene();
         sceneOn_ = true;
+        portIntroSkipped_ = false;   // the intro's Start clears +0x328
         // (black since cPlaneLand::End; WaitForFadeInAirport fades in)
         g_->world.loadAllNow(1775.f, -60.f);
         // the apron cleared (Area::ClearEntities; SetCarGensOff, SetRoadNodesOff)
@@ -511,8 +512,13 @@ private:
         makeActor(kAmbusherB1, 1, 3, kCarB, 0);
         makeActor(kAmbusherA2, 1, 3, kCarA, 2);
         makeActor(kAmbusherB2, 1, 3, kCarB, 1);
-        Sequence* s = play("CSS_KEN_A01_NewIntro2.seq", [this] { endScene(); startIntro(); });
-        if (!s) return;
+        // The sequence's end (27) and skip (28) are SequenceEnd, its skip with B (29) SequenceEndSkipped; none of them
+        // waits a frame (the callbacks are delivered in the frame's Process), and the sequence not being there is play()'s
+        Sequence* s = g_->startSequence("CSS_KEN_A01_NewIntro2.seq");
+        if (!s) { wait(1, [this] { portIntroSequenceEnd(); }); return; }
+        s->setCallback(Sequence::kEnded, [this] { portIntroSequenceEnd(); });
+        s->setCallback(Sequence::kSkipped, [this] { portIntroSequenceEnd(); });
+        s->setCallback(Sequence::kSkippedWithB, [this] { portIntroSequenceEndSkipped(); });
         s->restoreComic = true;   // cKenA01Intro::Begin: SetRestorePDA(.., 0x3A)
         s->setCallback(0, [this] {   // PlayerMiddleOfStairs
             placePlayer(1762.83f, -66.49f, 1.4f);
@@ -589,8 +595,46 @@ private:
             g_->player.playOneShot(0x2B, 0x2A, false);
             g_->scriptAnim = true;
         });
-        wait(0x28, [this] { fadeIn(15); });   // WaitForFadeInAirport, 40 frames in
+        s->setCallback(0x11, [] { TheSound().playResidentSfx(0x293, 0x40, 0x3F, false); });   // ShotSound: PlaySimpleSFX(0x293, 0x40, 2, false, 0, 0x3F)
+        // WaitForFadeInAirport, 40 frames on: FadeIn(15) if the screen is black (IsScreenFaded(true, false)), else nothing
+        portIntro_.wait(0x28, [this] { if (g_->screenFade.fullyFaded()) g_->screenFade.in(15); });
         wait(1, [this] { sceneStep(); });
+    }
+
+    // cKenA01Intro's own process: the Call() of WaitForFadeInAirport, which SetState's Stop drops
+    ScriptProcess portIntro_;
+    bool portIntroSkipped_ = false;   // +0x328: the sequence was skipped with B
+    // cKenA01Intro::SequenceEndSkipped
+    void portIntroSequenceEndSkipped() {
+        portIntroSkipped_ = true;
+        portIntroSequenceEnd();
+    }
+    // cKenA01Intro::SequenceEnd, DoFadeOutBeforeEnd and FadedOutBeforeEnd are each SetState to the next, so they run at
+    // once: to black in no frames unless the screen is black already (IsScreenFaded(true, false); the callback of
+    // either is the null proxy), then End
+    void portIntroSequenceEnd() {
+        portIntro_.stop();
+        if (!g_->screenFade.fullyFaded()) g_->screenFade.toBlack(0);
+        portIntroEnd();
+    }
+    // The intro's End: the scene's people, cars and props go (the 11 Entity::Delete), EndCutscene(0, true), the
+    // ambient track is back; then the callback it was started with: after a skip with B StartIntro, else DonePortIntro,
+    // which is SetState(StartIntro)
+    // Not ported: WorldImpl::SetSkidmarkFade(true) (the skid-mark manager's global byte is not modelled; each mark carries its own fade)
+    // Not ported: Area::SetCarGensOff(false) and Area::SetRoadNodesOff(false) of the area at +0x418 (Begin does not make that area)
+    // Not ported: WorldImpl::SetEmergencyServicesActive(true x4) (Begin does not turn them off; the port has none to switch)
+    // Not ported: Entity::Set(player, 2) (Begin's Entity::Set(player, 1) is not in the port either)
+    // The rest of EndCutscene(0, true) is covered by startIntro's StartCutscene(true) that follows
+    void portIntroEnd() {
+        endScene();   // 11 x Entity::Delete(false), DisableAmbientTrack(false), SetStopAnim
+        g_->cutscene = g_->scriptCutscene = false;   // EndCutscene(0, true)
+        TheSound().pedCommentsActive = true;          // EndCutscene: SoundImpl::PedCommentsActive(true)
+        if (!portIntroSkipped_) {
+            stateWatch_.stop();
+            g_->onHotwire = nullptr;
+            setDefaultCallbacks();   // DonePortIntro: SetState(StartIntro)
+        }
+        startIntro();
     }
 
     void endScene() {   // cKenA01Intro::End: everything the scene made goes
@@ -1533,5 +1577,7 @@ void Mission_KenA01Enter(Mission& mission, Game& game, KenA01Entry entry) {
             }
             m->setState(&KenA01::findACar);
             break;
+        case KenA01Entry::PortIntroEnd: m->portIntroSequenceEnd(); break;
+        case KenA01Entry::PortIntroEndSkipped: m->portIntroSequenceEndSkipped(); break;
     }
 }
