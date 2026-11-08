@@ -3120,6 +3120,46 @@ static void forceGrounding() {
     }
 }
 
+static void sniperProjection() {
+    auto game = std::make_unique<Game>();
+    std::fill(game->player.pos,game->player.pos+3,0);
+    game->player.setHeading(0);
+    game->scope.active = true;
+    game->scope.pos[0] = game->scope.pos[1] = 0;
+    game->scope.pos[2] = 30*4096;
+    game->scope.yaw = 0;
+    WorldCamera drawn;
+    const int32_t edge[3] = {0,14*4096,0};
+    game->scope.fov = 0x1555;
+    game->viewCamera(drawn); game->updateView();
+    check(std::fabs(drawn.fovY-59.996337890625f) < 0.00001f && game->canSee(edge,0.f) && game->view.canSee(edge,0),
+          "the unzoomed sniper half-angle yields a sixty-degree drawn field and admits the same world edge to game culling");
+    game->scope.zoomPressed = true;
+    game->scope.update(*game,0.f,0.f);
+    check(game->scope.fov == 0x11C7 && game->scope.zoomed && !game->scope.zoomPressed,
+          "a real scope zoom press consumes its toggle and steps the signed half-angle by thirty-eight-e hex");
+    game->scope.update(*game,0.f,0.f);
+    check(game->scope.fov == 0xE39, "the next zoom frame reaches the exact twenty-degree half-angle bound");
+    game->viewCamera(drawn); game->updateView();
+    check(std::fabs(drawn.fovY-40.001220703125f) < 0.00001f && !game->canSee(edge,0.f) && !game->view.canSee(edge,0),
+          "the zoomed sniper lens narrows both the actual rendered view and fixed-point game culling");
+    game->scope.zoomPressed = true;
+    game->scope.update(*game,0.f,0.f); game->scope.update(*game,0.f,0.f);
+    check(game->scope.fov == 0x1555 && !game->scope.zoomed, "toggling back restores the unzoomed half-angle in two original integer steps");
+    game->scope.fov = 0xE39;
+    game->seqCamera.active = true;
+    game->seqCamera.pitch = 0xC000;
+    std::copy(game->scope.pos,game->scope.pos+3,game->seqCamera.eye);
+    game->updateView();
+    check(game->view.canSee(edge,0), "an active sequence camera takes priority over the sniper lens for game culling");
+    game->seqCamera.active = false;
+    game->player.dead = true;
+    game->updateView();
+    CameraView ordinary;
+    ordinary.set(game->view.pos,game->view.yaw,game->view.pitch,game->view.width,game->view.height,0x1555);
+    check(game->view.tanV == ordinary.tanV, "a death camera keeps its own ordinary lens while a stale sniper state remains active");
+}
+
 static void cameraFollowing() {
     struct RestoreFollow {
         bool value = CameraFollowState::enabled();
@@ -3484,6 +3524,7 @@ int main() {
     scriptCallbackLifetime();
     forceGrounding();
     cameraFollowing();
+    sniperProjection();
     stoppingMovement();
     appHudLayout();
     HudText::HudInfoTestAccess::run();

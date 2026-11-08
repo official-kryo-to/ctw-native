@@ -40,7 +40,9 @@ const Model* scopeModel() {
 }
 }   // namespace
 
-void SniperScope::enter(const Game& g) {   // cSniperCam::cSniperCam: 4 units ahead, 30 up, looking down, 30 degrees
+void SniperScope::enter(const Game& g) {   // Ordinary scope: four units ahead, thirty up, looking down.
+    // Not ported: constructor's mission-specific scope flags, model-instance/render-list ownership and generic
+    // base-camera setup (the native scope retains its existing ordinary geometry adapter).
     active = true;
     pos[0] = g.player.pos[0] + g.player.fwd[0] * 4;
     pos[1] = g.player.pos[1] + g.player.fwd[1] * 4;
@@ -50,12 +52,14 @@ void SniperScope::enter(const Game& g) {   // cSniperCam::cSniperCam: 4 units ah
 }
 
 void SniperScope::update(Game& g, float stickX, float stickY) {
+    // Not ported: Update's mission-specific movement constraints and complete base-camera state
+    // (the native camera supports its ordinary free-roam scope path).
     // cIPhonePad::ProcessSniper: the zoom button toggles; the stick's length is the speed (a full stick 1 unit a frame)
     if (zoomPressed) zoomed = !zoomed;
     zoomPressed = false;
     const float len = std::min(1.f, std::sqrt(stickX * stickX + stickY * stickY));
     const int32_t speed = (int32_t)(len * 4096.f);
-    // cSniperCam::Update
+    // Ordinary scope movement and the stored vertical half-angle.
     pos[2] = 0x1E000;
     if (len > 0.f) {   // the walk angle is relative to the player's heading, which the view is turned to
         const int a = (int16_t)(padAngle(stickX, stickY) + g.player.heading());
@@ -80,8 +84,17 @@ void SniperScope::update(Game& g, float stickX, float stickY) {
             pos[1] -= (int32_t)(((int64_t)d[1] * excess) >> 12);
         }
     }
-    if (!zoomed) fov = (int16_t)std::min(fov + 0x38E, 0x1555);   // 5 degrees a frame towards 30 or 20
-    else fov = (int16_t)std::max(fov - 0x38E, 0xE39);
+    if (zoomed) {
+        if (fov > 0xE39) {
+            const int16_t next = (int16_t)(fov - 0x38E);
+            fov = next > 0xE39 ? next : 0xE39;
+        } else if (fov < 0xE39) fov = 0xE39;
+    } else {
+        if (fov < 0x1555) {
+            const int16_t next = (int16_t)(fov + 0x38E);
+            fov = next < 0x1555 ? next : 0x1555;
+        } else if (fov > 0x1555) fov = 0x1555;
+    }
 }
 
 void SniperScope::toWorldCamera(const Game& g, WorldCamera& cam) const {
@@ -89,12 +102,15 @@ void SniperScope::toWorldCamera(const Game& g, WorldCamera& cam) const {
     g.camera.shakeOffset(shake);
     for (int k = 0; k < 3; ++k) cam.eye[k] = (pos[k] + shake[k]) / 4096.f;
     cam.setYawPitch(-(int16_t)yaw * 360.f / 65536.f, (int16_t)0xC000 * 360.f / 65536.f);
-    cam.fovY = fov * 360.f / 65536.f;
+    // The original stores a vertical half-angle; WorldCamera expects the full vertical angle.
+    // Not ported: Set's fixed-point model transform, render-list and projection-cache interfaces (native rendering owns its
+    // existing backend). This adapter supplies the original lens angle to that backend.
+    cam.fovY = fov * 720.f / 65536.f;
     cam.zNear = 0x666 / 4096.f;
     cam.zFar = 150.f;
 }
 
-void SniperScope::renderScope(int width, int height) const {   // cSniperCam::Set: scale, RotZ(heading), 2 under
+void SniperScope::renderScope(int width, int height) const {   // Scope-model scale, yaw, and two-unit Z offset.
     const Model* m = scopeModel();
     if (!m || height <= 0) return;
     const float s = (float)(0.155 * width / height);

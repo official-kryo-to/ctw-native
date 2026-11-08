@@ -418,7 +418,11 @@ void Game::updateView() {   // the game camera (not a mod's free camera), as cBa
         yaw = seqCamera.yaw;
         pitch = seqCamera.pitch;
     } else gameCamera(eye, yaw, pitch);   // (cSniperCam's pitch is 0xC000)
-    const int16_t fov = !seqCamera.active && !player.dead && !arrested_ && minigameCam.active() ? minigameCam.fov() : 0x1555;
+    int16_t fov = 0x1555;
+    if (!seqCamera.active && !player.dead && !arrested_) {
+        if (minigameCam.active()) fov = minigameCam.fov();
+        else if (playerCar < 0 && scope.active) fov = scope.fov;
+    }
     view.set(eye, yaw, pitch, (int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight(), fov);
     ExplosionTwirls::setViewAxis(view.m[6], view.m[7]);
 }
