@@ -41,6 +41,7 @@ bool Game::init(const std::string& data, const std::string& mods) {
     };
     if (!loadingFrame()) return false;   // show and swap before the expensive game initialization
     RandInit(0); // Android cGame::Init seeds all four gameplay random streams with zero.
+    gEventManager().init();   // cEventManager::Init (the queued events and the delayed ones are dropped)
     explosionRadiusCheck_ = false; // Explosion::Reset clears the script-controlled duplicate check.
     dataDir = data;
     modsDir = mods;
@@ -1427,7 +1428,6 @@ void Game::tick() {
     screenFade.tick();
     secondaryFade.tick();
     widescreen.update();   // cCamera::Update
-    contextHelp.tick(*this);
     safehouses.tick(*this);
     scriptSwaps.tick(*this);
     {   // HUDText::UpdateText: g_DynamicHud's UpdateAndLayout, with this frame's press (cTouchScreen) for the boxes
@@ -1448,6 +1448,10 @@ void Game::tick() {
     gameplayHud.process(*this);   // (this frame's HUD state, as the game left it last frame)
     gps.process(*this);           // cGame::Render: cGPS::Process
     for (auto& c : contrails) c->process(frame);
+    // cGame::Process: the frame counter counts, then cEventManager::Process delivers what was queued (the lists of
+    // the events raised since the last frame, then the waits that are due) before the mission's own process runs
+    gEventManager().frameCounter++;
+    gEventManager().process();
     if (mission) {
         mission->tick(*this);
         if (mission && mission->finished()) { mission.reset(); if (!sequence) unloadSequence(); }   // (its sequences go)

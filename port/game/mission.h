@@ -12,6 +12,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "events.h"
 
 class Game;
 
@@ -27,6 +28,9 @@ public:
     ScriptCallbackOwner(const ScriptCallbackOwner&) = delete;
     ScriptCallbackOwner& operator=(const ScriptCallbackOwner&) = delete;
     std::function<void()> bind(std::function<void()> fn) const;
+    // cScriptProcessBase::Call: the event for fn on this owner's current proxy (the priority is the event's top two
+    // bits); Stop and the owner's destruction expire it before it is delivered
+    CallBack call(std::function<void()> fn, uint32_t priority = 0) const;
     void invalidate();
 private:
     struct Proxy {};
@@ -37,15 +41,14 @@ private:
 // Stop drops
 class ScriptProcess {
 public:
-    void wait(int frames, std::function<void()> fn);                    // TimerImpl::Wait
+    void wait(int frames, std::function<void()> fn);                    // TimerImpl::Wait (gEventManager)
     void when(std::function<bool()> test, std::function<void()> fn);    // polled every frame until true
     void stop();                                                        // cScriptProcessBase::Stop
-    void tick();                                                        // once per 30 Hz frame
+    void tick();                                                        // the watches, once per 30 Hz frame
     std::function<void()> callback(std::function<void()> fn) const { return callbacks_.bind(std::move(fn)); }
+    CallBack call(std::function<void()> fn, uint32_t priority = 0) const { return callbacks_.call(std::move(fn), priority); }
 private:
-    struct Wait { int frames; std::function<void()> fn; };
     struct When { std::function<bool()> test; std::function<void()> fn; };
-    std::vector<Wait> waits_;
     std::vector<When> whens_;
     unsigned generation_ = 0;
     ScriptCallbackOwner callbacks_;
@@ -55,7 +58,7 @@ class Mission {
 public:
     virtual ~Mission() = default;
     virtual void start(Game& game) = 0;
-    void tick(Game& game);                 // the waits and conditions that are due, once per 30 Hz frame
+    void tick(Game& game);                 // its own process and the conditions that are due, once per 30 Hz frame
     bool finished() const { return finished_; }
     // InitMissionText("KEN_A01"): e_ken_a01.gxt; DisplayObjective ids from 0x52F on are its strings
     bool loadText(const std::string& dataDir, const std::string& name);
@@ -63,16 +66,14 @@ public:
 
 protected:
     virtual void onFrame(Game&) {}                          // the mission's own processes, before its waits
-    void wait(int frames, std::function<void()> fn);        // TimerImpl::Wait
+    void wait(int frames, std::function<void()> fn);        // TimerImpl::Wait (gEventManager)
     void when(std::function<bool()> test, std::function<void()> fn);   // polled every frame until true
     void cancelAll();                                       // cScriptProcessBase::Stop
     void finish() { finished_ = true; cancelAll(); }
     std::function<void()> callback(std::function<void()> fn) const { return callbacks_.bind(std::move(fn)); }
 
 private:
-    struct Wait { int frames; std::function<void()> fn; };
     struct When { std::function<bool()> test; std::function<void()> fn; };
-    std::vector<Wait> waits_;
     std::vector<When> whens_;
     std::vector<std::u16string> text_;
     bool finished_ = false;

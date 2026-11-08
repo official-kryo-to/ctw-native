@@ -15,31 +15,27 @@ bool ContextHelp::isSafeForHelp(Game& g, bool ignoreCurrent, bool overObjective)
     return !g.hudText.isObjectiveBeingDisplayed() || overObjective;
 }
 
-// PostHelpPause: the script's waits stop; with frames, a wait of that many (then DoShortPause), or of 90 before
-// LoopHelp. (Its watches for cheats, swapped weapons, being busted and the trip skip are the tutorial's: not ported.)
-void ContextHelp::postHelpPause(bool loop, unsigned frames) {
-    next_ = kNone;
+// PostHelpPause: cScriptProcessBase::Stop, so what the script was waiting for is dropped; with frames, a
+// TimerImpl::Wait of that many frames (then DoShortPause), or of 90 (then LoopHelp). The wait is the event manager's:
+// it runs in the cEventManager::Process of the frame it falls due in. Not ported: the watches it registers
+// (ScriptPlayer::WhenBusted, Entity::WhenDead, ScriptPlayer::WhenHasCheated, ScriptPlayer::WhenCantPickupWeapon) and
+// the trip skip help (the port has no player listener lists, no cheats and no wanted/busted cutscene to start)
+void ContextHelp::postHelpPause(Game& g, bool loop, unsigned frames) {
+    script_.stop();
     if (!frames) return;
-    wait_ = loop ? 0x5A : (int)frames;
-    next_ = loop ? kLoop : kShortPause;
+    if (loop) script_.wait(0x5A, [this, &g] { loopHelp(g); });
+    else script_.wait((int)frames, [this, &g] { postHelpPause(g, true, 0xF0); });   // DoShortPause
 }
 
+// LoopHelp: cScriptProcessBase::Stop, then SetState(ContextHelp) when it is safe, else SetState(DoShortPause)
 void ContextHelp::loopHelp(Game& g) {
+    script_.stop();
     if (isSafeForHelp(g, false, false)) contextHelp();
-    else postHelpPause(true, 0xF0);   // DoShortPause
+    else postHelpPause(g, true, 0xF0);   // DoShortPause
 }
 
 void ContextHelp::contextHelp() {
-    next_ = kNone;
     locked_ = false;
-}
-
-void ContextHelp::tick(Game& g) {
-    if (next_ == kNone || --wait_ > 0) return;
-    const Next n = next_;
-    next_ = kNone;
-    if (n == kShortPause) postHelpPause(true, 0xF0);   // DoShortPause
-    else loopHelp(g);
 }
 
 bool ContextHelp::displayMissionHelpKey(Game& g, const std::u16string& text, bool force, unsigned frames,
@@ -47,7 +43,7 @@ bool ContextHelp::displayMissionHelpKey(Game& g, const std::u16string& text, boo
     const std::u16string* current = g.hudText.currentHelp();
     if (current && *current == text) {   // showing already: its timer from the start
         g.hudText.resetCurrentHelpTimer();
-        postHelpPause(false, 0xF0);
+        postHelpPause(g, false, 0xF0);
         return true;
     }
     if (!overObjective && g.hudText.isObjectiveBeingDisplayed()) return false;
@@ -55,24 +51,24 @@ bool ContextHelp::displayMissionHelpKey(Game& g, const std::u16string& text, boo
     if (!isSafeForHelp(g, true, overObjective)) return false;
     locked_ = true;
     g.hudText.displayHelp(text, frames, true, true, std::move(callback));   // HUDImpl::DisplayHelp(id, 2, frames, ..)
-    postHelpPause(false, frames);
+    postHelpPause(g, false, frames);
     return true;
 }
 
 bool ContextHelp::displayHelp(Game& g, const std::u16string& text, unsigned frames, std::function<void()> callback) {
     if (locked_) return false;
     if (!isSafeForHelp(g, false, false)) {
-        postHelpPause(true, 0xF0);
+        postHelpPause(g, true, 0xF0);
         return false;
     }
     locked_ = true;
     g.hudText.displayHelp(text, frames, true, true, std::move(callback));
-    postHelpPause(false, frames);
+    postHelpPause(g, false, frames);
     return true;
 }
 
 void ContextHelp::clearHelp(Game& g) {
     if (!locked_) return;
     g.hudText.clearHelp();
-    postHelpPause(true, 0xF0);
+    postHelpPause(g, true, 0xF0);
 }

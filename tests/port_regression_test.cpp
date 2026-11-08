@@ -3636,12 +3636,25 @@ static void scriptCallbackLifetime() {
     retained();
     check(calls == 3, "script destruction invalidates external callbacks without retaining the script");
     ScriptProcess process;
+    EventManager& events = gEventManager();
+    auto frame = [&events] { ++events.frameCounter; events.process(); };   // cGame::Process
     process.wait(1,[&] { ++calls; process.stop(); process.wait(1,[&] { calls += 10; }); });
     process.wait(1,[&] { calls += 100; });
-    process.tick();
+    frame();
     check(calls == 4, "Stop during dispatch invalidates other due callbacks while retaining newly scheduled work");
-    process.tick();
+    frame();
     check(calls == 14, "a new callback generation starts on the following tick");
+    // TimerImpl::Wait through the event manager: due on the frame the counter reaches, never earlier; Stop drops it
+    process.wait(3, [&] { calls += 1000; });
+    frame(); frame();
+    check(calls == 14, "a three frame wait is not delivered before the third frame");
+    frame();
+    check(calls == 1014, "a three frame wait is delivered on the third frame");
+    process.wait(2, [&] { calls += 10000; });
+    frame();
+    process.stop();
+    frame();
+    check(calls == 1014, "a wait stopped before it falls due is never delivered");
 }
 
 int main() {

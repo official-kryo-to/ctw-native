@@ -19,7 +19,16 @@ void ScriptCallbackOwner::invalidate() {
     proxy_ = std::make_shared<const Proxy>();
 }
 
-void Mission::wait(int frames, std::function<void()> fn) { waits_.push_back({frames, callback(std::move(fn))}); }
+CallBack ScriptCallbackOwner::call(std::function<void()> fn, uint32_t priority) const {
+    CallBack cb;
+    cb.proxy = proxy_;
+    cb.fn = std::move(fn);
+    cb.priority = priority & 3;
+    return cb;
+}
+
+// TimerImpl::Wait: cEventManager::Event(callback, frames); cEventManager::Process in cGame::Process delivers it
+void Mission::wait(int frames, std::function<void()> fn) { gEventManager().wait(frames, callbacks_.call(std::move(fn))); }
 
 void Mission::when(std::function<bool()> test, std::function<void()> fn) {
     whens_.push_back({std::move(test), callback(std::move(fn))});
@@ -27,7 +36,6 @@ void Mission::when(std::function<bool()> test, std::function<void()> fn) {
 
 void Mission::cancelAll() {
     callbacks_.invalidate();
-    waits_.clear();
     whens_.clear();
     ++generation_;
 }
@@ -37,12 +45,8 @@ void Mission::tick(Game& game) {
     onFrame(game);
     if (finished_) return;
     const unsigned gen = generation_;
-    // the callbacks may add or cancel waits: run the due ones from copies
+    // the callbacks may add or cancel watches: run the due ones from copies
     std::vector<std::function<void()>> due;
-    for (size_t i = 0; i < waits_.size();) {
-        if (--waits_[i].frames <= 0) { due.push_back(std::move(waits_[i].fn)); waits_.erase(waits_.begin() + i); }
-        else ++i;
-    }
     for (size_t i = 0; i < whens_.size();) {
         if (whens_[i].test()) { due.push_back(std::move(whens_[i].fn)); whens_.erase(whens_.begin() + i); }
         else ++i;
@@ -53,7 +57,7 @@ void Mission::tick(Game& game) {
     }
 }
 
-void ScriptProcess::wait(int frames, std::function<void()> fn) { waits_.push_back({frames, callback(std::move(fn))}); }
+void ScriptProcess::wait(int frames, std::function<void()> fn) { gEventManager().wait(frames, callbacks_.call(std::move(fn))); }
 
 void ScriptProcess::when(std::function<bool()> test, std::function<void()> fn) {
     whens_.push_back({std::move(test), callback(std::move(fn))});
@@ -61,18 +65,13 @@ void ScriptProcess::when(std::function<bool()> test, std::function<void()> fn) {
 
 void ScriptProcess::stop() {
     callbacks_.invalidate();
-    waits_.clear();
     whens_.clear();
     ++generation_;
 }
 
-void ScriptProcess::tick() {   // as Mission::tick: the due callbacks from copies, until one stops the process
+void ScriptProcess::tick() {   // as Mission::tick: the due watches from copies, until one stops the process
     const unsigned gen = generation_;
     std::vector<std::function<void()>> due;
-    for (size_t i = 0; i < waits_.size();) {
-        if (--waits_[i].frames <= 0) { due.push_back(std::move(waits_[i].fn)); waits_.erase(waits_.begin() + i); }
-        else ++i;
-    }
     for (size_t i = 0; i < whens_.size();) {
         if (whens_[i].test()) { due.push_back(std::move(whens_[i].fn)); whens_.erase(whens_.begin() + i); }
         else ++i;
