@@ -12,6 +12,18 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include "damage.h"
+
+// a bullet (sDamageInfo type `type`) from the player or from nobody, through the damage dispatch
+static void shoot(Game& g, Pedestrians::Ped& p, int damage, int type, bool fromPlayer) {
+    DamageInfo hit = DamageInfo::from(fromPlayer ? DamageInfo::LocalPlayer : DamageInfo::NoSource, 0, (uint32_t)damage, type);
+    hit.dir[1] = 4096;
+    hit.fatalEffect = 2;
+    hit.weaponType = 0x1D;
+    DamageTarget target;
+    target.ped = &p;
+    Damage(g, target, hit);
+}
 
 static int failures;
 static void check(bool ok, const char* why) {
@@ -271,7 +283,8 @@ int main() {
             for (int i = 0; i < 8; ++i) Weapons_PlayerFrame(g, false, 0);
         } else {
             const int32_t dir[3] = {0, 4096, 0}, from[3] = {0, 0, 0};
-            g.peds.bulletHit(g, g.peds.peds[0], damage, dir, 0, from, type == 15 ? 2 : type == 3 ? 0 : 1);
+            (void)dir; (void)from;
+            shoot(g, g.peds.peds[0], damage, type == 15 ? 2 : type == 3 ? 0 : 1, true);
         }
         return ParticlesTestAccess::active(*g.blood);
     };

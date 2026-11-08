@@ -83,6 +83,11 @@ public:
     // cPed::Damage / cPlayer::FixDamageForArmour, then SetHealth. Run-over damage (native kinds 8/9)
     // bypasses the scale and armour; vehicleImpact has its own matching path. True if it killed.
     bool takeDamage(int damage, bool bypassArmour = false);
+    // cPed::SetHealth: the byte (127 at most); zero is cPed::SetDead (once), which starts the fall (ApplyDamageResponse 4)
+    void setHealth(unsigned amount);
+    // cPed::ApplyDamageResponse for the eEffects whose states the port has (1: state 6, 2: state 7, 3: state 14),
+    // `force` being its last argument (it skips the FindTask(cAnimation) test). True when it started a reaction.
+    bool applyDamageResponse(int effect, const int32_t direction[3], bool force);
     void setArmour(unsigned amount);
     void giveArmour(unsigned amount);
     unsigned reduceArmour(unsigned damage); // unabsorbed damage, including double-armour adjustment

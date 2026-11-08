@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "sniper.h"
+#include "damage.h"
 #include "fixedmath.h"
 #include "game.h"
 #include "sound.h"
@@ -136,8 +137,14 @@ void Sniper_CreateBullet(Game& g, Weapon& w) {
     const int32_t dir[3] = {g.player.fireDir[0], g.player.fireDir[1], g.player.fireDir[2]};
     for (Pedestrians::Ped& p : g.peds.peds) {
         if (p.vehicle || p.deadFrames >= 0 || p.body.dead || !under(p.body.pos, Player::kRadius)) continue;
-        g.peds.bulletHit(g, p, info.damage, dir, info.effect, g.player.pos, 1);
-        g.pedCrime(p, 1);
+        DamageInfo bullet = DamageInfo::from(DamageInfo::LocalPlayer, 0, (uint32_t)info.damage, 1);   // as the other bullets
+        for (int k = 0; k < 3; ++k) bullet.dir[k] = dir[k];
+        bullet.effect = info.effect;
+        bullet.fatalEffect = 2;
+        bullet.weaponType = 18;
+        DamageTarget target;
+        target.ped = &p;
+        Damage(g, target, bullet);
         return;
     }
     for (size_t i = 0; i < g.cars.size(); ++i) {

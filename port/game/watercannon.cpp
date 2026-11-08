@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "watercannon.h"
+#include "damage.h"
 #include "game.h"
 #include "plugins.h"
 #include "sound.h"
@@ -185,7 +186,6 @@ void Fountain::process(Game& g) {
     jet_.putOutFires(g, true);
 
     // cFountainStream::OnCollision
-    std::vector<uint32_t> knockedDown;
     auto push = [&](Player& body, Pedestrians::Ped* ped) {   // cPed / cPlayer (ClassId 0x35, 0x36)
         const int32_t centre[3] = {body.pos[0], body.pos[1], body.pos[2] + Player::kSphere};
         if (body.hidden || body.attached || !touches(centre, Player::kRadius)) return;
@@ -196,14 +196,15 @@ void Fountain::process(Game& g) {
         else if ((int64_t)body.vel[0] * body.vel[0] + (int64_t)body.vel[1] * body.vel[1] +
                  (int64_t)body.vel[2] * body.vel[2] >= 0x32000001LL) std::copy(body.vel, body.vel + 3, velocity);
         else { velocity[0] = velocity[1] = 0x7000; velocity[2] = water[2]; }   // the reference's fixed diagonal
-        // cPed::Damage(sDamageInfo{this, 0, velocity, type 13, eEffect 3}): no health is lost
-        const bool knocked = body.waterHit(velocity);
-        if (ped && knocked) {
-            ped->deadFrames = 0;
-            ped->rollFrames = -1;
-        }
-        if (ped && !body.dead) g.peds.react(g, *ped, 0, pos_, 0);   // ReactToDamage: GetAction(13) is action 0
-        if (ped && knocked) knockedDown.push_back(ped->uid);
+        // cPed::Damage(sDamageInfo{this, 0, velocity, type 13, eEffect 3}): no health is lost. The source is the stream,
+        // which is neither a ped, a player nor a vehicle, so ReactToDamage does nothing.
+        DamageInfo jet = DamageInfo::from(DamageInfo::NoSource, 0, 0, 13);
+        for (int k = 0; k < 3; ++k) jet.dir[k] = velocity[k];
+        jet.effect = 3;
+        DamageTarget target;
+        target.ped = ped;
+        target.player = !ped;
+        Damage(g, target, jet);   // (it starts the knockdown and sends the ped-knocked-down event)
         std::copy(velocity, velocity + 3, body.vel);   // SetVelocity
     };
     if (g.playerCar < 0) push(g.player, nullptr);
@@ -223,6 +224,4 @@ void Fountain::process(Game& g) {
     g.propDynamics.waterJet(g, *this);   // dynamic props (ClassId 0x23..0x27): 4 x jet
 
     jet_.step();   // CWaterCannons::Process -> Update_OncePerFrame
-    // mod callbacks may add or remove pedestrians: no body references are held here
-    for (uint32_t uid : knockedDown) Plugins_EmitEvent(CTW_EVENT_PED_KNOCKED_DOWN, 0, -1, (int)uid);
 }

@@ -327,13 +327,18 @@ bool Player::takeDamage(int damage, bool bypassArmour) {
     if (dead || attached || hidden || invulnerable) return false;
     if (damage <= 0) return false;
     if (!bypassArmour) damage = (int)fixDamageForArmour((unsigned)damage);
-    health = std::max(0, health - damage);
-    dead = health == 0;
-    if (!dead || reacting()) return dead;
+    setHealth((unsigned)std::max(0, health - damage));
+    return dead;
+}
+
+void Player::setHealth(unsigned amount) {
+    health = (int)std::min(amount, 127u);   // cPed::SetHealth stores the byte, 127 at most
+    if (amount != 0 || dead) return;        // zero health is cPed::SetDead, once
+    dead = true;
+    if (reacting()) return;                 // ApplyDamageResponse(4): FindTask(cAnimation) refuses a second one
     reactionAge_ = 0;
-    reactionForward_ = false;   // SetDead: ApplyDamageResponse(4) against the facing
+    reactionForward_ = false;               // SetDead: ApplyDamageResponse(4) against the facing
     reactionPose(2);
-    return true;
 }
 
 bool Player::explosionHit(int damage, const int32_t direction[3]) {
@@ -342,29 +347,12 @@ bool Player::explosionHit(int damage, const int32_t direction[3]) {
     takeDamage(damage);
     if (hadReaction) return false;
     if (dead) return true; // SetDead's effect-4 task takes priority over the blast response
-    reactionAge_ = 0;
-    reactionForward_ = (int64_t)direction[0]*fwd[0] + (int64_t)direction[1]*fwd[1] + (int64_t)direction[2]*fwd[2] > 0;
-    // ApplyPhysicalEffect(3) uses the animation's heading, not the length or height of the damage vector.
-    const int16_t angle = atan2q(direction[0], direction[1]);
-    vel[0] = fastsin(angle) * 40;
-    vel[1] = fastsin(angle + 0x4000) * 40;
-    vel[2] = 20 * 4096;
-    onGround_ = false; airFrames_ = 1;
-    reactionPose(7);
-    return true;
+    return applyDamageResponse(2, direction, false);
 }
 
 bool Player::waterHit(const int32_t direction[3]) {
-    if (dead || attached || hidden || invulnerable || reacting()) return false;   // FindTask(cAnimation) refuses a second one
-    reactionAge_ = 0;
-    // ApplyDamageResponse: +0x348 bit 4 is set when the jet points along the facing
-    reactionForward_ = (int64_t)direction[0]*fwd[0] + (int64_t)direction[1]*fwd[1] + (int64_t)direction[2]*fwd[2] > 0;
-    // eEffect 3 resolves to state 14 (cAnimation's qword_481F40), the low knockdown of a slow vehicle hit:
-    // its physical effect lifts the body two units without setting a velocity
-    pos[2] += 2 * 4096;
-    onGround_ = false; airFrames_ = 1;
-    reactionPose(14);
-    return true;
+    if (dead || attached || hidden || invulnerable) return false;
+    return applyDamageResponse(3, direction, false);
 }
 
 bool Player::knockedOff(const int32_t direction[3]) {
@@ -373,15 +361,38 @@ bool Player::knockedOff(const int32_t direction[3]) {
     takeDamage(1);
     if (hadReaction) return false;   // FindTask(cAnimation) refuses a second one
     if (dead) return true;           // SetDead's effect-4 task instead
+    return applyDamageResponse(1, direction, false);
+}
+
+bool Player::applyDamageResponse(int effect, const int32_t direction[3], bool force) {
+    // cAnimation::cAnimation turns the eEffect into a state through the table at qword_481F40 (1: 6, 2: 7, 3: 14,
+    // 4: 2, 5: 15, 6: 16, 7: 23, 8: 24, 9: 29, 10: 28, 11: 30, otherwise 6).
+    // Not ported: the states 15, 16, 23, 24, 28, 29 and 30 (the port has no sprites or physics for them) and effect 4,
+    // which setHealth(0) starts itself.
+    if (effect < 1 || effect > 3) return false;
+    if (!force && reacting()) return false;   // FindTask(cAnimation) refuses a second one
     reactionAge_ = 0;
+    // +0x348 bit 4 is set when the damage direction points along the facing
     reactionForward_ = (int64_t)direction[0]*fwd[0] + (int64_t)direction[1]*fwd[1] + (int64_t)direction[2]*fwd[2] > 0;
-    // eEffect 1 resolves to state 6; its SetupForState applies physical effect 1 along the animation's heading
-    const int16_t angle = atan2q(direction[0], direction[1]);
-    vel[0] = fastsin(angle) * 20;
-    vel[1] = fastsin(angle + 0x4000) * 20;
-    vel[2] = Rand16Critical(8) == 0 ? (int32_t)(Rand16Critical(15) << 12) : 0;
-    onGround_ = false; airFrames_ = 1;
-    reactionPose(6);
+    if (effect == 1) {   // state 6: its SetupForState applies physical effect 1 along the animation's heading
+        const int16_t angle = atan2q(direction[0], direction[1]);
+        vel[0] = fastsin(angle) * 20;
+        vel[1] = fastsin(angle + 0x4000) * 20;
+        vel[2] = Rand16Critical(8) == 0 ? (int32_t)(Rand16Critical(15) << 12) : 0;
+        onGround_ = false; airFrames_ = 1;
+        reactionPose(6);
+    } else if (effect == 2) {   // state 7: ApplyPhysicalEffect(3) uses the animation's heading, not the length or height of the vector
+        const int16_t angle = atan2q(direction[0], direction[1]);
+        vel[0] = fastsin(angle) * 40;
+        vel[1] = fastsin(angle + 0x4000) * 40;
+        vel[2] = 20 * 4096;
+        onGround_ = false; airFrames_ = 1;
+        reactionPose(7);
+    } else {   // state 14, the low knockdown of a slow vehicle hit: its physical effect lifts the body two units, no velocity
+        pos[2] += 2 * 4096;
+        onGround_ = false; airFrames_ = 1;
+        reactionPose(14);
+    }
     return true;
 }
 

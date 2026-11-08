@@ -73,6 +73,7 @@ public:
     void localToWorld(const int32_t local[3], int32_t out[3]) const;   // TransformCoords with the entity matrix
     int numSeats() const { return numSeats_; }
     bool hasSiren() const { return infoFlags8e_ & 1; }   // info +0x8E bit 0
+    bool openTop() const { return infoFlags8e_ >> 2 & 1; }   // cVehicle::IsOpenTop: info +0x8E bit 2
     bool siren = false;                                  // +0x98A: the siren is sounding
     bool pursuing = false;                              // +0x948 bit 27: a police vehicle pursuing the player
 

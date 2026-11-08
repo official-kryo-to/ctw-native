@@ -243,22 +243,18 @@ public:
     // attacking, getting away or rolling). The flag that turns attacks off (the reactor's +0x64 bit 1) is taken as
     // clear.
     int reactionFor(const Ped& p, int action, bool fromPlayer = true) const;
+    // cThreats::IsSet on the friends mask of a ped's record (cPed::IsFriendOf): is (type, subtype) a friend of the
+    // ped of (ownType, ownSubtype)
+    bool friendsWith(int ownType, int ownSubtype, int type, int subtype) const;
     // cPed::HandleReaction on foot: the threat is a point, or follows a vehicle (fromCar != 0)
     void react(Game& g, Ped& p, int action, const int32_t from[3], uint32_t fromCar, bool fromPlayer = true);
     void explosion(Game& g, const struct ExplosionBlast& blast);
-    // cPed::Damage for a bullet (sDamageInfo type 1): FixDamageForArmour (armour 100), the health, death, then
-    // ReactToDamage (cSimpleMover::GetAction: action 0). from: the shooter's position.
-    // Blood: type 1 (bullets) bleeds 15 drops when the armour-fixed damage is at least 5, type 2 (minigun) always.
-    void bulletHit(Game& g, Ped& p, int damage, const int32_t dir[3], int effect, const int32_t from[3], int type = 1,
-                   bool fromPlayer = true);
-    // cPed::Damage for a melee hit (sDamageInfo type 0, or 12 for the chainsaw): the health and death, the hit
+    // cPed::Damage for the chainsaw and the sword (types 12 and 11), which damage.h's Damage does not take yet
+    // (cChainsaw::GetDamageEffect is not ported): the health and death, the hit
     // animation roll (Rand16Critical(2): +0xEB) and ReactToDamage (action 0).
     // Blood: type 0 bleeds four drops unless the weapon's effect is 0x1D, other types one (the chainsaw's
     // type-12 cParticleEmitterBloodSpray is not ported).
     void meleeHit(Game& g, Ped& p, int damage, int type, const int32_t from[3], int effect = 0, bool fromPlayer = true);
-    // cPed::Damage for burning (sDamageInfo type 5, effect 0x1D) and the taser (type 3, effect 0x13): the health and
-    // death, no blood, then ReactToDamage (GetAction: types 3 and 5 are action 0). from: the attacker.
-    void fireHit(Game& g, Ped& p, int damage, const int32_t from[3]);
     // cPopulationManager::GenerateRandomPed (from Game::updatePopulation): roll a type from the zone's profile and
     // create the ped at the next cLocalAreaKnowledge pavement crossing of the 60-unit circle
     void generate(Game& g, const Traffic::ZoneInfo& z);

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "fire.h"
+#include "damage.h"
 #include "game.h"
 #include "particles.h"
 #include "projectiles.h"
@@ -280,19 +281,24 @@ void Fires::process(Game& g) {
         if (f.attach == Player) {
             if (g.player.dead) { f.out = true; continue; }   // cPed::SetDead -> Extinguish
             if ((g.frame & 1) || (g.frame & 3)) continue;
-            if (g.player.takeDamage(1)) f.out = true;
+            DamageInfo burn = DamageInfo::from(f.byPlayer ? DamageInfo::LocalPlayer : DamageInfo::NoSource, 0, 1, 5);
+            burn.weaponType = 0x1D;
+            DamageTarget target;
+            target.player = true;
+            Damage(g, target, burn);
+            if (g.player.dead) f.out = true;
         } else if (f.attach == Ped) {
             for (Pedestrians::Ped& p : g.peds.peds) {
                 if (p.uid != f.uid) continue;
                 if (p.body.dead || p.deadFrames >= 0) { f.out = true; break; }
                 if (g.frame & 1) break;
-                const int32_t from[3] = {f.pos[0], f.pos[1], f.pos[2]};
-                const int type = p.type, subtype = p.subtype;
-                g.peds.fireHit(g, p, 1, f.byPlayer ? g.player.pos : from);
-                if (p.body.dead || p.deadFrames >= 0) {
-                    f.out = true;
-                    if (f.byPlayer) Stats_PedKilledByPlayer(g, type, subtype);   // cPed::HandlePreDead: the fire's owner
-                }
+                // type 5, one point, weapon 0x1D, no direction and no effects; the source is the fire's owner
+                DamageInfo burn = DamageInfo::from(f.byPlayer ? DamageInfo::LocalPlayer : DamageInfo::NoSource, 0, 1, 5);
+                burn.weaponType = 0x1D;
+                DamageTarget target;
+                target.ped = &p;
+                Damage(g, target, burn);   // (cPed::HandlePreDead counts the kill)
+                if (p.body.dead || p.deadFrames >= 0) f.out = true;
                 break;
             }
         }

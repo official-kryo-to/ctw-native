@@ -3,6 +3,7 @@
 // See LICENSE in the repository root.
 #include "weapons.h"
 #include "fixedmath.h"
+#include "damage.h"
 #include "game.h"
 #include "particles.h"
 #include "sniper.h"
@@ -532,12 +533,23 @@ void traceAndFlash(Game& g, Weapon& w, const int32_t origin[3], int32_t dir[3], 
     if (best.kind) {
         const int32_t len = (int32_t)(uint32_t)std::sqrt((double)(uint64_t)(best.dist << 12));
         for (int k = 0; k < 3; ++k) traceVec[k] = (int32_t)((uint64_t)((int64_t)dir[k] * len) >> 12);
+        // the bullet's sDamageInfo (cBulletBasedWeapon::HelperMakeTraceAndFlash): type by cBulletBasedWeapon::DamageType,
+        // +0x1C the weapon's effect, +0x20 2, +0x24 the weapon. Not ported: +0x2C from the sWeaponYoke, and the
+        // victim's sensor cone being told of the shooter before the hit.
+        DamageInfo bullet = DamageInfo::from(shooter ? DamageInfo::PedSource : DamageInfo::LocalPlayer, shooter ? uid : 0,
+                                             (uint32_t)damage, w.type == 19 ? 3 : w.type == 15 ? 2 : 1);
+        for (int k = 0; k < 3; ++k) bullet.dir[k] = dir[k];
+        bullet.effect = info.effect;
+        bullet.fatalEffect = 2;
+        bullet.weaponType = w.type;
         if (best.kind == 1) {
-            g.peds.bulletHit(g, g.peds.peds[best.index], damage, dir, info.effect, body.pos, w.type == 15 ? 2 : 1, !shooter);
-            if (!shooter) g.pedCrime(g.peds.peds[best.index], w.type == 15 ? 2 : 1);
+            DamageTarget target;
+            target.ped = &g.peds.peds[best.index];
+            Damage(g, target, bullet);
         } else if (best.kind == 3) {
-            g.player.takeDamage(damage);
-            g.addBlood(g.player.pos, damage >= 5 ? 15 : 0);
+            DamageTarget target;
+            target.player = true;
+            Damage(g, target, bullet);
         } else {
             Vehicle& c = g.cars[best.index];
             // cVehicle::Damage, sDamageInfo type 1: a quarter of the damage (doors, sparks and the takedown logic
@@ -615,13 +627,42 @@ void hitStuff(Game& g, Weapon& w, int16_t angle, int pedDamage, int vehicleDamag
     for (Pedestrians::Ped& p : g.peds.peds) {
         if (&p.body == shooter || (shooter && p.uid == uid) || p.vehicle || p.deadFrames >= 0 || p.body.dead ||
             !inRange(p.body.pos)) continue;
-        g.peds.meleeHit(g, p, pedDamage, type, a, Weapons_Info(w.type).effect, !shooter);
-        if (!shooter) g.pedCrime(p, type);
+        if (type == 0) {
+            // the sDamageInfo of cMeleeBasedWeapon::HitStuffHelper; +0x1C is cMeleeBasedWeapon::GetDamageEffect (the
+            // weapon's effect; cNiteStick: none while the victim has more than 20 health), +0x20 is 2. The direction
+            // is the victim's offset from the attacker.
+            const uint32_t sourceUid = shooter ? uid : 0;
+            DamageInfo di = DamageInfo::from(shooter ? DamageInfo::PedSource : DamageInfo::LocalPlayer, sourceUid,
+                                             (uint32_t)pedDamage, 0);
+            di.effect = w.type == 1 && p.body.health > 0x14 ? 0 : Weapons_Info(w.type).effect;
+            di.fatalEffect = 2;
+            di.weaponType = w.type;
+            for (int k = 0; k < 3; ++k) di.dir[k] = p.body.pos[k] - a[k];
+            DamageTarget target;
+            target.ped = &p;
+            Damage(g, target, di);
+            TheSound().fightGrunt(p.uid, p.body.pos, p.body.bodySet != 0, false, false);   // HitStuffHelper: DoFightGrunt
+        } else {
+            // Not routed: the chainsaw (cChainsaw::GetDamageEffect is stateful and not ported) and the sword
+            g.peds.meleeHit(g, p, pedDamage, type, a, Weapons_Info(w.type).effect, !shooter);
+            if (!shooter) g.pedCrime(p, type);
+        }
         hitPed = true;
     }
     if (shooter && g.playerCar < 0 && !g.player.dead && !g.player.hidden && !g.arrested() && inRange(g.player.pos)) {
-        g.player.takeDamage(pedDamage);
-        g.addBlood(g.player.pos, Weapons_Info(w.type).effect == 0x1D ? 0 : 4);
+        if (type == 0) {
+            DamageInfo di = DamageInfo::from(DamageInfo::PedSource, uid, (uint32_t)pedDamage, 0);
+            di.effect = w.type == 1 && g.player.health > 0x14 ? 0 : Weapons_Info(w.type).effect;
+            di.fatalEffect = 2;
+            di.weaponType = w.type;
+            for (int k = 0; k < 3; ++k) di.dir[k] = g.player.pos[k] - a[k];
+            DamageTarget target;
+            target.player = true;
+            Damage(g, target, di);
+        } else {
+            g.player.takeDamage(pedDamage);   // Not routed with the chainsaw and the sword above
+            g.addBlood(g.player.pos, Weapons_Info(w.type).effect == 0x1D ? 0 : 4);
+        }
         hitPed = true;
     }
     for (Vehicle& c : g.cars) {

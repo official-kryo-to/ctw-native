@@ -12,6 +12,18 @@
 #include <cstring>
 #include <limits>
 #include <vector>
+#include "damage.h"
+
+// a bullet (sDamageInfo type `type`) from the player or from nobody, through the damage dispatch
+static void shoot(Game& g, Pedestrians::Ped& p, int damage, int type, bool fromPlayer) {
+    DamageInfo hit = DamageInfo::from(fromPlayer ? DamageInfo::LocalPlayer : DamageInfo::NoSource, 0, (uint32_t)damage, type);
+    hit.dir[1] = 4096;
+    hit.fatalEffect = 2;
+    hit.weaponType = 0x1D;
+    DamageTarget target;
+    target.ped = &p;
+    Damage(g, target, hit);
+}
 
 static int failures;
 static void check(bool ok, const char* why) { if (!ok) { std::fprintf(stderr, "FAIL: %s\n", why); ++failures; } }
@@ -186,8 +198,8 @@ int main() {
               "a puppet takes its target from the mod");
         s.size = 4; check(!api.set_puppet_state(id, &s), "an undersized puppet state is refused");
         const int32_t from[3] = {0, 0, 0};
-        g.peds.bulletHit(g, g.peds.peds[0], 20, from, 0, from, 1, true);
-        g.peds.bulletHit(g, g.peds.peds[0], 30, from, 0, from, 1, false);
+        shoot(g, g.peds.peds[0], 20, 1, true);
+        shoot(g, g.peds.peds[0], 30, 1, false);
         check(g.peds.peds[0].body.health == 127 && api.take_puppet_damage(id) == 20 && api.take_puppet_damage(id) == 0,
               "only the player's hits count, and the puppet itself is not hurt");
         for (int i = 0; i < 30; ++i) g.peds.update(g);

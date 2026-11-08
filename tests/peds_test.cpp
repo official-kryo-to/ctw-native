@@ -11,6 +11,18 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include "damage.h"
+
+// a bullet (sDamageInfo type `type`) from the player or from nobody, through the damage dispatch
+static void shoot(Game& g, Pedestrians::Ped& p, int damage, int type, bool fromPlayer) {
+    DamageInfo hit = DamageInfo::from(fromPlayer ? DamageInfo::LocalPlayer : DamageInfo::NoSource, 0, (uint32_t)damage, type);
+    hit.dir[1] = 4096;
+    hit.fatalEffect = 2;
+    hit.weaponType = 0x1D;
+    DamageTarget target;
+    target.ped = &p;
+    Damage(g, target, hit);
+}
 
 static int failures;
 static void check(bool ok, const char* why) { if (!ok) { std::fprintf(stderr, "FAIL: %s\n", why); ++failures; } }
@@ -220,15 +232,18 @@ int main() {
         Pedestrians::Ped gangster, civilian;
         gangster.type = 0;
         civilian.type = 1;
-        g.peds.bulletHit(g, gangster, 200, from, 0, from, 1, true);
-        g.peds.bulletHit(g, civilian, 200, from, 0, from, 1, true);
+        shoot(g, gangster, 200, 1, true);
+        shoot(g, civilian, 200, 1, true);
         check(gangster.body.dead && civilian.body.dead, "fatal player shots kill a gang member and a civilian");
         check(g.stats.data().peopleKilled == killed + 2 && g.stats.data().gangKills == gangs + 1,
               "a gang-flagged record counts a gang kill, a civilian's record does not");
         Pedestrians::Ped gangsterByNpc;
         gangsterByNpc.type = 0;
-        g.peds.bulletHit(g, gangsterByNpc, 200, from, 0, from, 1, false);
-        check(g.stats.data().gangKills == gangs + 1, "an NPC's kill of a gang member is not a player's gang kill");
+        shoot(g, gangsterByNpc, 200, 1, false);
+        // cPed::HandlePreDead compares the player's vehicle with the source's vehicle: a source that is no vehicle gives
+        // none, so with the player on foot (no vehicle either) the kill counts
+        check(g.playerCar < 0 && g.stats.data().gangKills == gangs + 2,
+              "a kill by a source that is no vehicle counts while the player is on foot");
     }
 
     // Vehicle contact and damage have different thresholds in the original.

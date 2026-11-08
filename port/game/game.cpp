@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "game.h"
+#include "damage.h"
 #include "loadingscreen.h"
 #include "intro.h"
 #include "weaponhud.h"
@@ -989,10 +990,15 @@ void Game::processKnockOffs() {
         camera.reset(player.pos, player.heading());
         camera.inherit(previousView, viewYaw, viewPitch, blocked);
         radio.update(*this);
-        // cPed::Damage type 21: the fall grunt, one point, state 6 and one drop of blood
-        TheSound().playerEvent(0x82, 0x7F, 200);
-        player.knockedOff(dir);
-        addBlood(player.pos, 1);
+        // cVehicle::KnockOffDriver's damage: type 21, one point, effects 1 and 1, weapon 0x1D (the fall grunt, state 6
+        // and a drop of blood follow in cPed::Damage). Not ported: the aggressor that caused the knock-off as the source.
+        DamageInfo fall = DamageInfo::from(DamageInfo::NoSource, 0, 1, 21);
+        for (int k = 0; k < 3; ++k) fall.dir[k] = dir[k];
+        fall.effect = fall.fatalEffect = 1;
+        fall.weaponType = 0x1D;
+        DamageTarget target;
+        target.player = true;
+        Damage(*this, target, fall);
         if (player.dead) {
             leaveFootView(deathEye_, deathYaw_, deathPitch_);
             deathFrames_ = 0; deathCameraSettled_ = false;

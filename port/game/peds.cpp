@@ -779,48 +779,6 @@ void Pedestrians::meleeHit(Game& g, Ped& p, int damage, int type, const int32_t 
     if (fromPlayer) Stats_PlayerDamage(g, p.body.health, type, effect);
 }
 
-void Pedestrians::bulletHit(Game& g, Ped& p, int damage, const int32_t dir[3], int effect, const int32_t from[3],
-                            int type, bool fromPlayer) {
-    (void)dir;
-    (void)effect;   // ApplyDamageResponse for the weapon's effect (+0x30) is not ported yet
-    if (p.vehicle || p.deadFrames >= 0 || p.body.dead) return;   // CanBeHit: alive, not in a closed vehicle
-    if (p.puppet.on) {   // another player: their own game takes the damage the player does
-        if (fromPlayer) { g.stats.incBulletsThatHit(); p.puppet.damage += damage; g.addBlood(p.body.pos, 5); }
-        else if (!p.puppet.world && g.multiplayerWorld.role() == CTW_MULTIPLAYER_HOST && damage > 0)
-            p.puppet.worldDamage += std::min(damage, 65535 - p.puppet.worldDamage);
-        return;
-    }
-    if (fromPlayer) g.stats.incBulletsThatHit();   // the player's bullets (types 1 and 2)
-    TheSound().bulletHitPed(g, p.uid);   // cPed::Damage: cAudioManager::AddBulletHitPed
-    const int d = damage && 100 * damage < 100 ? 1 : 100 * damage / 100;   // FixDamageForArmour (cPed::Reset: 100)
-    const bool killed = p.body.takeDamage(d);
-    g.addBlood(p.body.pos, bloodDrops(type, d, effect));
-    if (killed) {
-        p.deadFrames = 0;
-        p.rollFrames = -1;
-        TheSound().pedDeath(p.body.pos, p.male, false);   // cPed::SetDead -> PlayDeathSound
-        if (fromPlayer) Stats_PedKilledByPlayer(g, p.type, p.subtype);   // cPed::HandlePreDead
-        if (fromPlayer) Stats_PlayerDamage(g, 0, type, effect);
-        Plugins_EmitEvent(CTW_EVENT_PED_KNOCKED_DOWN, 0, -1, (int)p.uid);
-        return;
-    }
-    react(g, p, 0, from, 0, fromPlayer);
-    if (fromPlayer) Stats_PlayerDamage(g, p.body.health, type, effect);
-}
-
-void Pedestrians::fireHit(Game& g, Ped& p, int damage, const int32_t from[3]) {
-    if (p.vehicle || p.deadFrames >= 0 || p.body.dead || p.puppet.on) return;
-    const int d = damage && 100 * damage < 100 ? 1 : 100 * damage / 100;   // FixDamageForArmour (cPed::Reset: 100)
-    if (p.body.takeDamage(d)) {
-        p.deadFrames = 0;
-        p.rollFrames = -1;
-        TheSound().pedDeath(p.body.pos, p.male, false);
-        Plugins_EmitEvent(CTW_EVENT_PED_KNOCKED_DOWN, 0, -1, (int)p.uid);
-        return;
-    }
-    react(g, p, 0, from, 0);
-}
-
 void Pedestrians::explosion(Game& g, const ExplosionBlast& blast) {
     (void)g; // source-entity reaction tasks are a separate, still unported path
     std::vector<uint32_t> knockedDown;
