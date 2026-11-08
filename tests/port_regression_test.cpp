@@ -3712,6 +3712,8 @@ static void scriptCallbackLifetime() {
 // CallPlayLeavingCarSequence), EscapeCarComplete, GetToShore, LeftWater / BackInWater / OutOfWaterInHalo and the
 // SetDefaultCallbacks watch on the player's death
 static void kenA01Escape() {
+    EventManager& events = gEventManager();
+    auto frame = [&events](Mission& m, Game& g) { ++events.frameCounter; events.process(); m.tick(g); };   // cGame::Process
     auto facing = [](int16_t heading, int degrees) { return std::abs((int)(int16_t)(heading - degrees * 0xB6)) < 0x200; };
     {   // drowned: PlayerSurfaces faces 90 degrees and Failed ends the mission and releases the forced weather
         Game g;
@@ -3731,27 +3733,20 @@ static void kenA01Escape() {
         TheSound().splashActive = false;
         Mission_KenA01Enter(*m, g, KenA01Entry::PlayerSurfaces);
         check(facing(g.player.heading(), 0x87) && !m->finished(), "surfacing turns Huang to face 135 degrees");
-        // a frame as cGame::Process runs it: the frame counter, cEventManager::Process (the waits), then the mission
-        auto frame = [&] {
-            ++gEventManager().frameCounter;
-            gEventManager().process();
-            m->tick(g);
-        };
-        for (int i = 0; i < 9; ++i) frame();
+        for (int i = 0; i < 9; ++i) frame(*m, g);
         check(g.cutscene && !TheSound().splashActive, "the controls stay off until CallPlayLeavingCarSequence");
-        frame();
+        frame(*m, g);
         check(!g.cutscene && TheSound().splashActive, "EscapeCarComplete gives the controls back and turns the splash sound on");
         bool shoreBlip = false;
-        for (int i = 0; i < 29; ++i) frame();
+        for (int i = 0; i < 29; ++i) frame(*m, g);
         for (const RadarBlip& b : g.blips) shoreBlip |= b.id == 4;
         check(!shoreBlip, "GetToShore is thirty frames after EscapeCarComplete");
-        frame();
+        frame(*m, g);
         for (const RadarBlip& b : g.blips) shoreBlip |= b.id == 4;
         check(shoreBlip && !m->finished(), "GetToShore marks the jetty's circle");
-        g.player.inWater = false;
-        frame();   // (out of the water: LeftWater's state change re-arms the watch while he is alive)
+        frame(*m, g);   // (out of the water: LeftWater's state change re-arms the watch while he is alive)
         g.player.dead = true;
-        frame();
+        frame(*m, g);
         check(m->finished(), "the player's death after a state change is PlayerDead: Failed");
     }
     {   // on foot: out of the water is LeftWater: the shore's marker goes and the cutscene starts
@@ -3760,10 +3755,10 @@ static void kenA01Escape() {
         g.player.inWater = true;
         Mission_KenA01Enter(*m, g, KenA01Entry::GetToShore);
         auto blip = [&] { for (const RadarBlip& b : g.blips) if (b.id == 4) return true; return false; };
-        m->tick(g);
+        frame(*m, g);
         check(blip() && !g.cutscene, "swimming keeps the shore's marker and the controls");
         g.player.inWater = false;
-        m->tick(g);
+        frame(*m, g);
         check(!blip() && g.cutscene && g.scriptCutscene,
               "climbing out on foot (LeftWater) removes the marker and starts the cutscene");
     }
@@ -3776,20 +3771,20 @@ static void kenA01Escape() {
         g.player.inWater = true;
         Mission_KenA01Enter(*m, g, KenA01Entry::GetToShore);
         auto blip = [&] { for (const RadarBlip& b : g.blips) if (b.id == 4) return true; return false; };
-        m->tick(g);
+        frame(*m, g);
         g.player.inWater = false;
-        m->tick(g);
-        m->tick(g);
+        frame(*m, g);
+        frame(*m, g);
         check(blip() && !g.cutscene, "out of the water in a vehicle outside the circle does nothing yet");
         g.player.inWater = true;
-        m->tick(g);
+        frame(*m, g);
         g.player.inWater = false;
-        m->tick(g);
-        m->tick(g);
+        frame(*m, g);
+        frame(*m, g);
         check(blip() && !g.cutscene, "BackInWater watches for the way out of the water again");
         g.cars[0].pos[0] = -1260503;
         g.cars[0].pos[1] = -164044;
-        m->tick(g);
+        frame(*m, g);
         check(!blip() && g.cutscene, "entering the circle in a vehicle (OutOfWaterInHalo) plays the leaving-water sequence");
     }
 }
