@@ -614,18 +614,18 @@ int main() {
     // The yoke's rates (ConstrainWalkSpeed): a goto runs at most (Constrain(least, 2)); SetWalking holds it to a walk.
     peds.peds.clear();
     const int32_t far[3] = {base[0] + 20 * 4096, base[1], 0};
-    const uint32_t runner = peds.createMissionPed(g, 1, base), walker2 = peds.createMissionPed(g, 1, base);
-    peds.setGoTo(*peds.find(runner), far);
+    const uint32_t scriptRunner = peds.createMissionPed(g, 1, base), walker2 = peds.createMissionPed(g, 1, base);
+    peds.setGoTo(*peds.find(scriptRunner), far);
     peds.setGoTo(*peds.find(walker2), far);
     peds.setWalking(*peds.find(walker2), true);
     for (int tick = 0; tick < 90; ++tick)
-        for (uint32_t id : {runner, walker2}) {
+        for (uint32_t id : {scriptRunner, walker2}) {
             Pedestrians::Ped& q = *peds.find(id);
             PedsTestAccess::order(peds, g, q);
             PedsTestAccess::script(peds, g, q);
             q.body.advance(&g.collision, true);
         }
-    const int32_t ranTo = peds.find(runner)->body.pos[0] - base[0], walkedTo = peds.find(walker2)->body.pos[0] - base[0];
+    const int32_t ranTo = peds.find(scriptRunner)->body.pos[0] - base[0], walkedTo = peds.find(walker2)->body.pos[0] - base[0];
     check(walkedTo > 2 * 4096 && ranTo > walkedTo, "a goto runs, and Ped::SetWalking holds the ped to a walk");
     peds.peds.clear();
     SDL_Quit();
