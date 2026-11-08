@@ -30,7 +30,7 @@ class Game;
 struct StatsData {                     // the save game's stats section (0xFC bytes used)
     int32_t criminalRating = 0;        // +0x00 (CalcCriminalRating)
     uint32_t totalPlayingTime = 0;     // +0x04 in game minutes
-    uint32_t unknown08 = 0;            // +0x08
+    uint32_t unknown08 = 0;            // +0x08 first total-playing-time stamp at exactly 100 percent
     uint32_t unknown0C = 0;            // +0x0C (the top criminal rating needs it set)
     uint32_t mediaValue = 0;           // +0x10 the sum of each hour's highest wanted level
     uint32_t distance[5] = {};         // +0x14 on foot, swum, by car, by bike, by boat (1/16 units)

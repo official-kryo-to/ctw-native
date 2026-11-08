@@ -1314,7 +1314,7 @@ private:
 
     void passed() {   // Passed: the markers go (the safehouse's chevrons), then WorldImpl::MissionFinished
         g_->removeBlip(5);
-        g_->saveGame.setMissionPassed(SaveGame::kKenA01, SaveGame::kPassed);   // (cActStructure::PassMission)
+        g_->saveGame.setMissionPassed(SaveGame::kKenA01, SaveGame::kPassed, g_->stats.data());   // (cActStructure::PassMission)
         g_->scriptSwaps.missionPassed(*g_, SaveGame::kKenA01Id);                // (DoLevelLocks)
         g_->cutscene = g_->scriptCutscene = false;
         g_->seqCamera.active = false;

@@ -2526,6 +2526,75 @@ struct DoorTestAccess {
     }
 };
 
+static void seedCompletionProgress(SaveGame& save, StatsData& stats, int owned) {
+    auto* bytes = const_cast<uint8_t*>(save.data());
+    const auto word = [&](int offset, uint32_t value) { std::memcpy(bytes+offset,&value,sizeof value); };
+    for (int mission=37;mission<=98;++mission) save.setMissionPassed(mission,SaveGame::kPassed);
+    for (int i=0;i<3;++i) word(0x4B0+4*i,0xFFFFFFFFu);
+    word(0x4BC,0xF); word(0x4C0,0x3FFFFFFF);
+    for (int i=0;i<5;++i) word(0x4C4+4*i,0x55555555u);
+    word(0x4D8,0x155);
+    std::fill(bytes+0xC26,bytes+0xC2E,1);
+    std::fill(bytes+0xC1D,bytes+0xC25,2);
+    std::fill(bytes+0xC5E,bytes+0xCAE,0);
+    std::fill(bytes+0xC5E,bytes+0xC5E + 22,1);
+    for (int i=0;i<21;++i) save.setSafehouseOwned(i,i<owned);
+    stats.lionsCollected = 20;
+    stats.unknown08 = 0;
+}
+
+static void completionPercentages() {
+    SaveGame save;
+    StatsData stats{};
+    auto* bytes = const_cast<uint8_t*>(save.data());
+    const auto reset = [&] { std::fill(bytes,bytes+SaveGame::kSize,0); stats = StatsData{}; };
+    const auto word = [&](int offset, uint32_t value) { std::memcpy(bytes+offset,&value,sizeof value); };
+    check(save.percentageComplete(stats) == 0, "empty completion fields contribute zero");
+    save.setMissionPassed(36,3); save.setMissionPassed(99,3);
+    save.setMissionPassed(37,2); save.setMissionPassed(98,1);
+    check(save.percentageComplete(stats) == 0, "completion excludes adjacent missions and incomplete two-bit statuses");
+    save.setMissionPassed(37,3); save.setMissionPassed(98,3);
+    check(save.percentageComplete(stats) == 5500, "both inclusive mission bounds contribute ten points each");
+    reset();
+    word(0x4B0,0xFFFFFFFFu); word(0x4B4,0xFFFFFFFFu); word(0x4B8,0xFFFFFFFFu); word(0x4BC,0xFFFFFFFFu);
+    check(save.percentageComplete(stats) == 27900, "only the first one hundred package bits count, including the final partial word");
+    reset(); word(0x4C0,0xFFFFFFFFu);
+    check(save.percentageComplete(stats) == 16700, "only thirty jump bits contribute two points each");
+    reset();
+    for (int i=0;i<6;++i) word(0x4C4+4*i,0xFFFFFFFFu);
+    check(save.percentageComplete(stats) == 95000, "all eighty-five ambient pairs count once regardless of their nonzero medal value");
+    reset(); std::fill(bytes+0xC26,bytes+0xC2E,0x80);
+    check(save.percentageComplete(stats) == 22300, "achievement completion tests the whole unsigned byte, not its ownership bit");
+    reset(); std::fill(bytes+0xC1D,bytes+0xC25,0x80);
+    check(save.percentageComplete(stats) == 0, "encounter stage eighty hex is the exact excluded sentinel");
+    std::fill(bytes+0xC1D,bytes+0xC25,0xFF);
+    check(save.percentageComplete(stats) == 5703600, "other encounter bytes remain unsigned and multiply by ten");
+    reset(); std::fill(bytes+0xC5E,bytes+0xCAE,0xFF);
+    check(save.percentageComplete(stats) == 5703600, "all eighty widened counter bytes contribute without signed conversion or saturation");
+    reset(); word(0x4AC,0xFFFFFFFFu);
+    check(save.percentageComplete(stats) == 17600, "ownership completion includes twenty-one safehouse bits only");
+    reset(); stats.lionsCollected = 65535;
+    check(save.percentageComplete(stats) == 18322900, "live lion count keeps its unsigned halfword range and fixed-point truncations");
+    reset(); std::fill(bytes,bytes+SaveGame::kSize,0xFF); stats.lionsCollected = 65535;
+    check(save.percentageComplete(stats) == 30083300, "maximum raw contributions retain the original integer reduction and reciprocal multiply");
+    reset(); seedCompletionProgress(save,stats,21); save.setMissionPassed(37,0);
+    stats.totalPlayingTime = 7654;
+    check(save.percentageComplete(stats) == 406800, "mission completion fixture starts ten points below one hundred percent");
+    save.setMissionPassed(37,7,stats);
+    check(save.isMissionPassed(37) && stats.unknown08 == 7654 && save.percentageComplete(stats) == 0x64000,
+          "the live mission-status setter masks its argument then stamps the first exact completion time");
+    stats.unknown08 = 0; stats.lionsCollected = 21;
+    save.setMissionPassed(37,3,stats);
+    check(save.percentageComplete(stats) == 409800 && stats.unknown08 == 0,
+          "a score above one hundred percent does not stamp completion");
+    stats.lionsCollected = 20; stats.totalPlayingTime = 0;
+    save.setMissionPassed(37,3,stats);
+    check(stats.unknown08 == 0, "zero playing time remains zero instead of manufacturing a completion sentinel");
+    stats.totalPlayingTime = 8765;
+    save.setMissionPassed(37,3,stats);
+    check(stats.unknown08 == 8765, "a later exact completion check can fill a still-zero timestamp");
+}
+
 struct SafehouseTestAccess {
     static void run() {
         struct RestoreFollow {
@@ -2552,6 +2621,48 @@ struct SafehouseTestAccess {
         const int32_t placementOffset[2] = {0x1001,-0x2001};
         std::memcpy(bytes.data()+2040,placementOffset,sizeof placementOffset);
         check(g.safehouses.load(bytes), "all synthetic safehouse definitions load without game data");
+        {
+            auto completed = std::make_unique<Game>();
+            auto definitions = bytes;
+            auto last = entries[20]; last.status = 1;
+            std::memcpy(definitions.data()+8+20*sizeof last,&last,sizeof last);
+            check(completed->safehouses.load(definitions), "completion purchase uses synthetic safehouse definitions");
+            seedCompletionProgress(completed->saveGame,completed->stats.data(),20);
+            auto* snapshot = const_cast<uint8_t*>(completed->saveGame.data());
+            const uint32_t oldTime=99999, oldStamp=777;
+            const uint16_t oldLions=50;
+            std::memcpy(snapshot+SaveGame::kStats+4,&oldTime,sizeof oldTime);
+            std::memcpy(snapshot+SaveGame::kStats+8,&oldStamp,sizeof oldStamp);
+            std::memcpy(snapshot+SaveGame::kStats+0x6C,&oldLions,sizeof oldLions);
+            completed->stats.data().totalPlayingTime = 1234;
+            check(completed->saveGame.percentageComplete(completed->stats.data()) == 408700,
+                  "completion reads live lions instead of the old save snapshot and retains fixed-point truncation");
+            check(completed->safehouses.purchase(*completed,20,true) && completed->saveGame.safehouseOwned(20) &&
+                  completed->stats.data().unknown08 == 1234,
+                  "the real safehouse purchase records live playing time when its ownership store reaches exactly one hundred percent");
+            completed->stats.data().totalPlayingTime = 4321;
+            completed->saveGame.setSafehouseOwned(20,true,completed->stats.data());
+            check(completed->stats.data().unknown08 == 1234, "repeated completion checks preserve the first nonzero timestamp");
+            uint32_t untouched=0;
+            std::memcpy(&untouched,snapshot+SaveGame::kStats+8,sizeof untouched);
+            check(untouched == oldStamp, "completion updates live stats without prematurely replacing the save snapshot");
+            namespace fs = std::filesystem;
+            const auto directory = fs::temp_directory_path() /
+                ("ctw_completion_"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            fs::create_directories(directory);
+            OS_SetDocumentsRoot(directory.string().c_str());
+            check(completed->saveGame.saveCurrent(*completed,0,false,false), "completed live stats serialize to an ordinary save slot");
+            std::ifstream input(directory/"savegame0",std::ios::binary);
+            std::vector<uint8_t> file((std::istreambuf_iterator<char>(input)),std::istreambuf_iterator<char>());
+            check(file.size() == SaveGame::kSize, "completion regression writes the full native save block");
+            if (file.size() == SaveGame::kSize) {
+                uint32_t stamp=0; std::memcpy(&stamp,file.data()+SaveGame::kStats+8,sizeof stamp);
+                check(stamp == 1234, "the first completion timestamp reaches the actual file's stats section");
+            }
+            input.close();
+            OS_SetDocumentsRoot("saves");
+            std::error_code error; fs::remove_all(directory,error);
+        }
         for (int index : {0,7,8}) {
             auto placed = std::make_unique<Game>();
             CollisionTestAccess::propScene(*placed,(index == 0 ? 6 : 2)*4096);
@@ -3377,6 +3488,7 @@ int main() {
     appHudLayout();
     HudText::HudInfoTestAccess::run();
     globalFaderFrames();
+    completionPercentages();
     InteriorTestAccess::run(); GarageTestAccess::run(); ScriptGarageTestAccess::run(); ScreenFadeTestAccess::run(); DoorTestAccess::run(); SafehouseTestAccess::run(); playerFrameIntegration(); vehicleEntry();
     PlayerTestAccess::fightIdle(); SoundTestAccess::run(); CollisionTestAccess::run(); CollisionTestAccess::cameraTests(); CollisionTestAccess::minigameCamTests(); PropTestAccess::run(); PropDynamicsTestAccess::run();
     farDistance(); networkGoTo(); slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::lockedDoors(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); sinkingCarHelp(); straightLineDriving(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();

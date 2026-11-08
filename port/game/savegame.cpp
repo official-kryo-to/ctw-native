@@ -238,6 +238,53 @@ void SaveGame::setMissionPassed(int mission, int status) {
     put<uint32_t>(data_, at, (get<uint32_t>(data_, at) & ~(3u << shift)) | (uint32_t)(status & 3) << shift);
 }
 
+// SaveGameImpl::SafehouseOwned: store the script bit, then check the live completion state.
+void SaveGame::setSafehouseOwned(int i, bool owned, StatsData& stats) {
+    setSafehouseOwned(i,owned);
+    checkFor100PercentComplete(stats);
+}
+
+// SaveGameImpl::SetMissionPassed: store the masked status before the live completion check.
+void SaveGame::setMissionPassed(int mission, int status, StatsData& stats) {
+    setMissionPassed(mission,status);
+    checkFor100PercentComplete(stats);
+}
+
+// cSaveGameMgr::SumUpPercentageComplete: script fields plus the actual live stats section.
+int32_t SaveGame::percentageComplete(const StatsData& stats) const {
+    uint32_t score = 0;
+    for (unsigned mission=0x25;mission<0x63;++mission)
+        if ((get<uint32_t>(data_,kScript+(mission>>4)*4) >> ((mission&15)*2) & 3u) == 3u) score += 10;
+    for (unsigned item=0;item<100;++item)
+        score += get<uint32_t>(data_,0x4B0+(item>>5)*4) >> (item&31) & 1u;
+    for (unsigned jump=0;jump<30;++jump)
+        if (get<uint32_t>(data_,0x4C0) >> jump & 1u) score += 2;
+    for (unsigned mission=0;mission<0x55;++mission)
+        if (get<uint32_t>(data_,0x4C4+(mission>>4)*4) >> ((mission&15)*2) & 3u) score += 4;
+    for (unsigned achievement=0;achievement<8;++achievement)
+        if (data_[0xC26+achievement]) score += 10;
+    for (unsigned encounter=0;encounter<8;++encounter) {
+        const uint8_t stage = data_[0xC1D+encounter];
+        if (stage != 0x80) score += (uint32_t)stage*10;
+    }
+    for (unsigned item=0;item<80;++item) score += data_[0xC5E + item];
+    for (unsigned house=0;house<21;++house)
+        if (get<uint32_t>(data_,0x4AC) >> house & 1u) score += 3;
+    score += stats.lionsCollected;
+    // Preserve the original shifted signed high multiply and both subsequent truncations.
+    const int64_t shifted = (int64_t)((uint64_t)score << 44);
+    const int64_t high = (int64_t)(((__int128)shifted*0x0165E032538713BFLL) >> 64);
+    uint64_t scaled = (uint64_t)(high >> 15) + ((uint64_t)high >> 63);
+    scaled >>= 20;
+    return (int32_t)((scaled*0x64000u) >> 12);
+}
+
+// cSaveGameMgr::CheckFor100PercentComplete: preserve the first recorded completion time.
+void SaveGame::checkFor100PercentComplete(StatsData& stats) const {
+    if (percentageComplete(stats) == 0x64000 && !stats.unknown08)
+        stats.unknown08 = stats.totalPlayingTime;
+}
+
 bool SaveGame::isMissionPassed(int mission) const {
     return (get<uint32_t>(data_, kScript + (mission >> 4) * 4) >> ((mission & 15) * 2) & 3) == 3;
 }

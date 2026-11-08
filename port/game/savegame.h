@@ -6,6 +6,7 @@
 #include <string>
 
 class Game;
+struct StatsData;
 
 // cSaveGameMgr and SaveGameImpl: the save game. Its data (cSaveGameMgr::mData, sSaveGameData) is 0xDB0 bytes kept
 // as the original lays them out, and a slot is that block as it is, in the documents area as "savegame<slot>"
@@ -50,10 +51,15 @@ public:
     bool helpDisplayed(int id) const { return id >= 0 && id < kHelpBits && (word(kScript + 0x2C, id) >> (id & 31) & 1); }
     void setHelpDisplayed(int id, bool shown) { if (id >= 0 && id < kHelpBits) setBit(kScript + 0x2C, id, shown); }
     bool safehouseOwned(int i) const { return i >= 0 && (word(kScript + 0x34, i) >> (i & 31) & 1); }
+    // Raw script-bit adapters remain for constructing save data. Gameplay uses the live-stats overloads.
     void setSafehouseOwned(int i, bool owned) { if (i >= 0) setBit(kScript + 0x34, i, owned); }
+    void setSafehouseOwned(int i, bool owned, StatsData& stats);
     int currentSafehouse() const { return (int8_t)data_[kScript + 0x7A1]; }   // (-1: none)
     void setCurrentSafehouse(int i) { data_[kScript + 0x7A1] = (uint8_t)i; }
-    void setMissionPassed(int mission, int status);              // SetMissionPassed
+    void setMissionPassed(int mission, int status);
+    void setMissionPassed(int mission, int status, StatsData& stats);
+    int32_t percentageComplete(const StatsData& stats) const;
+    void checkFor100PercentComplete(StatsData& stats) const;
     bool isMissionPassed(int mission) const;                    // IsMissionPassed: status 3
 
     const uint8_t* data() const { return data_; }

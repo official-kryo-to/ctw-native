@@ -291,14 +291,14 @@ bool Safehouses::purchase(Game& game, int index, bool free) {
     int owned = 0;
     for (int i=0;i<21;++i) owned += game.saveGame.safehouseOwned(i) || i==index;
     if (!(game.saveGame.data()[SaveGame::kScript + 0x7AE + 7]&1) && owned==21) {
-        // Not ported: achievement 7's DisplayRewardMessage and CheckFor100PercentComplete (reward/completion
-        // subsystems are absent). Stop before this purchase instead of silently omitting its required reward.
+        // Not ported: achievement 7's DisplayRewardMessage, followed by its achievement store/completion check
+        // (ContextHelp's pending-reward protocol is absent). Stop before purchase effects at that dependency.
         return false;
     }
     if (!free) { game.giveMoney(0u-(uint32_t)info.price); game.stats.addSpentOnProperty((uint32_t)info.price); }
     if (garage) game.scriptGarages.setSafehouseLock(info.garage,false);
     info.status = 2;
-    game.saveGame.setSafehouseOwned(index,true);
+    game.saveGame.setSafehouseOwned(index,true,game.stats.data());
     if (active_==index && state_!=kIdle && garage) game.scriptGarages.setSafehouseLock(current().garage,false);
     // UpdateBlips has the same signed count/status loop as Purchase's final Info.Blip loop.
     updateBlips(game,true);
