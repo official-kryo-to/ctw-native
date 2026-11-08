@@ -1928,6 +1928,21 @@ void Vehicle::render(const Model* m) const {
 // sides and colours (RGB555) in each vehicle's own pattern. Police cars (4 and 18) flash white across the roof and
 // the headlamps with blue and red bursts; the fire truck (6) red and white, 8 red and grey, 13 a steady amber, 34
 // blue and red, and the rest magenta and green.
+// cVehicle::TryToTriggerAlarm: not from the hotwiring app, an alarm that only that triggers stays quiet; a running
+// engine, a car with no hotwire class (+0x944 bits 12-13), one that is not a generated car (bit 11) and a dead one
+// (+0x77 bit 2 clear) have no alarm to trigger. Otherwise the countdown is 255 and the listener's alarm list is
+// queued: the callbacks run in the next cEventManager::Process.
+// Not ported: cCar::UpdateAlarm, which counts +0x96C down, sounds the horn and flashes the lights (cAudioManager
+// events and the head lights are not ported), so the countdown keeps its value.
+void Vehicle::tryToTriggerAlarm(bool fromHotwire) {
+    if (!fromHotwire && alarmOnlyFromHotwire) return;
+    if (engineOn) return;   // IsEngineRunning (vtable +0x420)
+    if (hotwireClass == 0 || !carGenerated || dead_) return;
+    alarmTimer = 0xFF;
+    // (+0x80, the listener, is made by the first When... call: with none, the list is empty and Event queues nothing)
+    gEventManager().event(alarmCallbacks);
+}
+
 void Vehicle::renderRoofLights(const WorldCamera& cam, uint32_t frame) const {
     const uint32_t t = frame + visualSource() * 7;   // shared source slot preserves the siren pattern
     int32_t x = roof_[0], y = roof_[1], z = roof_[2];

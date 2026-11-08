@@ -4,6 +4,7 @@
 #define SDL_MAIN_HANDLED
 #include "game.h"
 #include "gototask.h"
+#include "explosions.h"
 #include "gpsroute.h"
 #include "padinput.h"
 #include "sound.h"
@@ -178,6 +179,54 @@ struct VehicleTestAccess {
         v.flapDoors();
         check(v.bootReverse_ && v.doors_[4].speed==-33, "a rear hinge reverses the hatch response");
         v.releaseEffects();
+    }
+    // TryToTriggerAlarm: a parked generated car with a hotwire class queues its alarm list; the listeners run in the
+    // next frame's Process, in the order they were registered, and not when their script has stopped
+    static void alarm() {
+        VehicleInfo info{}; info.raw[0x51] = 0x20;
+        const int32_t at[3] = {};
+        EventManager& events = gEventManager();
+        events.init();
+        auto frame = [&events] { ++events.frameCounter; events.process(); };
+        ScriptProcess script, other;
+        std::string rang;
+        Vehicle v; v.init(info,0,at,0,0);
+        v.setHotWireMode(2);
+        v.whenAlarmTriggers(script.call([&rang] { rang += 'a'; }));
+        v.whenAlarmTriggers(script.call([&rang] { rang += 'b'; }));
+        v.whenAlarmTriggers(other.call([&rang] { rang += 'c'; }));
+        v.engineOn = true;
+        v.tryToTriggerAlarm(true); frame();
+        check(rang.empty() && v.alarmTimer == 0, "a running engine has no alarm to trigger");
+        v.engineOn = false; v.alarmOnlyFromHotwire = true;
+        v.tryToTriggerAlarm(false); frame();
+        check(rang.empty() && v.alarmTimer == 0, "an alarm that only the hotwiring triggers ignores other causes");
+        v.tryToTriggerAlarm(true);
+        check(rang.empty() && v.alarmTimer == 0xFF, "the alarm counts from 255 and its listeners wait for the next Process");
+        frame();
+        check(rang == "abc", "the alarm listeners run in the next frame, in the order they were registered");
+        // a moved vehicle keeps its listeners and their order
+        Vehicle moved = std::move(v);
+        rang.clear(); other.stop();
+        moved.alarmTimer = 0;
+        moved.tryToTriggerAlarm(true); frame();
+        check(rang == "ab" && moved.alarmTimer == 0xFF, "a moved vehicle keeps its listeners in order and a stopped script's listener is skipped");
+        Vehicle plain; plain.init(info,0,at,0,0);
+        plain.whenAlarmTriggers(script.call([&rang] { rang += 'z'; }));
+        rang.clear();
+        plain.tryToTriggerAlarm(true); frame();
+        check(rang.empty() && plain.alarmTimer == 0, "a car with no hotwire class has no alarm");
+        plain.setHotWireMode(1); plain.dead_ = true;
+        plain.tryToTriggerAlarm(true); frame();
+        check(rang.empty() && plain.alarmTimer == 0, "a dead car has no alarm");
+        // an explosion's force sets the alarm off (AffectEntities calls TryToTriggerAlarm(false) after the force)
+        Vehicle hit; hit.init(info,0,at,0,0);
+        hit.setHotWireMode(1);
+        hit.whenAlarmTriggers(script.call([&rang] { rang += 'e'; }));
+        const ExplosionBlast blast(at, 0, 0x7000, 0x10000, 0x1000, 0);
+        RandInit(0);
+        hit.explosionHit(blast, false); frame();
+        check(rang == "e" && hit.alarmTimer == 0xFF, "an explosion that pushes a parked generated car sets its alarm off");
     }
     static void lockedDoors() {
         // cVehicle::DamageDoors: a locked car keeps its four doors on, while the hatch can still come off
@@ -3690,7 +3739,7 @@ int main() {
     completionPercentages();
     InteriorTestAccess::run(); GarageTestAccess::run(); ScriptGarageTestAccess::run(); ScreenFadeTestAccess::run(); DoorTestAccess::run(); SafehouseTestAccess::run(); playerFrameIntegration(); vehicleEntry();
     PlayerTestAccess::fightIdle(); SoundTestAccess::run(); CollisionTestAccess::run(); CollisionTestAccess::cameraTests(); CollisionTestAccess::minigameCamTests(); PropTestAccess::run(); PropDynamicsTestAccess::run();
-    farDistance(); networkGoTo(); slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::lockedDoors(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); sinkingCarHelp(); straightLineDriving(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();
+    farDistance(); networkGoTo(); slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::alarm(); VehicleTestAccess::lockedDoors(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); sinkingCarHelp(); straightLineDriving(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();
     Audio_Shutdown();
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

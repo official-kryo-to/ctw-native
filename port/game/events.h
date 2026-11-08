@@ -34,6 +34,12 @@ public:
     CallBackList() = default;
     explicit CallBackList(const CallBack& cb) { add(cb); }
     CallBackList(const CallBackList& o) { *this = o; }
+    // (the port's owners move: the nodes go to the new owner as they are, where a copy would turn their order round)
+    CallBackList(CallBackList&& o) noexcept : flags_(o.flags_), priority_(o.priority_) { o.flags_ = 0; o.priority_ = 0xFF; }
+    CallBackList& operator=(CallBackList&& o) noexcept {
+        if (this != &o) { clear(); flags_ = o.flags_; priority_ = o.priority_; o.flags_ = 0; o.priority_ = 0xFF; }
+        return *this;
+    }
     ~CallBackList() { clear(); }
     CallBackList& operator=(const CallBackList& o);   // the list assignment from a list
     CallBackList& operator=(const CallBack& cb);      // the list assignment from a callback

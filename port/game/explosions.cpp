@@ -103,6 +103,7 @@ void Vehicle::explosionHit(const ExplosionBlast& blast, bool occupiedByPlayer) {
     point[0] += (int32_t)Rand32Critical(0x2000) - 4096;
     point[1] += (int32_t)Rand32Critical(0x2000) - 4096;
     applyWorldForce(point, force, 16);
+    tryToTriggerAlarm(false);   // AffectEntities: after the force, before the damage
     // Explosions currently run after vehicle integration. Consume the impulse here so next Act's settling
     // cannot discard a blast on a parked car before the next integrator pass.
     recalcKinematics();

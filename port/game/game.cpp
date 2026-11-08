@@ -1967,7 +1967,7 @@ bool Game::key(int k) {
 // cPlayer::ApplyDefaultOrders: in the driver's seat of a car that needs hotwiring, the cPlayerInVehicleHotwire task
 // runs the app; cPlayerInVehicleHotwire::OnFinished: hotwired, cHotWire::OnHotwired (the type learnt, a success for
 // the class), ClearIsGeneratedCar and the engine on; given up, the immobiliser fires and the player gets out.
-// (The task's further conditions, vehicle +0x948 bit 5 and player +0x1184 bit 7, and the alarm, are not ported; nor
+// (The task's further conditions, vehicle +0x948 bit 5 and player +0x1184 bit 7, are not ported; nor
 // are medium and hard hotwiring: those cars start as before.)
 void Game::updateHotwire() {
     if (hotwiring.active() || playerCar < 0 || playerSeat != 0 || task.op != CarTask::None || player.dead) return;
@@ -1976,14 +1976,15 @@ void Game::updateHotwire() {
     const int cls = c.hotwireClass;
     const uint32_t uid = c.uid;
     hotwiring.playSfx = [](int sample, int volume) { TheSound().playHud(sample, volume); };
-    hotwiring.timedOut = [this, uid] {   // (cVehicle::TryToTriggerAlarm is not ported) vtable +0x428(false): the engine off
-        for (Vehicle& v : cars) if (v.uid == uid) v.engineOn = false;
+    hotwiring.timedOut = [this, uid] {   // the hotwiring app's Process: TryToTriggerAlarm(true), then vtable +0x428(false): the engine off
+        for (Vehicle& v : cars) if (v.uid == uid) { v.tryToTriggerAlarm(true); v.engineOn = false; }
     };
     const bool showTimer = !suppressHotwireTimer && hotwireAttempts[cls] != 0;
     hotwiring.hud = &hudText;   // the help text (HUDImpl::DisplayHelp: g_HelpText in g_DynamicHud)
     const bool started = hotwiring.start(dataDir, cls, showTimer, [this, uid, cls](bool success, bool quit) {
         Vehicle* car = nullptr;
         for (Vehicle& v : cars) if (v.uid == uid) car = &v;
+        if (quit && car) car->tryToTriggerAlarm(true);   // the hotwire task's Process: EventuallyStartCarAlarm, then he gets out
         if (success && car) {
             hotwireLearnt[car->infoId >> 5 & 3] |= 1u << (car->infoId & 31);
             if (hotwireAttempts[cls] <= 0xE) ++hotwireAttempts[cls];

@@ -25,6 +25,7 @@
 #include <string>
 #include <vector>
 #include "ctw_types.h"
+#include "events.h"
 
 class Collision;
 struct Model;
@@ -138,6 +139,13 @@ public:
     bool carGenerated = false, immobiliserFired = false;
     bool needsHotwiring() const { return hotwireClass != 0 && carGenerated; }   // cVehicle::NeedsHotwiring
     void setHotWireMode(int c) { if (c) carGenerated = true; hotwireClass = c & 3; }   // Vehicle::SetHotWireMode
+    // the alarm: +0x96C its countdown, +0x94C bit 1 Vehicle::SetAlarmOnlyTriggersFromHotWire, and the alarm list of the
+    // vehicle's listener (+0x5E, Vehicle::WhenAlarmTriggers) that cEventManager::Event queues when it goes off
+    bool alarmOnlyFromHotwire = false;
+    uint8_t alarmTimer = 0;
+    CallBackList alarmCallbacks;
+    void whenAlarmTriggers(const CallBack& cb) { alarmCallbacks.add(cb); }   // cVehicle::WhenAlarmTriggers
+    void tryToTriggerAlarm(bool fromHotwire);   // cVehicle::TryToTriggerAlarm
     uint8_t screenTimer = 0xFF;   // +0x99C: 255 while on screen, counting down off screen (cVehicle::ProcessAlways)
     uint32_t uid = 0;         // stable id (the game's entity id byte +0x63 = uid & 0xFF)
     int radioStation = -1;    // station selection stays with the vehicle
