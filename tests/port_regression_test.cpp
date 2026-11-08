@@ -29,6 +29,9 @@ namespace HudText {
 struct HudInfoTestAccess {
     static size_t count(const Hud& hud);
     static bool objectivePending(const Hud& hud);
+    static size_t miscCount(const Hud& hud);
+    static const ScriptText* miscTop(Hud& hud);
+    static void miscRegression();
     static void run();
 };
 }
@@ -645,6 +648,10 @@ struct ParticlesTestAccess {
 };
 
 struct GameTestAccess {
+    static void navigationTexts(Game& g) {
+        g.mainText_.resize(203);
+        g.mainText_[101] = u"Alpha"; g.mainText_[202] = u"Beta";
+    }
     static void snapshot(Game& g) { g.snapshotPoses(); }
     static size_t explosions(const Game& g) { return g.explosions_.size(); }
     static void blastPosition(const Game& g, int32_t out[3]) { std::copy(g.explosions_.front().pos,g.explosions_.front().pos+3,out); }
@@ -652,6 +659,65 @@ struct GameTestAccess {
     static int explosionType(const Game& g) { return g.explosions_.front().type; }
     static int explosionState(const Game& g) { return g.explosions_.front().state; }
     static unsigned cloudCount(const Game& g, const int32_t at[3]) { return g.explosionParticleCount(at); }
+};
+
+struct NavigationTestAccess {
+    static void configure(ZoneManager& zones) {
+        zones.clear();
+        zones.navigation_.rectangles = {{"A",-20,-20,20,20}, {"B",10,-20,30,20}, {"A",40,-20,50,20}};
+        zones.navigationInfo_ = {{101,0,false}, {202,0,false}, {101,0,false}};
+    }
+    static void run() {
+        const auto q = [](int grid) { return grid*5*4096; };
+        ZoneManager zones;
+        configure(zones);
+        check(zones.playerInNewNavigationZone(q(15),0,0) && zones.currentNavigationText(q(15),0,0) == 101,
+              "a first player-zone query emits the localized name of the first containing rectangle");
+        check(zones.textKey(q(25),0) == 202, "an arbitrary navigation query populates the shared recent-zone cache");
+        const int next = zones.navigation_.next;
+        check(!zones.playerInNewNavigationZone(q(15),0,0) && zones.currentNavigationText(q(15),0,0) == 101 &&
+              zones.navigation_.next == next,
+              "a player's own rectangle wins an overlap without advancing the generic query cursor");
+        check(zones.playerInNewNavigationZone(q(25),0,0) && !zones.playerInNewNavigationZone(q(15),0,0) &&
+              zones.currentNavigationText(q(15),0,0) == 202,
+              "moving into the second rectangle retains its name on returning to the overlap");
+        check(zones.playerInNewNavigationZone(q(5),0,1) && zones.currentNavigationText(q(15),0,1) == 101 &&
+              zones.currentNavigationText(q(15),0,0) == 202,
+              "the two reserved player cache slots retain independent overlapping rectangles");
+        check(zones.playerInNewNavigationZone(q(45),0,0) && !zones.playerInNewNavigationZone(q(5),0,0),
+              "changing rectangle without changing its unsigned text key does not publish another caption");
+        check(!zones.playerInNewNavigationZone(q(1000),0,0) && zones.navigation_.recent[0] == -1 &&
+              zones.currentNavigationText(q(1000),0,0) == 143 && zones.playerInNewNavigationZone(q(5),0,0),
+              "leaving all geometry clears the player cache without a caption and re-entry publishes again");
+        check(!zones.playerInNewNavigationZone(q(-20),0,0) && zones.playerInNewNavigationZone(q(20),0,0),
+              "player rectangle tests exclude the low boundary and include the high boundary");
+
+        auto game = std::make_unique<Game>();
+        configure(const_cast<ZoneManager&>(game->traffic.zones()));
+        GameTestAccess::navigationTexts(*game);
+        std::fill(game->player.pos,game->player.pos+3,0);
+        game->player.pos[0] = q(5);
+        game->tick();
+        const auto top = [&] { return HudText::HudInfoTestAccess::miscTop(game->hudText); };
+        check(top() && top()->text == u"Alpha" && top()->frames == 99,
+              "the actual game tick admits the localized zone caption and ages it on the same prephysics frame");
+        game->cutscene = true; game->player.pos[0] = q(25); game->tick();
+        game->cutscene = false; game->tick();
+        check(top() && top()->text == u"Alpha" && top()->frames == 97 &&
+              HudText::HudInfoTestAccess::miscCount(game->hudText) == 1,
+              "a cutscene consumes a real zone transition without deferring its caption until control returns");
+        game->player.pos[0] = q(5); game->tick();
+        game->player.pos[0] = q(25); game->tick();
+        check(top() && top()->text == u"Beta" && top()->frames == 99 &&
+              HudText::HudInfoTestAccess::miscCount(game->hudText) == 3,
+              "a later real zone transition interrupts the misc head while retaining the older caption nodes");
+        game->world.timeCycle().setExtraColours(true);
+        game->player.pos[0] = q(5); game->processNavigationText();
+        game->world.timeCycle().setExtraColours(false);
+        game->processNavigationText();
+        check(top() && top()->text == u"Beta" && HudText::HudInfoTestAccess::miscCount(game->hudText) == 3,
+              "interior extra colours suppress admission and still consume the transition instead of queuing a delayed name");
+    }
 };
 
 struct PropDynamicsTestAccess {
@@ -3308,6 +3374,8 @@ static void appHudLayout() {
 }
 
 size_t HudText::HudInfoTestAccess::count(const HudText::Hud& hud) { return hud.info_.list_.size(); }
+size_t HudText::HudInfoTestAccess::miscCount(const HudText::Hud& hud) { return hud.misc_.list_.size(); }
+const HudText::ScriptText* HudText::HudInfoTestAccess::miscTop(HudText::Hud& hud) { return hud.misc_.top(); }
 bool HudText::HudInfoTestAccess::objectivePending(const HudText::Hud& hud) { return hud.objective_.head() != nullptr; }
 void HudText::HudInfoTestAccess::run() {
         Hud hud;
@@ -3382,6 +3450,58 @@ void HudText::HudInfoTestAccess::run() {
                   std::abs(matrix[5]*384+matrix[13]) < 0.00001f && matrix[10] == -2.f && matrix[15] == 1.f,
                   "zone projection preserves the HUD centre and original depth matrix");
         }
+}
+
+void HudText::HudInfoTestAccess::miscRegression() {
+    Hud hud;
+    const auto add = [&](const std::u16string& text, uint32_t width, uint32_t divisor) {
+        hud.addMiscText(std::make_unique<ScriptText>(),text,width,divisor);
+    };
+    GameText::Fonts().textScale = 2.f;
+    add(u"first",1024,768);
+    auto* first = hud.misc_.top();
+    check(first && first->x == 20 && first->y == 720 && first->font == 5 && first->frames == 100 &&
+          first->total == 100 && first->ortho == 8 && !first->centred && !first->flashing,
+          "misc captions initialize the original coordinates, font, duration and ordinary projection");
+    auto shown = AddImage(nullptr);
+    shown->shadow = AddImage(nullptr);
+    first->sprite = shown;
+    hud.updateMisc(false,0.5f,0); hud.updateMisc(false,0.5f,1);
+    check(first->frames == 100 && !shown->visible && !shown->shadow->visible,
+          "stationary or incoming widescreen bars hide the caption and its shadow without aging the queue");
+    hud.updateMisc(true,0.5f,-1);
+    check(first->frames == 100 && shown->visible && shown->shadow->visible,
+          "outgoing bars show captions immediately while a paused update preserves their timers");
+    hud.updateMisc(false,0.5f,-1);
+    check(first->frames == 99, "outgoing bars allow caption aging even while their amount is positive");
+    add(u"second",1280,720);
+    check(hud.misc_.list_.size() == 2 && hud.misc_.top()->text == u"second" && hud.misc_.top()->x == -150 && !first->sprite,
+          "a new misc caption interrupts the old sprite and retains its queued node at the widescreen-adjusted position");
+    hud.updateMisc(false,0.f,0);
+    check(hud.misc_.top()->frames == 99 && first->frames == 98,
+          "visible misc updates age every node rather than granting a hidden predecessor another full lifetime");
+    hud.displayMisc(u"suppressed",true);
+    check(hud.misc_.list_.size() == 2 && hud.misc_.top()->text == u"second" && hud.misc_.top()->frames == 99,
+          "extra colours reject a new caption without clearing or refreshing the existing queue");
+    hud.printText(u"independent info",0,0,0,100,1024);
+    hud.clearAllPrintTexts();
+    check(hud.info_.list_.empty() && hud.misc_.list_.size() == 2,
+          "clearing script info leaves the miscellaneous caption queue intact");
+    add(u"small",1,1);
+    check(hud.misc_.top()->x == 148, "misc X retains the signed negative-excess correction before its arithmetic shift");
+    add(u"zero second height",1,0);
+    check(hud.misc_.top()->x == 532, "a zero effective second height retains ARM unsigned-division-by-zero result zero");
+    add(u"wrapped width",UINT32_MAX,1);
+    check(hud.misc_.top()->x == 916 && GameText::Fonts().textScale == 2.f,
+          "misc position retains unsigned width overflow without changing the current text scale");
+    GameText::Fonts().textScale = 1.f;
+    Hud lifetime;
+    lifetime.displayMisc(u"ordinary caller",false);
+    for (int i=0;i<99;++i) lifetime.updateMisc(false,0.f,0);
+    check(lifetime.misc_.top() && lifetime.misc_.top()->frames == 1,
+          "a caption survives ninety-nine visible unpaused updates through the real OS-query display path");
+    lifetime.updateMisc(false,0.f,0);
+    check(!lifetime.misc_.top(), "the one-hundredth visible update removes the caption and its sprite");
 }
 
 static void globalFaderFrames() {
@@ -3551,6 +3671,8 @@ int main() {
     stoppingMovement();
     appHudLayout();
     HudText::HudInfoTestAccess::run();
+    HudText::HudInfoTestAccess::miscRegression();
+    NavigationTestAccess::run();
     globalFaderFrames();
     completionPercentages();
     InteriorTestAccess::run(); GarageTestAccess::run(); ScriptGarageTestAccess::run(); ScreenFadeTestAccess::run(); DoorTestAccess::run(); SafehouseTestAccess::run(); playerFrameIntegration(); vehicleEntry();

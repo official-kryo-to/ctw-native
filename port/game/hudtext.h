@@ -275,6 +275,10 @@ public:
     // Save's scoped SetPhoneTextScale / zone-text PrintText / RestorePhoneTextScale(1) sequence.
     void printZoneText(const std::u16string& text, int x, int y, int font, unsigned frames, int wrapWidth, float scale);
     void clearAllPrintTexts() { info_.clear(); } // HUDText::ClearAllPrintTexts
+    // Resolved navigation name; retains allocation and OS-query order before initializing the queue entry.
+    void displayMisc(const std::u16string& text, bool extraColours);
+    // The misc part of UpdateText runs after player zone admission and before physical integration.
+    void updateMisc(bool paused, float widescreenAmount, int8_t widescreenDirection);
     // HUDText::DisplayObjective(text, font, frames, .., clear, ..): font 2, the queue cleared first if asked
     // inBorder: a cutscene running with its widescreen bars coming in or out in full: centred in the bottom bar
     // (inCutscene is the string's +0x25 flag)
@@ -305,7 +309,7 @@ public:
     // just above the middle with a win / lose line up (which then sits at the middle)
     void displayBustedWasted(const std::u16string& text, int font, unsigned frames, bool now, bool clearObjectives);
     // Supported script-text queues precede g_DynamicHud, in the original relative order.
-    // Not ported: UpdateText's dialog, win/lose-reason, mission-name and misc queues, their fade/layout and
+    // Not ported: UpdateText's dialog, win/lose-reason and mission-name queues, their fade/layout and
     // help-input flags (the corresponding native queues, app visibility and script HUD flags are absent).
     void update(bool paused, const int* touch = nullptr, const int* runningAppBottom = nullptr) {
         winLose_.update(paused);
@@ -314,6 +318,8 @@ public:
         layout_.updateAndLayout(paused, touch, runningAppBottom);
     }
 private:
+    void addMiscText(std::unique_ptr<ScriptText> text, const std::u16string& value,
+                     uint32_t screenWidth, uint32_t heightDivisor);
     void addInfoText(const std::u16string& text, int x, int y, int font, unsigned frames, int wrapWidth, unsigned ortho);
     ObjectiveText objective_;
     HelpText help_;
@@ -321,6 +327,7 @@ private:
     ScriptTextQueue winLose_;              // m_WinLoseTextQueue
     ScriptTextQueue bustedWasted_;         // m_BustedWastedTextQueue
     ScriptTextQueue info_;                 // m_InfoTextQueue: its entries may be displayed concurrently
+    ScriptTextQueue misc_;                 // m_MiscTextQueue: latest area name interrupts the previous head
     friend struct HudInfoTestAccess;
 };
 

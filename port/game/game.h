@@ -162,6 +162,7 @@ public:
     LocalArea localArea;
     FrameScheduler::Schedule pedSchedule, carSchedule;   // cPopulationManager +12 (peds) / +14 (vehicles)
     void updateView();                       // cBaseCam::RecalculateMatrix of the game camera
+    void processNavigationText();            // local zone transition and its misc caption, before physics
     void updateSectors();                    // the held sector and cPlayer::UpdateCriticalArea
     void updatePopulation();                 // cPopulationManager::Update
     void updatePopulationAtFocus();          // one bounded generation pass, selected host/client interest

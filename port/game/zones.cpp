@@ -65,6 +65,25 @@ int ZoneManager::Geometry::at(int32_t x, int32_t y) const {   // cZoneMgr::GetZo
     return -1;
 }
 
+// Player lookup for navigation uses the base PlayerZoneJustChanged callback, whose actual target is RET.
+int ZoneManager::Geometry::playerAt(int32_t x, int32_t y, unsigned player) const {
+    const int X = (x >> 12) / 5, Y = (y >> 12) / 5;
+    const auto contains = [&](int index) {
+        const auto& r = rectangles[index];
+        return r.x0 < X && X <= r.x1 && r.y0 < Y && Y <= r.y1;
+    };
+    int found = recent[player];
+    if (found < 0 || !contains(found)) {
+        found = -1;
+        for (int slot = next ? next - 1 : 7; slot != next; slot = slot ? slot - 1 : 7)
+            if (recent[slot] >= 0 && contains(recent[slot])) { found = recent[slot]; break; }
+        if (found < 0) for (size_t i = 0; i < rectangles.size(); ++i)
+            if (contains((int)i)) { found = (int)i; break; }
+    }
+    recent[player] = found;
+    return found;
+}
+
 void ZoneManager::clear() { *this = ZoneManager{}; }
 
 bool ZoneManager::init(const std::string& dataDir) {
@@ -158,6 +177,20 @@ const ZoneManager::NavigationInfo* ZoneManager::navigationAt(int32_t x, int32_t 
 uint16_t ZoneManager::textKey(int32_t x, int32_t y) const {
     const auto* info = navigationAt(x, y); return info ? info->text : 0;
 }
+bool ZoneManager::playerInNewNavigationZone(int32_t x, int32_t y, unsigned player) const {
+    // cNavigationZones::IsPlayerInNewZone: changing rectangle alone does not mean its displayed name changed.
+    const int old = navigation_.recent[player];
+    const int current = navigation_.playerAt(x,y,player);
+    if (current == -1) return false;
+    return old == -1 || navigationInfo_[old].text != navigationInfo_[current].text;
+}
+
+uint16_t ZoneManager::currentNavigationText(int32_t x, int32_t y, unsigned player) const {
+    // cNavigationZones::GetCurentNavTextKey
+    const int index = navigation_.playerAt(x,y,player);
+    return index == -1 ? 143 : navigationInfo_[index].text;
+}
+
 int ZoneManager::affluenceAt(int32_t x, int32_t y) const {
     const auto* info = navigationAt(x, y); return info ? info->affluence : 1;
 }

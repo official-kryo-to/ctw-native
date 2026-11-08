@@ -1409,6 +1409,15 @@ void Game::processDeathWatcher() {
     }
 }
 
+void Game::processNavigationText() {
+    const auto& zones = traffic.zones();
+    if (zones.playerInNewNavigationZone(player.pos[0],player.pos[1],0) && !cutscene) {
+        const auto text = mainText(zones.currentNavigationText(player.pos[0],player.pos[1],0));
+        hudText.displayMisc(text,world.timeCycle().extraColours());
+    }
+    hudText.updateMisc(false,widescreen.amount,widescreen.dir);
+}
+
 void Game::tick() {
     stepBlips();
     snapshotPoses();
@@ -1443,6 +1452,7 @@ void Game::tick() {
         mission->tick(*this);
         if (mission && mission->finished()) { mission.reset(); if (!sequence) unloadSequence(); }   // (its sequences go)
     }
+    processNavigationText();
     radio.update(*this);
     ++frame;
     muzzleFlashes.beginTick();

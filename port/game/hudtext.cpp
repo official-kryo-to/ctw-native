@@ -3,6 +3,7 @@
 // See LICENSE in the repository root.
 #include "hudtext.h"
 #include "gfx/spriteset.h"
+#include "os/os.h"
 #include <cstddef>
 #include <glad/gl.h>
 #include <algorithm>
@@ -843,6 +844,38 @@ void ScriptTextQueue::clear() {
 }
 
 // ---- HUDText ----
+
+void Hud::displayMisc(const std::u16string& text, bool extraColours) {
+    // Not ported: DisplayMisc's numeric mission-text fallback and generic script heap accounting
+    // (the navigation caller resolves a global GXT key and native objects use ordinary C++ ownership).
+    if (extraColours) return;
+    auto t = std::make_unique<ScriptText>();
+    const uint32_t screenWidth = OS_ScreenGetWidth();
+    uint32_t heightDivisor = OS_ScreenGetHeight();
+    if (heightDivisor) heightDivisor = OS_ScreenGetHeight();
+    else heightDivisor = 1;
+    addMiscText(std::move(t),text,screenWidth,heightDivisor);
+}
+
+void Hud::addMiscText(std::unique_ptr<ScriptText> t, const std::u16string& text,
+                      uint32_t screenWidth, uint32_t heightDivisor) {
+    const uint32_t numerator = (screenWidth + (screenWidth << 1)) << 8;
+    const uint32_t virtualWidth = heightDivisor ? numerator / heightDivisor : 0; // ARM UDIV by zero returns zero
+    int32_t excess = (int32_t)(virtualWidth - 0x400u);
+    if (excess < 0) excess = (int32_t)(virtualWidth - 0x3FFu);
+    const int32_t x = (int32_t)(0x14u - (uint32_t)(excess >> 1));
+    t->init(text,x,0x2D0,0x64,5,false,false);
+    misc_.add(std::move(t),true);
+}
+
+void Hud::updateMisc(bool paused, float widescreenAmount, int8_t widescreenDirection) {
+    const bool hidden = widescreenAmount > 0.f && widescreenDirection >= 0;
+    if (auto* text = misc_.top(); text && text->sprite) {
+        // SetSpriteOffset(0,0): these native sprites retain zero offsets; their text position is unchanged.
+        text->sprite->show(!hidden);
+    }
+    if (!hidden) misc_.update(paused);
+}
 
 void Hud::printText(const std::u16string& text, int x, int y, int font, unsigned frames, int wrapWidth) {
     // Not ported: PrintText's flashing mode, generic script-text heap accounting
