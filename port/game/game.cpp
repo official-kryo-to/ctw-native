@@ -1537,7 +1537,7 @@ void Game::tick() {
         Weapons_PlayerFrame(*this, false, 0);   // the weapon timers keep running in a vehicle
         weaponCycle = 0;
         if (playerCar < 0) { // camera updates once after the exit task, as cPlayer::UpdateCamera does
-            camera.update(player.pos, player.heading(), player.vel, &collision);
+            camera.update(player.pos, player.heading(), player.vel, &collision, cutscene);
             finishShortFrame();
             return;
         }
@@ -1709,7 +1709,7 @@ void Game::tick() {
         else carCam.update(c, &collision); // entry switched the active camera during tickTask
     } else if (minigameCam.active()) {   // the minigame camera is the active one (cCamera::SwitchToCam)
         int32_t at[3]; playerFollowPoint(at); minigameCam.update(at, &collision);
-    } else camera.update(player.pos, player.heading(), player.vel, &collision);
+    } else camera.update(player.pos, player.heading(), player.vel, &collision, cutscene);
     updateView();
     updateSectors();
     updatePopulation();

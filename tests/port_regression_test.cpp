@@ -25,6 +25,13 @@ static void check(bool ok, const char* description) {
     if (!ok) { std::fprintf(stderr, "FAIL: %s\n", description); ++failures; }
 }
 
+namespace HudText {
+struct HudInfoTestAccess {
+    static size_t count(const Hud& hud);
+    static void run();
+};
+}
+
 struct VehicleTestAccess {
     static void drive(Vehicle& v, bool gas, bool reverse, int32_t accel) {
         v.engineOn = true; v.b62_ = gas ? 1 : 0; v.gear_ = reverse ? -1 : 1;
@@ -2520,9 +2527,13 @@ struct DoorTestAccess {
 
 struct SafehouseTestAccess {
     static void run() {
+        struct RestoreFollow {
+            bool value = CameraFollowState::enabled();
+            ~RestoreFollow() { CameraFollowState::set(value); }
+        } restoreFollow;
         Game g;
-        std::vector<uint8_t> bytes(2040);
-        std::memcpy(bytes.data(),"CTWSH002",8);
+        std::vector<uint8_t> bytes(2048);
+        std::memcpy(bytes.data(),"CTWSH003",8);
         Safehouses::Info entries[21]{};
         for (int i = 0; i < 21; ++i) {
             entries[i].index = i; entries[i].status = 3;
@@ -2537,7 +2548,60 @@ struct SafehouseTestAccess {
         std::memcpy(bytes.data()+2024,offset,sizeof offset);
         const int32_t doorOffset[2] = {0,10*4096};
         std::memcpy(bytes.data()+2032,doorOffset,sizeof doorOffset);
+        const int32_t placementOffset[2] = {0x1001,-0x2001};
+        std::memcpy(bytes.data()+2040,placementOffset,sizeof placementOffset);
         check(g.safehouses.load(bytes), "all synthetic safehouse definitions load without game data");
+        for (int index : {0,7,8}) {
+            auto placed = std::make_unique<Game>();
+            CollisionTestAccess::propScene(*placed,(index == 0 ? 6 : 2)*4096);
+            Safehouses::Info entry = entries[index];
+            entry.marker[0] = placed->player.pos[0]; entry.marker[1] = placed->player.pos[1]; entry.marker[2] = 9*4096;
+            entry.heading = -69;
+            auto positioning = bytes;
+            std::memcpy(positioning.data()+8+index*sizeof entry,&entry,sizeof entry);
+            check(placed->safehouses.load(positioning), "placement regression loads synthetic extended safehouse definitions");
+            placed->safehouses.active_ = index;
+            placed->player.vel[0]=7000; placed->player.vel[1]=-9000; placed->player.vel[2]=11000;
+            placed->scriptWalk.on = true;
+            placed->safehouses.positionAtDoor(*placed);
+            check(placed->player.fwd[0] == -3823 && placed->player.fwd[1] == 1468 &&
+                  placed->player.pos[0] == entry.marker[0]+9114 && placed->player.pos[1] == entry.marker[1]+886,
+                  "forced placement uses quantized heading and shifts each offset product before summing");
+            check(placed->player.pos[2] == 0 && !placed->player.vel[0] && !placed->player.vel[1] && !placed->player.vel[2] &&
+                  !placed->scriptWalk.on,
+                  "ordinary placement probes below a high roof while houses seven and eight bypass nonzero ground heights");
+            placed->player.pos[2] = 4096;
+            placed->player.collisionProof = true; placed->player.playerControlled = false;
+            PlayerTestAccess::requireFullIntegration(placed->player);
+            placed->player.advance(&placed->collision,false);
+            check(placed->player.pos[2] == (index == 0 ? 0 : 4096),
+                  "houses seven and eight disable force-grounding for subsequent collision-proof movement");
+        }
+        for (bool sea : {false,true}) {
+            auto groundResult = std::make_unique<Game>();
+            if (sea) { CollisionTestAccess::propScene(*groundResult); CollisionTestAccess::sea(*groundResult); }
+            auto definition = bytes;
+            auto entry = entries[0];
+            entry.marker[0] = groundResult->player.pos[0]; entry.marker[1] = groundResult->player.pos[1];
+            std::memcpy(definition.data()+8,&entry,sizeof entry);
+            check(groundResult->safehouses.load(definition), "ground-result placement uses synthetic definitions");
+            groundResult->safehouses.active_ = 0;
+            groundResult->safehouses.positionAtDoor(*groundResult);
+            check(groundResult->player.pos[2] == (sea ? -0x7800 : 0x4000),
+                  "placement consumes the original ground result directly, including loaded sea and absent-sector probe height");
+        }
+        {
+            auto old = bytes; old.resize(2040); std::memcpy(old.data(),"CTWSH002",8);
+            auto unavailable = std::make_unique<Game>();
+            check(unavailable->safehouses.load(old), "older definitions still support markers and sale handlers");
+            unavailable->safehouses.active_ = 0;
+            const int32_t at[3] = {123,456,789};
+            std::copy(at,at+3,unavailable->player.pos);
+            unavailable->safehouses.save(*unavailable,true);
+            check(unavailable->safehouses.state_ == Safehouses::kPlacementBoundary && !unavailable->cutscene &&
+                  unavailable->blips.empty() && std::equal(at,at+3,unavailable->player.pos),
+                  "missing placement extraction stops forced entry before marker, control or position effects");
+        }
         for (int index : {0,7,8}) {
             auto ground = std::make_unique<Game>();
             check(ground->safehouses.load(bytes), "safehouse completion uses synthetic definitions");
@@ -2563,6 +2627,7 @@ struct SafehouseTestAccess {
             house.forced_ = true;
             cancelled->cutscene = cancelled->scriptCutscene = true;
             house.walkOut(*cancelled);
+            cancelled->hudText.printText(u"retained",0,0,0,0,1024);
             auto retained = DoorTestAccess::completion(house.door_);
             check(retained && house.waitFrames_ > 0, "walk-out installs its retained child callback and fade countdown");
             house.cleanup(*cancelled);
@@ -2573,9 +2638,13 @@ struct SafehouseTestAccess {
             check(cancelled->cutscene && cancelled->scriptCutscene && house.forced_ &&
                   house.state_ == Safehouses::kLeaving && !house.door_.active() && cancelled->doors.empty(),
                   "a child door still releases itself after parent Stop without invoking the expired save continuation");
+            check(HudText::HudInfoTestAccess::count(cancelled->hudText) == 1,
+                  "an expired save continuation cannot clear a surviving info-text queue");
             house.walkOut(*cancelled);
             DoorTestAccess::finish(*cancelled,house.door_);
             check(!cancelled->cutscene && !house.forced_, "a newly bound continuation remains valid after Stop");
+            check(HudText::HudInfoTestAccess::count(cancelled->hudText) == 0,
+                  "a valid save-finished continuation clears the real info-text queue");
         }
         {
             namespace fs = std::filesystem;
@@ -2612,10 +2681,13 @@ struct SafehouseTestAccess {
                   "the forced load continuation does not apply ordinary save rewards");
             reward->screenFade.toBlack(1); reward->screenFade.tick();
             reward->safehouses.save(*reward,false);
+            check(!CameraFollowState::enabled(), "ordinary safehouse entry suspends camera following before its door continuation");
             DoorTestAccess::finishNextTick(reward->safehouses.door_);
             reward->safehouses.tick(*reward);
             check(reward->safehouses.state_ == Safehouses::kLeaving && reward->safehouses.waitFrames_ == 5,
                   "an entry door completion keeps all five newly scheduled walk-out delay frames");
+            check(HudText::HudInfoTestAccess::count(reward->hudText) == 0,
+                  "DoSave clears the entry caption before applying the ordinary save continuation");
             for (int i=0;i<4;++i) reward->safehouses.tick(*reward);
             reward->screenFade.tick();
             check(reward->safehouses.waitFrames_ == 1 && reward->screenFade.fullyFaded(),
@@ -2623,6 +2695,7 @@ struct SafehouseTestAccess {
             reward->safehouses.tick(*reward); reward->screenFade.tick();
             check(reward->safehouses.waitFrames_ == 0 && !reward->screenFade.fullyFaded(),
                   "ordinary walk-out starts its fade on the fifth subsequent tick");
+            check(CameraFollowState::enabled(), "the walk-out delay resumes camera following when its timer fires");
             reward->safehouses.active_ = 7;
             reward->safehouses.walkOut(*reward);
             check(reward->safehouses.waitFrames_ == 0x15, "only index seven retains the twenty-one-frame walk-out delay");
@@ -2634,6 +2707,8 @@ struct SafehouseTestAccess {
             check(fadeProbe->safehouses.load(bytes), "save-fade regression uses synthetic safehouse definitions");
             fadeProbe->safehouses.active_=0;
             fadeProbe->safehouses.save(*fadeProbe,false);
+            check(HudText::HudInfoTestAccess::count(fadeProbe->hudText) == 1,
+                  "normal safehouse entry creates its timed info caption before the door finishes");
             for (int frame=0;frame<10;++frame) {
                 fadeProbe->screenFade.tick();
                 fadeProbe->secondaryFade.tick();
@@ -2898,6 +2973,10 @@ struct SafehouseTestAccess {
 };
 
 static void forceGrounding() {
+    Player quantized;
+    quantized.setHeading(-25024);
+    check(quantized.fwd[0] == -2769 && quantized.fwd[1] == -3018,
+          "upright heading uses the original shifted sine argument rather than an independently evaluated cosine");
     for (int mode = 0; mode < 6; ++mode) {
         auto game = std::make_unique<Game>();
         CollisionTestAccess::propScene(*game);
@@ -2927,6 +3006,82 @@ static void forceGrounding() {
         check(game->player.pos[2] == 4096+0x2800,
               "a missing sector preserves GetGround's input probe height, distinct from the loaded sea sentinel");
     }
+}
+
+static void cameraFollowing() {
+    struct RestoreFollow {
+        bool value = CameraFollowState::enabled();
+        ~RestoreFollow() { CameraFollowState::set(value); }
+    } restoreFollow;
+    const int32_t origin[3]{}, still[3]{}, moved[3] = {40*4096,-20*4096,0};
+    CameraFollowState::set(false);
+    FollowPedCam frozen;
+    frozen.reset(origin,0);
+    int32_t before[3], after[3]; frozen.position(before);
+    frozen.update(moved,0x4000,still,nullptr,true); frozen.position(after);
+    check(std::equal(before,before+3,after) && frozen.yaw == 0,
+          "disabled following leaves the ordinary on-foot camera fixed despite a moved target");
+    for (bool cutscene : {false,true}) {
+        FollowPedCam smooth; smooth.reset(origin,0); smooth.requestSmoothBehind();
+        smooth.update(origin,0x4000,still,nullptr,cutscene);
+        check(smooth.yaw == (cutscene ? 1638 : 910),
+              "a smooth-behind request turns a stationary target while follow is disabled, with the cutscene step limit");
+    }
+    FollowPedCam threshold; threshold.reset(origin,0); threshold.requestSmoothBehind();
+    threshold.update(moved,0xE39,still,nullptr,true);
+    threshold.position(after);
+    check(threshold.yaw == 0 && std::equal(before,before+3,after),
+          "a behind request below the exact heading threshold keeps a disabled camera fixed");
+    threshold.requestSmoothBehind(); threshold.update(moved,0xE3A,still,nullptr,true);
+    check(threshold.yaw != 0, "the heading threshold itself admits the smooth-behind request");
+    FollowPedCam opposite; opposite.reset(origin,0); opposite.requestSmoothBehind();
+    opposite.update(origin,(int16_t)0x8000,still,nullptr,true);
+    check(opposite.yaw == 60076, "an opposite heading doubles the smooth turn limit and quarters its divisor");
+    FollowPedCam walking; walking.reset(origin,0); walking.requestSmoothBehind();
+    walking.update(origin,0x4000,still,nullptr,false);
+    const uint16_t walkingYaw = walking.yaw;
+    walking.update(moved,0x4000,still,nullptr,false);
+    walking.update(moved,0x7000,still,nullptr,false);
+    check(walking.yaw == walkingYaw, "moving the player cancels a smooth-behind override outside a cutscene");
+    FollowPedCam snapshot, control;
+    snapshot.reset(origin,0); control.reset(origin,0);
+    snapshot.requestSmoothBehind(); control.requestSmoothBehind();
+    snapshot.update(origin,0x4000,still,nullptr,true); control.update(origin,0x4000,still,nullptr,true);
+    for (int i=0;i<5;++i) {
+        snapshot.update(moved,0x4000,still,nullptr,true);
+        control.update(origin,0x4000,still,nullptr,true);
+    }
+    snapshot.position(before); control.position(after);
+    check(snapshot.yaw == control.yaw && std::equal(before,before+3,after),
+          "a cutscene behind turn retains its original target snapshot while ordinary following is suspended");
+    FollowPedCam release; release.reset(origin,0); release.requestSmoothBehind();
+    for (int i=0;i<120;++i) release.update(origin,0x4000,still,nullptr,true);
+    release.position(before); const uint16_t releasedYaw = release.yaw;
+    release.update(moved,0x7000,still,nullptr,true); release.position(after);
+    check(release.yaw == releasedYaw && std::equal(before,before+3,after),
+          "a completed behind turn releases its override and the disabled camera stays fixed again");
+    CameraFollowState::set(true);
+    release.update(moved,0x7000,still,nullptr,true); release.position(after);
+    check(!std::equal(before,before+3,after), "reenabling following resumes the live camera position spring");
+
+    Vehicle vehicle; vehicle.init(VehicleInfo{},0,origin,0,0);
+    FollowCarCam car; car.setBehind(vehicle); car.position(before);
+    vehicle.pos[0] = moved[0];
+    CameraFollowState::set(false); car.update(vehicle,nullptr); car.position(after);
+    check(std::equal(before,before+3,after), "the same follow flag suspends the ordinary vehicle camera");
+    CameraFollowState::set(true); car.update(vehicle,nullptr); car.position(after);
+    check(!std::equal(before,before+3,after), "the vehicle camera resumes when following is restored");
+
+    Collision empty;
+    MinigameCam minigame;
+    const int32_t eye[3] = {0,-20*4096,30*4096}, direction[3] = {4096,0,0};
+    minigame.start(empty,eye,0,55000,direction,10*4096,origin,true,0);
+    minigame.position(before); const int16_t initialFov = minigame.fov();
+    CameraFollowState::set(false); minigame.update(origin,nullptr); minigame.position(after);
+    check(std::equal(before,before+3,after) && minigame.fov() == initialFov,
+          "disabled following also suspends the minigame slide and FOV progression");
+    CameraFollowState::set(true); minigame.update(origin,nullptr);
+    check(minigame.fov() != initialFov, "restoring following resumes the minigame interpolation");
 }
 
 static void stoppingMovement() {
@@ -2977,6 +3132,82 @@ static void appHudLayout() {
           "an app-aligned layout falls back to its top margin when no app is running");
 }
 
+size_t HudText::HudInfoTestAccess::count(const HudText::Hud& hud) { return hud.info_.list_.size(); }
+void HudText::HudInfoTestAccess::run() {
+        Hud hud;
+        hud.printText(u"first",8,20,0,1,1024);
+        hud.printText(u"second",12,30,0x101,3,1024);
+        check(hud.info_.list_.size() == 2 && hud.info_.top()->text == u"first",
+              "info prints retain their insertion order while both entries are active");
+        check(hud.info_.list_.back()->font == 1, "script text stores only the low byte of its font argument");
+        hud.update(true);
+        check(hud.info_.top()->frames == 1 && hud.info_.list_.back()->frames == 3,
+              "paused HUD updates preserve every info-text timer");
+        hud.update(false);
+        check(hud.info_.list_.size() == 1 && hud.info_.top()->text == u"second" && hud.info_.top()->frames == 2,
+              "info texts expire independently rather than waiting behind the head's lifetime");
+        hud.printText(u"indefinite",0,0,0,0,1024);
+        hud.update(false); hud.update(false);
+        check(hud.info_.list_.size() == 1 && hud.info_.top()->text == u"indefinite" &&
+              hud.info_.top()->total == 0 && hud.info_.top()->frames == 65534,
+              "zero-duration info survives with the original wrapping sixteen-bit countdown");
+        auto banner = std::make_unique<ScriptText>();
+        banner->init(u"banner",0,0,10,0,false,false);
+        hud.winLose_.add(std::move(banner),false);
+        hud.clearAllPrintTexts();
+        check(hud.info_.list_.empty() && hud.winLose_.top() && hud.winLose_.top()->text == u"banner",
+              "ClearAllPrintTexts clears info text without removing the win/lose queue");
+        Hud objectives;
+        objectives.displayObjective(u"first objective",1000,true);
+        objectives.displayObjective(u"later objective",1000,false);
+        objectives.objective_.head()->keep = true;
+        objectives.deleteCurrentObjective();
+        check(objectives.objective_.head() && objectives.objective_.head()->text == u"later objective",
+              "deleting an objective without a current entry plucks only the queue head, including a kept entry");
+        int width=0,height=0;
+        for (int i=0;i<30 && !objectives.objective_.current();++i)
+            objectives.objective_.updateDimensions(width,height,0,false);
+        check(objectives.objective_.current() != nullptr, "a synthetic objective becomes current without game fonts");
+        if (auto* current = objectives.objective_.current()) {
+            current->keep = true;
+            objectives.deleteCurrentObjective();
+            check(current->frames == 1 && current->keep,
+                  "deleting the current objective expires its timer without changing its keep flag");
+        }
+        Hud collapsing;
+        collapsing.displayObjective(u"queued",1000,true);
+        collapsing.objective_.beginCollapse();
+        collapsing.deleteCurrentObjective();
+        check(collapsing.objective_.head() && collapsing.objective_.head()->text == u"queued",
+              "objective deletion preserves a pending queue head during collapse");
+        Hud empty;
+        empty.deleteCurrentObjective();
+        check(!empty.objective_.current() && !empty.objective_.head(), "deleting an absent objective has no effect");
+        GameText::Fonts().textScale = 2.f;
+        hud.printZoneText(u"zone",8,133,0,210,1024,1.5f);
+        check(hud.info_.top()->ortho == 0x20 && hud.info_.top()->frames == 210 && GameText::Fonts().textScale == 1.f,
+              "zone info captures its separate projection and restores the global text scale after printing");
+        hud.clearAllPrintTexts();
+        std::weak_ptr<Sprite> retained;
+        {
+            ScriptText owned;
+            owned.sprite = AddImage(nullptr);
+            retained = owned.sprite;
+        }
+        check(retained.expired(), "destroying script text also releases its sprite from the retained render list");
+        for (const auto& size : {std::pair<int,int>{1024,768}, {1920,1080}, {800,1000}}) {
+            float matrix[16];
+            ZoneTextProjection(size.first,size.second,matrix);
+            const float pixelX = matrix[0]*(size.first*0.5f), pixelY = matrix[5]*(size.second*0.5f);
+            const float scale = size.first/1024.f;
+            check(std::abs(pixelX-scale) < 0.00001f && std::abs(pixelY-scale) < 0.00001f,
+                  "zone projection scales both screen axes uniformly from the actual screen width");
+            check(std::abs(matrix[0]*512+matrix[12]) < 0.00001f &&
+                  std::abs(matrix[5]*384+matrix[13]) < 0.00001f && matrix[10] == -2.f && matrix[15] == 1.f,
+                  "zone projection preserves the HUD centre and original depth matrix");
+        }
+}
+
 static void scriptCallbackLifetime() {
     int calls = 0;
     std::function<void()> retained;
@@ -3025,8 +3256,10 @@ int main() {
     hotwireIntro();
     scriptCallbackLifetime();
     forceGrounding();
+    cameraFollowing();
     stoppingMovement();
     appHudLayout();
+    HudText::HudInfoTestAccess::run();
     InteriorTestAccess::run(); GarageTestAccess::run(); ScriptGarageTestAccess::run(); ScreenFadeTestAccess::run(); DoorTestAccess::run(); SafehouseTestAccess::run(); playerFrameIntegration(); vehicleEntry();
     PlayerTestAccess::fightIdle(); SoundTestAccess::run(); CollisionTestAccess::run(); CollisionTestAccess::cameraTests(); CollisionTestAccess::minigameCamTests(); PropTestAccess::run(); PropDynamicsTestAccess::run();
     farDistance(); networkGoTo(); slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::lockedDoors(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); sinkingCarHelp(); straightLineDriving(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();

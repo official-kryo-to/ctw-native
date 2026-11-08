@@ -9,6 +9,8 @@
 
 static int fastsin(int a) { return (int)(sinf((float)a * 9.587378e-05f) * 4096.f); }
 static int32_t mulq(int64_t a, int64_t b) { return (int32_t)((a * b) >> 12); }
+static int32_t add32(int32_t a, int32_t b) { return (int32_t)((uint32_t)a + (uint32_t)b); }
+static int32_t sub32(int32_t a, int32_t b) { return (int32_t)((uint32_t)a - (uint32_t)b); }
 static const int32_t kCameraRadius = 0x14CD;   // CameraRadius
 
 void FollowPedCam::reset(const int32_t t[3], int16_t heading) {
@@ -24,6 +26,7 @@ void FollowPedCam::reset(const int32_t t[3], int16_t heading) {
     pitchVel_ = 0;
     obstruction_.reset();
     shake_.clear();
+    behind_ = 0; smoothBehindRequested_ = false;
 }
 
 // cFollowPedCam::CanSeeTargetFromDefaultPos: the line from 2 units above the target to where the camera would
@@ -36,13 +39,18 @@ bool FollowPedCam::canSeeTarget(Collision* col) const {
     return !col->staticLine(a, b, 0x80002200);
 }
 
-// cFollowPedCam::TryToFaceAngle (following the player, not aiming, not in "behind" mode)
+// Ordinary heading follow and the supported smooth-behind turn, without the generic virtual-yoke aim modes.
 void FollowPedCam::tryToFaceAngle(int16_t pedHeading, const int32_t v[3], int div, int maxStep) {
-    int64_t speed2 = ((int64_t)v[0] * v[0] + (int64_t)v[1] * v[1] + (int64_t)v[2] * v[2]) >> 12;
-    if (speed2 < 0x28) return;   // only while the ped moves
+    if (!behind_) { // smooth-behind also turns a stationary ped's camera
+        uint64_t square = 0;
+        for (int i = 0; i < 3; ++i) square += (uint64_t)((int64_t)v[i] * v[i]);
+        if ((int32_t)(uint32_t)(square >> 12) < 0x28) return;
+    }
     int32_t diff = (int16_t)(pedHeading - (int16_t)yaw);
     int32_t absd = std::abs(diff);
-    if (absd > 0x7C72) { maxStep = 1; div = 1; }   // nearly opposite: don't swing round
+    if (behind_) {
+        if (((unsigned)absd >> 3) >= 0xE39u) { maxStep *= 2; div >>= 2; }
+    } else if (absd > 0x7C72) { maxStep = 1; div = 1; }   // nearly opposite: don't swing round
     int32_t step = diff;
     if ((int16_t)div < absd) {
         int16_t d = (int16_t)div;
@@ -51,13 +59,29 @@ void FollowPedCam::tryToFaceAngle(int16_t pedHeading, const int32_t v[3], int di
     }
     if (step > maxStep) step = maxStep;
     if (step < -maxStep) step = -maxStep;
+    if (behind_ && std::abs(step) <= 0x27) behind_ = 0;
     yaw = (uint16_t)(yaw + step);
 }
 
-void FollowPedCam::update(const int32_t t[3], int16_t pedHeading, const int32_t pedVel[3], Collision* col) {
+void FollowPedCam::update(const int32_t t[3], int16_t pedHeading, const int32_t pedVel[3], Collision* col,
+                          bool inCutscene) {
+    // SetBehindPlayer(1) queues request two. The manager consumes it before the active camera's Update.
+    // Its smooth follow-ped branch snapshots the target and enables mode two only beyond the heading threshold.
+    if (smoothBehindRequested_) {
+        smoothBehindRequested_ = false;
+        const int32_t delta = (int16_t)(yaw - (uint16_t)pedHeading);
+        if (std::abs(delta) >= 0xE3A) {
+            behind_ = 2;
+            for (int i = 0; i < 3; ++i) target_[i] = t[i];
+        }
+    }
+    // Not ported: Update's player follow-enable byte, yoke/aim overrides, mode-one behind turns, FOV/roll
+    // relaxation, original normalized-vector pitch tests and pending base-camera tweens; generic manager
+    // camera selection/control interfaces remain absent.
+    if (!CameraFollowState::enabled() && !behind_) return;
     int32_t old[3] = {pos_[0], pos_[1], pos_[2]};
 
-    // pitch target (cFollowPedCam::Update)
+    // The existing pitch target path follows the shared follow/behind admission above.
     int32_t pitchTarget;
     bool canSee = canSeeTarget(col);
     if (canSee) pitchTarget = 55000;
@@ -79,19 +103,25 @@ void FollowPedCam::update(const int32_t t[3], int16_t pedHeading, const int32_t 
     pitchVel_ = mulq(diff, 399) + mulq(pitchVel_, 0x7CE);
     pitch_ = (uint16_t)(pitch_ + (int16_t)(pitchVel_ >> 12));
 
-    for (int i = 0; i < 3; ++i) target_[i] = t[i];
+    if (behind_ && !inCutscene &&
+        (target_[0] != t[0] || target_[1] != t[1] || target_[2] != t[2])) behind_ = 0;
+    if (CameraFollowState::enabled()) for (int i = 0; i < 3; ++i) target_[i] = t[i];
 
     // ProcessFacingWander: turn (the player's third of the step), then the position spring
-    int div = canSee ? 2 : 3, maxStep = canSee ? 100 : 300;
-    tryToFaceAngle(pedHeading, pedVel, div, maxStep / 3);
-    const int32_t gain = 0x333;
+    const bool behind = behind_ != 0;
+    int div = behind ? 10 : canSee ? 2 : 3, maxStep = behind ? 0xAAA : canSee ? 100 : 300;
+    tryToFaceAngle(pedHeading, pedVel, div, inCutscene ? maxStep : maxStep / 3);
+    const int32_t gain = behind ? 0x666 : 0x333;
     int s = fastsin((int16_t)yaw), c = fastsin((int16_t)yaw + 0x4000);
     int cp = std::abs(fastsin((int16_t)pitch_ + 0x4000));
-    int32_t vz = mulq((int64_t)(target_[2] + height - pos_[2]) + 0x2000, gain << 1) + mulq(vel_[2], 0x38D);
-    int32_t vx = mulq(gain, (int64_t)(target_[0] - pos_[0]) + mulq((int64_t)cp * -0x18, s)) + mulq(vel_[0], 0x38D);
-    int32_t vy = mulq(gain, (int64_t)(target_[1] - pos_[1]) + mulq((int64_t)cp * -0x18, c)) + mulq(vel_[1], 0x38D);
+    const int32_t dz = add32(sub32(add32(target_[2],height),pos_[2]),0x2000);
+    const int32_t dx = add32(sub32(target_[0],pos_[0]),mulq((int64_t)cp * -0x18,s));
+    const int32_t dy = add32(sub32(target_[1],pos_[1]),mulq((int64_t)cp * -0x18,c));
+    int32_t vz = add32(mulq(dz,gain << 1),mulq(vel_[2],0x38D));
+    int32_t vx = add32(mulq(gain,dx),mulq(vel_[0],0x38D));
+    int32_t vy = add32(mulq(gain,dy),mulq(vel_[1],0x38D));
     vel_[0] = vx; vel_[1] = vy; vel_[2] = vz;
-    int32_t want[3] = {pos_[0] + vx, pos_[1] + vy, pos_[2] + vz};
+    int32_t want[3] = {add32(pos_[0],vx),add32(pos_[1],vy),add32(pos_[2],vz)};
 
     // keep the camera out of buildings: sweep old -> new, slide along what it hits (up to 4 times)
     int32_t from[3] = {old[0], old[1], old[2]}, contact[3], n[3];
@@ -109,9 +139,9 @@ void FollowPedCam::update(const int32_t t[3], int16_t pedHeading, const int32_t 
         }
     }
     pos_[0] = want[0]; pos_[1] = want[1]; pos_[2] = want[2];
-    obstruction_.recover(t, pos_, col);
+    if (CameraFollowState::enabled()) obstruction_.recover(t, pos_, col);
     obstruction_.count(t, pos_, true, col);
-    shake_.apply(pos_); // cBaseCam::Update: after the follow/collision pass, before RecalculateMatrix
+    shake_.apply(pos_); // Base-camera shake follows the follow/collision pass, before matrix recalculation.
 }
 
 void FollowPedCam::position(float out[3]) const {

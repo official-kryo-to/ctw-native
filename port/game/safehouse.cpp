@@ -4,6 +4,7 @@
 #include "safehouse.h"
 #include "game.h"
 #include "os/datafile.h"
+#include "os/os.h"
 #include <algorithm>
 #include <cstring>
 #include <cmath>
@@ -30,6 +31,11 @@ int32_t distance(const int32_t a[3], const int32_t b[3]) {
     return (int32_t)(uint32_t)std::sqrt((double)distanceSquared(a,b,3));
 }
 int32_t fastSine(int a) { return (int32_t)(sinf((float)a * 9.587378e-05f) * 4096.f); }
+bool screenRatioGreater(float bound) {
+    const float width = (float)OS_ScreenGetWidth();
+    const float height = (float)OS_ScreenGetHeight();
+    return width/height > bound;
+}
 
 int16_t angle16(int degrees) { return (int16_t)(degrees * 0xB6); }   // SimpleMover::SetHeading
 
@@ -65,7 +71,8 @@ bool Safehouses::load(const std::string& dataDir) {
 }
 
 bool Safehouses::load(const std::vector<uint8_t>& bytes) {
-    if (bytes.size() != 2040 || std::memcmp(bytes.data(), "CTWSH002", 8)) return false;
+    const bool placement = bytes.size() == 2048 && !std::memcmp(bytes.data(), "CTWSH003", 8);
+    if (!placement && (bytes.size() != 2040 || std::memcmp(bytes.data(), "CTWSH002", 8))) return false;
     Info entries[21];
     std::memcpy(entries, bytes.data()+8, sizeof entries);
     for (int i = 0; i < 21; ++i)
@@ -76,6 +83,8 @@ bool Safehouses::load(const std::vector<uint8_t>& bytes) {
     std::memcpy(doorHeading_, bytes.data()+1940, sizeof doorHeading_);
     std::memcpy(saleOffset_, bytes.data()+2024, sizeof saleOffset_);
     std::memcpy(doorOffset_, bytes.data()+2032, sizeof doorOffset_);
+    placementLoaded_ = placement;
+    if (placement) std::memcpy(placementOffset_, bytes.data()+2040, sizeof placementOffset_);
     count_ = 21; loaded_ = true;
     reset();
     return true;
@@ -397,42 +406,86 @@ void Safehouses::forcePlayerStart(Game& game) {
 }
 
 void Safehouses::save(Game& game, bool forced) {
+    if (forced && !placementLoaded_) {
+        // Exact forced-entry placement needs the extracted local offset from CTWSH003.
+        state_ = kPlacementBoundary;
+        return;
+    }
     stopCallbacks();
     if (!loaded_) { state_ = kMarkerBoundary; return; } // owned marker needs the extracted heading offset
     setupDoorMarker(game);
+    game.hudText.clearAllPrintTexts();
+    game.hudText.deleteCurrentObjective();
     for (RadarBlip& b : game.blips) if (b.id == kBlip) { b.inWorld = false; b.onRadar = false; } // style 3
     game.cutscene = game.scriptCutscene = true;   // StartCutscene(true)
     game.widescreen.set(true);
     if (forced) {
-        // Not ported: PutPlayerAtSafehouseDoor's index7/8 force-ground clear and fixed offset/ground placement
-        // (the existing forced-entry placement below remains a separate dependency).
-        // the player at the marker facing out, then PutPlayerAtSafehouseDoor: 7 units behind it, on the ground
-        std::copy(current().marker, current().marker + 3, game.player.pos);
-        game.player.setHeading(angle16(current().heading));
-        const float r = angle16(current().heading) * 9.587378e-05f;
-        game.player.pos[0] = current().marker[0] - (int32_t)(std::sin(r) * 0x7000);
-        game.player.pos[1] = current().marker[1] - (int32_t)(std::cos(r) * 0x7000);
-        game.player.placeOnGround(&game.collision);
-        game.scriptWalk.on = false;   // Ped::ClearAllOrders
+        positionAtDoor(game);
         doSave(game, true);
         return;
     }
+    CameraFollowState::set(false);
+    game.camera.requestSmoothBehind();
     // Save passes (10,true,false): the camera selects player +0x1168, leaving the world fade at +0x114C alone.
-    // Not ported: Save's remaining AI/control/occupancy, camera positioning, PDA text and fallback callbacks
+    // Not ported: Save's remaining AI/control/occupancy, act-structure save refresh, camera-manager restoration,
+    // forced last-vehicle relocation, PDA control/text and fallback callbacks
     // (the legacy native save continuation lacks those dependencies; this corrects only its selected fade).
     game.secondaryFade.toBlack(10);
+    // Original comparison immediates: 0x3FE66666 (1.8f), then 0x3FAB851F (1.34f).
+    const bool veryWide = screenRatioGreater(1.8f);
+    const int x = veryWide ? 0xE : 8;
+    const int y = veryWide ? 0x99 : screenRatioGreater(1.34f) ? 0x85 : 0x5D;
+    const uint32_t zone = game.traffic.zones().textKey(game.player.pos[0],game.player.pos[1]);
+    // Supported phone UI uses SetPhoneTextScale's second argument. Not ported: tablet form selection
+    // (the native platform has no OS_SystemForm ownership; its existing camera/font UI profile is phone).
+    game.hudText.printZoneText(game.mainText(zone),x,y,0,0xD2,0x400,1.5f);
     state_ = kEntering;
     door_.start(game, doorPos_[active_], doorHeading_[active_], DoorHandler::kEnter,
                 doorCallbacks_.bind([this, &game] { doSave(game, false); }), true);
 }
 
+void Safehouses::positionAtDoor(Game& game) {
+    // Not ported: positionAtDoor's generic ped-placement safety/entity clearing, vehicle routing and sector
+    // hooks (native interfaces absent). This preserves the supported on-foot position and DeadStop effects.
+    Player& player = game.player;
+    std::copy(current().marker,current().marker+3,player.pos);
+    player.deadStop();
+    player.setHeading(angle16(current().heading));
+    // Entity's world offset shifts each signed product logically before adding its low word to the position.
+    const auto component = [](int32_t local, int32_t basis) {
+        return (uint32_t)((uint64_t)((int64_t)local*basis) >> 12);
+    };
+    const int32_t s = player.fwd[0], c = player.fwd[1];
+    int32_t at[3] = {
+        (int32_t)((uint32_t)player.pos[0] + component(placementOffset_[0],c) + component(placementOffset_[1],s)),
+        (int32_t)((uint32_t)player.pos[1] + component(placementOffset_[0],-s) + component(placementOffset_[1],c)),
+        player.pos[2]
+    };
+    if ((uint32_t)active_-7u <= 1u) {
+        at[2] = 0;
+        player.forcePedOnGround(false);
+    } else {
+        const int32_t probeZ = 0x4000;
+        const Collision::Ground ground = game.collision.ground(at[0]/4096.f,at[1]/4096.f,probeZ/4096.f);
+        at[2] = (int32_t)lroundf(ground.z*4096.f);
+    }
+    // Not ported: ClearAllOrders' task-hub deletion/deferred removal and ApplyDefaultOrders dispatch
+    // (native task-thread ownership is absent). Only the existing native script-walk interruption is retained.
+    game.scriptWalk.on = false;
+    std::copy(at,at+3,player.pos);
+    player.deadStop();
+}
+
 void Safehouses::doSave(Game& game, bool forced) {
     stopCallbacks();
     door_.stopCallbacks();
+    // Not ported: DoSave's generic child-handle/animation release, coming-from-safehouse flag, dealer-type
+    // selection and PDA app handoff (native object ownership and those world/PDA interfaces are absent).
     state_ = kSaving;
     // Keep the hidden door Location alive: SaveCheck obtains its Position after the walk-out.
     game.saveGame.setCurrentSafehouse(active_);   // SaveGameImpl::CurrentSafehouse
     if (!forced) {   // the app's save (SaveSlot), in a safehouse
+        game.hudText.clearAllPrintTexts();
         // Not ported: SaveSlot's PDA/save-result display and AdvanceTime's shadow-chain toggle, phone clock/day
         // refresh and end-of-day email processing (native interfaces absent). The save-context effects follow.
         const int slot = game.saveGame.slot() >= 0 && game.saveGame.slot() < SaveGame::kSlots ? game.saveGame.slot() : 0;
@@ -458,7 +511,8 @@ void Safehouses::walkOut(Game& game) {
     door_.start(game, doorPos_[active_], doorHeading_[active_], DoorHandler::kLeave, doorCallbacks_.bind([this, &game] {
         // SaveFinished enables its force-ground flag only for index8; this does not move the player immediately.
         if (active_ == 8) game.player.forcePedOnGround(true);
-        // Not ported: SaveFinished's print-text clear and separate secondary-fade callback timer
+        game.hudText.clearAllPrintTexts();
+        // Not ported: SaveFinished's separate secondary-fade callback timer
         // (the existing door-completion continuation still lacks the full walk-out state machine).
         if (game.screenFade.level() != 0) game.screenFade.in(30);
         game.cutscene = game.scriptCutscene = false;
@@ -476,8 +530,12 @@ void Safehouses::tick(Game& game) {
     if (buyDue) buyCheck(game);
     else if (setupDue) setup(game);
     door_.tick(game);
-    if (atStart == kLeaving && state_ == kLeaving && waitFrames_ > 0 && --waitFrames_ == 0 && game.screenFade.level() != 0)
-        game.screenFade.in(30);   // DelayFadeOnWalkout: FadeIn(30) while it is black
+    if (atStart == kLeaving && state_ == kLeaving && waitFrames_ > 0 && --waitFrames_ == 0) {
+        // Not ported: DelayFadeOnWalkout's area cleanup, camera-manager restore and independent secondary-fade
+        // callbacks (native entity/task ownership and camera-manager interfaces remain incomplete).
+        if (game.screenFade.level() != 0) game.screenFade.in(30);
+        CameraFollowState::set(true); // DelayFadeOnWalkout resumes following even when no fade was needed.
+    }
     for (int i = 0; i < count_; ++i) if (game.saveGame.safehouseOwned(i)) info_[i].status = 2;
     if (managerWait_ > 0) --managerWait_;
     if (managerWait_ == 0) {

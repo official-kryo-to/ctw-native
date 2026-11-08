@@ -36,7 +36,7 @@ public:
 
 private:
     enum State { kIdle, kWatching, kEntering, kSaving, kLeaving, kForSale, kBuyBoundary, kGarageBoundary,
-                 kSetupOwned, kSaveCheck, kMarkerBoundary, kSaveRetry };
+                 kSetupOwned, kSaveCheck, kMarkerBoundary, kSaveRetry, kPlacementBoundary };
     struct Info {
         int32_t marker[3], heading, delivery[3], deliveryHeading, sign[3], signHeading;
         int32_t price, index, status, garage[3], type;
@@ -66,6 +66,7 @@ private:
     bool inArea(const Game& game) const;    // Save's rectangle about the marker
     bool saveConditions(Game& game) const;  // Save's checks
     void save(Game& game, bool forced);     // Save
+    void positionAtDoor(Game& game);        // supported fixed-point forced-entry placement
     void doSave(Game& game, bool forced);   // DoSave and the app's SaveSlot
     void walkOut(Game& game);               // WalkoutDelay .. SaveFinished
 
@@ -77,6 +78,8 @@ private:
     DoorHandler door_;
     Info initial_[21]{}, info_[21]{};
     int32_t doorPos_[21][3]{}, doorHeading_[21]{}, saleOffset_[2]{}, doorOffset_[2]{};
+    int32_t placementOffset_[2]{};
+    bool placementLoaded_ = false;
     int count_ = 1, active_ = -1, nearest_ = -1, cursor_ = 0, managerWait_ = 0, saleWait_ = 0, buyWait_ = 0;
     bool loaded_ = false, saleMarker_ = false, disabled_ = false;
     bool saleVicinity_ = false, cleanupWatch_ = false;

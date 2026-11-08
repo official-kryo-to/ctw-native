@@ -56,7 +56,7 @@ for opt in O1 O2 Os; do
     grep -q '^shard_tables.bin ' "$work/py.txt"
     grep -q '^shard_tables.bin ' "$work/rs.txt"
     # Both implementations must retain the optimizer's final island tail call, not merely agree on its loss.
-    python3 - "$work/py.txt" <<'PY'
+    python3 - "$work/py.txt" "$work/blob.bin" <<'PY'
 import struct, sys
 row = next(line for line in open(sys.argv[1]) if line.startswith('navigation_tables.bin '))
 table = bytes.fromhex(row.split()[1])
@@ -64,7 +64,8 @@ assert struct.unpack_from('<II', table, 8) == (3, 3)
 assert table[-12:] == struct.pack('<8sI', b'TAILEND', 2)
 row = next(line for line in open(sys.argv[1]) if line.startswith('safehouse_tables.bin '))
 table = bytes.fromhex(row.split()[1])
-assert len(table) == 2040 and table[:8] == b'CTWSH002'
+assert len(table) == 2048 and table[:8] == b'CTWSH003'
+assert table[2040:] == open(sys.argv[2], 'rb').read()[0x1de20:0x1de28]
 row = next(line for line in open(sys.argv[1]) if line.startswith('garage_tables.bin '))
 table = bytes.fromhex(row.split()[1])
 assert len(table) == 456 and table[:8] == b'CTWGAR01'

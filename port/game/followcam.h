@@ -17,6 +17,7 @@
 #include <cstdint>
 #include "cameraobstruction.h"
 #include "camerashake.h"
+#include "camerafollow.h"
 
 class Collision;
 struct WorldCamera;
@@ -25,7 +26,11 @@ class FollowPedCam {
 public:
     void reset(const int32_t target[3], int16_t heading);
     // one 30 fps game frame; pedVel is the ped's velocity (units per second, 20.12)
-    void update(const int32_t target[3], int16_t pedHeading, const int32_t pedVel[3], Collision* col);
+    void update(const int32_t target[3], int16_t pedHeading, const int32_t pedVel[3], Collision* col,
+                bool inCutscene = false);
+    // Not ported: SetCameraBehindTarget's nonsmooth/custom-heading repositioning and manager admission
+    // modes (this native API requests the supported on-foot smooth branch only).
+    void requestSmoothBehind() { smoothBehindRequested_ = true; }
     void toWorldCamera(WorldCamera& out) const;
     void shake(int32_t amplitude, int32_t decay) { shake_.start(amplitude,decay); }
     void shakeOffset(int32_t out[3]) const { shake_.offset(out); }
@@ -43,6 +48,7 @@ public:
         yaw = angle; pitch_ = pitch; pitchVel_ = 0;
         obstruction_.reset(blockedFrames);
         shake_.clear();
+        behind_ = 0; smoothBehindRequested_ = false;
     }
 private:
     bool canSeeTarget(Collision* col) const;
@@ -54,4 +60,6 @@ private:
     int32_t pitchVel_ = 0;                              // +0x140
     CameraObstruction obstruction_;
     CameraShake shake_;
+    uint8_t behind_ = 0;                         // cFollowPedCam +0x149: supported smooth mode two
+    bool smoothBehindRequested_ = false;          // cCamera +0xA request two, before the active camera update
 };

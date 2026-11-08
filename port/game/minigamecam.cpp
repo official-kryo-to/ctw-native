@@ -4,6 +4,7 @@
 #include "minigamecam.h"
 #include "fixedmath.h"
 #include "projectiles.h"
+#include "camerafollow.h"
 #include <cmath>
 
 namespace {
@@ -61,6 +62,9 @@ void MinigameCam::start(Collision& col, const int32_t eye[3], uint16_t yaw, uint
 
 void MinigameCam::update(const int32_t follow[3], Collision* col) {
     if (!active_) return;
+    // Not ported: Update's yoke override and pending base-camera tween admission (native minigames have no
+    // generic virtual-yoke or tween manager). Its ordinary slide pauses with the shared follow flag.
+    if (!CameraFollowState::enabled()) return;
     if (moving_) slide();
     obstruction_.count(follow, eye_, false, col);
 }

@@ -68,8 +68,9 @@ short heading,true,true), enable cycle camera and restore FOV. RestoreCam select
 conditionally inherits the previous camera and deletes it. The existing native minigame-camera restore is
 not an equivalent dependency. ForcePedOnGround(bool) only changes bit29 of cPed+338; that flag and its guarded
 movement consumer are now implemented. Save completion enables it only for index eight and performs no
-immediate ground placement. The forced-entry positioning and index-seven/eight flag clear remain unported;
-see grounding-port.md. StartCutscene/EndCutscene additionally own script-player
+immediate ground placement. Forced entry now uses the extracted offset, absolute four-unit probe and
+index-seven/eight flag clear; generic position/task ownership remains partial. See grounding-port.md and
+safehouse-placement-port.md. StartCutscene/EndCutscene additionally own script-player
 control, ignored-by flags, PDA control, taxi availability, sound fade/comment state and HUD alignment. These
 dependencies remain explicit; no synthetic success or replacement timer is introduced across them.
 

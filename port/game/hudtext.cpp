@@ -51,6 +51,8 @@ uint32_t premultiplied(uint32_t rgb, unsigned a) {
 // screen's aspect about its middle; bit 0 keeps it on the screen's left edge, bit 1 on its right; 4 is the plain
 // 1024 x 768. y is up.
 void ortho(unsigned mode, int width, int height) {
+    // Not ported: OrthoCorrectionBeforeRender's notch offsets and remaining app projection modes
+    // (the native HUD has ordinary modes and the zero-offset zone-text path, without a generic PDA app).
     const int vw = (int)((unsigned)(width * 3 * 256) / (unsigned)(height ? height : 1));
     int t = vw - 0x400;
     if (t < 0) t = vw - 0x3FF;
@@ -59,6 +61,13 @@ void ortho(unsigned mode, int width, int height) {
     if (mode & 2) glOrtho((double)(-(t >> 1) * 2), 1024.0, 0.0, 768.0, 0.0, 1.0);
     else if (mode & 1) glOrtho(0.0, (double)((t >> 1) * 2 + 0x400), 0.0, 768.0, 0.0, 1.0);
     else if (mode & 8) glOrtho((double)(-(t >> 1)), (double)((t >> 1) + 0x400), 0.0, 768.0, 0.0, 1.0);
+    else if (mode & 0x20) {
+        // OrthoAdjust supplies zero app offset. The original caches this mode independently of the other modes.
+        static bool valid = false;
+        static float projection[16];
+        if (!valid) { ZoneTextProjection(width,height,projection); valid=true; }
+        glLoadMatrixf(projection);
+    }
     else glOrtho(0.0, 1024.0, 0.0, 768.0, 0.0, 1.0);
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
@@ -655,11 +664,41 @@ void ScreenToHud(int sx, int sy, int width, int height, int out[2]) {
     out[1] = (int)((int64_t)sy * 768 / (height ? height : 1));
 }
 
+void ZoneTextProjection(int width, int height, float out[16]) {
+    // Mode 0x20's CalcOrthoMatrix path, with OrthoAdjust's zero app offset. Binary scalar reads confirm
+    // the identity entries and centre translations (0x479648=-384, 0x479A30=1, 0x47A2B0=384).
+    // Keep the original affine multiply order, including its multiply followed by two fused adds.
+    const auto multiply = [](float result[16], const float a[16], const float b[16]) {
+        for (int row=0;row<16;row+=4) {
+            for (int col=0;col<3;++col) {
+                float value=a[row+1]*b[4+col];
+                value=std::fmaf(a[row],b[col],value);
+                value=std::fmaf(a[row+2],b[8+col],value);
+                if (row==12) value+=b[12+col];
+                result[row+col]=value;
+            }
+            result[row+3]=row==12 ? 1.f : 0.f;
+        }
+    };
+    const float scale=(float)(uint32_t)width*0.0009765625f;
+    const float yScale=(768.f/(float)(uint32_t)height)*scale;
+    const float translateTo[16]={1,0,0,0,0,1,0,0,0,0,1,0,-512,-384,0,1};
+    const float scaling[16]={scale,0,0,0,0,yScale,0,0,0,0,1,0,0,0,0,1};
+    const float translateBack[16]={1,0,0,0,0,1,0,0,0,0,1,0,512,384,0,1};
+    float first[16], transform[16];
+    multiply(first,translateTo,scaling);
+    multiply(transform,first,translateBack);
+    const float offset=((float)(uint32_t)width-1024.f)*0.5f;
+    const float left=-offset, right=offset+1024.f;
+    const float dx=right-left, dy=768.f, dz=1.f;
+    const float projection[16]={2.f/dx,0,0,0,0,2.f/dy,0,0,0,0,-2.f/dz,0,
+                                -(left+right)/dx,-768.f/dy,-1.f/dz,1};
+    multiply(out,transform,projection);
+}
+
 void Layout::updateAndLayout(bool paused, const int* touch, const int* runningAppBottom) {
     // Not ported: UpdateAndLayout's wanted-star top adjustment and kudos-text placement
     // (native app visibility ownership and kudos layout interfaces are absent).
-    // Not ported: UpdateAndLayout's global-top wanted-star adjustment and final kudos-text placement
-    // (native PDA app/wanted-star visibility and kudos layout interfaces remain incomplete).
     if (state_ == 1) {   // collapse everything for the new alignment
         for (Element* e : elements_) e->beginCollapse();
         state_ = 2;
@@ -735,7 +774,7 @@ void ScriptText::init(const std::u16string& s, int px, int py, unsigned n, int f
     frames = total = (uint16_t)n;
     x = (int16_t)px;
     y = (int16_t)py;
-    font = f;
+    font = (uint8_t)f;
     flashing = flash;
     centred = centre;
     GameText::FontManager& m = GameText::Fonts();
@@ -749,15 +788,15 @@ void ScriptText::init(const std::u16string& s, int px, int py, unsigned n, int f
     }
 }
 
-// cScriptText::Print: the sprite at its place, centred in its width if asked, style 0, in the 1024 x 768 HUD
-// (cScriptText::bUseZonesHack is false)
+// Print's supported sprite path: at its place, centred in its width if asked, style 0, in the 1024 x 768 HUD
+// The typed info caller captures the projection at its immediate first Print, without leaking a global flag.
 void ScriptText::print() {
     if (text.empty() || sprite) return;
     GameText::FontManager& m = GameText::Fonts();
     if (centred) m.justification = 0x4000;
     sprite = AddText(text, font, x, y, 0x10, width, 0, 0, 0xFFFF);
     if (sprite) {
-        for (Sprite* q = sprite.get(); q; q = q->shadow.get()) q->ortho = 8;
+        for (Sprite* q = sprite.get(); q; q = q->shadow.get()) q->ortho = ortho;
         sprite->style = 0;   // (SetFlashing(flashing) at speed 10: no text here flashes)
     }
     if (centred) m.justification = 0;
@@ -804,6 +843,29 @@ void ScriptTextQueue::clear() {
 }
 
 // ---- HUDText ----
+
+void Hud::printText(const std::u16string& text, int x, int y, int font, unsigned frames, int wrapWidth) {
+    // Not ported: PrintText's flashing mode, generic script-text heap accounting
+    // and numeric text-ID mission fallback (this typed interface receives the caller's resolved ordinary text).
+    addInfoText(text,x,y,font,frames,wrapWidth,8);
+}
+
+void Hud::printZoneText(const std::u16string& text, int x, int y, int font, unsigned frames, int wrapWidth, float scale) {
+    // Not ported: SetPhoneTextScale's phone/tablet hardware query (the caller supplies its supported UI-profile scale).
+    GameText::Fonts().textScale=scale;
+    addInfoText(text,x,y,font,frames,wrapWidth,0x20);
+    GameText::Fonts().textScale=1.f;
+}
+
+void Hud::addInfoText(const std::u16string& text, int x, int y, int font, unsigned frames, int wrapWidth, unsigned ortho) {
+    auto t = std::make_unique<ScriptText>();
+    t->ortho=ortho;
+    t->width = (uint16_t)wrapWidth;
+    t->init(text,x,y,frames,font,false,false);
+    // PrintText displays a new entry even when others are present; Add(false) prints the first entry itself.
+    if (info_.top()) t->print();
+    info_.add(std::move(t),false);
+}
 
 void Hud::displayBustedWasted(const std::u16string& text, int font, unsigned frames, bool now, bool clearObjectives) {
     GameText::FontManager& m = GameText::Fonts();
@@ -900,6 +962,12 @@ void Hud::displayHelpAligned(const std::u16string& text, unsigned frames, bool s
 }
 
 void Hud::clearHelp() { help_.clearQueue(); }
+
+// HUDImpl::DeleteCurrentObjective / HUDText::DeleteCurrentObjective
+void Hud::deleteCurrentObjective() {
+    if (HudString* s = objective_.current()) s->frames = 1;
+    else objective_.dropHead();
+}
 
 void Hud::deleteCurrentHelp() {
     if (HudString* s = help_.current()) s->frames = 1;

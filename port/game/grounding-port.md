@@ -88,8 +88,9 @@ texts and starting its secondary fade. Index7 is not reset by that routine.
 The legacy completion now performs this selective flag setter instead of its
 previous unconditional immediate placeOnGround call. Its HUD clear and the
 original secondary-fade callback timer remain explicit missing dependencies.
-Forced-entry positioning and its index7/8 false call are not newly implemented;
-the source comment marks that earlier placement dependency.
+Forced-entry positioning now consumes the extracted CTWSH003 vector and clears
+the flag for indexes7/8. The generic placement/task ownership still remains
+partial; see safehouse-placement-port.md for that separate inventory.
 
 Synthetic land tests compare
 collision-proof movement from Z=1000 with flag true (snaps Z=0) and false

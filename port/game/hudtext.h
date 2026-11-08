@@ -69,6 +69,8 @@ void RemoveSprite(const std::shared_ptr<Sprite>& s);   // RemoveSprite(s, true):
 void RenderSprites(int width, int height);           // cPda::Render's ProcessSprites over the lists
 // a screen point (drawable pixels) in the HUD's aspect-corrected 1024 x 768 space (cTouchScreen's coordinates)
 void ScreenToHud(int sx, int sy, int width, int height, int out[2]);
+// The zone-text mode's projection at zero app offset; the renderer caches it on first use.
+void ZoneTextProjection(int width, int height, float out[16]);
 
 // cHudString<uint> and cHudString<HELP_TEXT_PARAMS>
 struct HudString {
@@ -235,6 +237,7 @@ private:
 // cScriptText in a cScriptTextQueue (the win/lose line, ...): a string printed at its place for a number of frames,
 // the queue's head on screen
 struct ScriptText {
+    ~ScriptText() { remove(); }            // native ownership also unlinks its retained render sprite
     std::u16string text;                   // +0x20
     int16_t x = 0, y = 0;                  // +0x30, +0x32
     uint16_t frames = 0, total = 0;        // +0x34, +0x36 (0: until removed)
@@ -243,10 +246,11 @@ struct ScriptText {
     bool flashing = false;                 // +0x3B
     int font = 0;                          // +0x3C
     bool centred = false;                  // +0x3E
+    unsigned ortho = 8;                   // projection captured by the typed info-text caller at first Print
     std::shared_ptr<Sprite> sprite;        // +0x28
     // cScriptText::Init(.., text, x, y, frames, font, flashing, centred): its width and height at this text scale
     void init(const std::u16string& s, int px, int py, unsigned n, int f, bool flash, bool centre);
-    void print();                          // cScriptText::Print
+    void print();                          // ordinary/zone projections and nonflashing sprite path
     void setPosition(int px, int py);      // cScriptText::SetPosition
     void remove();                         // cScriptText::Remove
 };
@@ -259,18 +263,25 @@ public:
     ScriptText* top() { return list_.empty() ? nullptr : list_.front().get(); }   // GetTopScriptText
 private:
     std::list<std::unique_ptr<ScriptText>> list_;
+    friend struct HudInfoTestAccess;
 };
 
 // HUDText
 class Hud {
 public:
     Hud() : layout_({&objective_, &help_}, 0x28) {}
+    // Nonflashing info text in the ordinary HUD projection, used by the safehouse zone-name print.
+    void printText(const std::u16string& text, int x, int y, int font, unsigned frames, int wrapWidth);
+    // Save's scoped SetPhoneTextScale / zone-text PrintText / RestorePhoneTextScale(1) sequence.
+    void printZoneText(const std::u16string& text, int x, int y, int font, unsigned frames, int wrapWidth, float scale);
+    void clearAllPrintTexts() { info_.clear(); } // HUDText::ClearAllPrintTexts
     // HUDText::DisplayObjective(text, font, frames, .., clear, ..): font 2, the queue cleared first if asked
     // inBorder: a cutscene running with its widescreen bars coming in or out in full: centred in the bottom bar
     // (inCutscene is the string's +0x25 flag)
     void displayObjective(const std::u16string& text, unsigned frames, bool clear, bool inBorder = false,
                           bool inCutscene = false);
     void deleteQueue() { objective_.clearQueue(); }   // HUDText::DeleteQueue
+    void deleteCurrentObjective();
     bool objectiveShown() const { return objective_.current() != nullptr; }
     bool isObjectiveBeingDisplayed() const { return objective_.state() == 4; }
     // HUDText::DisplayHelp(text, font, frames, showNow, clear, .., callback, 0, 0): font 2; the same text again
@@ -293,18 +304,24 @@ public:
     // HUDText::DisplayBustedWasted(text, font, frames, now, clearObjectives): centred by its width on the screen, or
     // just above the middle with a win / lose line up (which then sits at the middle)
     void displayBustedWasted(const std::u16string& text, int font, unsigned frames, bool now, bool clearObjectives);
-    // HUDText::UpdateText: the script-text queues, then g_DynamicHud
+    // Supported script-text queues precede g_DynamicHud, in the original relative order.
+    // Not ported: UpdateText's dialog, win/lose-reason, mission-name and misc queues, their fade/layout and
+    // help-input flags (the corresponding native queues, app visibility and script HUD flags are absent).
     void update(bool paused, const int* touch = nullptr, const int* runningAppBottom = nullptr) {
         winLose_.update(paused);
         bustedWasted_.update(paused);
+        info_.update(paused);
         layout_.updateAndLayout(paused, touch, runningAppBottom);
     }
 private:
+    void addInfoText(const std::u16string& text, int x, int y, int font, unsigned frames, int wrapWidth, unsigned ortho);
     ObjectiveText objective_;
     HelpText help_;
     Layout layout_;
     ScriptTextQueue winLose_;              // m_WinLoseTextQueue
     ScriptTextQueue bustedWasted_;         // m_BustedWastedTextQueue
+    ScriptTextQueue info_;                 // m_InfoTextQueue: its entries may be displayed concurrently
+    friend struct HudInfoTestAccess;
 };
 
 }

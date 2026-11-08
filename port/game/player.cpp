@@ -866,8 +866,10 @@ void Player::renderRiding(const PedSprites* sprites, const PedLight* light, cons
 }
 
 void Player::setHeading(int16_t h) {
-    fwd[0] = (int16_t)(sinf(h * 9.587378e-05f) * 4096.f);
-    fwd[1] = (int16_t)(cosf(h * 9.587378e-05f) * 4096.f);
+    // Not ported: SetHeading's tilted-matrix orthonormalization and ped cached-forward copy
+    // (native Player stores the upright forward vector without those matrix/cache fields).
+    fwd[0] = (int16_t)fastsin(h);
+    fwd[1] = (int16_t)fastsin((int)h+0x4000);
     fwd[2] = 0;
 }
 
