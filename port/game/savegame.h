@@ -63,6 +63,8 @@ public:
     bool isMissionPassed(int mission) const;                    // IsMissionPassed: status 3
 
     const uint8_t* data() const { return data_; }
+    uint8_t* codeSection() { return data_ + kCode; }   // cSaveGameMgr::GetCodeSectionOfSaveGame
+    const uint8_t* codeSection() const { return data_ + kCode; }
 
 private:
     static constexpr int kHelpBits = 64;   // +0x2C and +0x30: the safehouses' bits follow

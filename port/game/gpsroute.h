@@ -84,6 +84,14 @@ void ResolvePos(int32_t pos[3]);   // a position in one of the rectangles become
 uint8_t PaletteMap(int palette);
 void RouteColour(int index, float rgb[3]);   // palettes 1..12, as 0..255
 
+// cGlVtx2dPC: a position in the marker's plane and its colour (r, g, b, a)
+struct PolyVert { int16_t x, y; uint8_t rgba[4]; };
+// cGPS::GenerateWorldPolyVerts (from cGPS::Init, from cRadar::StartupFromPDA): the five four-vertex strips a world
+// marker is drawn with, an arrowhead pointing along +y and its edges fading out. Their colours are set by
+// DrawWorldMarkersBetweenPoints before it draws (the strips are one table, as the original's).
+void GenerateWorldPolyVerts();
+const PolyVert (&WorldPolyVerts())[5][4];
+
 }   // namespace Gps
 
 // cGPS (gRadar + 0xA0) for the normal radar, and the HUDImpl calls a script makes of it.
@@ -97,12 +105,19 @@ void RouteColour(int index, float rgb[3]);   // palettes 1..12, as 0..255
 // which Render (from cRadar::RenderMapTexturedAndGPS) joins into strips four pixels wide in the route's palette
 // colour. A route the player planned (not a script's) ends within 15 units of its destination (ProcessEndOfRoute).
 //
-// Not ported: the PDA's full-screen map (cRadar mode 1) and its 20 route sprites, the world markers along the road
-// (DrawWorldMarkersBetweenPoints, with the save's GPS markers setting, off by default), the player's own destination
-// blip (+0xB00) and the HUD's GPS button (cHudApp::DisableGPSToggleButton, PlotGPSRouteWithStart's button palettes).
+// With the save's GPS markers setting (the code section's settings, bit 24; off in a new game) Process also lays
+// arrows along the road on the segments near him (DrawWorldMarkersBetweenPoints): one every 15 units, carried over
+// from segment to segment (+0x1D0), only those ahead of him on his own segment, and one at the end of the route
+// turned towards the destination. Process draws them as it goes (in cGame::Render); the port keeps each one's
+// LoadModelMatrix matrix for Game::render to draw over the world.
+//
+// Not ported: the PDA's full-screen map (cRadar mode 1) and its 20 route sprites, the player's own destination blip
+// (+0xB00) (all three made and used by the PDA's map app, Gui::cMapApp, which the port does not have) and the HUD's
+// GPS button (cHudApp::DisableGPSToggleButton, PlotGPSRouteWithStart's button palettes).
 class GpsRoute {
 public:
     using Vertex = std::array<int16_t, 2>;   // cGlVtx2dP: in the 768-high screen, y up
+    struct WorldMarker { float matrix[16]; };   // cGlInterface::LoadModelMatrix's, column-major
 
     // HUDImpl::PlotGPSRoute(dest, keepRoute, text): a scripted destination (palette 7) and, unless keepRoute, the
     // route to it from the player
@@ -111,6 +126,8 @@ public:
     void process(Game& g);                         // Process
     // Render: the strips to draw and their colour (premultiplied by the alpha, as Color4f is given)
     void render(std::vector<std::vector<Vertex>>& strips, float rgba[4]) const;
+    // the world markers the last Process drew, each the five strips of Gps::WorldPolyVerts
+    const std::vector<WorldMarker>& worldMarkers() const { return markers_; }
     bool active() const { return active_; }
     int nodeCount() const { return count_; }
     bool direct() const { return direct_; }
@@ -124,6 +141,9 @@ private:
     void processRouteNodes(Game& g);
     void processEndOfRoute(Game& g, const int32_t dest[3]);
     void drawSpritesBetweenPoints(const Game& g, const int32_t a[3], const int32_t b[3], uint32_t keyA, uint32_t keyB);
+    // route: eRoute, 0 from the start, 2 between nodes, 1 to the destination, 3 straight (direct)
+    void drawWorldMarkersBetweenPoints(int32_t spacing, const int32_t a[3], const int32_t b[3], int32_t remaining,
+                                       int route);
     void showRoute(bool show);
     void clearRoute();
     void setupSpritePalettes();
@@ -158,4 +178,5 @@ private:
     bool shown_ = false;             // +0xB90
     uint8_t playerPalette_ = 0;      // +0x9FC: the palette of a route the player planned
     uint8_t palette_ = 0;            // the +0x368 sprite's palette (+0x1F), which Render colours the route by
+    std::vector<WorldMarker> markers_;
 };

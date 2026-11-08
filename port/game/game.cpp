@@ -61,6 +61,7 @@ bool Game::init(const std::string& data, const std::string& mods) {
     scriptSwaps.init(*this);   // CScriptMain::Setup: cScriptSwapManager::Init
     if (!safehouses.load(dataDir)) fprintf(stderr, "safehouse_tables.bin missing or invalid: other safehouses unavailable\n");
     if (!Gps::LoadTables(dataDir)) fprintf(stderr, "gps_tables.bin missing or invalid: run scripts/setup_game.py\n");
+    Gps::GenerateWorldPolyVerts();   // cRadar::StartupFromPDA -> cGPS::Init
     if (!comic.load(dataDir)) fprintf(stderr, "sequence image tables missing: no comic cutscenes\n");
     if (!pauseScreen.init(dataDir)) fprintf(stderr, "SS_Hud missing: pause-screen artwork unavailable\n");
     if (!gameplayHud.init(dataDir)) fprintf(stderr, "radar map / SS_AlwaysLoaded missing: no radar HUD\n");
@@ -1859,6 +1860,33 @@ void Game::render(int W, int H) {
         pose.flags |= CTW_CHARACTER_ATTACHMENT_FRAME;
         pose.attachment_vehicle = cars[playerCar].uid;
         if (!Plugins_RenderCharacter(pose)) player.renderRiding(&pedSprites, &light, up, legs, cars[playerCar].heading());
+    }
+    {   // cGame::Render's cGPS::Process, after the peds and the player: the GPS markers on the road, each its five
+        // strips (cGlInterface::DrawTristrip) under its LoadModelMatrix, without culling (Cull(0)). (The GL state cGame::Render has
+        // here is not read: the port blends by the vertices' alpha, the arrowhead's 0xD8 and the edges fading out.)
+        const auto& shapes = Gps::WorldPolyVerts();
+        glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_CURRENT_BIT);
+        glDisable(GL_TEXTURE_2D);
+        glDisable(GL_LIGHTING);
+        glDisable(GL_CULL_FACE);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glMatrixMode(GL_MODELVIEW);
+        for (const GpsRoute::WorldMarker& m : gps.worldMarkers()) {
+            glPushMatrix();
+            glMultMatrixf(m.matrix);
+            for (const auto& strip : shapes) {
+                glBegin(GL_TRIANGLE_STRIP);
+                for (const Gps::PolyVert& v : strip) {
+                    glColor4ub(v.rgba[0], v.rgba[1], v.rgba[2], v.rgba[3]);
+                    glVertex2s(v.x, v.y);
+                }
+                glEnd();
+            }
+            glPopMatrix();
+        }
+        glColor4f(1, 1, 1, 1);
+        glPopAttrib();
     }
     float p[3];
     player.posf(p);

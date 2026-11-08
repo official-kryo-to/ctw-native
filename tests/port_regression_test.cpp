@@ -2141,6 +2141,44 @@ static void gpsRoutes() {
     int32_t tilted[2] = {3 << 12, 4 << 12};
     Gps::Normalise2(tilted);
     check(std::abs(tilted[0] - 0x99A) <= 1 && std::abs(tilted[1] - 0xCCD) <= 1, "Normalise(tv2d) gives a Q12 unit");
+
+    // the GPS markers on the road (cGPS::DrawWorldMarkersBetweenPoints): a script's route from the player at (5, 1)
+    // to (75, 6), whose road point is (75, 0); off unless the save's settings have bit 24
+    Gps::GenerateWorldPolyVerts();
+    const auto& poly = Gps::WorldPolyVerts();
+    check(poly[0][1].x == 0 && poly[0][1].y == 12 && poly[1][0].x == -5 && poly[1][0].rgba[3] == 0xFF &&
+          poly[1][1].rgba[3] == 0 && poly[1][1].x == -6 && poly[1][1].y == -1 && poly[2][1].x == 5 &&
+          poly[2][1].y == -1 && poly[4][2].x == 4, "the marker's five strips: the arrowhead and its fading edges");
+    const int32_t far[3] = {75 << 12, 6 << 12, 0};
+    const auto plotted = [&](bool on) {
+        game.gps.reset();
+        game.saveGame.codeSection()[0xF] = on ? 1 : 0;   // the settings' bit 24
+        std::copy(start, start + 3, game.player.pos);
+        game.gps.plot(game, far, false);
+        game.gps.process(game);
+        return game.gps.worldMarkers();
+    };
+    check(plotted(false).empty(), "without the setting no marker is drawn");
+    const std::vector<GpsRoute::WorldMarker> laid = plotted(true);
+    const auto at = [&](float x, float y, float z) {
+        for (const auto& m : laid)
+            if (m.matrix[12] == x && m.matrix[13] == y && m.matrix[14] == z) return &m;
+        return (const GpsRoute::WorldMarker*)nullptr;
+    };
+    const GpsRoute::WorldMarker* road = at(20.f, 0.f, 0.5f + 0.3f);
+    const GpsRoute::WorldMarker* next = at(40.f, 0.f, 0.5f + 0.3f);
+    check(road && next && road->matrix[4] > 0.249f && std::abs(road->matrix[5]) < 0.001f && road->matrix[10] == 0.25f,
+          "an arrow at each node ahead, half a unit up, pointing along the road (+x) at a quarter scale");
+    const GpsRoute::WorldMarker* last = nullptr;   // (the destination's point on its link is within 8 / 4096 of 75)
+    for (const auto& m : laid)
+        if (std::abs(m.matrix[12] - 75.f) < 0.01f && m.matrix[13] == 0.f && m.matrix[14] == 0.3f) last = &m;
+    check(last && last->matrix[0] == 0.25f && last->matrix[5] == 0.25f && last->matrix[4] == 0.f,
+          "the last arrow at the route's end, turned to the destination 6 units off the road (+y)");
+    check(!at(5.f, 0.f, 0.8f), "none behind the player");
+    check(poly[0][0].rgba[0] == 0xCD && poly[0][0].rgba[1] == 0xCB && poly[0][0].rgba[2] == 0x12 &&
+          poly[0][0].rgba[3] == 0xD8 && poly[3][1].rgba[0] == 0xCD, "a script's route (palette 7) lays yellow arrows");
+    game.saveGame.codeSection()[0xF] = 0;
+    game.gps.reset();
 }
 
 // cSinkingCarApp::Init's HUDImpl::DisplayHelp(0x19C ..., h 1, v 3) with the app of type 0x55 running: the help queued

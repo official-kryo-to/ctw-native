@@ -297,6 +297,37 @@ bool LoadTables(const std::string& dataDir) {
 uint8_t PaletteMap(int i) { return i >= 0 && i < 13 ? gPaletteMap[i] : 0; }
 void RouteColour(int i, float rgb[3]) { rgb[0] = gRed[i]; rgb[1] = gGreen[i]; rgb[2] = gBlue[i]; }
 
+namespace {
+PolyVert gWorldPoly[5][4] = {};   // dword_105BE68: five strips of four cGlVtx2dPC
+}
+
+const PolyVert (&WorldPolyVerts())[5][4] { return gWorldPoly; }
+
+void GenerateWorldPolyVerts() {
+    // the two outer edges' directions (qword_47F7B8 and qword_47AB38), normalised
+    int32_t left[2] = {-39312, -57344}, right[2] = {39312, -57344};
+    Normalise2(left);
+    Normalise2(right);
+    // their outer corners, 0.7 (0xB33) out from the arrow's two back corners, in whole units
+    const int16_t lx = (int16_t)(uint16_t)((uint64_t)((int64_t)left[0] * 0xB33 + 0xFFFB338000) >> 24);
+    const int16_t ly = (int16_t)(uint16_t)((uint64_t)((int64_t)left[1] * 0xB33) >> 24);
+    const int16_t rx = (int16_t)(uint16_t)((uint64_t)((int64_t)right[0] * 0xB33 + 0x4CC8000) >> 24);
+    const int16_t ry = (int16_t)(uint16_t)((uint64_t)((int64_t)right[1] * 0xB33) >> 24);
+    auto set = [](PolyVert& v, int16_t x, int16_t y, int alpha) {
+        v.x = x;
+        v.y = y;
+        if (alpha >= 0) v.rgba[3] = (uint8_t)alpha;
+    };
+    PolyVert (&s)[5][4] = gWorldPoly;
+    // the arrowhead (its alpha is DrawWorldMarkersBetweenPoints')
+    set(s[0][0], 4, 0, -1); set(s[0][1], 0, 12, -1); set(s[0][2], 0, 2, -1); set(s[0][3], -5, 0, -1);
+    // its four edges, opaque on the arrow and clear outside it
+    set(s[1][0], -5, 0, 0xFF); set(s[1][1], lx, ly, 0); set(s[1][2], 0, 12, 0xFF); set(s[1][3], 0, 14, 0);
+    set(s[2][0], 4, 0, 0xFF); set(s[2][1], rx, ry, 0); set(s[2][2], 0, 12, 0xFF); set(s[2][3], 0, 14, 0);
+    set(s[3][0], 0, 2, 0xFF); set(s[3][1], 0, 0, 0); set(s[3][2], -5, 0, 0xFF); set(s[3][3], lx, ly, 0);
+    set(s[4][0], 0, 2, 0xFF); set(s[4][1], 0, 0, 0); set(s[4][2], 4, 0, 0xFF); set(s[4][3], rx, ry, 0);
+}
+
 void ResolvePos(int32_t p[3]) {
     for (const ResolveEntry& e : gResolve)
         if (p[0] >= e.x0 && p[0] < e.x1 && p[1] >= e.y0 && p[1] < e.y1) { p[0] = e.x; p[1] = e.y; return; }
@@ -537,6 +568,22 @@ uint32_t distance(const int32_t a[3], const int32_t b[3]) {
 }
 
 bool samePos(const int32_t a[3], const int32_t b[3]) { return a[0] == b[0] && a[1] == b[1] && a[2] == b[2]; }
+
+int fastsin(int a) { return (int)(sinf((float)a * 9.587378e-05f) * 4096.f); }   // fastsin
+
+int ATan2(int32_t y, int32_t x) {   // ATan2(cFixed, cFixed): atan2f x 10430, clamped to a short
+    const int v = (int)(atan2f((float)y, (float)x) * 10430.f);
+    return std::max(std::min(v, 0x7FFF), -0x8000);
+}
+
+int32_t abs32(int32_t v) { return v < 0 ? (int32_t)(0u - (uint32_t)v) : v; }   // (ABS / CNEG: INT_MIN stays)
+
+// a marker's model matrix: turned by (c, s) in Q12, a quarter the size, at (x, y, z) in floats
+GpsRoute::WorldMarker markerAt(int c, int s, float x, float y, float z) {
+    const float cf = (float)c * (1.f / 4096.f), sf = (float)s * (1.f / 4096.f);
+    return {{cf * 0.25f, sf * -0.25f, 0.f, 0.f, sf * 0.25f, cf * 0.25f, 0.f, 0.f, 0.f, 0.f, 0.25f, 0.f, x, y,
+             z + 0.3f, 1.f}};
+}
 
 }   // namespace
 
@@ -787,14 +834,103 @@ void GpsRoute::drawSpritesBetweenPoints(const Game& g, const int32_t a[3], const
     }
 }
 
+// cGPS::DrawWorldMarkersBetweenPoints (spacing is a copy: Process passes a local, so what the first segment's rule
+// writes to it is lost, as the original's). The strips are drawn later, by Game::render, from the matrices pushed
+// here; where the original returns early (a segment under 0x800 long, an arrow-less one) it leaves Cull(0) and the
+// last arrow's matrix loaded, which nothing in the port draws with.
+// Not ported: cRadar mode 1 (the PDA map: Process passes remaining 0 and draws these in the map's own pass), which
+// needs cPda and cMapApp; the GL blend state cGame::Render has here is not read (Game::render blends by the
+// vertices' alpha).
+void GpsRoute::drawWorldMarkersBetweenPoints(int32_t spacing, const int32_t a[3], const int32_t b[3], int32_t remaining,
+                                             int route) {
+    // the colour: a taxi's yellow, else the shown destination's palette (5..10: red, yellow, blue), else green
+    uint8_t r = 0x2C, gr = 0xCD, bl = 0x12;
+    int pal = -1;
+    if (taxi_) { r = 0xCD; gr = 0xCB; bl = 0x12; }
+    else if (scriptedRoute_ == -1) { if (!cleared_ && palette_ <= 0xF) pal = palette_; }
+    else if (scriptedRoute_ < count_ || direct_ || !cleared_) pal = scripted_[scriptedRoute_].palette;
+    if (pal >= 0 && (uint32_t)(pal - 5) <= 5) {
+        const unsigned shift = (unsigned)((pal - 5) & 0x1F) << 3;
+        r = (uint8_t)(0x00001212CDCDCDCDULL >> shift);
+        gr = (uint8_t)(0x00008D8DCBCB1212ULL >> shift);
+        bl = (uint8_t)(0x0000CDCD12121212ULL >> shift);
+    }
+    Gps::PolyVert (&s)[5][4] = Gps::gWorldPoly;
+    for (auto& shape : s)
+        for (Gps::PolyVert& v : shape) { v.rgba[0] = r; v.rgba[1] = gr; v.rgba[2] = bl; }
+    for (Gps::PolyVert& v : s[0]) v.rgba[3] = 0xD8;
+    // (gGl->Color4f(1, 1, 1, 1) and Cull(0) before, LoadIdentityModelMatrix and Cull(1) after: Game::render's)
+    if ((route | 2) == 3 && (scriptedRoute_ != -1 || !cleared_)) {   // the last arrow, turned to the destination
+        const int32_t dx = (int32_t)((uint32_t)finalDest_[0] - (uint32_t)b[0]);
+        const int32_t dy = (int32_t)((uint32_t)finalDest_[1] - (uint32_t)b[1]);
+        const int16_t angle = (int16_t)(0 - ATan2((int32_t)(0u - (uint32_t)dx), dy));
+        const int sn = fastsin(angle), cs = fastsin(angle + 0x4000);
+        if (abs32(dx) > 0x4000 || abs32(dy) > 0x4000)   // (it also normalises the difference, for nothing)
+            markers_.push_back(markerAt(cs, sn, (float)b[0] * (1.f / 4096.f), (float)b[1] * (1.f / 4096.f),
+                                        (float)b[2] * (1.f / 4096.f)));
+    }
+    const int32_t dx = (int32_t)((uint32_t)b[0] - (uint32_t)a[0]), dy = (int32_t)((uint32_t)b[1] - (uint32_t)a[1]);
+    const int32_t adx = abs32(dx), ady = abs32(dy);
+    int32_t dir[3] = {dx, dy, 0};
+    uint32_t len;
+    if (adx <= 0x198) {   // along y
+        dir[0] = 0;
+        dir[1] = dy > 0 ? 0x1000 : -0x1000;
+        len = (uint32_t)ady;
+    } else if (ady <= 0x198) {   // along x
+        dir[0] = dx > 0 ? 0x1000 : -0x1000;
+        dir[1] = 0;
+        len = (uint32_t)adx;
+    } else {
+        if ((int32_t)((uint32_t)ady + (uint32_t)adx) < 0x800) return;
+        len = (uint32_t)std::sqrt((double)((uint64_t)((int64_t)dy * dy) + (uint64_t)((int64_t)dx * dx)));
+        Gps::Normalise3(dir);
+    }
+    if (route == 0 || route == 3) {   // the route's first segment: what is over 15s is left at its start
+        const int64_t x = (int64_t)((uint64_t)len << 32);
+        const int64_t q = (int64_t)((uint64_t)(int64_t)(((__int128)x * (int64_t)0x8888888888888889) >> 64) +
+                                    (uint64_t)x);
+        const int64_t q2 = (q >> 15) + (int64_t)((uint64_t)q >> 63);
+        const int32_t steps = (int32_t)(uint32_t)((uint64_t)q2 >> 20);   // len / 15 (Q12)
+        if (steps < 0x1000) return;
+        spacing = (steps & 0xFFF) * 15;
+    }
+    int32_t left = (int32_t)(len - (uint32_t)spacing);
+    const int32_t step[3] = {(int32_t)((uint32_t)dir[0] * 15u), (int32_t)((uint32_t)dir[1] * 15u),
+                             (int32_t)((uint32_t)dir[2] * 15u)};
+    const int16_t angle = (int16_t)(0 - ATan2((int32_t)(0u - (uint32_t)step[0]), step[1]));
+    const int sn = fastsin(angle), cs = fastsin(angle + 0x4000);
+    if (left < 0x6000) return;
+    const auto along = [&](int k) { return (uint32_t)((uint64_t)((int64_t)dir[k] * spacing) >> 12); };
+    int32_t px = (int32_t)((uint32_t)a[0] + along(0));
+    int32_t py = (int32_t)((uint32_t)a[1] + along(1));
+    int32_t pz = (int32_t)((uint32_t)a[2] + 0x800 + along(2));   // half a unit up
+    for (;;) {   // every 15 units to the end; on his own segment only those ahead of him
+        if (remaining == 0 || left < remaining)
+            markers_.push_back(markerAt(cs, sn, (float)px * (1.f / 4096.f), (float)py * (1.f / 4096.f),
+                                        (float)pz * (1.f / 4096.f)));
+        const int32_t was = left;
+        left = (int32_t)((uint32_t)left - 0xF000);
+        px = (int32_t)((uint32_t)px + (uint32_t)step[0]);
+        py = (int32_t)((uint32_t)py + (uint32_t)step[1]);
+        pz = (int32_t)((uint32_t)pz + (uint32_t)step[2]);
+        if (was <= 0x15000) break;
+    }
+}
+
 void GpsRoute::process(Game& g) {
     const RoadNetwork& rn = g.roads;
+    markers_.clear();   // (what this frame draws)
     processRouteNodes(g);   // (cRadar mode 0: the normal radar)
     // shown with a route; hidden while cPda's message box is up (the port has none) or the weapon wheel is open
     if (!active_ || (!direct_ && !count_) || WeaponHud_WheelOpen()) {
         showRoute(false);
         return;
     }
+    // the settings (code section +0xC), bit 24: the GPS markers on the road
+    uint64_t settings;
+    std::memcpy(&settings, g.saveGame.codeSection() + 0xC, sizeof settings);
+    const bool markers = settings >> 24 & 1;
     if (direct_) {   // straight between the two points
         entryCount_ = 0;
         onRadar_ = false;
@@ -802,6 +938,7 @@ void GpsRoute::process(Game& g) {
         start_.worldPos(rn, s);
         dest_.worldPos(rn, d);
         drawSpritesBetweenPoints(g, s, d, 0xFFFFFFFFu, 0xFFFFFFFFu);
+        if (markers) drawWorldMarkersBetweenPoints(0, s, d, 0, 3);
         showRoute(true);
         processEndOfRoute(g, d);
         return;
@@ -821,6 +958,7 @@ void GpsRoute::process(Game& g) {
         visibleCount_ = 0;
         const int from = current_ != -1 ? current_ : 0, last = count_ - 1;
         onRadar_ = false;
+        if ((inS || inN0) && current_ == -1 && markers) drawWorldMarkersBetweenPoints(spacing_[0], s, n0, remaining_, 0);
         if (last > from) {
             int32_t A[3], B[3];
             nodePos(g, from, A);
@@ -828,28 +966,37 @@ void GpsRoute::process(Game& g) {
             for (int j = from; j < last; ++j) {
                 nodePos(g, j + 1, B);
                 const bool inB = near(B);
-                if (inA || inB) visible_[visibleCount_++] = (uint8_t)j;
+                if (inA || inB) {
+                    visible_[visibleCount_++] = (uint8_t)j;
+                    if (markers) drawWorldMarkersBetweenPoints(spacing_[j], A, B, j == current_ ? remaining_ : 0, 2);
+                }
                 std::copy(B, B + 3, A);
                 inA = inB;
             }
         }
+        if ((inNL || inD) && markers)
+            drawWorldMarkersBetweenPoints(spacing_[count_ - 1], nl, d, count_ - 1 == current_ ? remaining_ : 0, 1);
         showRoute(inD || inNL || inN0 || (visibleCount_ == 0 ? inS : true));
     }
     const bool any = inS || inNL || inN0 || inD;
     if (turn_ == 1) {   // and their ends on the radar
         entryCount_ = 0;
-        if ((inS || inN0) && current_ == -1) drawSpritesBetweenPoints(g, onRoute_, n0, 0xFFFFFFFFu, 0);
+        if ((inS || inN0) && current_ == -1) {
+            drawSpritesBetweenPoints(g, onRoute_, n0, 0xFFFFFFFFu, 0);
+            if (markers) drawWorldMarkersBetweenPoints(spacing_[0], s, n0, remaining_, 0);
+        }
         for (int k = 0; k < visibleCount_; ++k) {
             const int j = visible_[k];
             int32_t A[3], B[3];
             nodePos(g, j, A);
             nodePos(g, j + 1, B);
-            if (j == current_) std::copy(onRoute_, onRoute_ + 3, A);
-            drawSpritesBetweenPoints(g, A, B, (uint32_t)j, (uint32_t)j + 1);
+            drawSpritesBetweenPoints(g, j == current_ ? onRoute_ : A, B, (uint32_t)j, (uint32_t)j + 1);
+            if (markers) drawWorldMarkersBetweenPoints(spacing_[j], A, B, j == current_ ? remaining_ : 0, 2);
         }
         if (inNL || inD) {
             const int last = count_ - 1;
             drawSpritesBetweenPoints(g, last == current_ ? onRoute_ : nl, d, (uint32_t)last, 0xFFFFFFFFu);
+            if (markers) drawWorldMarkersBetweenPoints(spacing_[last], nl, d, last == current_ ? remaining_ : 0, 1);
         }
         processEndOfRoute(g, d);
     }
