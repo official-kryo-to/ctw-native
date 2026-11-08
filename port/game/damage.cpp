@@ -264,10 +264,12 @@ void damagePed(Game& g, const Victim& v, const DamageInfo& info) {
     default: g.addBlood(body.pos, 1); break;   // 6..11, 14 and above
     }
 
-    // ReactToDamage (+0x366 is set for the port's peds; cPlayer::cPlayer clears it); cops are left alone while the player has
+    // ReactToDamage (+0x366 is set for the port's ambient peds; cPlayer::cPlayer clears it, and so do WorldImpl::CreatePed and
+    // cPed::OnReferenced for a mission ped, which therefore does not react); cops are left alone while the player has
     // a wanted level (cPlayer::WantedLevel). Not ported: cPed::HandleReaction's orders for a ped the hit killed (the port's
     // dead peds take no orders).
-    if (ped && body.health != 0 && !(ped->type == 10 && g.wanted.level() != 0) && src.present && !isFriendOf(g, *ped, src)) {
+    if (ped && !ped->script.on && body.health != 0 && !(ped->type == 10 && g.wanted.level() != 0) && src.present &&
+        !isFriendOf(g, *ped, src)) {
         const int32_t from[3] = {src.pos[0], src.pos[1], src.pos[2]};
         g.peds.react(g, *ped, getAction(info, src), from, src.car ? src.carPtr->uid : 0, fromPlayer);
     }

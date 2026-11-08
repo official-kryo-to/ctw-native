@@ -642,6 +642,21 @@ int main() {
         }
     const int32_t ranTo = peds.find(scriptRunner)->body.pos[0] - base[0], walkedTo = peds.find(walker2)->body.pos[0] - base[0];
     check(walkedTo > 2 * 4096 && ranTo > walkedTo, "a goto runs, and Ped::SetWalking holds the ped to a walk");
+    // cPed +0x366: a shot ambient ped reacts; a mission ped (cleared by WorldImpl::CreatePed) does not.
+    peds.peds.clear();
+    PedsTestAccess::records(peds, {{1, 0, 0, 0, 0, 0, {{100, 1, 9}}}}, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+    const uint32_t heldUid = peds.createMissionPed(g, 1, base);
+    Pedestrians::Ped ambient;
+    ambient.uid = heldUid + 1;
+    ambient.type = 1;
+    ambient.body.bodySet = 1;
+    ambient.body.playerControlled = false;
+    ambient.body.health = 127;
+    peds.peds.push_back(std::move(ambient));
+    shoot(g, *peds.find(heldUid), 10, 1, true);
+    shoot(g, *peds.find(heldUid + 1), 10, 1, true);
+    check(peds.find(heldUid)->body.health < 127 && !peds.find(heldUid)->flee.on, "a mission ped takes the hit and does not flee");
+    check(peds.find(heldUid + 1)->flee.on, "an ambient ped flees from the same hit");
     peds.peds.clear();
     SDL_Quit();
     return failures ? 1 : 0;
