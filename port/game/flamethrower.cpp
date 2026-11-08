@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
+#include "damage.h"
 #include "flamethrower.h"
 #include "fire.h"
 #include "fixedmath.h"
@@ -72,8 +73,13 @@ void setEntitiesOnFire(Game& g, const FlameEmitter& e, const int16_t dir[3], int
         if (c.dead() || &c == (g.playerCar >= 0 ? &g.cars[g.playerCar] : nullptr) || Fires_VehicleOnFire(g, c.uid)) continue;
         if (!inCone(c.pos)) continue;
         Fires_SetVehicleOnFire(g, c);   // cVehicle::SetOnFire
-        c.damage(info.damage);         // cVehicle::Damage, sDamageInfo type 5
-        g.vehicleReaction(c, 5, info.damage, 0, g.player.pos);
+        // cParticleEmitterFlameThrower::SetEntitiesOnFire's sDamageInfo: type 5, the weapon's damage and effect, weapon 16
+        DamageInfo burn = DamageInfo::from(DamageInfo::LocalPlayer, 0, (uint32_t)info.damage, 5);
+        burn.effect = burn.fatalEffect = info.effect;
+        burn.weaponType = 16;
+        DamageTarget target;
+        target.car = &c;
+        Damage(g, target, burn);
         return;
     }
 }

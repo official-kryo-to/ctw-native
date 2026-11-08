@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "projectiles.h"
+#include "damage.h"
 #include "taser.h"
 #include "fixedmath.h"
 #include "game.h"
@@ -277,7 +278,7 @@ void Projectiles::destroy(Game& g, Projectile& p) {   // the Destroy of each cla
 }
 
 // OnCollision of each class. entity: -1 statics, >= 0 a vehicle index, -2 a ped
-void Projectiles::onCollision(Game& g, Projectile& p, const int32_t n[3], int entity, bool water) {
+void Projectiles::onCollision(Game& g, Projectile& p, const int32_t n[3], int entity, bool water, uint32_t pedUid) {
     if (p.dead) return;
     auto bounce = [&](int keepNum, int keepShift) {
         const int32_t* v = p.vel;
@@ -318,9 +319,22 @@ void Projectiles::onCollision(Game& g, Projectile& p, const int32_t n[3], int en
         case Mine:
             destroy(g, p);
             return;
-        case Rocket:   // the direct hit's damage (sDamageInfo type 10) is not ported: the explosion follows
+        case Rocket: {   // cRocket::OnCollision: the direct hit's sDamageInfo (the launcher's damage, the rocket's velocity as
+                         // the direction, type 10, effects 2 and 2, weapon 17), then the explosion
+            DamageTarget target;
+            if (entity >= 0) target.car = &g.cars[entity];
+            else if (entity == -2) target.ped = g.peds.find(pedUid);
+            if (target.car || target.ped) {
+                DamageInfo hit = DamageInfo::from(DamageInfo::LocalPlayer, 0, (uint32_t)Weapons_Info(17).damage, 10);
+                for (int k = 0; k < 3; ++k) hit.dir[k] = p.vel[k];
+                hit.effect = hit.fatalEffect = 2;
+                hit.weaponType = 17;
+                Damage(g, target, hit);
+            }
+            // Not ported: cRocket::OnCollision's move of the rocket back along its velocity by the penetration depth
             destroy(g, p);
             return;
+        }
         case Tazer:    // cTazerCartridge::OnCollision: anything but a ped pulls the dart back
             tazerRetract(g, p);
             return;
@@ -415,7 +429,7 @@ void Projectiles::process(Game& g) {
                     break;
                 }
                 const int32_t up[3] = {0, 0, 0x1000};
-                onCollision(g, p, up, -2, false);
+                onCollision(g, p, up, -2, false, ped.uid);
                 break;
             }
         }

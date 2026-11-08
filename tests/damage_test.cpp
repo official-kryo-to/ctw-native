@@ -119,6 +119,32 @@ int main() {
     Damage(g, onPed, own);
     check(ped->body.health == 117, "a ped hit by itself takes the damage");
 
+    // a vehicle: a bullet does a quarter, a rocket (type 10) the whole damage; SetPlayerDamageStatus(1) refuses what is
+    // not the player's
+    reset(g);
+    Vehicle target;
+    target.uid = 9;
+    g.cars.push_back(target);
+    DamageTarget onCar;
+    onCar.car = &g.cars[0];
+    const int full = g.cars[0].health();
+    Damage(g, onCar, bullet(40, 0));
+    check(g.cars[0].health() == full - 10, "a bullet does a quarter of its damage to a vehicle");
+    DamageInfo rocket = DamageInfo::from(DamageInfo::LocalPlayer, 0, 100, 10);
+    Damage(g, onCar, rocket);
+    check(g.cars[0].health() == full - 110, "a rocket's direct hit does its whole damage");
+    g.cars[0].playerDamageOnly = true;
+    DamageInfo npc = DamageInfo::from(DamageInfo::NoSource, 0, 100, 10);
+    Damage(g, onCar, npc);
+    check(g.cars[0].health() == full - 110 && !Damage_CanBeHit(g, onCar, npc), "a vehicle that only the player can hurt refuses others");
+    Damage(g, onCar, rocket);
+    check(g.cars[0].health() == full - 210, "and takes the player's");
+    ped = addPed(g, 8);
+    onPed.ped = ped;
+    rocket.damage = 500;
+    Damage(g, onPed, rocket);
+    check(ped->body.dead, "a rocket's direct hit kills a ped");
+
     std::fprintf(stderr, failures ? "damage test: %d failures\n" : "damage test ok\n", failures);
     return failures ? 1 : 0;
 }

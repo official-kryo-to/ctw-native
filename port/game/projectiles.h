@@ -73,7 +73,7 @@ private:
     bool modelsLoaded_ = false;
     void loadModels() const;
     void destroy(Game& g, Projectile& p);
-    void onCollision(Game& g, Projectile& p, const int32_t normal[3], int entity, bool water);
+    void onCollision(Game& g, Projectile& p, const int32_t normal[3], int entity, bool water, uint32_t pedUid = 0);
     void tazerRetract(Game& g, Projectile& p);   // the dart flies back to the shooter, or goes when close
     friend struct ProjectilesTestAccess;
 };

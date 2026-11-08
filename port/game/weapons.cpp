@@ -551,12 +551,9 @@ void traceAndFlash(Game& g, Weapon& w, const int32_t origin[3], int32_t dir[3], 
             target.player = true;
             Damage(g, target, bullet);
         } else {
-            Vehicle& c = g.cars[best.index];
-            // cVehicle::Damage, sDamageInfo type 1: a quarter of the damage (doors, sparks and the takedown logic
-            // are not ported)
-            c.damage(damage >> 2);
-            if (!shooter) g.vehicleReaction(c, 1, damage, 0, body.pos);
-            else c.lastDamagedBy = 0;   // NPC damage must not credit a previous player hit or register a player crime
+            DamageTarget target;
+            target.car = &g.cars[best.index];
+            Damage(g, target, bullet);   // cVehicle::Damage takes a quarter of a bullet
         }
     }
     g.traces.add(muzzle, traceVec, traceKind);
@@ -672,8 +669,16 @@ void hitStuff(Game& g, Weapon& w, int16_t angle, int pedDamage, int vehicleDamag
         const int32_t lx = (int32_t)((q[0] * c.right[0] + q[1] * c.right[1] + q[2] * c.right[2]) >> 12);
         const int32_t ly = (int32_t)((q[0] * c.fwd[0] + q[1] * c.fwd[1] + q[2] * c.fwd[2]) >> 12);
         if (std::abs(lx) >= c.hx || std::abs(ly) >= c.hy) continue;
-        c.damage(vehicleDamage);
-        if (shooter) c.lastDamagedBy = 0;
+        // HitStuffHelper's vehicle branch: the attacker's facing as the direction, effects 3 and 3, the weapon. Not ported:
+        // cVehicle's vtable +0x480 call that follows (the hit's push on the vehicle).
+        DamageInfo di = DamageInfo::from(shooter ? DamageInfo::PedSource : DamageInfo::LocalPlayer, shooter ? uid : 0,
+                                         (uint32_t)vehicleDamage, type);
+        for (int k = 0; k < 3; ++k) di.dir[k] = body.fwd[k];
+        di.effect = di.fatalEffect = 3;
+        di.weaponType = w.type;
+        DamageTarget target;
+        target.car = &c;
+        Damage(g, target, di);
         hitCar = true;
     }
     // HitSfx (a ped: only the fists make a sound; the chainsaw marks it for DoSound) and HitVehicleSfx

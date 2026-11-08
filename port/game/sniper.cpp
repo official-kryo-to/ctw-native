@@ -150,8 +150,14 @@ void Sniper_CreateBullet(Game& g, Weapon& w) {
     for (size_t i = 0; i < g.cars.size(); ++i) {
         Vehicle& c = g.cars[i];
         if ((int)i == g.playerCar || c.dead() || !under(c.pos, c.boundRadius())) continue;
-        c.damage(info.damage >> 2);   // cVehicle::Damage, type 1: a quarter
-        g.vehicleReaction(c, 1, info.damage, 0, g.player.pos);
+        DamageInfo bullet = DamageInfo::from(DamageInfo::LocalPlayer, 0, (uint32_t)info.damage, 1);   // a quarter of it
+        for (int k = 0; k < 3; ++k) bullet.dir[k] = dir[k];
+        bullet.effect = info.effect;
+        bullet.fatalEffect = 2;
+        bullet.weaponType = 18;
+        DamageTarget target;
+        target.car = &c;
+        Damage(g, target, bullet);
         return;
     }
 }

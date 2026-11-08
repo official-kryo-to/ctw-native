@@ -288,13 +288,56 @@ bool Pedestrians::friendsWith(int ownType, int ownSubtype, int type, int subtype
     return index < 56 && (own->friends[index >> 3] >> (index & 7) & 1);
 }
 
+// cVehicle::CanBeHit: with Entity::SetPlayerDamageStatus(1) (+0x6E bit 4) only the player can hurt the vehicle, unless the
+// player is driving it
+bool carCanBeHit(const Vehicle& car, const DamageInfo& info, const Source& s) {
+    return entityCanBeHit(car.playerDamageOnly && !car.playerDriving() ? 0x10 : 0, info, s);
+}
+
+// cVehicle::Damage. Type 8 (a collision) comes from Vehicle::DoOnCollisionWorking, which has no Game: it is not taken here.
+// Not ported: cVehicle::Damage's hot-wire alarm (+0x96C and cEventManager::Event), cVehicle::IsFriendOf (the player's ePedType)
+// Not ported: cVehicle::Damage's knock-off of a bike driver for type 0 (cSeats::HelperWarpOutOf, cVehicle::GetDriverPedType)
+// Not ported: cVehicle::Damage's takedown bookkeeping (cTakeDownProperties::TakedownDamage, cVehicle::SignalPossibleTakeDown)
+// Not ported: cVehicle::Damage's lethal-hit work (cVehicle::CreateDebris rolls, Explosion::AddExplosion, cVehicle::OnCriticallyDamaged, cVehicle::SetHealth's SetDead and the cStatsManager::IncNumberOfCarsAndBikesDestroyed counters: Vehicle::loseHealth and Game::processVehicleDeaths do the wreck)
+// Not ported: cVehicle::Damage's hit sparks (cGeneralParticleController::AddSpark, AddVehicleShrapnel with cVehicleModelInstance::GetShrapnelColour)
+void damageCar(Game& g, Vehicle& car, const DamageInfo& info) {
+    const int type = info.type;
+    if (car.dead() || type == 8) return;                      // +0x77 bit 2
+    const Source src = resolve(g, info);
+    if (type != 15 && !carCanBeHit(car, info, src)) return;   // vtable +0x138
+    const bool ownerIsPlayer = src.player || (src.car && src.driverIsPlayer);
+    const uint32_t sourceCar = src.car ? src.carPtr->uid : 0;
+    // cVehicle::HandlePlayerCrime, then cEntity::Damage's LastDamagedBy
+    if (ownerIsPlayer) g.copCarCrime(car, type, (int)info.damage, sourceCar);
+    else car.lastDamagedBy = sourceCar;
+    if ((type == 1 || type == 2) && src.player) g.stats.incBulletsThatHit();
+    uint32_t amount = type == 4 ? 0 : info.damage;
+    if (type == 1 || type == 2) amount >>= 2;
+    if (amount) {
+        amount = amount * 100 / 100;                          // +0x9A2, the damage percent: 100 from cVehicle::cVehicle
+        if (car.playerDriving()) amount = kPlayerDamagePercent * amount / 100;   // gPlayerDamagePercent
+        amount = std::max<uint32_t>(amount, 1);
+    }
+    car.damage((int)amount);                                  // DamageDoors, then SetHealth (the player's car only catches fire)
+    // the driver's reaction (GetReaction), for the sources the port's reaction code knows: the player and vehicles
+    if (src.player || src.car) g.vehicleReaction(car, type, (int)info.damage, sourceCar, src.pos);
+    // cSimpleMover::UpdateWeaponKills: the player's kill (or any taser hit) by the weapon in effect
+    if (src.player && (car.health() == 0 || type == 3) && info.weaponType != 0x1D && info.weaponType < 24)
+        g.stats.incWeaponKills(info.weaponType);
+}
+
 bool Damage_CanBeHit(const Game& g, const DamageTarget& target, const DamageInfo& info) {
     const Source s = resolve(g, info);
+    if (target.car) return carCanBeHit(*target.car, info, s);
     if (target.ped || target.player) return pedCanBeHit(g, target.ped, info, s);
     return false;
 }
 
 void Damage(Game& g, const DamageTarget& target, const DamageInfo& info) {
+    if (target.car) {
+        damageCar(g, *target.car, info);
+        return;
+    }
     if (target.ped) {
         damagePed(g, Victim{&target.ped->body, target.ped}, info);
         return;
