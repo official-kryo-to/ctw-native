@@ -1386,15 +1386,14 @@ void constrainWalkSpeed(YokeRates& y, int least, int most) {
 // is the gate at its start: scriptStep returns for a dead ped) and out of any vehicle. cTarget::WillComplete ends the
 // order when the ped is within the target's radius of it in x and y (a circle: dx^2 + dy^2 against the radius squared; a
 // point target has no radius, so the 1 unit it is clamped to) and the ped stands (cIdle). Otherwise the yoke's rates
-// start at the ped's own most (cPed +0x35C, 3 from cPed::cPed; the least is 0) and the goto applies, in its order:
-//  - the sensor-cone flag (task flag 0x40000, clear in 0x41B), then in+0x24 (0 in every task's input, so no Constrain(2, 3)
-//    and the player-ped test leaves the next step on) and Constrain(least, 2) unless Entity +0x77 bit 0 is set (clear from
-//    cEntity::cEntity, and nothing here sets it);
+// start at the ped's own most (cPed +0x35C: 2, written by cPed::OnReferenced when WorldImpl::CreatePed takes the script's
+// reference; the least is 0) and the goto applies, in its order:
+//  - the sensor-cone flag (task flag 0x40000, clear in 0x41B), then in+0x24 (0 in every task's input, so no Constrain(2, 3));
+//    Constrain(least, 2) is skipped: cEntity::OnReferenced sets Entity +0x77 bit 0 on a ped the script holds;
 //  - cPed +0x35B (Ped::SetWalking): 3 and 4 give Constrain(2, 3), any other nonzero v gives Constrain(v - 1, v - 1);
-//  - the slow-down near the target: radius * 100 / distance (3D) above 0x32 gives Constrain(least, 1). The radius is
-//    cTarget::GetRadius, 0 for a point (its flag bit 0 is clear), so it never slows a goto to a point;
-//  - the sprint request of the branch at loc_710AE0 needs the most rate 3 and cPed +0x357 == 2: after Constrain(least, 2)
-//    the most is 2 at most, so it is never taken.
+//  - the slow-down near the target (radius * 100 / distance above 0x32) cannot fire: cTarget::GetRadius is 0 for a point
+//    (its flag bit 0 is clear), and every goto here is to a point;
+//  - the sprint request of the branch at loc_710AE0 needs the most rate 3: the script's reference leaves it at 2.
 // The ped then goes for the point at those rates by gotoTarget (heading to the target, its stuck detour).
 // Not ported: cSimpleMover::ApplyDynamicAvoidance, ApplyWallAvoidance, iAITask::IsTargetBlocked and StandardSlice, the
 // stuck/blocked timers (+0x42, +0x44, +0x45), the wall-jump and jump animations (task flags 0x1000000 and 0x2000000, clear
@@ -1405,18 +1404,11 @@ void Pedestrians::scriptStep(Game& g, Ped& p) {
     if (p.body.dead) return;
     if (s.cur.kind == Ped::Script::Order::GoTo && !s.exit.on) {
         if (dist2(p.body.pos, s.cur.point) > (int64_t)kArrive * kArrive) {
-            YokeRates y{3, 0, false};
-            constrainWalkSpeed(y, y.min, 2);
+            YokeRates y{2, 0, false};
             if (s.moveRate) {
                 if (s.moveRate == 3 || s.moveRate == 4) constrainWalkSpeed(y, 2, 3);
                 else constrainWalkSpeed(y, s.moveRate - 1, s.moveRate - 1);
             }
-            const int32_t radius = 0;   // cTarget::GetRadius of a point target
-            int64_t d2 = 0;
-            for (int k = 0; k < 3; ++k) { const int64_t d = (int64_t)s.cur.point[k] - p.body.pos[k]; d2 += d * d; }
-            const uint32_t distance = (uint32_t)std::sqrt((double)d2);
-            const uint32_t slow = distance ? (uint32_t)((int64_t)radius * 100 / (int64_t)distance) : 0;
-            if (slow > 0x32) constrainWalkSpeed(y, y.min, 1);
             gotoTarget(g, p, s.cur.point, y.max, y.sprint);
             return;
         }
