@@ -2129,6 +2129,29 @@ struct InteriorTestAccess {
             std::fill(colourData.begin()+weather*38*24,colourData.begin()+(weather+1)*38*24,(weather+1)*4096);
         std::vector<uint8_t> colourBytes(colourData.size()*sizeof(int32_t));
         std::memcpy(colourBytes.data(),colourData.data(),colourBytes.size());
+        {
+            auto tie = std::make_unique<Game>();
+            check(tie->scriptSwaps.tables.load(table) && tie->world.timeCycle().load(colourBytes),
+                  "interior event-order regression loads only synthetic geometry and lighting");
+            std::fill(tie->player.pos,tie->player.pos+3,0);
+            tie->player.pos[1] = pairs[5][1];
+            InteriorHandler ordered;
+            InteriorHandler::DoorInfo one;
+            one.count = 1; one.model[0] = 60; one.travel[0][2] = 0x5000;
+            ordered.init(*tie,8,one);
+            check(ordered.state_ == 0 && !ordered.animatePending_, "the simultaneous-edge fixture starts without an active animation timer");
+            tie->player.pos[1] = pairs[6][1];
+            ordered.tick(*tie);
+            check(ordered.inside_ && ordered.state_ == 0 && tie->world.swaps().state(8) == 1 &&
+                  tie->world.timeCycle().extraColours(),
+                  "head-first area publication dispatches rear entry before front exit and preserves the actual interior swap and lighting");
+            tie->player.pos[1] = pairs[5][1];
+            ordered.tick(*tie);
+            check(!ordered.inside_ && ordered.state_ == 0 && tie->world.swaps().state(8) == 0 &&
+                  !tie->world.timeCycle().extraColours(),
+                  "the reverse crossing dispatches front entry before rear exit and restores outdoor world state");
+            ordered.cleanup(*tie);
+        }
         TimeCycle& cycle = g.world.timeCycle();
         check(cycle.load(colourBytes), "interior lighting uses synthetic weather tables");
         cycle.setTime(0); cycle.setWeathers(2,4); cycle.evaluate();
@@ -2173,7 +2196,7 @@ struct InteriorTestAccess {
         for (int i = 1; i < 10; ++i) h.tick(g);
         check(h.state_ == 3 && h.info_.position[0][2] == 0x5000, "the rising door stops after exactly ten half-unit steps");
         g.player.pos[1] = -0x5800;
-        h.swapToggle(g);
+        h.tick(g);
         check(h.inside_ && g.world.swaps().state(8) == 1 && g.world.timeCycle().extraColours(),
               "crossing the rear area loads the interior and enables its extra colours");
         g.player.pos[1] = 0x20000;

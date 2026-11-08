@@ -249,7 +249,11 @@ void InteriorHandler::tick(Game& game) {
     if (animatePending_) animateDoors(game); // TimerImpl::Wait(1)
     if (vehicleWatch_ && !hadVehicle_ && game.playerCar >= 0) { doorToggle(game); return; }
     hadVehicle_ = game.playerCar >= 0;
-    for (Watch& watch : watches_) {
+    // Area checks are prepended to the original listener and published from its head.
+    // Not ported: tick's shared event-list priorities and deferred world/event phases
+    // (the native handler still polls its own watches here).
+    for (auto it=watches_.rbegin();it!=watches_.rend();++it) {
+        Watch& watch = *it;
         const bool now = watch.action == 16 ? !watch.area->contains(game.player.pos, -0x2000)
                                             : watch.area->contains(game.player.pos, watch.action == 4 ? 0x2000 : 0);
         const bool fire = !watch.was && now;
