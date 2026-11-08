@@ -5,7 +5,7 @@
 // at the port and the intro movie, then Huang on the jetty, a car, Uncle Kenny's restaurant and the apartment.
 //
 // Not ported yet, and passed over here: the on-screen buttons' flashing (cIPhonePad::FlashButton) with the help
-// texts. At the port and the
+// texts (the port draws no touch-button pad). At the port and the
 // pier the people are puppets the scene moves (getting in and out of cars without the door animations, Ped::SetDive
 // as a step out and a walk) and only the bodyguards' deaths are decided, as the story has them; their cars' goto
 // (Vehicle::SetGoTo) is VehicleGoTo.
@@ -41,6 +41,7 @@ public:
     }
 
 private:
+    friend void ::Mission_KenA01Enter(Mission&, Game&, KenA01Entry);
     Game* g_ = nullptr;
     uint32_t carUid_ = 0;
     int planeFrame_ = 0, planePitch_ = 0;   // cPlaneLand +0x330, +0x328
@@ -54,6 +55,8 @@ private:
     void onFrame(Game& game) override {
         door_.tick(game);
         inWaterHelp_.tick();
+        shoreWatch_.tick();
+        deathWatch_.tick();
         findCarHelp_.tick();
         secondHelp_.tick();
         safehouseWatch_.tick();
@@ -79,10 +82,13 @@ private:
     void inWaterHelpProcess() {
         if (inVehicle() || inWaterCount_ >= 2) { inWaterHelpCleanUp(); return; }
         const bool shown = missionHelp(inWaterCount_ == 0 ? 0x52F : 0x17A, 0xD2);
+        // Not ported: cIPhonePad::FlashButton(0, 7) when the first help is shown (the port draws no touch-button pad)
         if (shown) ++inWaterCount_;
         inWaterHelp_.stop();
         inWaterHelp_.wait(shown ? 0xD2 : 0x1E, [this] { inWaterHelpProcess(); });
     }
+    // CleanUp: Stop, HUDImpl::ClearHelp; its +0xEC flag (nothing sets it) would SetElementStatus(2, 0), which
+    // HUDImpl::SetElementStatus does nothing for (only elements 0 and 1 are handled)
     void inWaterHelpCleanUp() {
         inWaterHelp_.stop();
         g_->hudText.clearHelp();
@@ -99,6 +105,7 @@ private:
     }
     void findCarHelpProcess() {
         if (inVehicle() || findCarCount_ >= 1) { findCarHelp_.stop(); g_->hudText.clearHelp(); return; }
+        // Not ported: cIPhonePad::FlashButton(5, 7) when the help is shown (no touch-button pad in the port)
         if (missionHelp(0x531, 0)) { ++findCarCount_; return; }
         findCarHelp_.stop();
         findCarHelp_.wait(0x1E, [this] { findCarHelpProcess(); });
@@ -128,6 +135,8 @@ private:
             return;
         }
         static const int kIds[4] = {0x533, 0x534, 0x535, 0x14E};
+        // Not ported: cIPhonePad::FlashButton(2, 7) before the first help and (1, 7) before the second, shown or not
+        // (no touch-button pad in the port)
         if (missionHelp(kIds[secondCount_], 0xB4)) {
             ++secondCount_;
             secondHelpPause(0xD2);
@@ -750,6 +759,15 @@ private:
                 carUid_ = g_->cars[i].uid;
             }
         }
+        // Setup's world: the time at 16:18 (0x104CC) with the weather forced to 0 (Failed and Passed release it)
+        // Not ported: WorldImpl::ClearExtraColours, the Setup areas (+0x1568: car generators, road nodes and ped
+        // nodes off, its entities cleared; +0x1578: road nodes off),
+        // ScriptPlayer::SetWantedMultiplier(5), SetMaxWantedLevel(1) and SetWantedLevel(0) (cActStructure::
+        // ResetWorldDefaults, which gives the defaults back when no mission runs, is not in the port, so the cap
+        // would stay), SetEmergencyServicesActive(false), SetAmbientTrucksEnabled(false), SetEnableAmbientCriminal(
+        // false) and HUDImpl::SetElementStatus(0..2, 0): the port has none of them
+        setTime(0x104CC);
+        g_->weather.force(*g_, 0);
         // cCarInWater::Begin: FadeOutAndFadeIn(IntroSetup, IntroFinished, 15)
         fadeOutAndFadeIn([this] { carInWater(); }, [this] { splashSequence(); }, 0xF);
     }
@@ -774,9 +792,17 @@ private:
         Sequence* s = g_->startSequence("CSS_Ken_A01_Splash.seq");
         if (!s) { wait(1, [this] { carInWaterEnd(); }); return; }
         s->restoreComic = true;   // cCarInWater::IntroSetup: SetRestorePDA(.., 0x3A)
+        // cCarInWater::IntroFinished: SoundImpl::SetcarEnginesActive(true) (its flag, cAudioManager +0x30A6, is read by
+        // nothing, as in startIntro) and cScriptSequenceBase::SetCamWrappers(.., false, false) before the sequence plays.
+        // Not ported: HUDImpl::SetMissionTitle(0x3B1) (HUDText::SetMissionTitle puts the mission's title card up as a
+        // cScriptText; the port has no script-text title element), and so RemoveMissionTitle in SkipFadedOut.
         s->setCallback(Sequence::kEnded, [this] { wait(1, [this] { carInWaterEnd(); }); });   // SequenceEnd -> End
-        s->setCallback(Sequence::kSkipped, [this] {   // Skipped: FadeToBlack(0), then 5 frames
-            fadeToBlack(0, [this] { wait(5, [this] { displaySinkingCar(); }); });
+        s->setCallback(Sequence::kSkipped, [this] {   // cCarInWater::Skipped
+            carSkipped_ = true;                       // +0x530
+            setBehindPlayer();                        // CameraImpl::SetBehindPlayer(0)
+            // IsScreenFaded(true, false): the callback at once; else FadeToBlack(0, SkipFadedOut)
+            if (g_->screenFade.fullyFaded()) skipFadedOut();
+            else fadeToBlack(0, [this] { skipFadedOut(); });
         });
         s->setCallback(5, [this] { getOut(kAmbusherA2); walkTo(kAmbusherA2, -308.88f, 44.86f); });    // JumpOutOfVehicle
         s->setCallback(6, [this] { getOut(kAmbusherB2); walkTo(kAmbusherB2, -302.79f, -23.65f); });   // JumpOutOfVehicle2
@@ -786,81 +812,188 @@ private:
             if (Vehicle* c = car(kCarA)) TheSound().scriptSfx(c->pos, 0x313, 0x7F, 0x384);
         });
     }
-    void carInWaterEnd() {   // End: to black over 15 frames, then FadedOutAfterImpact
-        fadeToBlack(15, [this] { displaySinkingCar(); });
+    // End: FadeToBlack(15) (the callback at once when the screen is black already), then FadedOutAfterImpact, which
+    // is DisplaySinkingCar
+    void carInWaterEnd() {
+        if (g_->screenFade.fullyFaded()) displaySinkingCar();
+        else fadeToBlack(15, [this] { displaySinkingCar(); });
     }
+    // SkipFadedOut: HUDImpl::RemoveMissionTitle (not ported with SetMissionTitle, see splashSequence), then 5 frames
+    // (WaitedBeforeDisplaySinkingCar is DisplaySinkingCar)
+    void skipFadedOut() {
+        wait(5, [this] { displaySinkingCar(); });
+    }
+    bool carSkipped_ = false;   // cCarInWater +0x530: the sequence was skipped
     void displaySinkingCar() {   // DisplaySinkingCar: DeleteCar, then 30 frames
         endScene();
         wait(0x1E, [this] { introEndFinished(); });
     }
-    // IntroEndFinished: Huang at (-339.43, 27.48) on the water (z -7.5), facing 90 degrees, the cutscene over and the
-    // screen faded in; then EscapeCar -> EscapeCarPause a frame later
+    // IntroEndFinished: Huang at (-339.43, 27.48) on the water (z -7.5), facing 90 degrees, the cutscene over; the
+    // screen fades in here only when the sequence was skipped (IsScreenFaded: FadeIn(15, no callback)); Finish is
+    // EscapeCar, whose EscapeCarPause comes a frame later
+    // Not ported: Entity::SetVisible(false) on the player (the port's Player::hidden also stops the drowning damage
+    // and the player's physics, so it cannot stand for it; EscapeCarComplete's SetVisible(true) is the same),
+    // HUDImpl::SetElementStatus(0..2, 0) (cMiniHud's health and armour bars: no script-set state in the port) and
+    // WorldImpl::SetRandomness (RandSetDeterministic: the port's random numbers have no deterministic mode).
     void introEndFinished() {
         g_->radio.stopPauseStream();   // SoundImpl::EndCutsceneMusic (EscapeCar's again)
         g_->stopSequence();
-        g_->seqCamera.active = false;   // (SetBehindPlayer: the game's camera, not the sequence's last one)
         placePlayer(-339.43f, 27.48f, -7.5f);
         g_->player.setHeading((int16_t)deg(0x5A));
         g_->player.hidden = false;
-        g_->camera.reset(g_->player.pos, g_->player.heading());
+        setBehindPlayer();
         g_->world.loadAllNow(-339.43f, 27.48f);
-        g_->cutscene = g_->scriptCutscene = false;
-        g_->screenFade.in(15);
+        g_->cutscene = g_->scriptCutscene = false;   // EndCutscene(0, true)
+        if (carSkipped_ && g_->screenFade.fullyFaded()) g_->screenFade.in(15);
         TheSound().splashActive = false;   // EscapeCar: SoundImpl::SetSplashActive(false)
+        deathWatch_.stop();                // EscapeCar: cScriptProcessBase::Stop
         wait(1, [this] { escapeCarPause(); });
     }
-    // EscapeCarPause: the sinking car (ScriptPlayer::SetSinkingCarStart(PlayerSurfaces):
-    // the minigame task; on foot, style 0)
-    void escapeCarPause() {
-        g_->player.setHeading((int16_t)deg(0x69));
+    // CameraImpl::SetBehindPlayer(0): the game's camera, not the sequence's last one
+    void setBehindPlayer() {
+        g_->seqCamera.active = false;
         g_->camera.reset(g_->player.pos, g_->player.heading());
-        g_->cutscene = true;   // (StartCutscene: no HUD while the minigame runs)
+    }
+    // EscapeCarPause: Huang faces 105 degrees and the camera goes behind him if he is alive; the sinking car
+    // (ScriptPlayer::SetSinkingCarStart(PlayerSurfaces): the minigame task; on foot, style 0); WaitToFadeIn a frame on
+    // Not ported: HUDImpl::DestroySprite, HUDImpl::UnloadSpriteData (the port loads no SS_Intro.bin sprite sheet)
+    // Not ported: PDAImpl::SetControl, HUDImpl::SetElementStatus(0..2, 0) (no PDA control switch; no script-set bars)
+    // Not ported: HUDImpl::SetPrimaryObjective(0x542) "Survive the kidnapping." (the mission brief entry; no brief)
+    // SoundImpl::SetcarEnginesActive(true) sets a flag nothing reads. StartCutscene(false) followed by
+    // EndCutscene(0, false) leaves the cutscene off; the port keeps `cutscene` on while the minigame runs, as its HUD
+    // is hidden for it.
+    void escapeCarPause() {
+        if (!g_->player.dead) {   // Entity::IsAlive
+            g_->player.setHeading((int16_t)deg(0x69));
+            setBehindPlayer();
+        }
+        g_->cutscene = true;   // (no HUD while the minigame runs)
         g_->widescreen.set(false);   // EscapeCarPause: CameraImpl::StartCutscene(false)
-        // (SetPrimaryObjective(0x542) "Survive the kidnapping.": the mission brief, not on screen)
-        g_->startSinkingCar(0, [this](bool escaped) {
-            if (escaped) playerSurfaces();
-            else failed();
-        });
+        g_->startSinkingCar(0, [this](bool) { playerSurfaces(); });
+        wait(1, [this] { waitToFadeIn(); });
     }
-    // PlayerSurfaces: the controls back, facing 135 degrees; 10 frames on PlayLeavingCarSequence -> EscapeCarComplete
+    // WaitToFadeIn: FadeIn(15, no callback) when the screen is black (IsScreenFaded)
+    // Not ported: HUDImpl::SetElementStatus(0..2, 0), before and after (cMiniHud's bars have no script-set state here)
+    void waitToFadeIn() {
+        if (g_->screenFade.fullyFaded()) g_->screenFade.in(15);
+    }
+    // PlayerSurfaces (the minigame's end, whether he got out or not): the controls stay off (EnableControls(false, true);
+    // `cutscene` here), facing 135 degrees; a living player gets 10 frames on CallPlayLeavingCarSequence, a dead one
+    // Failed (SetState)
+    // Not ported: Entity::Delete of the three entities at +0x14F8, +0x1508 and +0x1518 (nothing ever assigns them: the
+    // constructor leaves them invalid), the store to +0x28DC (nothing reads it), HUDImpl::SetElementStatus(0..2, 0) and
+    // Entity::SetVisible(false) when dead (see introEndFinished; the death watcher puts him back up at the hospital)
     void playerSurfaces() {
-        g_->cutscene = false;
-        g_->player.setHeading((int16_t)deg(0x87));
-        wait(0xA, [this] { escapeCarComplete(); });
+        if (!g_->player.dead) {   // Entity::IsAlive
+            g_->player.setHeading((int16_t)deg(0x87));
+            wait(0xA, [this] { callPlayLeavingCarSequence(); });
+            return;
+        }
+        g_->player.setHeading((int16_t)deg(0x5A));
+        failed();
     }
-    // EscapeCarComplete: a splash (type 8) where Huang comes up, the screen fades in; 30 frames on GetToShore
+    // CallPlayLeavingCarSequence: SetState(PlayLeavingCarSequence), which is EscapeCarComplete, if he is still alive
+    void callPlayLeavingCarSequence() {
+        if (g_->player.dead) return;
+        setDefaultCallbacks();   // cScriptProcessBase::SetState
+        escapeCarComplete();
+    }
+    // EscapeCarComplete: a splash (type 8) where Huang comes up, the controls back (EnableControls(true, true),
+    // EndCutscene(1, true)), the screen fades in over 15 frames whatever it was; 30 frames on GetToShore
+    // Not ported: Entity::SetVisible(true) (see introEndFinished), PDAImpl::CloseMiniGamesAndLoadHud (the minigame's
+    // app is closed by SinkingCar itself) and the release of the three entities at +0x14F8..+0x1518 (never assigned)
     void escapeCarComplete() {
         TheSound().splashActive = true;   // SoundImpl::SetSplashActive(true)
+        g_->cutscene = g_->scriptCutscene = false;
         g_->restoreCam();   // EndCutscene(1, true): cCamera::RestoreCam over one frame
         g_->widescreen.set(false);
         const int32_t still[3] = {0, 0, 0};
         g_->addWaterSplash(g_->player.pos, 8, still, -1);
         g_->screenFade.in(15);
-        wait(0x1E, [this] { getToShore(); });
+        wait(0x1E, [this] { getToShorePause(); });
     }
-    // GetToShore: the jetty's circle (-307.74, -40.05, radius 5) marked; "Get to shore." while in the water. Out of
-    // the water and in the circle (LeftWater / OutOfWaterInHalo), or in a vehicle: PlayLeftWaterSequence.
+    // GetToShorePause is SetState(GetToShore)
+    void getToShorePause() {
+        setDefaultCallbacks();
+        getToShore();
+    }
+    // GetToShore: the jetty's circle (-307.74, -40.05, z -6.5, radius 5) is the Location at +0x1530 and its blip the
+    // Marker at +0x1540; the safehouse garage at (379.7, 32.17) stays locked (GarageManager::SetSafehouseGarageLock);
+    // "Get to shore." while in the water, with its helps. LeftWater when he is out of the water
+    // Not ported: HUDImpl::SetElementStatus(0, 1) and, with armour (ScriptPlayer::GetArmour), (1, 1): cMiniHud's bars
+    // have no script-set state in the port. A refused lock stops inside ScriptGarages (see scriptgarages.cpp).
     void getToShore() {
         const int32_t shore[3] = {fx(-307.74f), fx(-40.05f), fx(-6.5f)};
         g_->addBlip(shore, 0xFFE000FF, 4, 1);
-        if (g_->player.inWater) g_->showObjective(text(0x53A));
-        inWaterHelpInit();
-        when([this, shore] {
-            if (g_->playerCar >= 0) return true;
-            int32_t p[3];
-            g_->focus(p);
-            const int64_t dx = (int64_t)p[0] - shore[0], dy = (int64_t)p[1] - shore[1];
-            return !g_->player.inWater && dx * dx + dy * dy <= (int64_t)0x5000 * 0x5000;
-        }, [this] { playLeftWaterSequence(); });
+        const int32_t garage[3] = {1555210, 131768, 0};   // qword_47B910 = (379.7, 32.17)
+        g_->scriptGarages.setSafehouseLock(garage, true);
+        shoreWatch_.stop();
+        shoreWatch_.when([this] { return !g_->player.inWater; }, [this] { leftWater(); });   // WhenOutOfWater
+        if (g_->player.inWater) {
+            g_->showObjective(text(0x53A));
+            inWaterHelpInit();
+        }
+        // Not ported: ScriptPlayer::SetIgnoredBy(false, false) (the port has no ignored-by flag on the player; the
+        // SetIgnoredBy(true, true) of StartCutscene is not ported either)
     }
-    // PlayLeftWaterSequence: the circle and its marker gone, CSS_KEN_A01_LeaveWater (his words as he climbs out);
+    bool inShoreCircle() const {   // Location::Contains(player): the circle at +0x1530, radius 5 (0x5000)
+        const int32_t shore[3] = {fx(-307.74f), fx(-40.05f), fx(-6.5f)};
+        int32_t p[3];
+        g_->focus(p);
+        const int64_t dx = (int64_t)p[0] - shore[0], dy = (int64_t)p[1] - shore[1];
+        return dx * dx + dy * dy <= (int64_t)0x5000 * 0x5000;
+    }
+    ScriptProcess shoreWatch_;   // the Call()s of GetToShore, LeftWater and BackInWater, which Stop drops
+    // LeftWater: out of the water in a vehicle, he waits to be in the water again (BackInWater) or in the circle
+    // (OutOfWaterInHalo: PlayLeftWaterSequence); on foot, the current help goes and PlayLeftWaterSequence follows
+    void leftWater() {
+        shoreWatch_.stop();
+        if (inVehicle()) {
+            setDefaultCallbacks();   // Stop, then the virtual SetDefaultCallbacks
+            shoreWatch_.when([this] { return g_->player.inWater; }, [this] { backInWater(); });   // WhenInWater
+            // Entity::WhenEnters(Location): only the step from outside to inside counts
+            auto inside = std::make_shared<bool>(inShoreCircle());
+            shoreWatch_.when([this, inside] {
+                const bool now = inShoreCircle(), entered = now && !*inside;
+                *inside = now;
+                return entered;
+            }, [this] { playLeftWaterSequence(); });   // OutOfWaterInHalo
+        } else {
+            g_->hudText.deleteCurrentHelp();   // HUDImpl::DeleteCurrentHelp
+            playLeftWaterSequence();
+        }
+    }
+    // BackInWater: back to watching for the way out of the water
+    void backInWater() {
+        shoreWatch_.stop();
+        setDefaultCallbacks();
+        shoreWatch_.when([this] { return !g_->player.inWater; }, [this] { leftWater(); });   // WhenOutOfWater
+    }
+    // PlayLeftWaterSequence (SetState): the help process and the help go, the circle and its marker go,
+    // StartCutscene(true); a screen that is black or fading first waits (LeftWaterWaitForFade), else the
+    // CSS_KEN_A01_LeaveWater sequence (his words as he climbs out) plays: cLeaveWater::Begin deletes the queue;
     // PlayedWaterSequence -> WaitBeforeGetToShoreComplete: 30 frames -> GetToShoreComplete
+    // Not ported: HUDImpl::SetElementStatus(2, 0) when the help process's +0xEC is set (element 2 has no handler in
+    // HUDImpl::SetElementStatus; only 0 and 1 do something), and cLeaveWater's EndCutscene(0, false), which
+    // getToShoreComplete's cutscene flags cover
     void playLeftWaterSequence() {
-        g_->removeBlip(4);
-        g_->hudText.deleteCurrentHelp();   // LeftWater: HUDImpl::DeleteCurrentHelp
+        shoreWatch_.stop();
+        setDefaultCallbacks();
+        inWaterHelp_.stop();               // cInWaterHelpText: cScriptProcessBase::Stop
         g_->hudText.clearHelp();           // PlayLeftWaterSequence: HUDImpl::ClearHelp
-        g_->hudText.deleteQueue();         // cLeaveWater::Begin: HUDImpl::DeleteQueue
+        g_->removeBlip(4);                 // Location::Delete, Marker::Delete
         g_->cutscene = g_->scriptCutscene = true;
+        g_->hudText.deleteQueue();         // StartCutscene: HUDImpl::DeleteQueue (and ClearHelp for the bars case)
+        g_->hudText.clearHelp();
+        leftWaterWaitForFade();
+    }
+    // LeftWaterWaitForFade: a frame at a time while the screen is black or fading, then the sequence
+    void leftWaterWaitForFade() {
+        if (g_->screenFade.fullyFaded() || g_->screenFade.fading()) {
+            wait(1, [this] { leftWaterWaitForFade(); });
+            return;
+        }
+        g_->hudText.deleteQueue();         // cLeaveWater::Begin: StartCutscene(true) again, HUDImpl::DeleteQueue
         play("CSS_KEN_A01_LeaveWater.seq", [this] { wait(0x1E, [this] { getToShoreComplete(); }); }, false);
     }
     // GetToShoreComplete: the brief's "Meet with your Uncle Kenny to explain what happened.", the police chase set up
@@ -872,8 +1005,27 @@ private:
         // (SetPrimaryObjective(0x543): the mission brief, not on screen)
         findACar();
     }
-    // PlayerDead -> Failed
+    // cKEN_A01::SetDefaultCallbacks, which cScriptProcessBase::SetState runs on every state change (and LeftWater,
+    // BackInWater and GetToKennysCheckCar run after their Stop): while the player is alive, PlayerDead
+    // (Entity::WhenDead) and PlayerBusted (ScriptPlayer::WhenBusted) are both Failed. Polled here as the player's
+    // dead flag and the arrest (Game::arrested).
+    ScriptProcess deathWatch_;
+    void setDefaultCallbacks() {
+        deathWatch_.stop();
+        if (g_->player.dead) return;   // Entity::IsValid and IsAlive
+        deathWatch_.when([this] { return g_->player.dead; }, [this] { failed(); });     // PlayerDead
+        deathWatch_.when([this] { return g_->arrested(); }, [this] { failed(); });      // PlayerBusted
+    }
+    // Failed: Stop; cPoliceChase::CleanUp; WorldImpl::ReleaseWeather; the shore's marker and circle go (the apartment
+    // area's road nodes and the Setup areas are not in the port's Setup); WorldImpl::MissionFinished(false, ..)
+    // Not ported: Area::SetCarGensOff, Area::SetRoadNodesOff, Area::SetPedNodesOff and Location::Delete of the Setup
+    // area at +0x1568 (the port's Setup does not make it)
     void failed() {
+        deathWatch_.stop();
+        shoreWatch_.stop();
+        chaseCleanUp();
+        g_->weather.force(*g_, 8);   // ReleaseWeather: gTimeCycle's forced weather back to 8 (none)
+        g_->removeBlip(4);
         g_->cutscene = g_->scriptCutscene = false;
         g_->showWinLose(g_->mainText(0x5C), 0x46);   // "MISSION FAILED" (cActStructure::UnloadCurrentMission)
         finish();
@@ -1312,7 +1464,13 @@ private:
         g_->addChevron(kGarage, 0x40C040FF, 5, -270, 1, 11, 2, 0x3000);
     }
 
-    void passed() {   // Passed: the markers go (the safehouse's chevrons), then WorldImpl::MissionFinished
+    // Passed: Stop; the police chase cleaned up; the weather released; the markers go (the safehouse's chevrons); then
+    // WorldImpl::MissionFinished
+    // Not ported: SetAmbientTrucksEnabled(true) and SetEnableAmbientCriminal(true) (the port's Setup does not turn them off)
+    void passed() {
+        deathWatch_.stop();
+        chaseCleanUp();
+        g_->weather.force(*g_, 8);   // ReleaseWeather
         g_->removeBlip(5);
         g_->saveGame.setMissionPassed(SaveGame::kKenA01, SaveGame::kPassed, g_->stats.data());   // (cActStructure::PassMission)
         g_->scriptSwaps.missionPassed(*g_, SaveGame::kKenA01Id);                // (DoLevelLocks)
@@ -1327,4 +1485,14 @@ private:
 std::unique_ptr<Mission> Mission_Create(const std::string& name) {
     if (name == "kena01") return std::make_unique<KenA01>();
     return nullptr;
+}
+
+void Mission_KenA01Enter(Mission& mission, Game& game, KenA01Entry entry) {
+    KenA01* m = dynamic_cast<KenA01*>(&mission);
+    if (!m) return;
+    m->g_ = &game;
+    switch (entry) {
+        case KenA01Entry::PlayerSurfaces: m->playerSurfaces(); break;
+        case KenA01Entry::GetToShore: m->getToShore(); break;
+    }
 }
