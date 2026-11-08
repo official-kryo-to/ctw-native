@@ -1410,6 +1410,7 @@ void Game::tick() {
     snapshotPoses();
     multiplayerWorld.advanceVehicles(*this, OS_TimeAccurate());
     updateSequence();
+    globalFader.tick();
     screenFade.tick();
     secondaryFade.tick();
     widescreen.update();   // cCamera::Update

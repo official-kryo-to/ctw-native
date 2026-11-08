@@ -52,6 +52,7 @@
 #include "minigamecam.h"
 #include "multiplayerworld.h"
 #include "mission.h"
+#include "globalfader.h"
 #include "world/worldrenderer.h"
 #include <cmath>
 #include <cstdint>
@@ -253,6 +254,7 @@ public:
     std::unique_ptr<Mission> mission;
     bool startMission(const std::string& name);   // false: no such mission
     ScreenFade screenFade, secondaryFade; // player +114C/+1168; the Android game renders the first state
+    GlobalFader globalFader;
     // cCamera's widescreen bars (+0xD the way they are going, +0x10 how far): cCamera::SetWideScreeneffect from
     // CameraImpl::StartCutscene (bars on when asked) and EndCutscene (off); cCamera::Update moves them a tenth a
     // frame, and cCamera::DrawWideScreenBars draws them while they are out at all, black at that alpha

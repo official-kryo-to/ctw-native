@@ -28,6 +28,7 @@ static void check(bool ok, const char* description) {
 namespace HudText {
 struct HudInfoTestAccess {
     static size_t count(const Hud& hud);
+    static bool objectivePending(const Hud& hud);
     static void run();
 };
 }
@@ -3133,6 +3134,7 @@ static void appHudLayout() {
 }
 
 size_t HudText::HudInfoTestAccess::count(const HudText::Hud& hud) { return hud.info_.list_.size(); }
+bool HudText::HudInfoTestAccess::objectivePending(const HudText::Hud& hud) { return hud.objective_.head() != nullptr; }
 void HudText::HudInfoTestAccess::run() {
         Hud hud;
         hud.printText(u"first",8,20,0,1,1024);
@@ -3208,6 +3210,120 @@ void HudText::HudInfoTestAccess::run() {
         }
 }
 
+static void globalFaderFrames() {
+    auto step = [](Game& game) {
+        game.globalFader.tick();
+        game.screenFade.tick();
+        game.secondaryFade.tick();
+    };
+    {
+        auto game = std::make_unique<Game>();
+        game->money = 0;
+        game->hudText.displayObjective(u"obsolete",1000,true);
+        game->hudText.printText(u"old info",0,0,0,0,1024);
+        int frame = 0;
+        std::vector<int> events;
+        game->globalFader.init(*game,[&] {
+            check(!HudText::HudInfoTestAccess::objectivePending(game->hudText) &&
+                  HudText::HudInfoTestAccess::count(game->hudText) == 0,
+                  "the global fader clears objective and info queues before its setup callback");
+            game->money = 111; events.push_back(frame);
+        },[&] { game->money = 222; events.push_back(frame); },true,true,15);
+        game->globalFader.setWhenFadedIn([&] { game->money = 333; events.push_back(frame); });
+        auto advance = [&] { ++frame; step(*game); };
+        for (int i=0;i<15;++i) advance();
+        check(game->screenFade.fullyFaded() && game->secondaryFade.fullyFaded() && game->money == 0 && events.empty(),
+              "both global fades reach black before the independent sixteen-frame setup callback");
+        advance();
+        check(game->money == 111 && events == std::vector<int>{16}, "global setup runs on frame sixteen");
+        for (int i=0;i<14;++i) advance();
+        check(game->money == 111, "the setup wait retains all fifteen subsequent frames");
+        advance();
+        check(game->money == 222 && events == std::vector<int>({16,31}), "the finished callback runs after the setup wait");
+        for (int i=0;i<14;++i) advance();
+        check(game->screenFade.fullyFaded() && game->secondaryFade.fullyFaded(), "the extra fade-in delay lasts fifteen frames");
+        advance();
+        check(!game->screenFade.fullyFaded() && !game->secondaryFade.fullyFaded(), "global fade-in begins on frame forty-six");
+        while (frame<61) advance();
+        check(game->screenFade.level() == 0 && game->secondaryFade.level() == 0 && game->money == 222,
+              "numeric fade-in completion cannot invoke the fader's final callback early");
+        advance();
+        check(game->money == 333 && events == std::vector<int>({16,31,62}), "the retained final callback runs on frame sixty-two");
+    }
+    for (int wait : {-5,0}) {
+        auto game = std::make_unique<Game>();
+        game->screenFade.toBlack(1); game->screenFade.tick();
+        game->money = 0;
+        game->globalFader.init(*game,[&] { game->money=1; },[&] { game->money=2; },false,false,wait);
+        game->globalFader.setWhenFadedIn([&] { game->money=3; });
+        check(game->money == 1 && game->secondaryFade.level() == 0,
+              "an already-black primary skips initial fading without forcing the secondary screen black");
+        step(*game);
+        check(game->money == 2, "zero and negative setup waits clamp to a real subsequent one-frame timer");
+        for (int i=0;i<16;++i) step(*game);
+        check(game->money == 3, "the final callback still uses its sixteen-frame camera timer when the extra delay is disabled");
+    }
+    {
+        auto game = std::make_unique<Game>();
+        int completed=0;
+        game->globalFader.init(*game,[]{},[]{},false,false,1);
+        game->globalFader.setWhenFadedIn([&] { ++completed; });
+        for (int i=0;i<33;++i) step(*game);
+        check(completed == 1 && game->screenFade.level() == 0 && game->secondaryFade.fullyFaded(),
+              "the secondary flag affects fade-in only; the initial global fade still blackens both screens");
+    }
+    {
+        auto game = std::make_unique<Game>();
+        game->screenFade.toBlack(1); game->screenFade.tick();
+        game->secondaryFade.toBlack(1); game->secondaryFade.tick();
+        int completed=0;
+        game->globalFader.init(*game,[]{},[&] { game->screenFade.fade(32,1); game->screenFade.tick(); },true,false,1);
+        game->globalFader.setWhenFadedIn([&] { ++completed; });
+        step(*game);
+        check(completed == 1 && game->screenFade.level() == 0x20000 && game->secondaryFade.fullyFaded(),
+              "unsigned brightness above fifteen skips final fading, including negative signed brightness");
+    }
+    {
+        auto game = std::make_unique<Game>();
+        int obsolete=0, current=0, completed=0;
+        game->globalFader.init(*game,[&] { ++obsolete; },[&] { ++obsolete; },true,true,15);
+        game->globalFader.setWhenFadedIn([&] { ++completed; });
+        for (int i=0;i<5;++i) step(*game);
+        game->globalFader.init(*game,[&] { ++current; },[&] { ++current; },true,false,1);
+        for (int i=0;i<33;++i) step(*game);
+        check(obsolete == 0 && current == 2 && completed == 1,
+              "reinitializing the shared fader cancels old timers and retains the final callback");
+    }
+    {
+        auto game = std::make_unique<Game>();
+        game->money = 0;
+        game->hudText.printText(u"queued",0,0,0,0,1024);
+        {
+            ScriptCallbackOwner external;
+            game->globalFader.init(*game,external.bind([&] { game->money=1; }),
+                                  external.bind([&] { game->money=2; }),true,true,1);
+        }
+        int completed=0;
+        game->globalFader.setWhenFadedIn([&] { ++completed; });
+        for (int i=0;i<48;++i) step(*game);
+        check(game->money == 0 && completed == 1 && HudText::HudInfoTestAccess::count(game->hudText) == 0 &&
+              game->screenFade.level() == 0 && game->secondaryFade.level() == 0,
+              "destroying external script callbacks does not cancel the independent fader's HUD clears or fades");
+    }
+    {
+        auto game = std::make_unique<Game>();
+        game->screenFade.toBlack(1); game->screenFade.tick();
+        int nestedSetup=0, nestedFinished=0, obsoleteFinished=0;
+        game->globalFader.init(*game,[&] {
+            game->screenFade.in(1); game->screenFade.tick();
+            game->globalFader.init(*game,[&] { ++nestedSetup; },[&] { ++nestedFinished; },true,false,2);
+        },[&] { ++obsoleteFinished; },true,true,100);
+        step(*game); step(*game);
+        check(nestedSetup == 0 && nestedFinished == 1 && obsoleteFinished == 0,
+              "reentrant initialization preserves the original outer wait's read of the newly stored frame count");
+    }
+}
+
 static void scriptCallbackLifetime() {
     int calls = 0;
     std::function<void()> retained;
@@ -3260,6 +3376,7 @@ int main() {
     stoppingMovement();
     appHudLayout();
     HudText::HudInfoTestAccess::run();
+    globalFaderFrames();
     InteriorTestAccess::run(); GarageTestAccess::run(); ScriptGarageTestAccess::run(); ScreenFadeTestAccess::run(); DoorTestAccess::run(); SafehouseTestAccess::run(); playerFrameIntegration(); vehicleEntry();
     PlayerTestAccess::fightIdle(); SoundTestAccess::run(); CollisionTestAccess::run(); CollisionTestAccess::cameraTests(); CollisionTestAccess::minigameCamTests(); PropTestAccess::run(); PropDynamicsTestAccess::run();
     farDistance(); networkGoTo(); slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::lockedDoors(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); sinkingCarHelp(); straightLineDriving(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();

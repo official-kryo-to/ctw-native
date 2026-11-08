@@ -213,18 +213,9 @@ private:
     }
     // CameraImpl::GetScreenBrightNess: 16 - the screen fade's level >> 12 (0 black, 16 clear)
     int brightness() const { return 16 - (g_->screenFade.level() >> 12); }
-    // FadeOutAndFadeIn (cGlobalFader::Init): to black over 15 frames unless it is black already, then (Wait) setup,
-    // `frames` frames, finished (FadeBackIn), 15 frames, and in over 15 unless it is clear already
+    // Both Begin callers use the shared fader, with external callbacks owned by this mission.
     void fadeOutAndFadeIn(std::function<void()> setup, std::function<void()> finished, int frames) {
-        auto go = [this, setup, finished, frames] {
-            setup();
-            wait(frames, [this, finished] {
-                finished();
-                wait(0xF, [this] { if (brightness() <= 0xF) fadeIn(0xF); });
-            });
-        };
-        if (brightness() != 0) fadeToBlack(0xF, go);
-        else go();
+        g_->globalFader.init(*g_,callback(std::move(setup)),callback(std::move(finished)),true,true,frames);
     }
 
     // a sequence whose normal end goes on to `next` and whose skip-all (Escape, or holding) goes to the movie
