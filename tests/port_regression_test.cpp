@@ -3725,23 +3725,31 @@ static void kenA01Escape() {
         Game g;
         std::unique_ptr<Mission> m = Mission_Create("kena01");
         g.cutscene = true;
+        g.player.inWater = true;   // (he surfaces in the water: GetToShore's WhenOutOfWater has nothing to report yet)
         TheSound().splashActive = false;
         Mission_KenA01Enter(*m, g, KenA01Entry::PlayerSurfaces);
         check(facing(g.player.heading(), 0x87) && !m->finished(), "surfacing turns Huang to face 135 degrees");
-        for (int i = 0; i < 9; ++i) m->tick(g);
+        // a frame as cGame::Process runs it: the frame counter, cEventManager::Process (the waits), then the mission
+        auto frame = [&] {
+            ++gEventManager().frameCounter;
+            gEventManager().process();
+            m->tick(g);
+        };
+        for (int i = 0; i < 9; ++i) frame();
         check(g.cutscene && !TheSound().splashActive, "the controls stay off until CallPlayLeavingCarSequence");
-        m->tick(g);
+        frame();
         check(!g.cutscene && TheSound().splashActive, "EscapeCarComplete gives the controls back and turns the splash sound on");
         bool shoreBlip = false;
-        for (int i = 0; i < 29; ++i) m->tick(g);
+        for (int i = 0; i < 29; ++i) frame();
         for (const RadarBlip& b : g.blips) shoreBlip |= b.id == 4;
         check(!shoreBlip, "GetToShore is thirty frames after EscapeCarComplete");
-        m->tick(g);
+        frame();
         for (const RadarBlip& b : g.blips) shoreBlip |= b.id == 4;
         check(shoreBlip && !m->finished(), "GetToShore marks the jetty's circle");
-        m->tick(g);   // (out of the water: LeftWater's state change re-arms the watch while he is alive)
+        g.player.inWater = false;
+        frame();   // (out of the water: LeftWater's state change re-arms the watch while he is alive)
         g.player.dead = true;
-        m->tick(g);
+        frame();
         check(m->finished(), "the player's death after a state change is PlayerDead: Failed");
     }
     {   // on foot: out of the water is LeftWater: the shore's marker goes and the cutscene starts
