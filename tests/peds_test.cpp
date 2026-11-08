@@ -611,6 +611,22 @@ int main() {
           std::llabs((int64_t)actor.body.pos[0] - goal[0]) <= 0x1000 && std::llabs((int64_t)actor.body.pos[1] - goal[1]) <= 0x1000,
           "the goto ends within a unit of its point and the ped stands there");
     check(farthest >= 8 * 4096 && farthest <= 14 * 4096, "the ped walked the route to the point and did not run past it");
+    // The yoke's rates (ConstrainWalkSpeed): a goto runs at most (Constrain(least, 2)); SetWalking holds it to a walk.
+    peds.peds.clear();
+    const int32_t far[3] = {base[0] + 20 * 4096, base[1], 0};
+    const uint32_t runner = peds.createMissionPed(g, 1, base), walker2 = peds.createMissionPed(g, 1, base);
+    peds.setGoTo(*peds.find(runner), far);
+    peds.setGoTo(*peds.find(walker2), far);
+    peds.setWalking(*peds.find(walker2), true);
+    for (int tick = 0; tick < 90; ++tick)
+        for (uint32_t id : {runner, walker2}) {
+            Pedestrians::Ped& q = *peds.find(id);
+            PedsTestAccess::order(peds, g, q);
+            PedsTestAccess::script(peds, g, q);
+            q.body.advance(&g.collision, true);
+        }
+    const int32_t ranTo = peds.find(runner)->body.pos[0] - base[0], walkedTo = peds.find(walker2)->body.pos[0] - base[0];
+    check(walkedTo > 2 * 4096 && ranTo > walkedTo, "a goto runs, and Ped::SetWalking holds the ped to a walk");
     peds.peds.clear();
     SDL_Quit();
     return failures ? 1 : 0;

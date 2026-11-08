@@ -1213,7 +1213,8 @@ uint32_t Pedestrians::createMissionPed(Game& g, int type, const int32_t pos[3]) 
     p.subtype = 0;
     dress(p, 0);   // cPed::cPed and cPed::SetPedType (the looks and the rolls they make)
     p.body.playerControlled = false;
-    p.ambientDisabled = true;   // a chat (pedsocial) does not interrupt a mission ped's orders
+    p.ambientDisabled = true;   // WorldImpl::CreatePed clears cPed +0xE6 (IsAmbientBehaviourAllowed): cWanderPath's chats
+                                // (HasTalkingOpportunity, CanBeMasterSlave) skip it, and it runs no wander path
     p.script.on = true;
     std::copy(pos, pos + 3, p.body.pos);
     p.body.placeOnGround(&g.collision);
@@ -1269,7 +1270,8 @@ bool Pedestrians::warpIntoVehicle(Game& g, Ped& p, Vehicle& car, int seat) {
 // cAITaskThread::AddPending keeps one pending order and a later one replaces it. The constructor's roll is made now:
 // Rand16Critical(0x32) for the delay (+0x38).
 // Not ported: the middle argument (it picks the task flags 0x1B or 0x41B, which cExitCar's sub-tasks read), and
-// cAITaskHub::Add's refusal of orders when the hub's +0x35 is clear (taken as set).
+// cAITaskHub::Add's refusal of orders when the hub's +0x35 is clear (cAITaskHub::cAITaskHub sets it to 1; the code that
+// clears it is not ported).
 bool Pedestrians::setExitVehicle(Ped& p, bool delay, bool closeDoor) {
     if (!p.vehicle) return false;
     Ped::Script::Order o;
@@ -1362,19 +1364,60 @@ void Pedestrians::scriptOrders(Game& g, Ped& p) {
     if (s.cur.kind == Ped::Script::Order::ExitVehicle) s.cur = {};
 }
 
-// The on-foot half of the current order. The on-foot goto's process: the target's completion test (a point target's
-// radius is the 1 unit it is clamped to: the ped is within it in x and y) ends the order and the ped stands (cIdle);
-// otherwise the ped goes for the point at the walk the yoke is constrained to (sVirtYoke::ConstrainWalkSpeed(1, 1) when
-// +0x35B is 2) by gotoTarget.
-// Not ported: cSimpleMover::ApplyDynamicAvoidance, iAITask::IsTargetBlocked and StandardSlice, SetFacing (the task may
-// always finish), the vehicle-side checks (the player's vehicle, +0x77), and the unconstrained yoke of a goto without
-// SetWalking (taken as the player's 3); the stuck detour is gotoTarget's.
+// sVirtYoke::ConstrainWalkSpeed(min, max) on the yoke's rate limits: +0xAE is the least rate, +0xAD the most (the port's
+// Player::Input.maxLevel; its level_ is the ePedMoveRate itself: 0 standing, 1 walk, 2 run, 3 sprint, as wander's walk
+// at 1 and a jogger's run at 2 have it). A least rate of 3 asks for the sprint (+0x6B).
+// Not ported: +0xAE as a floor (the on-foot controller has no least rate: it matters only to a ped told to move).
+namespace {
+struct YokeRates { int max, min; bool sprint; };
+void constrainWalkSpeed(YokeRates& y, int least, int most) {
+    if ((least | most) == 0) { y.max = y.min = 0; return; }
+    const int oldMin = y.min, oldMax = y.max;
+    int now = oldMin;
+    if (oldMin < least && oldMax >= least) {
+        y.min = now = least;
+        if (least == 3) y.sprint = true;
+    }
+    if (oldMax > most && now <= most) y.max = most;
+}
+}  // namespace
+
+// The on-foot half of the current order: the on-foot goto's process once the ped is alive (Entity::IsAlive, +0x77 bit 2,
+// is the gate at its start: scriptStep returns for a dead ped) and out of any vehicle. cTarget::WillComplete ends the
+// order when the ped is within the target's radius of it in x and y (a circle: dx^2 + dy^2 against the radius squared; a
+// point target has no radius, so the 1 unit it is clamped to) and the ped stands (cIdle). Otherwise the yoke's rates
+// start at the ped's own most (cPed +0x35C, 3 from cPed::cPed; the least is 0) and the goto applies, in its order:
+//  - the sensor-cone flag (task flag 0x40000, clear in 0x41B), then in+0x24 (0 in every task's input, so no Constrain(2, 3)
+//    and the player-ped test leaves the next step on) and Constrain(least, 2) unless Entity +0x77 bit 0 is set (clear from
+//    cEntity::cEntity, and nothing here sets it);
+//  - cPed +0x35B (Ped::SetWalking): 3 and 4 give Constrain(2, 3), any other nonzero v gives Constrain(v - 1, v - 1);
+//  - the slow-down near the target: radius * 100 / distance (3D) above 0x32 gives Constrain(least, 1). The radius is
+//    cTarget::GetRadius, 0 for a point (its flag bit 0 is clear), so it never slows a goto to a point;
+//  - the sprint request of the branch at loc_710AE0 needs the most rate 3 and cPed +0x357 == 2: after Constrain(least, 2)
+//    the most is 2 at most, so it is never taken.
+// The ped then goes for the point at those rates by gotoTarget (heading to the target, its stuck detour).
+// Not ported: cSimpleMover::ApplyDynamicAvoidance, ApplyWallAvoidance, iAITask::IsTargetBlocked and StandardSlice, the
+// stuck/blocked timers (+0x42, +0x44, +0x45), the wall-jump and jump animations (task flags 0x1000000 and 0x2000000, clear
+// in a goto's 0x41B), yoke +0x84 (set within 3 units of the target), SetFacing (the task may always finish), the vehicle-side
+// checks (the player's vehicle) and the cPed +0x2F0 object.
 void Pedestrians::scriptStep(Game& g, Ped& p) {
     auto& s = p.script;
     if (p.body.dead) return;
     if (s.cur.kind == Ped::Script::Order::GoTo && !s.exit.on) {
         if (dist2(p.body.pos, s.cur.point) > (int64_t)kArrive * kArrive) {
-            gotoTarget(g, p, s.cur.point, s.moveRate == 2 ? 1 : 3);
+            YokeRates y{3, 0, false};
+            constrainWalkSpeed(y, y.min, 2);
+            if (s.moveRate) {
+                if (s.moveRate == 3 || s.moveRate == 4) constrainWalkSpeed(y, 2, 3);
+                else constrainWalkSpeed(y, s.moveRate - 1, s.moveRate - 1);
+            }
+            const int32_t radius = 0;   // cTarget::GetRadius of a point target
+            int64_t d2 = 0;
+            for (int k = 0; k < 3; ++k) { const int64_t d = (int64_t)s.cur.point[k] - p.body.pos[k]; d2 += d * d; }
+            const uint32_t distance = (uint32_t)std::sqrt((double)d2);
+            const uint32_t slow = distance ? (uint32_t)((int64_t)radius * 100 / (int64_t)distance) : 0;
+            if (slow > 0x32) constrainWalkSpeed(y, y.min, 1);
+            gotoTarget(g, p, s.cur.point, y.max, y.sprint);
             return;
         }
         s.cur = {};
