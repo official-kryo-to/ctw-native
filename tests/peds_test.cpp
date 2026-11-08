@@ -59,6 +59,8 @@ struct PedsTestAccess {
     static void wander(Pedestrians& peds, Game& g, Pedestrians::Ped& p) { peds.wander(g, p); }
     static void stuck(Pedestrians::Ped& p, const int32_t before[3]) { Pedestrians::updateStuck(p, before); }
     static void go(Pedestrians& peds, Game& g, Pedestrians::Ped& p) { peds.gotoTarget(g, p, p.target, 1); }
+    static void order(Pedestrians& peds, Game& g, Pedestrians::Ped& p) { peds.scriptOrders(g, p); }
+    static void script(Pedestrians& peds, Game& g, Pedestrians::Ped& p) { peds.scriptStep(g, p); }
     static void pavement(LocalArea& area, std::vector<LocalArea::Link> links) { area.links_ = std::move(links); }
     static void roads(RoadNetwork& roads, std::vector<RoadNetwork::Node> nodes, std::vector<uint16_t> links) {
         roads.nodes_ = std::move(nodes); roads.links_ = std::move(links);
@@ -570,6 +572,45 @@ int main() {
     peds.discardOccupants(g.cars[1]);
     check(peds.peds.size()+1==beforeRemoval && g.cars[1].seatUser[0]==-1,
           "offscreen car cleanup removes only its attached occupant and clears the seat handle");
+    // A mission ped under script orders (the people of kena01): in a car, the exit order is replaced by the goto that
+    // follows it, the goto clears the ped out of the car (cExitCar) and walks it to the point, where it stands.
+    peds.peds.clear();
+    g.cars.clear(); g.cars.resize(1); g.cars[0].uid = 500;
+    const int32_t base[3] = {-2900 * 4096, -1975 * 4096, 0};
+    std::copy(base, base + 3, g.cars[0].pos);
+    CollisionTestAccess::floor(g.collision, 12, 10, base);
+    const uint32_t scripted = peds.createMissionPed(g, 1, base), other = peds.createMissionPed(g, 1, base);
+    check(scripted && other && peds.find(scripted)->script.on && peds.find(scripted)->type == 1,
+          "a mission ped is made under script orders");
+    check(peds.warpIntoVehicle(g, *peds.find(scripted), g.cars[0], 0) && g.cars[0].seatUser[0] == (int)scripted &&
+          peds.find(scripted)->vehicle == 500 && peds.find(scripted)->body.hidden,
+          "WarpIntoVehicle seats the ped");
+    check(!peds.warpIntoVehicle(g, *peds.find(other), g.cars[0], 0) && !peds.warpIntoVehicle(g, *peds.find(other), g.cars[0], 1) &&
+          !peds.warpIntoVehicle(g, *peds.find(other), g.cars[0], -1),
+          "a seat in use, a seat the vehicle does not have and no free seat all fail");
+    Pedestrians::Ped& actor = *peds.find(scripted);
+    const int32_t goal[3] = {base[0] + 12 * 4096, base[1], 0};
+    check(peds.setExitVehicle(actor, true, true) && actor.script.pending.kind == Pedestrians::Ped::Script::Order::ExitVehicle &&
+          actor.script.pending.delayFrames < 0x32, "SetExitVehicle gives the ped a pending exit order with its delay rolled");
+    peds.setGoTo(actor, goal);
+    peds.setWalking(actor, true);
+    check(actor.script.pending.kind == Pedestrians::Ped::Script::Order::GoTo, "a later order replaces the pending one");
+    int outAt = -1;
+    int64_t farthest = 0;
+    for (int tick = 0; tick < 1500; ++tick) {
+        PedsTestAccess::order(peds, g, actor);
+        if (actor.vehicle) { PedsTestAccess::occupant(peds, g, actor); continue; }
+        if (outAt < 0) outAt = tick;
+        PedsTestAccess::script(peds, g, actor);
+        actor.body.advance(&g.collision, true);
+        farthest = std::max<int64_t>(farthest, std::llabs((int64_t)actor.body.pos[0] - base[0]));
+    }
+    check(outAt > 0 && g.cars[0].seatUser[0] == -1 && !actor.flee.on && !actor.body.attached && !actor.body.hidden,
+          "the goto got the ped out of the car, after its delay and the exit animation, and it does not flee");
+    check(actor.script.cur.kind == Pedestrians::Ped::Script::Order::None &&
+          std::llabs((int64_t)actor.body.pos[0] - goal[0]) <= 0x1000 && std::llabs((int64_t)actor.body.pos[1] - goal[1]) <= 0x1000,
+          "the goto ends within a unit of its point and the ped stands there");
+    check(farthest >= 8 * 4096 && farthest <= 14 * 4096, "the ped walked the route to the point and did not run past it");
     peds.peds.clear();
     SDL_Quit();
     return failures ? 1 : 0;

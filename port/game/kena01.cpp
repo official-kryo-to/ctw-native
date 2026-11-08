@@ -6,9 +6,8 @@
 //
 // Not ported yet, and passed over here: the on-screen buttons' flashing (cIPhonePad::FlashButton) with the help
 // texts (the port draws no touch-button pad). At the port and the
-// pier the people are puppets the scene moves (getting in and out of cars without the door animations, Ped::SetDive
-// as a step out and a walk) and only the bodyguards' deaths are decided, as the story has them; their cars' goto
-// (Vehicle::SetGoTo) is VehicleGoTo.
+// pier the people are mission peds under orders (Pedestrians::createMissionPed, setExitVehicle, setGoTo); Ped::SetKill
+// and Ped::SetDive are not ported (see the notes where they are called); their cars' goto (Vehicle::SetGoTo) is VehicleGoTo.
 #include "mission.h"
 #include "game.h"
 #include "intro.h"
@@ -352,17 +351,11 @@ private:
     // ---- DoPortIntro / cKenA01Intro: the airport, the escort and the ambush (NewIntro2) ----
     // Huang comes down the plane's steps as two bodyguards drive up in Kenny's car (vehicle 67); two cars (21) of
     // ambushers race in, stop the escort and shoot the bodyguards, and Huang is hit. The sequence's callbacks move
-    // everything (ids 0..17); people are puppets the scene moves, the cars drive with the traffic AI's yoke.
+    // everything (ids 0..17); people are mission peds under script orders, the cars drive with the traffic AI's yoke.
     enum { kBodyguard1, kBodyguard2, kAmbusherA1, kAmbusherB1, kAmbusherA2, kAmbusherB2, kActors };
     enum { kCarA, kCarB, kEscort, kCars };
     enum { kParkedPlane = 3, kParkedShadow = 4 };
-    struct Actor {
-        uint32_t ped = 0;
-        int car = -1, seat = -1;
-        bool walking = false;
-        int32_t goal[3] = {0, 0, 0};
-        int target = -1, killFrames = 0, fireChance = 50;
-    };
+    struct Actor { uint32_t ped = 0; };   // the script's Ped: a mission ped under orders (Pedestrians::createMissionPed)
     struct SceneCar {
         uint32_t uid = 0;
         bool driving = false, finishing = false;
@@ -395,22 +388,20 @@ private:
         g_->cars[i].keep = true;
         sceneCars_[which].uid = g_->cars[i].uid;
     }
-    // WorldImpl::CreatePed + SetMale + SetColour (ePedPal: the palette plus one) + GiveWeapon + WarpIntoVehicle
-    void makeActor(int which, int palette, int carIndex, int seat, int fireChance) {
+    // WorldImpl::CreatePed(type, player) + SetMale(true) + SetColour(palette, palette) + WarpIntoVehicle(car, seat, false)
+    // Not ported: Ped::GiveWeapon(5, 9999) and Ped::SetFireChance (a ped's weapon and its aim are cKill's, see kill below)
+    void makeActor(int which, int type, int palette, int carIndex, int seat) {
         Vehicle* c = car(carIndex);
         const int32_t at[3] = {c ? c->pos[0] : g_->player.pos[0], c ? c->pos[1] : g_->player.pos[1],
                                c ? c->pos[2] : g_->player.pos[2]};
         Actor& a = actors_[which];
         a = Actor{};
-        a.ped = g_->peds.spawnPuppet(*g_, at, 0, 1, palette - 1, palette - 1);
-        a.car = carIndex;
-        a.seat = seat;
-        a.fireChance = fireChance;
-        if (Pedestrians::Ped* p = ped(which)) {
-            p->puppet.weapon = 5;   // GiveWeapon(5, 9999)
-            p->puppet.vehicle = seat == 0 && c ? c->uid : 0;
-            p->body.hidden = true;
-        }
+        a.ped = g_->peds.createMissionPed(*g_, type, at);
+        Pedestrians::Ped* p = ped(which);
+        if (!p) return;
+        g_->peds.setMale(*p, true);
+        g_->peds.setColour(*p, palette, palette);
+        if (c) g_->peds.warpIntoVehicle(*g_, *p, *c, seat);
     }
     // Vehicle::SetGoTo + SetSpeed: the driver's goto task drives the car under physics
     // (the targets as the binary has them: fx() of a two-decimal float can round a 4096th away)
@@ -446,43 +437,34 @@ private:
         if (!c) return;
         const int info = c->infoId;
         g_->clearCarOrders(*c);
-        for (int a = 0; a < kActors; ++a)
-            if (actors_[a].car == which && actors_[a].seat == 0)
-                if (Pedestrians::Ped* p = ped(a)) p->puppet.vehicle = 0;
+        int seats[kActors];   // those in it are set down in the same seats of the new car (removeCar refuses an occupied one)
+        for (int a = 0; a < kActors; ++a) {
+            seats[a] = -1;
+            Pedestrians::Ped* p = ped(a);
+            if (!p || p->vehicle != c->uid || p->exiting) continue;
+            seats[a] = p->seat;
+            c->seatUser[p->seat] = -1;
+            p->vehicle = 0;
+            p->seat = -1;
+        }
         g_->removeCar((int)(c - g_->cars.data()));
         makeCar(which, info, x, y, headingDeg);
         Vehicle* n = car(which);
         for (int a = 0; a < kActors; ++a)
-            if (actors_[a].car == which && actors_[a].seat == 0 && n)
-                if (Pedestrians::Ped* p = ped(a)) p->puppet.vehicle = n->uid;
+            if (seats[a] >= 0 && n)
+                if (Pedestrians::Ped* p = ped(a)) g_->peds.warpIntoVehicle(*g_, *p, *n, seats[a]);
     }
-    // Ped::SetExitVehicle: out beside the car
+    // Ped::SetExitVehicle(true, false, true): the ped's pending order, run by Pedestrians::scriptOrders
     void getOut(int which) {
-        Actor& a = actors_[which];
+        if (Pedestrians::Ped* p = ped(which)) g_->peds.setExitVehicle(*p, true, true);
+    }
+    // Ped::SetGoTo(point), and Ped::SetWalking(true) where the script calls it (the point as the binary has it)
+    void goTo(int which, int32_t x, int32_t y, bool walking) {
         Pedestrians::Ped* p = ped(which);
         if (!p) return;
-        Vehicle* c = a.car >= 0 ? car(a.car) : nullptr;
-        if (c) {
-            const int side = a.seat == 1 ? 1 : -1;
-            for (int k = 0; k < 3; ++k) p->puppet.target[k] = c->pos[k] + side * c->right[k] * 2;
-        } else std::copy(p->body.pos, p->body.pos + 3, p->puppet.target);
-        p->puppet.vehicle = 0;
-        p->body.hidden = false;
-        std::copy(p->puppet.target, p->puppet.target + 3, p->body.pos);
-        p->body.placeOnGround(&g_->collision);
-        std::copy(p->body.pos, p->body.pos + 3, p->puppet.target);
-        a.car = -1;
-        a.seat = -1;
-    }
-    void walkTo(int which, float x, float y) {   // Ped::SetGoTo + SetWalking
-        actors_[which].walking = true;
-        actors_[which].goal[0] = fx(x);
-        actors_[which].goal[1] = fx(y);
-    }
-    // Ped::SetKill: face the target and shoot; the bodyguards go down (the ambushers live to dump Huang)
-    void kill(int shooter, int target) {
-        actors_[shooter].target = target;
-        actors_[shooter].killFrames = 15 + (100 - actors_[shooter].fireChance) / 4;
+        const int32_t at[3] = {x, y, 0};
+        g_->peds.setGoTo(*p, at);
+        if (walking) g_->peds.setWalking(*p, true);
     }
 
     void sceneStep() {   // once a frame while the scene plays
@@ -503,47 +485,6 @@ private:
             }
             g_->scriptCarControls[c->uid] = yoke;
         }
-        for (int i = 0; i < kActors; ++i) {
-            Actor& a = actors_[i];
-            Pedestrians::Ped* p = ped(i);
-            if (!p) continue;
-            if (a.car >= 0 && a.seat != 0) {   // a passenger rides along out of sight
-                if (Vehicle* c = car(a.car)) {
-                    std::copy(c->pos, c->pos + 3, p->puppet.target);
-                    std::copy(c->pos, c->pos + 3, p->body.pos);
-                }
-                p->body.hidden = true;
-                continue;
-            }
-            p->puppet.firing = false;
-            if (a.target >= 0) {
-                Pedestrians::Ped* t = ped(a.target);
-                if (t && !p->body.dead && !t->body.dead) {
-                    p->puppet.heading = angleTo(t->body.pos[0] - p->body.pos[0], t->body.pos[1] - p->body.pos[1]);
-                    p->puppet.move = 0;
-                    p->puppet.firing = true;
-                    const bool bodyguard = a.target == kBodyguard1 || a.target == kBodyguard2;
-                    if (bodyguard && --a.killFrames <= 0) t->puppet.dead = true;
-                } else a.target = -1;
-                continue;
-            }
-            if (a.walking && !p->body.dead) {
-                const int64_t dx = (int64_t)a.goal[0] - p->puppet.target[0], dy = (int64_t)a.goal[1] - p->puppet.target[1];
-                const double d = std::sqrt((double)(dx * dx + dy * dy)), step = 0x180;   // walking pace
-                if (d <= step) {
-                    a.walking = false;
-                    p->puppet.move = 0;
-                    std::fill(p->puppet.velocity, p->puppet.velocity + 3, 0);
-                } else {
-                    p->puppet.target[0] += (int32_t)(dx * step / d);
-                    p->puppet.target[1] += (int32_t)(dy * step / d);
-                    p->puppet.heading = angleTo(dx, dy);
-                    p->puppet.move = 1;
-                    p->puppet.velocity[0] = (int32_t)(dx * step / d) * 30;
-                    p->puppet.velocity[1] = (int32_t)(dy * step / d) * 30;
-                }
-            }
-        }
         wait(1, [this] { sceneStep(); });
     }
 
@@ -562,12 +503,12 @@ private:
         makeCar(kCarA, 0x15, 1738.72f, 25.13f, 0x87);
         makeCar(kCarB, 0x15, 1734.43f, 34.71f, 0x87);
         makeCar(kEscort, 0x43, 1765.02f, -146.77f, 0);
-        makeActor(kBodyguard1, 0x1C, kEscort, 0, 45);
-        makeActor(kBodyguard2, 0x1C, kEscort, 1, 90);
-        makeActor(kAmbusherA1, 3, kCarA, 0, 40);
-        makeActor(kAmbusherB1, 3, kCarB, 0, 85);
-        makeActor(kAmbusherA2, 3, kCarA, 2, 45);
-        makeActor(kAmbusherB2, 3, kCarB, 1, 90);
+        makeActor(kBodyguard1, 0x13, 0x1C, kEscort, 0);
+        makeActor(kBodyguard2, 0x13, 0x1C, kEscort, 1);
+        makeActor(kAmbusherA1, 1, 3, kCarA, 0);
+        makeActor(kAmbusherB1, 1, 3, kCarB, 0);
+        makeActor(kAmbusherA2, 1, 3, kCarA, 2);
+        makeActor(kAmbusherB2, 1, 3, kCarB, 1);
         Sequence* s = play("CSS_KEN_A01_NewIntro2.seq", [this] { endScene(); startIntro(); });
         if (!s) return;
         s->restoreComic = true;   // cKenA01Intro::Begin: SetRestorePDA(.., 0x3A)
@@ -588,7 +529,7 @@ private:
         s->setCallback(3, [this] { driveTo(kEscort, 7225016, -354508, 0xA); });    // EscortTurn1
         s->setCallback(4, [this] { driveTo(kEscort, 7310622, -293232, 0xB); });    // EscortTurn2
         s->setCallback(5, [this] { driveTo(kEscort, 7304273, -251699, 5); });      // EscortTurn3
-        s->setCallback(6, [this] { getOut(kBodyguard1); walkTo(kBodyguard1, 1779.87f, -62.11f); });   // FirstBodyguardOut
+        s->setCallback(6, [this] { getOut(kBodyguard1); goTo(kBodyguard1, 7290347, -254402, true); });   // FirstBodyguardOut
         s->setCallback(7, [this] { getOut(kBodyguard2); });                         // SecondBodyguardOut
         s->setCallback(8, [this] {   // SetCarsOff: the ambushers race in
             driveTo(kCarA, 7449804, -239861, 0x78);
@@ -626,23 +567,20 @@ private:
         });
         s->setCallback(0xD, [this] {   // EverybodyOut, then the shooting (Shoot1, Out2, Out4)
             getOut(kAmbusherB1);
-            walkTo(kAmbusherB1, 1794.31f, -44.98f);
-            wait(0x23, [this] {
-                kill(kAmbusherB1, kBodyguard2);
-                wait(2, [this] { kill(kBodyguard2, kAmbusherB1); });   // BodyShoot1
-            });
+            goTo(kAmbusherB1, 7349493, -184238, false);
+            // Not ported: Ped::SetKill (Shoot1, BodyShoot1, Out2, Out4 set the ambushers and the bodyguards on each other):
+            // cKill aims and fires a ped's weapon at a ped, which needs the damage dispatch (cPed::Damage for a ped's
+            // shot) and the weapon manager of a mission ped; nobody shoots until those exist
             wait(0x11, [this] {   // Out2
                 setStop(kCarA, true);
                 getOut(kAmbusherA1);
-                kill(kAmbusherA1, kBodyguard1);
-                kill(kBodyguard1, kAmbusherA1);
                 wait(0x14, [this] {   // PlayerRoll: Huang turns to the shooting
                     if (Pedestrians::Ped* p = ped(kAmbusherA1))
                         g_->player.setHeading(angleTo((int64_t)p->body.pos[0] - g_->player.pos[0],
                                                       (int64_t)p->body.pos[1] - g_->player.pos[1]));
                 });
             });
-            wait(0x1E, [this] { getOut(kAmbusherB2); kill(kAmbusherB2, kBodyguard2); });   // Out4
+            wait(0x1E, [this] { getOut(kAmbusherB2); });   // Out4
         });
         s->setCallback(0x10, [this] {   // HuangHit: shot, he falls
             g_->scriptWalk.on = false;
@@ -657,7 +595,7 @@ private:
         sceneOn_ = false;
         g_->radio.disableAmbientTrack(false);   // SoundImpl::DisableAmbientTrack(false) (set only by AndSetOff)
         for (int i = 0; i < kActors; ++i)
-            if (actors_[i].ped) g_->peds.removePuppet(*g_, actors_[i].ped);
+            if (actors_[i].ped) g_->peds.removeMissionPed(*g_, actors_[i].ped);
         for (int i = 0; i < kCars; ++i) {
             if (!sceneCars_[i].uid) continue;
             g_->directControls.erase(sceneCars_[i].uid);
@@ -779,11 +717,9 @@ private:
         g_->player.hidden = true;   // (in the car)
         g_->world.loadAllNow(-260.f, 18.f);
         makeCar(kCarA, 0x15, -188.96f, 17.46f, 0x10E, 0xA);
-        makeActor(kAmbusherA1, 3, kCarA, 0, 50);
-        makeActor(kAmbusherA2, 3, kCarA, 1, 50);
-        makeActor(kAmbusherB2, 3, kCarA, 2, 50);
-        for (int a : {(int)kAmbusherA1, (int)kAmbusherA2, (int)kAmbusherB2})
-            if (Pedestrians::Ped* p = ped(a)) p->puppet.weapon = 0;   // (no GiveWeapon here)
+        makeActor(kAmbusherA1, 1, 3, kCarA, 0);
+        makeActor(kAmbusherA2, 1, 3, kCarA, 1);
+        makeActor(kAmbusherB2, 1, 3, kCarA, 2);
         if (Vehicle* c = car(kCarA)) c->engineOn = true;   // (its driver is in it)
         driveTo(kCarA, -1332183, 84746, 0x19, 0);   // (qword_479CB8; task flags 0: no avoiding)
         wait(1, [this] { sceneStep(); });
@@ -804,8 +740,10 @@ private:
             if (g_->screenFade.fullyFaded()) skipFadedOut();
             else fadeToBlack(0, [this] { skipFadedOut(); });
         });
-        s->setCallback(5, [this] { getOut(kAmbusherA2); walkTo(kAmbusherA2, -308.88f, 44.86f); });    // JumpOutOfVehicle
-        s->setCallback(6, [this] { getOut(kAmbusherB2); walkTo(kAmbusherB2, -302.79f, -23.65f); });   // JumpOutOfVehicle2
+        // Not ported: Ped::SetDive (JumpOutOfVehicle and 2 order a cRollOutOfVehicle on thread 1 before the goto: the roll out
+        // of the moving car is not ported, so the ped leaves by the goto's own exit from the vehicle)
+        s->setCallback(5, [this] { goTo(kAmbusherA2, -1265172, 183746, false); });    // JumpOutOfVehicle (SetDive, then SetGoTo)
+        s->setCallback(6, [this] { goTo(kAmbusherB2, -1240227, -96870, false); });   // JumpOutOfVehicle2 (SetDive, then SetGoTo)
         s->setCallback(7, [this] {   // RemoveVehicles: FXImpl::CreateExplosion(type 8) and SoundImpl::PlaySFX(0x313)
             const int32_t at[3] = {fx(-341.03f), fx(19.37f), 0}, still[3] = {0, 0, 0};
             g_->addWaterSplash(at, 8, still, -1);

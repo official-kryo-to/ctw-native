@@ -142,6 +142,26 @@ public:
             bool firing = false;       // its gun shoots (Weapons_CosmeticShot, at the weapon's fire rate)
             int cooldown = 0;          // frames to the next cosmetic shot
         } puppet;
+        // A mission ped (Ped::Create / WorldImpl::CreatePed) under script orders instead of the wander path: cAITaskHub's
+        // thread 0 holds one running order and one pending order (cAITaskThread::AddPending, replacing: a later order
+        // before the next process drops the pending one), cIdle when there is none.
+        struct Script {
+            bool on = false;
+            uint8_t moveRate = 0;      // cPed +0x35B (Ped::SetWalking: 2)
+            struct Order {
+                enum Kind { None, GoTo, ExitVehicle } kind = None;
+                int32_t point[3]{};    // cTarget::Set(point)
+                int delayFrames = 0;     // cExitCar +0x38, rolled by its constructor
+                bool closeDoor = false;  // cExitCar +0x4D
+            } cur, pending;
+            // cExitCar as the order's task, or as ClearedVehicle's sub-task of a goto: state 1 counts the delay down,
+            // then the ped gets out (exitOccupant) and the task ends once it is out
+            struct Exit {
+                bool on = false, closeDoor = false, started = false;
+                int delayFrames = 0, seat = -1;
+                uint32_t vehicle = 0;
+            } exit;
+        } script;
         int weapon = 0;
         uint8_t moneyTier = 0;
         bool dropWeapon = true, dropMoney = true, dropPending = false, deathSeen = false;
@@ -204,6 +224,16 @@ public:
     bool removePuppet(Game& g, uint32_t uid);
     Ped* find(uint32_t uid);
     const Ped* find(uint32_t uid) const;
+    // The script's Ped (kena01 and the other missions): WorldImpl::CreatePed(type, player), Ped::SetMale / SetColour,
+    // Ped::WarpIntoVehicle, Ped::SetExitVehicle, Ped::SetGoTo and Ped::SetWalking. uid 0: no ped.
+    uint32_t createMissionPed(Game& g, int type, const int32_t pos[3]);
+    void setMale(Ped& p, bool male);                        // cPed::SetMale
+    void setColour(Ped& p, int upper, int legs);            // cPed::SetColour(ePedPal, ePedPal, true)
+    bool warpIntoVehicle(Game& g, Ped& p, Vehicle& car, int seat);   // Ped::WarpIntoVehicle(vehicle, seat, false)
+    bool setExitVehicle(Ped& p, bool delay, bool closeDoor);   // Ped::SetExitVehicle(delay, false, closeDoor)
+    void setGoTo(Ped& p, const int32_t point[3]);           // Ped::SetGoTo(point, 0)
+    void setWalking(Ped& p, bool walking);                  // Ped::SetWalking
+    bool removeMissionPed(Game& g, uint32_t uid);           // the script's Ped let go with the scene
     enum ReactionKind { None = 0, Flee = 1, Attack = 2, VehicleReaction = 3, FleeOrGetIn = 4, Roll = 5, Idle = 6 };
     // cPed::GetReactionHelper: the first record for the action (or any action, 9) whose Rand32Critical(100) roll is
     // within its chance; then AdjustPedInVehicleReaction (a vehicle reaction makes a driver drive away, a passenger
@@ -255,6 +285,8 @@ private:
     // the dynamic body spheres touch this tick (contacts' swept test, either way round)
     static bool touching(const Player& a, const Player& b);
     bool policeStep(Game& g, Ped& p);   // supported on-foot enforcer/arrest task branches (police.cpp)
+    void scriptOrders(Game& g, Ped& p);   // cAITaskHub::Process for a mission ped: the pending order, the exit from a car
+    void scriptStep(Game& g, Ped& p);     // the order's on-foot half: cGotoTargetOnFootStraightLine, cIdle
     void puppetStep(Game& g, Ped& p);   // a puppet walks to its target, sits in its vehicle, dies and lives again
     bool rejoin(Game& g, Ped& p);
     bool idle(Game& g, Ped& p);

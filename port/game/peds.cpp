@@ -528,6 +528,8 @@ void Pedestrians::updateOccupant(Game& g, Ped& p) {
                 p.exitFlee.set=false;
                 const int32_t from[3]={p.exitFlee.from[0],p.exitFlee.from[1],p.exitFlee.from[2]};
                 react(g,p,-1,from,p.exitFlee.fromCar);
+            } else if (p.script.on) {
+                // a mission ped's exit is its order (scriptOrders): it does not flee
             } else if (p.enforcer.leavingVehicle) {
                 p.enforcer.leavingVehicle = false;
                 p.flee = {};
@@ -1068,10 +1070,12 @@ void Pedestrians::update(Game& g) {
         p.movementPrepared = false;
         p.wantsMovement = false;
         if (p.puppet.on) { p.body.obstacles = still; puppetStep(g, p); continue; }
+        if (p.script.on) scriptOrders(g, p);
         if(p.vehicle) { updateOccupant(g,p); continue; }
         p.body.obstacles = still;
         if (p.body.reacting()) { p.body.actReaction(&g.pedSprites,vehicleAbove(g,p.body)); p.movementPrepared = true; }
         else if (p.deadFrames >= 0) { p.body.stepOneShot(&g.pedSprites); p.movementPrepared = true; }
+        else if (p.script.on) scriptStep(g, p);
         else if (!policeStep(g, p)) wander(g, p);
         updateSocialSensor(g,p);
         if (!p.body.reacting() && !p.body.dead && p.deadFrames >= 0) p.deadFrames = -1;
@@ -1102,7 +1106,7 @@ void Pedestrians::update(Game& g) {
     int32_t f[3];
     g.focus(f);
     peds.erase(std::remove_if(peds.begin(), peds.end(), [&](const Ped& p) {
-        return !p.vehicle && !p.puppet.on && dist2(p.body.pos, f) >= kRemoveDist2 &&
+        return !p.vehicle && !p.puppet.on && !p.script.on && dist2(p.body.pos, f) >= kRemoveDist2 &&
                !(g.multiplayerWorld.role() == CTW_MULTIPLAYER_HOST && g.multiplayerWorld.nearPlayer(g, p.body.pos, 100 * 4096)) &&
                !g.view.canSee(p.body.pos, 0x2000) && !g.multiplayerWorld.seenByOthers(g, p.body.pos, 0x2000);
     }), peds.end());
@@ -1195,6 +1199,189 @@ bool Pedestrians::removePuppet(Game& g, uint32_t uid) {
         return true;
     }
     return false;
+}
+
+// ---- mission peds under script orders ---------------------------------------------------------------------------------
+// WorldImpl::CreatePed(type, player) -> cPopulationManager::CreateMissionPed, cPed::SetPedType(type, 0), cIdle. The ped is
+// made where the script says, as Ped::Create would be (the script sets its position or warps it into a vehicle next).
+// Not ported: cPed::SetUmbrella, ClearAllEnemies and ClearAllFriends (the port's peds hold no umbrella and no threat or
+// friend lists) and cPed::cPed's ownership by the script's reference count (+0x38): the ped stays until removeMissionPed.
+uint32_t Pedestrians::createMissionPed(Game& g, int type, const int32_t pos[3]) {
+    Ped p;
+    p.uid = nextUid_++;
+    p.type = type;
+    p.subtype = 0;
+    dress(p, 0);   // cPed::cPed and cPed::SetPedType (the looks and the rolls they make)
+    p.body.playerControlled = false;
+    p.ambientDisabled = true;   // a chat (pedsocial) does not interrupt a mission ped's orders
+    p.script.on = true;
+    std::copy(pos, pos + 3, p.body.pos);
+    p.body.placeOnGround(&g.collision);
+    peds.push_back(std::move(p));
+    return peds.back().uid;
+}
+
+void Pedestrians::setMale(Ped& p, bool male) {   // cPed::SetMale
+    const Record* info = record(p.type, p.subtype);
+    if (info && info->maleOnly && male) return;
+    if (info && info->femaleOnly && !male) return;
+    if (p.type == 10 || p.subtype == 3 || p.subtype == 4) return;
+    p.male = male;
+    p.body.bodySet = male ? 1 : 0;
+    if (!male) {   // ChooseRandomFemalePalette
+        p.body.palUpper = 30 + (int)Rand16Critical(5);
+        p.body.palLegs = 30 + (int)Rand16Critical(5);
+    } else if ((unsigned)(p.body.palUpper - 30) <= 4) {   // ChooseRandomMalePalette: only a woman's palettes are replaced
+        p.body.palUpper = (int)Rand16Critical(5);
+        p.body.palLegs = (int)Rand16Critical(5);
+    }
+}
+
+void Pedestrians::setColour(Ped& p, int upper, int legs) {   // cPed::SetColour: ePedPal is the palette plus one
+    p.body.palUpper = upper - 1;
+    p.body.palLegs = legs - 1;
+}
+
+// Ped::WarpIntoVehicle(vehicle, seat, false) -> cSeats::WarpInto: seat -1 is the first free one; a seat in use, or past the
+// vehicle's seats, fails. The seat taken, the ped is in it (cSeats::WarpToSeat) as traffic's driver is.
+// Not ported: cVehicle::RemovePed's other work when the ped was in a vehicle already (beyond freeing its seat), and
+// cEntity::SetTimeSlice (the port steps every ped every frame).
+bool Pedestrians::warpIntoVehicle(Game& g, Ped& p, Vehicle& car, int seat) {
+    if (seat == -1) {
+        for (seat = 0; seat < 4 && (car.seatUser[seat] != -1 || seat >= car.numSeats()); ++seat) {}
+        if (seat == 4) return false;
+    } else if (seat < 0 || seat >= 4 || car.seatUser[seat] != -1 || seat >= car.numSeats()) return false;
+    if (p.vehicle)
+        for (Vehicle& was : g.cars)
+            if (was.uid == p.vehicle && p.seat >= 0 && p.seat < 4 && was.seatUser[p.seat] == (int)p.uid) was.seatUser[p.seat] = -1;
+    p.vehicle = car.uid;
+    p.seat = seat;
+    p.exiting = false;
+    car.seatOffset(seat, p.seatPosition);
+    car.localToWorld(p.seatPosition, p.body.pos);
+    p.body.setHeading(car.heading());
+    p.body.hidden = p.body.attached = true;
+    car.seatUser[seat] = (int)p.uid;
+    return true;
+}
+
+// Ped::SetExitVehicle(delay, false, closeDoor): a cExitCar order (cPed::Vehicle() must be set) for AddOrder(task, 0, true);
+// cAITaskThread::AddPending keeps one pending order and a later one replaces it. The constructor's roll is made now:
+// Rand16Critical(0x32) for the delay (+0x38).
+// Not ported: the middle argument (it picks the task flags 0x1B or 0x41B, which cExitCar's sub-tasks read), and
+// cAITaskHub::Add's refusal of orders when the hub's +0x35 is clear (taken as set).
+bool Pedestrians::setExitVehicle(Ped& p, bool delay, bool closeDoor) {
+    if (!p.vehicle) return false;
+    Ped::Script::Order o;
+    o.kind = Ped::Script::Order::ExitVehicle;
+    o.delayFrames = delay ? (int)Rand16Critical(0x32) : 0;
+    o.closeDoor = closeDoor;
+    p.script.pending = o;
+    return true;
+}
+
+// Ped::SetGoTo(point, 0): cTargetHarness over cGotoTargetOnFootStraightLine(cTarget::Set(point)), the pending order.
+void Pedestrians::setGoTo(Ped& p, const int32_t point[3]) {
+    Ped::Script::Order o;
+    o.kind = Ped::Script::Order::GoTo;
+    std::copy(point, point + 3, o.point);
+    p.script.pending = o;
+}
+
+void Pedestrians::setWalking(Ped& p, bool walking) {   // Ped::SetWalking: +0x35B is 2, or 0 when it was 2
+    if (walking) p.script.moveRate = 2;
+    else if (p.script.moveRate == 2) p.script.moveRate = 0;
+}
+
+bool Pedestrians::removeMissionPed(Game& g, uint32_t uid) {
+    for (size_t i = 0; i < peds.size(); ++i) {
+        if (peds[i].uid != uid || !peds[i].script.on) continue;
+        for (Vehicle& car : g.cars)
+            for (int& user : car.seatUser) if (user == (int)uid) user = -1;
+        peds.erase(peds.begin() + (long)i);
+        return true;
+    }
+    return false;
+}
+
+// The task hub's process for thread 0, and the exit task. With nothing running the pending order begins this frame
+// (cAITaskThread::BeginPending); with one running it is told to end and is deleted (the pending order begins on the next
+// frame). A cExitCar order, or the one ClearedVehicle gives a goto whose ped is in a vehicle, runs as cExitCar's process does:
+// state 1 counts its delay down by one a frame, then (cVehicle::IsLawVehicle apart) the ped gets out; once out the door is
+// closed when asked (state 5) and the task is done.
+// Not ported: cExitCar's operation planning (SetNextOperation, GetExitOffset, CheckExitValidity), its door opening, roll out
+// of a moving vehicle and AddExitCarAnimation / AddExitBikeAnimation sub-tasks, and a law vehicle's wait for a cop: the exit
+// is exitOccupant's (the door, the animation and the walk out of the seat); and cAITaskThread::UpdateDailyRoutine.
+void Pedestrians::scriptOrders(Game& g, Ped& p) {
+    auto& s = p.script;
+    if (p.body.dead) return;
+    if (s.pending.kind != Ped::Script::Order::None) {
+        if (s.cur.kind == Ped::Script::Order::None) {
+            s.cur = s.pending;
+            s.pending = {};
+            s.exit = {};
+            if (s.cur.kind == Ped::Script::Order::ExitVehicle) {
+                s.exit.on = true;
+                s.exit.delayFrames = s.cur.delayFrames;
+                s.exit.closeDoor = s.cur.closeDoor;
+            }
+        } else {
+            s.cur = {};
+            s.exit = {};
+            return;
+        }
+    }
+    if (s.cur.kind == Ped::Script::Order::GoTo && !s.exit.on && p.vehicle) {
+        // the on-foot goto's process: a ped in a vehicle is cleared out of it first, iAITask::ClearedVehicle's
+        // cExitCar(vehicle, ped, ped type != 10, flags, true), its delay rolled as the constructor does
+        s.exit.on = true;
+        s.exit.delayFrames = p.type != 10 ? (int)Rand16Critical(0x32) : 0;
+        s.exit.closeDoor = true;
+    }
+    if (!s.exit.on) return;
+    auto& e = s.exit;
+    if (!e.started) {
+        if (!p.vehicle) {   // cExitCar's process: no vehicle before it is out - it ends
+            s.exit = {};
+            if (s.cur.kind == Ped::Script::Order::ExitVehicle) s.cur = {};
+            return;
+        }
+        if (e.delayFrames > 0) { --e.delayFrames; return; }
+        e.vehicle = p.vehicle;
+        e.seat = p.seat;
+        e.started = true;
+        for (Vehicle& car : g.cars)
+            if (car.uid == p.vehicle) exitOccupant(g, car, p.seat, false);
+        return;
+    }
+    if (p.vehicle) return;   // still on its way out (updateOccupant)
+    if (e.closeDoor)
+        for (Vehicle& car : g.cars)
+            if (car.uid == e.vehicle) car.closeDoor(e.seat);
+    s.exit = {};
+    if (s.cur.kind == Ped::Script::Order::ExitVehicle) s.cur = {};
+}
+
+// The on-foot half of the current order. The on-foot goto's process: the target's completion test (a point target's
+// radius is the 1 unit it is clamped to: the ped is within it in x and y) ends the order and the ped stands (cIdle);
+// otherwise the ped goes for the point at the walk the yoke is constrained to (sVirtYoke::ConstrainWalkSpeed(1, 1) when
+// +0x35B is 2) by gotoTarget.
+// Not ported: cSimpleMover::ApplyDynamicAvoidance, iAITask::IsTargetBlocked and StandardSlice, SetFacing (the task may
+// always finish), the vehicle-side checks (the player's vehicle, +0x77), and the unconstrained yoke of a goto without
+// SetWalking (taken as the player's 3); the stuck detour is gotoTarget's.
+void Pedestrians::scriptStep(Game& g, Ped& p) {
+    auto& s = p.script;
+    if (p.body.dead) return;
+    if (s.cur.kind == Ped::Script::Order::GoTo && !s.exit.on) {
+        if (dist2(p.body.pos, s.cur.point) > (int64_t)kArrive * kArrive) {
+            gotoTarget(g, p, s.cur.point, s.moveRate == 2 ? 1 : 3);
+            return;
+        }
+        s.cur = {};
+    }
+    Player::Input in;   // cIdle
+    p.body.act(in, &g.pedSprites);
+    p.movementPrepared = true;
 }
 
 void Pedestrians::puppetStep(Game& g, Ped& p) {
