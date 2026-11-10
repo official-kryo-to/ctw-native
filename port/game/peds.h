@@ -57,6 +57,7 @@
 #include <vector>
 #include <array>
 #include <functional>
+#include <memory>
 
 class Game;
 class PedSprites;
@@ -149,7 +150,9 @@ public:
             bool on = false;
             uint8_t moveRate = 0;      // cPed +0x35B (Ped::SetWalking: 2)
             struct Order {
-                enum Kind { None, GoTo, ExitVehicle } kind = None;
+                enum Kind { None, GoTo, ExitVehicle, Kill } kind = None;
+                uint32_t target = 0;   // cKill's cTarget::Set(entity): the ped to kill
+                uint32_t flags = 0;    // cKill's task flags (iAITask +0xC)
                 int32_t point[3]{};    // cTarget::Set(point)
                 int delayFrames = 0;     // cExitCar +0x38, rolled by its constructor
                 bool closeDoor = false;  // cExitCar +0x4D
@@ -161,8 +164,18 @@ public:
                 int delayFrames = 0, seat = -1;
                 uint32_t vehicle = 0;
             } exit;
+            // cKill as the order's task: +0x38 its state (2 at first, 4 standing and firing, 6 the same while
+            // attached) and whether cStandStillAndFire is its sub-task
+            struct KillTask {
+                int state = 2;
+                bool standing = false;
+            } kill;
+            std::shared_ptr<WeaponManager> weapons;   // cPed +0x160: a mission ped's own weapon manager
+            PedFire fire;                             // cPed +0x200 (sWeaponYoke), +0x356, +0x363, +0x364
+            uint8_t rangeOverride = 0;                // cPed +0x367 (Ped::SetWeaponRangeOverride; 0: 40 units)
         } script;
         int weapon = 0;
+        uint16_t proofs = 0;   // cEntity +0x6E: what cEntity::CanBeHit refuses (Entity::SetProofs)
         uint8_t moneyTier = 0;
         bool dropWeapon = true, dropMoney = true, dropPending = false, deathSeen = false;
         uint32_t socialFriend = 0;
@@ -204,6 +217,8 @@ public:
         std::array<uint8_t,7> enemies{}, friends{}; // cThreats: masks of native pedinfo record indices
         uint8_t weapons[2] = {0xFF, 0xFF}, chances[2] = {0, 0};   // sPedSubTypeInfo +0x20 / +0x22 (file +0x14 / +0x16)
         bool dropWeapon = true;                                  // +0x29 (file +0x1D)
+        uint8_t burst = 1;         // +0x24 (file +0x18): cPed::SetPedType's burst length (cPed +0x363)
+        uint8_t fireChance = 100;  // +0x2A (file +0x1E): cPed::SetPedType's fire chance (cPed +0x356)
         // The gang flag: GetInfo's record +0x25 (file +0x19, the byte maleOnly reads). cPed::HandlePreDead counts a gang
         // kill when it is set, and cPed::SetMale reads the same byte as male only. Init loads it; nothing here changes it.
         bool gangFlag() const { return maleOnly; }
@@ -234,6 +249,12 @@ public:
     void setGoTo(Ped& p, const int32_t point[3]);           // Ped::SetGoTo(point, 0)
     void setWalking(Ped& p, bool walking);                  // Ped::SetWalking
     bool removeMissionPed(Game& g, uint32_t uid);           // the script's Ped let go with the scene
+    bool giveWeapon(Ped& p, int type, int ammo, bool replace);   // Ped::GiveWeapon
+    void setFireChance(Ped& p, unsigned chance);                 // Ped::SetFireChance
+    // Entity::SetProofs's nine flags, in its order: bullets, run over, blasts, fire, +0x6E bit 6, bit 8, melee, taser, bit 15
+    void setProofs(Ped& p, bool a1, bool a2, bool a3, bool a4, bool a5, bool a6, bool a7, bool a8, bool a9);
+    // Ped::SetKill(target, flags): a cKill order. False when the order is not taken.
+    bool setKill(Ped& p, uint32_t target, uint32_t flags);
     enum ReactionKind { None = 0, Flee = 1, Attack = 2, VehicleReaction = 3, FleeOrGetIn = 4, Roll = 5, Idle = 6 };
     // cPed::GetReactionHelper: the first record for the action (or any action, 9) whose Rand32Critical(100) roll is
     // within its chance; then AdjustPedInVehicleReaction (a vehicle reaction makes a driver drive away, a passenger
@@ -282,7 +303,9 @@ private:
     static bool touching(const Player& a, const Player& b);
     bool policeStep(Game& g, Ped& p);   // supported on-foot enforcer/arrest task branches (police.cpp)
     void scriptOrders(Game& g, Ped& p);   // cAITaskHub::Process for a mission ped: the pending order, the exit from a car
-    void scriptStep(Game& g, Ped& p);     // the order's on-foot half: cGotoTargetOnFootStraightLine, cIdle
+    void scriptStep(Game& g, Ped& p);     // the order's on-foot half: cGotoTargetOnFootStraightLine, cKill, cIdle
+    bool killOver(const Ped& p) const;    // cKill::Process's first tests: the target is gone or dead
+    bool killStep(Game& g, Ped& p);       // cKill::Process on foot and the ped's aim; true: the fire is held
     void puppetStep(Game& g, Ped& p);   // a puppet walks to its target, sits in its vehicle, dies and lives again
     bool rejoin(Game& g, Ped& p);
     bool idle(Game& g, Ped& p);

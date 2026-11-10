@@ -153,6 +153,21 @@ void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld = fal
 // On-foot NPC fists, nightstick and pistol; the caller supplies its task's aim
 // and fire request. Weapon state/ammunition belong to that NPC, independently.
 void Weapons_NpcFrame(Game& g, Player& shooter, Weapon& weapon, bool fireHeld, uint32_t uid);
+// A ped's own sWeaponYoke (cPed +0x200) and burst (+0x363 / +0x364), for the peds that fire through their own weapon
+// manager (cPed +0x160): +0x10 the shot is to miss, +0x14 let go, +0x15 pressed, +0x16 held
+struct PedWeaponYoke {
+    bool miss = false, released = false, pressed = false, held = false;
+    void setFire(bool fire);   // sWeaponYoke::SetFire
+};
+struct PedFire {
+    PedWeaponYoke yoke;
+    uint8_t chance = 100;      // cPed +0x356 (cPed::Reset: 100; SetPedType: the record's; Ped::SetFireChance)
+    uint8_t burstLength = 1;   // cPed +0x363 (SetPedType: the record's)
+    uint8_t burst = 0;         // cPed +0x364
+};
+// cPed::HandleWeaponsAlways for such a ped: cWeaponManager::UpdateAlways, cPed::FireIfPossible(yoke, true) and
+// sWeaponYoke::Update. True when it fired (FirePrimary ran).
+bool Weapons_PedFrame(Game& g, Player& shooter, WeaponManager& weapons, PedFire& fire, bool inVehicle, uint32_t uid);
 int Weapons_ThrowPower();   // the power being built up while the secondary button is held (0..128), else -1
 // cIPhonePad::RenderSecondWeaponPowerArc -> cWeaponManager::RenderSecondaryPower: the throw's arc on the ground
 void Weapons_RenderThrowArc(const Game& g);

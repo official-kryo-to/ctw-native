@@ -119,6 +119,8 @@ bool Pedestrians::init(const std::string& dataDir) {
     for (size_t o = recOffset; o + 32 <= d.size(); o += 32) {
         Record r{d[o + 0xD], d[o + 0xE], d[o + 0x19], d[o + 0x1A], d[o + 0x1B], d[o + 0x1C], {}, {}, {},
                  {d[o + 0x14], d[o + 0x15]}, {d[o + 0x16], d[o + 0x17]}, d[o + 0x1D] != 0};
+        r.burst = d[o + 0x18];
+        r.fireChance = d[o + 0x1E];
         uint32_t enemies, friends;
         memcpy(&enemies,&d[o],4);memcpy(&friends,&d[o+4],4);
         if ((size_t)enemies+7<=d.size()) std::copy_n(d.data()+enemies,7,r.enemies.begin());
@@ -1174,10 +1176,58 @@ uint32_t Pedestrians::createMissionPed(Game& g, int type, const int32_t pos[3]) 
     p.ambientDisabled = true;   // WorldImpl::CreatePed clears cPed +0xE6 (IsAmbientBehaviourAllowed): cWanderPath's chats
                                 // (HasTalkingOpportunity, CanBeMasterSlave) skip it, and it runs no wander path
     p.script.on = true;
+    // cPed::SetPedType: the assigned weapon (GiveWeapon(weapon, 999, false), rolled by dress), the record's fire chance
+    // and burst length (a burst longer than it is cut to it)
+    p.script.weapons = std::make_shared<WeaponManager>();
+    if (p.weapon) p.script.weapons->give(p.weapon, 0x3E7, false);
+    if (const Record* info = record(p.type, p.subtype)) {
+        p.script.fire.chance = info->fireChance;
+        p.script.fire.burstLength = info->burst;
+        if (p.script.fire.burst > info->burst) p.script.fire.burst = info->burst;
+    }
     std::copy(pos, pos + 3, p.body.pos);
     p.body.placeOnGround(&g.collision);
     peds.push_back(std::move(p));
     return peds.back().uid;
+}
+
+// Ped::GiveWeapon: types 1 to 27 go to cPed::GiveWeapon -> cWeaponManager::GiveWeapon(type, ammo, replace)
+bool Pedestrians::giveWeapon(Ped& p, int type, int ammo, bool replace) {
+    if ((uint32_t)(type - 1) > 0x1A || !p.script.weapons) return false;
+    return p.script.weapons->give(type, ammo, replace);
+}
+
+void Pedestrians::setFireChance(Ped& p, unsigned chance) { p.script.fire.chance = (uint8_t)chance; }   // cPed::SetFireChance
+
+// Entity::SetProofs: each flag sets its bit of cEntity +0x6E or clears it (cEntity::ClearProof)
+void Pedestrians::setProofs(Ped& p, bool a1, bool a2, bool a3, bool a4, bool a5, bool a6, bool a7, bool a8, bool a9) {
+    const auto set = [&](bool on, uint16_t bit) { p.proofs = on ? (uint16_t)(p.proofs | bit) : (uint16_t)(p.proofs & ~bit); };
+    set(a1, 0x1);
+    set(a3, 0x2);
+    set(a4, 0x8);
+    set(a5, 0x40);
+    set(a6, 0x100);
+    set(a2, 0x400);
+    set(a7, 0x2000);
+    set(a8, 0x800);
+    set(a9, 0x8000);
+}
+
+// Ped::SetKill(target, flags): cKill(cTarget::Set(target), flags | 0x41B, false) for AddOrder(task, 0, true), the pending
+// order.
+// Not ported: cKill for flags without 0x10000000 (it then weighs cover: cKill::SecurePosition, cKill::IsUnderFire and
+// the cFindCover and CreateGoto sub-tasks) or without 0x400000 (iAITask::IsTargetBlocked then reads cWeaponManager +3,
+// which the port's manager does not keep): such an order is not taken. Nor is the player as the target (cKill asks
+// cPlayer::IsArrestedOrDead of him).
+bool Pedestrians::setKill(Ped& p, uint32_t target, uint32_t flags) {
+    flags |= 0x41B;
+    if ((flags & 0x10400000u) != 0x10400000u || !p.script.weapons || !find(target)) return false;
+    Ped::Script::Order o;
+    o.kind = Ped::Script::Order::Kill;
+    o.target = target;
+    o.flags = flags;
+    p.script.pending = o;
+    return true;
 }
 
 void Pedestrians::setMale(Ped& p, bool male) {   // cPed::SetMale
@@ -1280,6 +1330,7 @@ void Pedestrians::scriptOrders(Game& g, Ped& p) {
             s.cur = s.pending;
             s.pending = {};
             s.exit = {};
+            s.kill = {};
             if (s.cur.kind == Ped::Script::Order::ExitVehicle) {
                 s.exit.on = true;
                 s.exit.delayFrames = s.cur.delayFrames;
@@ -1291,8 +1342,13 @@ void Pedestrians::scriptOrders(Game& g, Ped& p) {
             return;
         }
     }
-    if (s.cur.kind == Ped::Script::Order::GoTo && !s.exit.on && p.vehicle) {
-        // the on-foot goto's process: a ped in a vehicle is cleared out of it first, iAITask::ClearedVehicle's
+    if (s.cur.kind == Ped::Script::Order::Kill && killOver(p)) {   // the task is done
+        s.cur = {};
+        s.exit = {};
+        s.kill = {};
+    }
+    if ((s.cur.kind == Ped::Script::Order::GoTo || s.cur.kind == Ped::Script::Order::Kill) && !s.exit.on && p.vehicle) {
+        // the on-foot goto's process, and cKill's: a ped in a vehicle is cleared out of it first, iAITask::ClearedVehicle's
         // cExitCar(vehicle, ped, ped type != 10, flags, true), its delay rolled as the constructor does
         s.exit.on = true;
         s.exit.delayFrames = p.type != 10 ? (int)Rand16Critical(0x32) : 0;
@@ -1360,7 +1416,11 @@ void constrainWalkSpeed(YokeRates& y, int least, int most) {
 void Pedestrians::scriptStep(Game& g, Ped& p) {
     auto& s = p.script;
     if (p.body.dead) return;
-    if (s.cur.kind == Ped::Script::Order::GoTo && !s.exit.on) {
+    bool fire = false, acted = false;
+    if (s.cur.kind == Ped::Script::Order::Kill && !s.exit.on) {
+        fire = killStep(g, p);
+        acted = true;
+    } else if (s.cur.kind == Ped::Script::Order::GoTo && !s.exit.on) {
         if (dist2(p.body.pos, s.cur.point) > (int64_t)kArrive * kArrive) {
             YokeRates y{2, 0, false};
             if (s.moveRate) {
@@ -1368,13 +1428,116 @@ void Pedestrians::scriptStep(Game& g, Ped& p) {
                 else constrainWalkSpeed(y, s.moveRate - 1, s.moveRate - 1);
             }
             gotoTarget(g, p, s.cur.point, y.max, y.sprint);
-            return;
-        }
-        s.cur = {};
+            acted = true;
+        } else s.cur = {};
     }
-    Player::Input in;   // cIdle
+    if (!acted) {
+        Player::Input in;   // cIdle
+        p.body.act(in, &g.pedSprites);
+        p.movementPrepared = true;
+    }
+    if (!s.weapons) return;
+    // cPed::HandleWeapons (sWeaponYoke::SetFire with the yoke's fire) and, every frame, cPed::HandleWeaponsAlways
+    s.fire.yoke.setFire(fire);
+    Weapons_PedFrame(g, p.body, *s.weapons, s.fire, false, p.uid);
+    // (the upper body along the fire direction while a gun fires, as Weapons_NpcFrame has it for the police)
+    p.body.upperAim = s.fire.yoke.held && s.weapons->current()->type >= 5;
+}
+
+// cKill::Process's tests before anything else: the task is done when its target is gone or no longer alive. (With a
+// collective it would ask for a new target; the port's peds have none.)
+// Not ported: the test of the target's cPed +0x348 bits 0 and 1 (cPed::SetIgnoredBy: nothing in the port clears them,
+// cPed::Reset sets both), which ends the task for a target the ped is to ignore.
+bool Pedestrians::killOver(const Ped& p) const {
+    const Ped* t = find(p.script.cur.target);
+    return !t || t->body.dead;
+}
+
+// cKill::Process once the ped is out of any vehicle, for the orders setKill takes (flags 0x10000000 and 0x400000), then
+// what cPed::Act makes of the yoke it leaves (cPed::HandleAiming).
+// The task: in the water the ped puts its weapon away (cWeaponManager::SetUseWeapon(0, false)). Without a sub-task,
+// state 2 becomes 4 (6 while attached); state 4 makes cStandStillAndFire its sub-task; state 6 makes it while attached and else returns to 2; state 3 returns to 2. With
+// the sub-task, cStandStillAndFire::Process first: the yoke's target is the task's (+0x58), the ped stands turned to
+// it (ConstrainWalkSpeed(0, 0)), or, on the very spot of the target, runs off in a direction Rand16Critical(0xFFFF)
+// picks (ConstrainWalkSpeed(3, 3)). Then state 4 says its piece (cAudioManager::AddPedComment(3, .., 100, 600)) and
+// stays; state 6 turns to 2 off the attachment, and a state that changed drops the sub-task
+// (iAITask::HandleStdTaskRequests).
+// The aim (cPed::HandleAimAtExplicitTarget, as the yoke has a target): the fire direction is the normalised way to the
+// target (on its very spot a second Rand16Critical(0xFFFF) heading), and the fire is held while the target is within
+// cSensorCone::WeaponRangeForTargetDetection (40 units, or cPed +0x367) and the weapon has ammunition.
+// Not ported: cKill's timer at +0x3C and its +0x3F (read only where the target is blocked or the task was made with
+// its last argument set, neither of which these orders reach), the yoke's +0xA6 (cEntity::HandleAvoidanceSettings) and
+// +0xB6, cKill::OutOfRange's +0xBA,
+// iAITask::StandardSlice, the special sensor cone (cPed +0x348 bit 8, Ped::SetSpecialSensorCone), the yoke's aim
+// heading (+0x22, +0xB0) apart from the fire direction, and cPed::HandleAiming's sensor cone when the yoke has no
+// target (the fire direction is then the facing, as its last branch has it).
+bool Pedestrians::killStep(Game& g, Ped& p) {
+    auto& s = p.script;
+    auto& k = s.kill;
+    const Ped* t = find(s.cur.target);
+    if (!t) return false;
+    if (p.body.inWater) s.weapons->setUse(0, false);
+    const int32_t d[3] = {(int32_t)((uint32_t)t->body.pos[0] - (uint32_t)p.body.pos[0]),
+                          (int32_t)((uint32_t)t->body.pos[1] - (uint32_t)p.body.pos[1]),
+                          (int32_t)((uint32_t)t->body.pos[2] - (uint32_t)p.body.pos[2])};
+    const int64_t d2 = (int64_t)d[0] * d[0] + (int64_t)d[1] * d[1] + (int64_t)d[2] * d[2];
+    bool target = false, scatter = false;
+    int16_t heading = 0;
+    if (k.standing) {
+        target = true;
+        if (d2 == 0) {
+            heading = (int16_t)Rand16Critical(0xFFFF);
+            scatter = true;
+        } else heading = padAngle(d[0], d[1]);
+        int next = k.state;
+        if (k.state == 4) TheSound().addPedComment(g, p.uid, 3, 100, 0x258);
+        else if (k.state == 6) {
+            if (!p.body.attached) k.state = 2;
+            next = 6;
+        }
+        if (k.state != next) {
+            k.state = next;
+            k.standing = false;
+        }
+    } else {
+        switch (k.state) {
+            case 2: k.state = p.body.attached ? 6 : 4; break;
+            case 4: k.standing = true; break;
+            case 6:
+                if (p.body.attached) k.standing = true;
+                else k.state = 2;
+                break;
+            default: k.state = 2; break;
+        }
+    }
+    bool fire = false;
+    if (target) {
+        if (d2 == 0) {
+            const int16_t aim = (int16_t)Rand16Critical(0xFFFF);
+            p.body.fireDir[0] = (int16_t)(sinf((float)aim * 9.587378e-05f) * 4096.f);                       // fastsin
+            p.body.fireDir[1] = (int16_t)(sinf((float)(int16_t)(aim + 0x4000) * 9.587378e-05f) * 4096.f);
+            p.body.fireDir[2] = 0;
+        } else {
+            int32_t n[3] = {d[0], d[1], d[2]};
+            Normalise3(n);
+            for (int i = 0; i < 3; ++i) p.body.fireDir[i] = (int16_t)n[i];
+        }
+        const int32_t range = s.rangeOverride ? (int32_t)((uint32_t)s.rangeOverride << 12) : 0x28000;
+        const int64_t r2 = ((int64_t)((uint64_t)((int64_t)range * range) << 20) >> 20) & ~(int64_t)0xFFF;
+        fire = r2 >= d2 && s.weapons->current()->ammoCount() != 0;
+    } else {
+        for (int i = 0; i < 3; ++i) p.body.fireDir[i] = (int16_t)p.body.fwd[i];
+    }
+    Player::Input in;
+    if (target) {
+        in.moving = true;
+        in.heading = heading;
+        in.maxLevel = scatter ? 3 : 0;
+    }
     p.body.act(in, &g.pedSprites);
     p.movementPrepared = true;
+    if (scatter) p.wantsMovement = true;
+    return fire;
 }
 
 void Pedestrians::puppetStep(Game& g, Ped& p) {

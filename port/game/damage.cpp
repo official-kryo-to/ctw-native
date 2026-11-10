@@ -95,9 +95,9 @@ bool pedCanBeHit(const Game& g, const Pedestrians::Ped* ped, const DamageInfo& i
         const bool openTop = car && car->openTop();
         if (!openTop && !(car && car->isBike()) && info.type != 14 && !info.flag28) return false;
     }
-    // Not ported: cPed +0x369 (a result of cPed::Process that stops bullets, types 1 and 2) and the ped's +0x6E script
-    // flags: nothing in the port sets them, so they stay clear.
-    return entityCanBeHit(0, info, s);
+    // Not ported: cPed +0x369 (a result of cPed::Process that stops bullets, types 1 and 2); nothing in the port sets
+    // it. The +0x6E flags are the ped's proofs (Entity::SetProofs); the player has none set in the port.
+    return entityCanBeHit(ped ? ped->proofs : 0, info, s);
 }
 
 // cPed::IsFriendOf for the sources the port has. Not ported: cEntity::Collective (the port has no collectives) and the

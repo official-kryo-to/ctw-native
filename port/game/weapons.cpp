@@ -876,6 +876,98 @@ void Weapons_NpcFrame(Game& g, Player& shooter, Weapon& weapon, bool fireHeld, u
     weapon.flags = 0;
 }
 
+void PedWeaponYoke::setFire(bool fire) {   // sWeaponYoke::SetFire: only a change is a press or a release
+    if (held == fire) return;
+    if (fire) pressed = true;
+    else released = true;
+    held = fire;
+}
+
+// cPed::HandleWeaponsAlways for a ped with its own weapon manager.
+// cPed::FireIfPossible: a burst that is running counts down (not while a clip weapon reloads). While the fire is held
+// (or, for the chainsaw, let go) a running burst fires; with none, a weapon that is ready starts one of +0x363 shots
+// and rolls Rand32Critical(100): above the ped's fire chance (above 30 for a ped's fists, nightstick, bat or sword)
+// the shot is to miss (+0x10), which cBulletBasedWeapon::Fire and cMeleeBasedWeapon::Fire answer by entering the
+// firing state without a bullet or a blow. A ped's melee burst ends with each swing. cPed::FirePrimary does not fire
+// in the water.
+// Not ported: cWeaponManager +2, set on the press (the port's manager has no such byte); cPed::FirePrimary's
+// cEventManager::Event of the ped's fired, reloading and reloaded lists (the port's peds have no listener lists); and the
+// weapons other than fists, nightstick and pistol, whose fire the port has only for the player (they do not fire).
+bool Weapons_PedFrame(Game& g, Player& shooter, WeaponManager& m, PedFire& f, bool inVehicle, uint32_t uid) {
+    if (!gOk || &shooter == &g.player || !uid) return false;
+    PedWeaponYoke& y = f.yoke;
+    // cWeaponManager::UpdateAlways
+    updateWeapon(g, *m.current(), &shooter, uid);
+    if (m.secondary != m.cur) {
+        if (Weapon* s = m.inSlot(m.secondary)) {
+            updateWeapon(g, *s, &shooter, uid);
+            if (!s->ammoCount() && !m.locked) m.cycleToBest(false, inVehicle);
+        }
+    }
+    if (!y.held && !m.current()->ammoCount()) m.cycleToBest(true, inVehicle);
+    // cPed::FireIfPossible(yoke, true)
+    Weapon& w = *m.current();
+    const int type = w.type;
+    const bool pedMelee = type <= 3;   // (the ped is not the player)
+    bool fired = false;
+    if (f.burst && (!m.reloading(true) || !(uint8_t)Weapons_Info(type).clip)) --f.burst;
+    if (y.held || (type == 4 && y.released)) {
+        bool fireNow = f.burst != 0;
+        if (!fireNow) {
+            if (m.ready(true)) {
+                f.burst = f.burstLength;
+                const uint32_t roll = Rand32Critical(100);
+                bool unload = false;
+                if (pedMelee ? roll > 0x1E : roll > f.chance) y.miss = true;
+                else {
+                    y.miss = false;
+                    unload = f.burst != 1 && !inVehicle;
+                }
+                if (f.burst) {
+                    if (unload && !inVehicle) m.current()->unload();   // cWeaponManager::Unload(true)
+                    fireNow = true;
+                }
+            }
+        }
+        if (fireNow) {
+            // cPed::FirePrimary -> cWeaponManager::Fire(ped, true, yoke)
+            Weapon& now = *m.current();
+            const bool can = now.type == 0 || now.type == 1 || now.type == 5;
+            if (!shooter.inWater && can) {
+                if (y.miss) {   // the firing state alone
+                    if (now.state == 0) {
+                        if (now.melee()) now.flags = 0;
+                        now.setState(1, 0);
+                    }
+                } else fireWeapon(g, now, &shooter, uid);
+            }
+            if (pedMelee) f.burst = 0;
+            fired = true;
+        }
+    } else if (f.burst) {
+        --f.burst;
+    }
+    // what the walk cycle reads this frame, as Weapons_NpcFrame gives it
+    const Weapon& c = *m.current();
+    if (c.type == 0 && (c.state == 1 || (c.flags & 2))) weaponSound(&shooter, uid, 9, 50, 200);
+    if (c.type == 1 && ((c.state && (c.state == 1 || !(c.flags & 1))) || (c.flags & 2)) && shooter.enteredUpperFrame(4))
+        weaponSound(&shooter, uid, 7, 127, 200);
+    shooter.weaponType = c.type;
+    shooter.weaponState = c.state;
+    shooter.weaponFlags = c.flags;
+    shooter.weaponMovementScale = Weapons_Info(c.type).scale[y.held ? 1 : 0];
+    m.current()->flags = 0;
+    if (Weapon* s = m.inSlot(m.secondary)) s->flags = 0;
+    // sWeaponYoke::Update: the press and the release last a frame; a ped that is dead or not visible (entity +0x77 bits
+    // 2 and 3, cEntity::SetVisible) lets go
+    y.released = y.pressed = false;
+    if (shooter.dead || shooter.hidden) {
+        if (y.held) y.released = true;
+        y.held = false;
+    }
+    return fired;
+}
+
 void Weapons_RenderThrowArc(const Game& g) {
     // RenderSecondaryPower(origin = the ped + 2 up, dir, power = +0x638 << 12 >> 7, ready, ..., a8 = 1): a tristrip
     // of up to 12 vertex pairs in immsprite3d space (scale 24576 / 2^24 per unit). Pair i is (power x dir >> 14) x i

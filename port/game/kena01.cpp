@@ -6,8 +6,8 @@
 //
 // Not ported yet, and passed over here: the on-screen buttons' flashing (cIPhonePad::FlashButton) with the help
 // texts (the port draws no touch-button pad). At the port and the
-// pier the people are mission peds under orders (Pedestrians::createMissionPed, setExitVehicle, setGoTo); Ped::SetKill
-// and Ped::SetDive are not ported (see the notes where they are called); their cars' goto (Vehicle::SetGoTo) is VehicleGoTo.
+// pier the people are mission peds under orders (Pedestrians::createMissionPed, setExitVehicle, setGoTo, setKill);
+// Ped::SetDive is not ported (see the note where it is called); their cars' goto (Vehicle::SetGoTo) is VehicleGoTo.
 #include "mission.h"
 #include "game.h"
 #include "intro.h"
@@ -391,7 +391,6 @@ private:
         sceneCars_[which].uid = g_->cars[i].uid;
     }
     // WorldImpl::CreatePed(type, player) + SetMale(true) + SetColour(palette, palette) + WarpIntoVehicle(car, seat, false)
-    // Not ported: Ped::GiveWeapon(5, 9999) and Ped::SetFireChance (a ped's weapon and its aim are cKill's, see kill below)
     void makeActor(int which, int type, int palette, int carIndex, int seat) {
         Vehicle* c = car(carIndex);
         const int32_t at[3] = {c ? c->pos[0] : g_->player.pos[0], c ? c->pos[1] : g_->player.pos[1],
@@ -404,6 +403,20 @@ private:
         g_->peds.setMale(*p, true);
         g_->peds.setColour(*p, palette, palette);
         if (c) g_->peds.warpIntoVehicle(*g_, *p, *c, seat);
+    }
+    // cKenA01Intro::Begin's Ped::GiveWeapon(5, 9999, false), Entity::SetProofs(true, false, false, false, false, true,
+    // false, false, false) and Ped::SetFireChance: a pistol, no bullet hurts him, and how often his shots are aimed true
+    void armActor(int which, int fireChance) {
+        Pedestrians::Ped* p = ped(which);
+        if (!p) return;
+        g_->peds.giveWeapon(*p, 5, 0x270F, false);
+        g_->peds.setProofs(*p, true, false, false, false, false, true, false, false, false);
+        g_->peds.setFireChance(*p, (unsigned)fireChance);
+    }
+    // Ped::SetKill(target, 0x10C00000)
+    void setKill(int shooter, int target) {
+        Pedestrians::Ped* p = ped(shooter);
+        if (p && actors_[target].ped) g_->peds.setKill(*p, actors_[target].ped, 0x10C00000);
     }
     // Vehicle::SetGoTo + SetSpeed: the driver's goto task drives the car under physics
     // (the targets as the binary has them: fx() of a two-decimal float can round a 4096th away)
@@ -512,6 +525,12 @@ private:
         makeActor(kAmbusherB1, 1, 3, kCarB, 0);
         makeActor(kAmbusherA2, 1, 3, kCarA, 2);
         makeActor(kAmbusherB2, 1, 3, kCarB, 1);
+        armActor(kAmbusherA1, 0x28);
+        armActor(kAmbusherB1, 0x55);
+        armActor(kAmbusherA2, 0x2D);
+        armActor(kAmbusherB2, 0x5A);
+        armActor(kBodyguard1, 0x2D);
+        armActor(kBodyguard2, 0x5A);
         // The sequence's end (27) and skip (28) are SequenceEnd, its skip with B (29) SequenceEndSkipped; none of them
         // waits a frame (the callbacks are delivered in the frame's Process), and the sequence not being there is play()'s
         Sequence* s = g_->startSequence("CSS_KEN_A01_NewIntro2.seq");
@@ -576,19 +595,22 @@ private:
         s->setCallback(0xD, [this] {   // EverybodyOut, then the shooting (Shoot1, Out2, Out4)
             getOut(kAmbusherB1);
             goTo(kAmbusherB1, 7349493, -184238, false);
-            // Not ported: Ped::SetKill (Shoot1, BodyShoot1, Out2, Out4 set the ambushers and the bodyguards on each other):
-            // cKill aims and fires a ped's weapon at a ped, which needs the damage dispatch (cPed::Damage for a ped's
-            // shot) and the weapon manager of a mission ped; nobody shoots until those exist
-            wait(0x11, [this] {   // Out2
+            wait(0x23, [this] {   // Shoot1, and BodyShoot1 two frames on: they fire at each other (no bullet hurts them)
+                setKill(kAmbusherB1, kBodyguard2);
+                wait(2, [this] { setKill(kBodyguard2, kAmbusherB1); });
+            });
+            wait(0x11, [this] {   // Out2 (BodyRun, ten frames on, does nothing)
                 setStop(kCarA, true);
                 getOut(kAmbusherA1);
+                setKill(kAmbusherA1, kBodyguard1);
+                setKill(kBodyguard1, kAmbusherA1);
                 wait(0x14, [this] {   // PlayerRoll: Huang turns to the shooting
                     if (Pedestrians::Ped* p = ped(kAmbusherA1))
                         g_->player.setHeading(angleTo((int64_t)p->body.pos[0] - g_->player.pos[0],
                                                       (int64_t)p->body.pos[1] - g_->player.pos[1]));
                 });
             });
-            wait(0x1E, [this] { getOut(kAmbusherB2); });   // Out4
+            wait(0x1E, [this] { getOut(kAmbusherB2); setKill(kAmbusherB2, kBodyguard2); });   // Out4
         });
         s->setCallback(0x10, [this] {   // HuangHit: shot, he falls
             g_->scriptWalk.on = false;

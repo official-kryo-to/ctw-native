@@ -25,7 +25,10 @@ struct CollisionTestAccess {
     }
 };
 struct GameTestAccess { static void arrested(Game& game, bool on) { game.arrested_ = on; } };
-struct PedsTestAccess { static bool police(Game& game) { return game.peds.policeStep(game, game.peds.peds[0]); } };
+struct PedsTestAccess {
+    static bool police(Game& game) { return game.peds.policeStep(game, game.peds.peds[0]); }
+    static void script(Game& game, Pedestrians::Ped& p) { game.peds.scriptOrders(game, p); game.peds.scriptStep(game, p); }
+};
 struct SoundTestAccess {
     static void prepare() {
         Sound& sound = TheSound(); sound.res_.data.resize(1);
@@ -218,6 +221,45 @@ int main() {
     Weapons_NpcFrame(game, game.peds.peds[0].body, unsupported, true, 41);
     check(game.player.health == 127 && unsupported.ammo == 5 && game.projectiles.list().empty(),
           "unsupported NPC weapon types cannot invoke player projectile paths");
+    {   // Ped::SetKill: a mission ped stands, aims and fires its own pistol; the shots go through Damage
+        scene(game); game.player.pos[1] = 100 * 4096; game.peds.peds.clear(); game.peds.peds.reserve(4);
+        const int32_t at[3] = {0, 0, 0}, there[3] = {0, 10 * 4096, 0};
+        const uint32_t shooter = game.peds.createMissionPed(game, 1, at), victim = game.peds.createMissionPed(game, 1, there);
+        auto ped = [&](uint32_t uid) -> Pedestrians::Ped& { return *game.peds.find(uid); };
+        std::copy(at, at + 3, ped(shooter).body.pos); std::copy(there, there + 3, ped(victim).body.pos);
+        ped(shooter).body.health = ped(victim).body.health = 127;
+        check(game.peds.giveWeapon(ped(shooter), 5, 50, false) && ped(shooter).script.weapons->current()->type == 5,
+              "Ped::GiveWeapon gives the mission ped its own pistol");
+        game.peds.setFireChance(ped(shooter), 100);
+        check(!game.peds.setKill(ped(shooter), victim, 0), "a kill order that would weigh cover is not taken");
+        check(game.peds.setKill(ped(shooter), victim, 0x10C00000), "the mission's kill order is taken");
+        game.peds.setProofs(ped(victim), true, false, false, false, false, true, false, false, false);
+        const int ammo = ped(shooter).script.weapons->current()->ammo;
+        for (int i = 0; i < 12; ++i) PedsTestAccess::script(game, ped(shooter));
+        check(ped(shooter).script.weapons->current()->ammo < ammo && ped(shooter).body.fireDir[1] > 4000,
+              "the ped aims at its target and fires");
+        check(ped(victim).body.health == 127, "Entity::SetProofs' bullet proof stops the shots (cEntity::CanBeHit)");
+        game.peds.setProofs(ped(victim), false, false, false, false, false, false, false, false, false);
+        for (int i = 0; i < 12; ++i) PedsTestAccess::script(game, ped(shooter));
+        check(ped(victim).body.health < 127, "without the proof the shots take the target's health");
+        ped(victim).body.dead = true;
+        PedsTestAccess::script(game, ped(shooter));
+        check(ped(shooter).script.cur.kind == Pedestrians::Ped::Script::Order::None && !ped(shooter).script.fire.yoke.held,
+              "a dead target ends the order and the fire is let go");
+        // cPed::FireIfPossible: a shot rolled above the fire chance is fired to miss (no bullet, no ammunition)
+        ped(victim).body.dead = false; ped(victim).body.health = 127;
+        game.peds.setFireChance(ped(shooter), 0);
+        game.peds.setKill(ped(shooter), victim, 0x10C00000);
+        const int before = ped(shooter).script.weapons->current()->ammo;
+        int misses = 0;
+        for (int i = 0; i < 40; ++i) {
+            PedsTestAccess::script(game, ped(shooter));
+            misses += ped(shooter).script.fire.yoke.miss && ped(shooter).script.weapons->current()->state == 1;
+        }
+        check(misses > 0 && before - ped(shooter).script.weapons->current()->ammo <= 1 && ped(victim).body.health >= 107,
+              "shots above the fire chance miss: the firing state without a bullet");
+        game.peds.peds.clear();
+    }
     SoundTestAccess::prepare(); std::filesystem::remove_all(dir); SDL_Quit();
     return failures ? 1 : 0;
 }
