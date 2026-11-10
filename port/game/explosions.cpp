@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "explosions.h"
+#include "damage.h"
 #include "game.h"
 #include "fixedmath.h"
 #include "random.h"
@@ -61,10 +62,7 @@ bool ExplosionBlast::pedHit(const int32_t point[3], bool player, int& damage) co
     if (squared <= ((int64_t)damageRadius * damageRadius) >> 12) {
         int32_t amount = (int32_t)(((int64_t)falloff(squared * 4096, damageRadius) * pedDamageQ12) >> 12);
         if (player) amount >>= 1;
-        damage = amount >> 12;
-        // cPlayer::Damage halves kind 7 again, but not vehicle-blast kind 6.
-        if (player && (type == 0 || type == 1 || type == 2 || type == 3 || type == 5) && damage > 0)
-            damage = std::max(1, damage / 2);   // damage kind 7: types 0..3 and 5 (qword_481768)
+        damage = amount >> 12;   // (cPlayer::Damage halves type 7 again: Damage() does)
     }
     return true; // zero-damage fringe hits still receive effect 2's knockdown
 }
@@ -78,11 +76,23 @@ int ExplosionBlast::vehicleDamage(int32_t distance, int32_t bound, bool occupied
     return amount >> 12;
 }
 
+// Not ported: the source (the explosion's owner, cBaseExplosion +0x98: the port's explosions carry none, so nobody is
+// credited or blamed) and sDamageInfo +0x29 (cBaseExplosion +0xA5), which the port's dispatch does not read.
+DamageInfo ExplosionBlast::damageInfo(uint32_t damage, const int32_t direction[3]) const {
+    DamageInfo info = DamageInfo::from(DamageInfo::NoSource, 0, damage, damageKind());
+    for (int k = 0; k < 3; ++k) info.dir[k] = direction[k];
+    info.effect = info.fatalEffect = 2;
+    info.weaponType = weaponType();
+    return info;
+}
+
 int32_t ExplosionBlast::force(int64_t squared) const {
     return falloff(squared, forceRadius) * 320;
 }
 
-void Vehicle::explosionHit(const ExplosionBlast& blast, bool occupiedByPlayer) {
+// With `hit` the damage is left to the caller's Damage() (AffectEntities: the vehicle's Damage with the force as its
+// direction); without it (a vehicle outside a game) it is taken here.
+void Vehicle::explosionHit(const ExplosionBlast& blast, bool occupiedByPlayer, ExplosionHit* hit) {
     if (!blast.forceRadius || !blast.includesCell(pos)) return;
     const int64_t squared = ExplosionBlast::distanceSquared(pos, blast.pos);
     const int32_t distance = (int32_t)std::sqrt((double)squared);
@@ -107,9 +117,16 @@ void Vehicle::explosionHit(const ExplosionBlast& blast, bool occupiedByPlayer) {
     // Explosions currently run after vehicle integration. Consume the impulse here so next Act's settling
     // cannot discard a blast on a parked car before the next integrator pass.
     recalcKinematics();
+    const int amount = blast.vehicleDamage(distance, bound, occupiedByPlayer);
+    if (hit) {
+        hit->reached = distance <= blast.damageRadius + bound;
+        hit->damage = amount;
+        std::copy(force, force + 3, hit->force);
+        return;
+    }
     const bool previousDriver = playerDriving_;
     playerDriving_ = occupiedByPlayer;
-    damage(blast.vehicleDamage(distance, bound, occupiedByPlayer));
+    damage(amount);
     playerDriving_ = previousDriver;
 }
 
@@ -147,7 +164,9 @@ void Game::affectBlast(const ExplosionBlast& blast) {
     int damage;
     if (playerCar < 0 && !player.dead && !player.hidden && !player.attached && blast.pedHit(player.pos, true, damage)) {
         int32_t direction[3]; for (int k = 0; k < 3; ++k) direction[k] = player.pos[k] - blast.pos[k];
-        player.explosionHit(damage, direction);
+        DamageTarget onPlayer;
+        onPlayer.player = true;
+        Damage(*this, onPlayer, blast.damageInfo((uint32_t)damage, direction));   // the entity's Damage (vtable +0x130)
         task = CarTask{}; enterPressed = false;
         if (player.dead) {
             leaveFootView(deathEye_, deathYaw_, deathPitch_);
@@ -156,7 +175,15 @@ void Game::affectBlast(const ExplosionBlast& blast) {
     }
     if (!multiplayerWorld.client()) {
         peds.explosion(*this, blast);
-        for (Vehicle& car : cars) car.explosionHit(blast, playerCar >= 0 && &car == &cars[playerCar]);
+        for (size_t i = 0; i < cars.size(); ++i) {
+            Vehicle::ExplosionHit hit;
+            cars[i].explosionHit(blast, playerCar >= 0 && (int)i == playerCar, &hit);
+            if (!hit.reached) continue;   // (beyond the damage radius and the vehicle's own: the force alone)
+            DamageTarget onCar;
+            onCar.car = &cars[i];
+            Damage(*this, onCar, blast.damageInfo((uint32_t)hit.damage, hit.force));
+            // Not ported: cVehicle::SignalPossibleTakeDown(false) after it, for an explosion whose vtable +0x270 says so
+        }
         propDynamics.explosion(*this, blast);
     }
 }

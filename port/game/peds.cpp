@@ -4,6 +4,7 @@
 #include "peds.h"
 #include "game.h"
 #include "explosions.h"
+#include "damage.h"
 #include "plugins.h"
 #include "random.h"
 #include "sound.h"
@@ -781,22 +782,26 @@ void Pedestrians::meleeHit(Game& g, Ped& p, int damage, int type, const int32_t 
     if (fromPlayer) Stats_PlayerDamage(g, p.body.health, type, effect);
 }
 
+// cBaseExplosion::AffectEntities for the peds: one that can be hit (CanBeHit, inside Damage), alive and visible, within
+// reach, takes the blast's damage through its Damage (vtable +0x130) with the way from the blast as its direction.
 void Pedestrians::explosion(Game& g, const ExplosionBlast& blast) {
-    (void)g; // source-entity reaction tasks are a separate, still unported path
-    std::vector<uint32_t> knockedDown;
-    for (Ped& p : peds) {
+    // Damage's mod callbacks may remove pedestrians or spawn new ones: the hits are gathered first, by uid
+    struct Hit { uint32_t uid; int damage; int32_t direction[3]; };
+    std::vector<Hit> hits;
+    for (const Ped& p : peds) {
         int damage;
-        if (p.vehicle || p.body.dead || !blast.pedHit(p.body.pos, false, damage)) continue;
-        int32_t direction[3]; for (int k = 0; k < 3; ++k) direction[k] = p.body.pos[k] - blast.pos[k];
-        const bool response = p.body.explosionHit(damage, direction);
-        if (p.body.dead) TheSound().pedDeath(p.body.pos, p.male, false);
-        if (response || p.body.dead) {
-            p.deadFrames = 0; p.rollFrames = -1;
-            knockedDown.push_back(p.uid);
-        }
+        if (p.vehicle || p.body.dead || p.body.hidden || !blast.pedHit(p.body.pos, false, damage)) continue;
+        Hit h{p.uid, damage, {0, 0, 0}};
+        for (int k = 0; k < 3; ++k) h.direction[k] = p.body.pos[k] - blast.pos[k];
+        hits.push_back(h);
     }
-    // Mod callbacks may remove pedestrians or spawn new ones. Do not dispatch while holding a body reference.
-    for (uint32_t uid : knockedDown) Plugins_EmitEvent(CTW_EVENT_PED_KNOCKED_DOWN, 0, -1, (int)uid);
+    for (const Hit& h : hits) {
+        Ped* p = find(h.uid);
+        if (!p) continue;
+        DamageTarget target;
+        target.ped = p;
+        Damage(g, target, blast.damageInfo((uint32_t)h.damage, h.direction));
+    }
 }
 
 // cFleeOnFoot::Process: sprint (ConstrainWalkSpeed(3, 3)); at each node GetNextNode takes the link whose direction

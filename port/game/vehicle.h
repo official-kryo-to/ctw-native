@@ -104,7 +104,8 @@ public:
     uint32_t visualFrame(uint32_t frame) const { return frame + visualFrameOffset_; }
     uint32_t visualSource() const { return visualSource_ ? visualSource_ : uid; }
     void setReplicatedDestruction(uint32_t flags, const Model* model);
-    void explosionHit(const struct ExplosionBlast& blast, bool occupiedByPlayer);
+    struct ExplosionHit { bool reached = false; int damage = 0; int32_t force[3] = {0, 0, 0}; };
+    void explosionHit(const struct ExplosionBlast& blast, bool occupiedByPlayer, ExplosionHit* hit = nullptr);
     bool repair();                               // mod API: restore a living vehicle, without resurrecting wrecks
     void teleport(const int32_t pos[3], int16_t heading); // rebuild the physics transform, upright and stationary
     // PC (multiplayer mods): any rotation (quaternion x, y, z, w) and motion, left under physics

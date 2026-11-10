@@ -116,7 +116,7 @@ static void arithmetic() {
     int32_t point[3]; std::copy(origin,origin+3,point); int damage = -1;
     check(vehicle.pedHit(point,false,damage) && damage == 80, "ped damage uses the whole of the main damage");
     check(vehicle.pedHit(point,true,damage) && damage == 40, "players take half the ped damage for vehicle blasts");
-    check(prop.pedHit(point,true,damage) && damage == 20, "kind-7 generic prop blasts halve player damage again");
+    check(prop.pedHit(point,true,damage) && damage == 40, "AffectEntities halves the player's damage once (cPlayer::Damage halves type 7 again)");
     point[0] += 8*4096;
     check(vehicle.pedHit(point,true,damage) && damage == 0, "players receive fringe knockdowns beyond the damage radius");
     point[0] = origin[0]+9*4096;
@@ -147,7 +147,8 @@ static void pedestrians() {
     check(!attached.explosionHit(100,direction) && attached.health == 127 && !attached.reacting(),
           "attached bodies cannot receive on-foot blast damage");
     Game g; move(g.player,100); g.peds.peds.resize(4);
-    for (auto& ped:g.peds.peds) move(ped.body,0);
+    uint32_t pedUid = 1;
+    for (auto& ped:g.peds.peds) { move(ped.body,0); ped.uid = pedUid++; }   // (a hit finds its ped by uid)
     g.peds.peds[1].vehicle=77; g.peds.peds[1].body.hidden=true;
     g.peds.peds[2].body.explosionHit(1,direction); g.peds.peds[2].deadFrames=0;
     g.peds.peds[3].body.health=5;
@@ -189,9 +190,10 @@ static void queues() {
     GameTestAccess::process(g); GameTestAccess::process(g);
     check(g.player.health == 127 && !g.player.reacting(), "delayed blasts do not damage during their first two Process calls");
     GameTestAccess::process(g);
-    check(g.player.health == 87 && g.player.reacting(), "the blast applies its damage on the third Process call");
+    check(g.player.health == 97 && g.player.reacting(),
+          "the blast applies its damage on the third Process call (40, at gPlayerDamagePercent 75: 30)");
     for (int i=0;i<10;++i) GameTestAccess::process(g);
-    check(g.player.health == 87 && GameTestAccess::count(g) == 1, "the retained final state never reapplies damage");
+    check(g.player.health == 97 && GameTestAccess::count(g) == 1, "the retained final state never reapplies damage");
     GameTestAccess::process(g); check(!GameTestAccess::count(g), "final state expires on its eleventh retained Process call");
     Game fatal; move(fatal.player,0); fatal.player.health=5; GameTestAccess::blast(fatal);
     fatal.camera.position(eye);
