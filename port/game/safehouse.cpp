@@ -129,7 +129,7 @@ void Safehouses::blip(Game& game, int i, bool on, bool nearest) {
     const int palette = info.status == 2 ? 11 : 9;
     game.addBlip(info.marker, 0xFFFFFFFF, kRadarBlip+i, 4);
     for (RadarBlip& b : game.blips) if (b.id == kRadarBlip+i) {
-        b.palette = palette; b.onRadar = true; b.spriteScale = 0x1000; b.markerColour = (uint8_t)(palette-5);
+        b.palette = palette; b.onRadar = b.topScreen = true; b.spriteScale = 0x1000; b.markerColour = (uint8_t)(palette-5);
         b.sprite = 0x74; b.longRange = nearest;
     }
 }
@@ -182,7 +182,7 @@ void Safehouses::setupForSaleMarker(Game& game, bool on) {
     }
     game.addBlip(salePos_,0xFFFFFFFF,kSaleBlip,1);
     for (RadarBlip& b : game.blips) if (b.id == kSaleBlip) {
-        b.palette = 9; b.onRadar = false; b.longRange = true;
+        b.palette = 9; b.onRadar = b.topScreen = false; b.longRange = true;
         b.markerColour = 4; b.markerSize = 0x3000;
     }
     saleMarker_ = true;
@@ -336,7 +336,7 @@ bool Safehouses::setupDoorMarker(Game& game) {
     }
     // ChangeBlipStyle(11,2,0x1000,false) also runs for a retained valid handle; position/angle/radius stay intact.
     marker->palette = 11; marker->markerColour = 6; marker->spriteScale = 0x1000;
-    marker->inWorld = true; marker->onRadar = false;
+    marker->inWorld = true; marker->onRadar = marker->topScreen = false;
     return !doorMarkerContains(game);
 }
 
@@ -416,7 +416,7 @@ void Safehouses::save(Game& game, bool forced) {
     setupDoorMarker(game);
     game.hudText.clearAllPrintTexts();
     game.hudText.deleteCurrentObjective();
-    for (RadarBlip& b : game.blips) if (b.id == kBlip) { b.inWorld = false; b.onRadar = false; } // style 3
+    for (RadarBlip& b : game.blips) if (b.id == kBlip) { b.inWorld = false; b.onRadar = b.topScreen = false; } // style 3
     game.cutscene = game.scriptCutscene = true;   // StartCutscene(true)
     game.widescreen.set(true);
     if (forced) {

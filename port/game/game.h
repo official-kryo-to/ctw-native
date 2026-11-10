@@ -250,6 +250,11 @@ public:
     void renderCutscene(int width, int height);
     void renderMissionHud(int width, int height);
     void gameCamera(int32_t eye[3], uint16_t& yaw, uint16_t& pitch) const;   // the camera updateView builds
+    // What cRadar::GetScreenSpaceFromWorldSpace asks the player's camera for the top-screen blips: the x and y it
+    // measures from (cBaseCam::GetTargetEntity's position, or the camera's own when ShouldTopScreenBlipsUseTarget is
+    // false, as the sniper's is), whether it is cSniperCam and its fov. False for the cameras whose follow entity
+    // (cBaseCam +0x120) the port does not hold.
+    bool topScreenCamera(int32_t reference[2], bool& sniper, int16_t& fov) const;
     bool cutsceneKey(int scancode);      // a tap moves on, Escape skips (the hold to skip)
     // missions (mission.h): the running script, the screen fade, its objective line and radar blips
     std::unique_ptr<Mission> mission;

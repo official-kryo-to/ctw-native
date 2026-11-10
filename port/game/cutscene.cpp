@@ -115,6 +115,18 @@ void Game::gameCamera(int32_t eye[3], uint16_t& yaw, uint16_t& pitch) const {
     }
 }
 
+bool Game::topScreenCamera(int32_t reference[2], bool& sniper, int16_t& fov) const {
+    // gameCamera's cameras: the death and arrest camera, cMinigameCam and the sequence cameras are not followers the
+    // port knows the entity of
+    if (player.dead || arrested_ || minigameCam.active() || seqCamera.active) return false;
+    sniper = playerCar < 0 && scope.active;
+    fov = scope.fov;
+    const int32_t* at = sniper ? view.pos : playerCar >= 0 ? cars[playerCar].pos : player.pos;
+    reference[0] = at[0];
+    reference[1] = at[1];
+    return true;
+}
+
 void Game::renderCutscene(int W, int H) {
     if (comic.hidesWorld()) {   // cRenderWorld::DisableRendering: nothing of the city around the panels
         Hud_Begin(W, H);
@@ -188,9 +200,10 @@ void Game::addBlip(const int32_t pos[3], uint32_t rgba, int id, int marker) {
     blips.push_back({{pos[0], pos[1], pos[2]}, rgba, id});
     RadarBlip& b = blips.back();
     b.marker = (int8_t)marker;
+    b.topScreen = marker == 1 || marker == 5;   // sMarker3D's and sMarkerChevron's constructors
     if (id < kPluginBlips) {   // iPosition::iPosition: sprite 106; it pops in after the blips made just before it
         b.sprite = 106;
-        b.appear = (int16_t)(-0x2000 - blipStagger_);
+        b.appear = b.appearTop = (int16_t)(-0x2000 - blipStagger_);
         b.spriteScale = 0x1000;
         const int next = blipStagger_ + 0x19A;   // cAreaManager::IncrementBlipScaleStagger
         blipStagger_ = (int16_t)(next < 0x3000 ? next : 0x3000);
@@ -199,21 +212,7 @@ void Game::addBlip(const int32_t pos[3], uint32_t rgba, int id, int marker) {
 
 void Game::stepBlips() {
     if (blipStagger_ >= 1) blipStagger_ = (int16_t)(std::max<int>(blipStagger_, 0x19A) - 0x19A);   // cAreaManager::Process
-    for (RadarBlip& b : blips) {   // iPosition::DrawBlip: the sprite's scale on its way to +0x44 (1.0)
-        if (b.sprite < 0 || b.appear == 0x1000) continue;
-        const int cur = b.appear, target = 0x1000;
-        if (cur <= -0x2001) {   // waiting its turn, not shown
-            b.spriteScale = 0;
-            b.appear = (int16_t)(cur > -0x219A ? 0 : cur + 0x199);
-        } else if (cur > 0) {   // shrinking back to 1 from 2
-            if (target < cur) b.appear = b.spriteScale = (int16_t)std::max(cur - 0x333, target);
-        } else if (cur - 0xB33 > -0x2001) {   // growing: 0.7, 1.4 ..
-            b.spriteScale = (int16_t)(0xB33 - cur);
-            b.appear = (int16_t)(cur - 0xB33);
-        } else {
-            b.appear = b.spriteScale = 0x2000;
-        }
-    }
+    // (iPosition::DrawBlip's pop-in runs in GameplayHud::processBlips, with the rest of DrawBlip)
 }
 
 void Game::addChevron(const int32_t pos[3], uint32_t rgba, int id, int degrees, int type, int palette, int style,
@@ -224,7 +223,7 @@ void Game::addChevron(const int32_t pos[3], uint32_t rgba, int id, int degrees, 
     b.palette = (uint8_t)palette;   // ChangeBlipStyle(.., palette, style, 1, false): SetColour(palette - 5)
     if ((uint32_t)style <= 3) { // ChangeBlipStyle leaves these flags unchanged for all other unsigned styles.
         b.inWorld = !(style & 1);
-        b.onRadar = (3u >> style) & 1;
+        b.onRadar = b.topScreen = (3u >> style) & 1;   // SetBlip, SetRenderTopScreen
     }
     b.markerAngle = (int16_t)((degrees - 180) * 0xB6);   // Marker::SetAngle(degrees - 180)
     b.chevronType = (uint8_t)type;

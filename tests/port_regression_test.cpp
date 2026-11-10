@@ -2121,6 +2121,48 @@ static void networkGoTo() {
     check(dynamic_cast<const OnNetworkTask*>(driver.task()->subTask()) == nullptr, "within 40 units x 1 the straight line takes over");
 }
 
+static void radarBlips() {   // iPosition::DrawBlip
+    Game g;
+    auto frame = [&] { ++g.frame; g.gameplayHud.process(g); };
+    int32_t at[3];
+    g.focus(at);
+    const int32_t nearby[3] = {at[0] + 10 * 4096, at[1], at[2]}, far[3] = {at[0] + 4000 * 4096, at[1], at[2]};
+    g.addBlip(nearby, 0xFFFFFFFFu, 1, 1);
+    g.blips.back().longRange = false;
+    auto blip = [&]() -> RadarBlip& { return g.blips.back(); };
+    check(blip().topScreen && blip().sprite == 106 && blip().appear == -0x2000,
+          "a 3D marker's blip is for the top screen too and starts its pop-in");
+    frame();
+    check(blip().radarShown && !blip().topShown && blip().spriteScale == 0x2000 && blip().appear == 0x2000,
+          "on the radar the sprite pops in at twice its size; without the setting nothing goes to the main view");
+    for (int i = 0; i < 6; ++i) frame();
+    check(blip().appear == 0x1000 && blip().spriteScale == 0x1000, "the pop-in settles at the blip's scale, 0x333 a frame");
+    std::copy(far, far + 3, blip().pos);
+    frame();
+    check(!blip().radarShown && !blip().spritesMade && blip().cooldown == 0x1E,
+          "a short-range blip that leaves the radar is hidden and not tried again for thirty frames");
+    std::copy(nearby, nearby + 3, blip().pos);
+    for (int i = 0; i < 30; ++i) frame();
+    check(!blip().radarShown && blip().cooldown == 0, "the thirty frames pass whatever the blip does");
+    frame();
+    check(blip().radarShown && blip().spritesMade, "then it is drawn again");
+    g.saveGame.codeSection()[0xE] |= 0x40;   // the settings' top-screen blips
+    frame();
+    check(!blip().radarShown && blip().cooldown == 0x1E, "with the setting the normal radar draws no short-range blip");
+    blip().longRange = true;
+    blip().cooldown = 0;
+    std::copy(far, far + 3, blip().pos);
+    frame();
+    const bool seen = g.view.canSee(blip().pos, 0x800);
+    check(!blip().radarShown && blip().topShown == !seen, "a long-range blip the camera cannot see goes to the main view");
+    if (blip().topShown)
+        check(blip().topAt[0] >= 0 && blip().topAt[0] <= 0x400000 && blip().topAt[1] >= 0 && blip().topAt[1] <= 0x300000,
+              "clamped inside the 1024 x 768 screen");
+    g.cutscene = true;
+    frame();
+    check(!blip().topShown, "not in a cutscene");
+}
+
 static void gpsRoutes() {
     Game game;
     // along x every 20 units (0 .. 4), and a longer way round from 1 to 3 through 5 at (40, 40); 1/8 units
@@ -3949,6 +3991,7 @@ int main() {
     kenA01Escape();
     kenA01CarToSteal();
     kenA01PortIntroEnd();
+    radarBlips();
     scriptCallbackLifetime();
     forceGrounding();
     cameraFollowing();

@@ -130,6 +130,15 @@ struct RadarBlip {
     int16_t appear = 0x1000;     // +0x40: the pop-in (DrawBlip / AnimScaleBlip), at the scale once it has settled
     int16_t spriteScale = 0x1000;   // the sprite's current scale
     bool inWorld = true;           // Location.SetRender; independent of radar visibility
+    // iPosition::DrawBlip's state (GameplayHud::processBlips): the sprite on the radar and the one for the top screen
+    int16_t scaleTarget = 0x1000;   // +0x44 (iPosition::SetSpriteScale): what the pop-in settles at
+    int16_t appearTop = 0x1000;     // +0x42: the top-screen sprite's pop-in
+    int16_t spriteScaleTop = 0x1000;
+    bool topScreen = false;         // +0x11 (SetRenderTopScreen): sMarker3D and sMarkerChevron start with it set
+    int8_t cooldown = 0;            // +0x14: frames before a blip that left the radar is tried again
+    bool spritesMade = false;       // SetupSprites has run since the last HideBlip
+    bool radarShown = false, topShown = false;
+    int32_t radarAt[2] = {0, 0}, topAt[2] = {0, 0};   // SetSpritePos, in Q12 on the 1024 x 768 screen
 };
 
 
