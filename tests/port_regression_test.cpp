@@ -3554,7 +3554,9 @@ void HudText::HudInfoTestAccess::miscRegression() {
 }
 
 static void globalFaderFrames() {
-    auto step = [](Game& game) {
+    auto step = [](Game& game) {   // a frame: cGame::Process (the waits: cEventManager::Process), then cGame::Render (the fades)
+        ++gEventManager().frameCounter;
+        gEventManager().process();
         game.globalFader.tick();
         game.screenFade.tick();
         game.secondaryFade.tick();
