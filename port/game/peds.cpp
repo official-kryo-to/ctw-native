@@ -1319,6 +1319,56 @@ bool Pedestrians::removeMissionPed(Game& g, uint32_t uid) {
     return false;
 }
 
+// Ped::SetDive(direction, flags, entity) for a ped in a vehicle: cRollOutOfVehicle(direction, flags | 0x41B, entity,
+// false) for AddOrder(task, 1, true), thread 1's pending order. (Its constructor's heading from the direction is
+// replaced by HandleCarJump's before anything reads it.)
+// Not ported: Ped::SetDive on foot (a cAnimation of state 0xB along the direction at strength 0x1E), a target entity
+// (cRollOutOfVehicle::JumpLikeWoo then aims the yoke at it), and flag 0x80000 (state 1: the task ends with its
+// animation and the sub-task's result): such an order is not taken.
+bool Pedestrians::setDive(Ped& p, uint32_t flags) {
+    if (!p.script.on || !p.vehicle || (flags & 0x80000)) return false;
+    p.script.dive.state = Ped::Script::Dive::Pending;
+    return true;
+}
+
+// cRollOutOfVehicle::HandleCarJump: the ped leaves its seat where the seat is (cVehicle::GetSeatOffsetLocalSpace in the
+// world), unless that is 7.5 units or more under the sea level (then the task ends); it faces as the vehicle does
+// (cEntity::SetForward) and takes 10 from the vehicle as a type 8 hit that leaves it a point of health
+// (sDamageInfo +0x2C = 0x10). `dir` is the way out of the seat in the world: cVehicle::GetSeatExitDirection's x (to
+// the right of an odd seat, to the left of an even one) turned by the vehicle's matrix; the task rolls that way.
+// Not ported: cVehicle::JackSeat's work beyond freeing the seat and putting the ped there, the y of the exit direction
+// (GetSeatExitDirection writes x alone and the listing reads the rest of the vector off the stack: taken as 0), and
+// the boats' exemption from the damage (classes 0x29 to 0x2B, which the port does not have).
+bool Pedestrians::handleCarJump(Game& g, Ped& p, int32_t dir[2]) {
+    Vehicle* car = nullptr;
+    for (Vehicle& c : g.cars) if (c.uid == p.vehicle) car = &c;
+    if (!car || p.seat < 0 || p.seat >= 4) return false;
+    const int seat = p.seat;
+    const int32_t x = (seat & 1) ? 0x1000 : -0x1000;
+    dir[0] = (int16_t)((uint32_t)(x * car->right[0]) >> 12);
+    dir[1] = (int16_t)((uint32_t)(x * car->right[1]) >> 12);
+    int32_t local[3], at[3];
+    car->seatOffset(seat, local);
+    car->localToWorld(local, at);
+    if (at[2] < -0x7800) return false;
+    if (car->seatUser[seat] == (int)p.uid) car->seatUser[seat] = -1;
+    const uint32_t from = car->uid;
+    p.vehicle = 0;
+    p.seat = -1;
+    p.exiting = false;
+    p.body.hidden = p.body.attached = false;
+    p.body.setHeading(car->heading());
+    std::copy(at, at + 3, p.body.pos);
+    DamageInfo info = DamageInfo::from(DamageInfo::CarSource, from, 0xA, 8);
+    info.dir[0] = dir[0];
+    info.weaponType = 0x1D;
+    info.flags2C = 0x10;
+    DamageTarget target;
+    target.ped = &p;
+    Damage(g, target, info);
+    return true;
+}
+
 // The task hub's process for thread 0, and the exit task. With nothing running the pending order begins this frame
 // (cAITaskThread::BeginPending); with one running it is told to end and is deleted (the pending order begins on the next
 // frame). A cExitCar order, or the one ClearedVehicle gives a goto whose ped is in a vehicle, runs as cExitCar's process does:
@@ -1330,6 +1380,32 @@ bool Pedestrians::removeMissionPed(Game& g, uint32_t uid) {
 void Pedestrians::scriptOrders(Game& g, Ped& p) {
     auto& s = p.script;
     if (p.body.dead) return;
+    // cAITaskHub::Process runs one thread a frame, the highest with an order pending taking over from a lower one:
+    // thread 1's cRollOutOfVehicle. Its Process: state 0 is HandleCarJump (false: the task is done), then state 2 with
+    // a cAnimation of state 0xB as its sub-task, along the way out of the seat at strength 0x14 (the roll); state 2 is
+    // JumpLikeWoo, which is done when the animation is.
+    // Not ported: the yoke's +0xC8 and +0xB2 (the animation the task asks of it), +0x62, +0x7D, +0x7E and +0x8E, and a
+    // bike's rider (a cAnimation of state 0xC along the bike's facing instead).
+    // Not ported: cRollOutOfVehicle::JumpLikeWoo's fire while rolling, the player's (cPlayer::ControlWrapper) or at a target entity
+    if (s.dive.state != Ped::Script::Dive::None) {
+        if (s.dive.state == Ped::Script::Dive::Pending) {
+            s.dive.state = Ped::Script::Dive::Begun;
+            return;
+        }
+        if (s.dive.state == Ped::Script::Dive::Begun) {
+            int32_t way[2] = {0, 0x1000};
+            if (!p.vehicle || !handleCarJump(g, p, way)) { s.dive = {}; return; }
+            if (p.body.dead) { s.dive = {}; return; }
+            const int16_t heading = padAngle(way[0], way[1]);
+            const int32_t dir[2] = {(int32_t)(sinf((float)heading * 9.587378e-05f) * 4096.f),                      // fastsin
+                                    (int32_t)(sinf((float)(int16_t)(heading + 0x4000) * 9.587378e-05f) * 4096.f)};
+            startRoll(p, dir);
+            s.dive.state = Ped::Script::Dive::Rolling;
+            return;
+        }
+        if (p.rollFrames >= 0) return;
+        s.dive = {};
+    }
     if (s.pending.kind != Ped::Script::Order::None) {
         if (s.cur.kind == Ped::Script::Order::None) {
             s.cur = s.pending;
@@ -1422,7 +1498,10 @@ void Pedestrians::scriptStep(Game& g, Ped& p) {
     auto& s = p.script;
     if (p.body.dead) return;
     bool fire = false, acted = false;
-    if (s.cur.kind == Ped::Script::Order::Kill && !s.exit.on) {
+    if (s.dive.state == Ped::Script::Dive::Rolling) {   // thread 1 has the ped: the roll's cAnimation
+        roll(g, p);
+        acted = true;
+    } else if (s.cur.kind == Ped::Script::Order::Kill && !s.exit.on) {
         fire = killStep(g, p);
         acted = true;
     } else if (s.cur.kind == Ped::Script::Order::GoTo && !s.exit.on) {

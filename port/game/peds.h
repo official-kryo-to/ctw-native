@@ -170,6 +170,12 @@ public:
                 int state = 2;
                 bool standing = false;
             } kill;
+            // Ped::SetDive's cRollOutOfVehicle on the hub's thread 1: pending until the hub's next process, which lets
+            // thread 0's task have that frame and then puts it to sleep; begun on the one after; then rolling. Thread 0
+            // (and its pending order) waits for it.
+            struct Dive {
+                enum State { None, Pending, Begun, Rolling } state = None;
+            } dive;
             std::shared_ptr<WeaponManager> weapons;   // cPed +0x160: a mission ped's own weapon manager
             PedFire fire;                             // cPed +0x200 (sWeaponYoke), +0x356, +0x363, +0x364
             uint8_t rangeOverride = 0;                // cPed +0x367 (Ped::SetWeaponRangeOverride; 0: 40 units)
@@ -255,6 +261,8 @@ public:
     void setProofs(Ped& p, bool a1, bool a2, bool a3, bool a4, bool a5, bool a6, bool a7, bool a8, bool a9);
     // Ped::SetKill(target, flags): a cKill order. False when the order is not taken.
     bool setKill(Ped& p, uint32_t target, uint32_t flags);
+    // Ped::SetDive(direction, flags, no entity) for a ped in a vehicle: it jumps out and rolls. False when not taken.
+    bool setDive(Ped& p, uint32_t flags);
     enum ReactionKind { None = 0, Flee = 1, Attack = 2, VehicleReaction = 3, FleeOrGetIn = 4, Roll = 5, Idle = 6 };
     // cPed::GetReactionHelper: the first record for the action (or any action, 9) whose Rand32Critical(100) roll is
     // within its chance; then AdjustPedInVehicleReaction (a vehicle reaction makes a driver drive away, a passenger
@@ -323,6 +331,7 @@ private:
     void contacts(Game& g); // dynamic sphere contacts, after Act and before Integrate
     bool evade(Game& g, Ped& p);   // true while the ped evades the player's car
     void startRoll(Ped& p, const int32_t dir[2]);   // dir: unit vector (Q12)
+    bool handleCarJump(Game& g, Ped& p, int32_t dir[2]);   // cRollOutOfVehicle::HandleCarJump
     bool roll(Game& g, Ped& p);                     // true while rolling
     void fleeStep(Game& g, Ped& p);
     // the node at p.cur (resolving a bridge into the neighbouring sector) and the nodes linked to it

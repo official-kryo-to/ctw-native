@@ -7,7 +7,7 @@
 // Not ported yet, and passed over here: the on-screen buttons' flashing (cIPhonePad::FlashButton) with the help
 // texts (the port draws no touch-button pad). At the port and the
 // pier the people are mission peds under orders (Pedestrians::createMissionPed, setExitVehicle, setGoTo, setKill);
-// Ped::SetDive is not ported (see the note where it is called); their cars' goto (Vehicle::SetGoTo) is VehicleGoTo.
+// Ped::SetDive rolls them out of the moving car; their cars' goto (Vehicle::SetGoTo) is VehicleGoTo.
 #include "mission.h"
 #include "game.h"
 #include "intro.h"
@@ -455,6 +455,9 @@ private:
         g_->peds.setProofs(*p, true, false, false, false, false, true, false, false, false);
         g_->peds.setFireChance(*p, (unsigned)fireChance);
     }
+    void dive(int which) {   // Ped::SetDive(direction, 0x20000000, Entity())
+        if (Pedestrians::Ped* p = ped(which)) g_->peds.setDive(*p, 0x20000000);
+    }
     // Ped::SetKill(target, 0x10C00000)
     void setKill(int shooter, int target) {
         Pedestrians::Ped* p = ped(shooter);
@@ -890,10 +893,10 @@ private:
             if (g_->screenFade.fullyFaded()) skipFadedOut();
             else fadeToBlack(0, [this] { skipFadedOut(); });
         });
-        // Not ported: Ped::SetDive (JumpOutOfVehicle and 2 order a cRollOutOfVehicle on thread 1 before the goto: the roll out
-        // of the moving car is not ported, so the ped leaves by the goto's own exit from the vehicle)
-        s->setCallback(5, [this] { goTo(kAmbusherA2, -1265172, 183746, false); });    // JumpOutOfVehicle (SetDive, then SetGoTo)
-        s->setCallback(6, [this] { goTo(kAmbusherB2, -1240227, -96870, false); });   // JumpOutOfVehicle2 (SetDive, then SetGoTo)
+        // JumpOutOfVehicle and JumpOutOfVehicle2: Ped::SetDive(.., 0x20000000, no entity), the roll out of the moving car
+        // on thread 1, then Ped::SetGoTo, which waits for it
+        s->setCallback(5, [this] { dive(kAmbusherA2); goTo(kAmbusherA2, -1265172, 183746, false); });
+        s->setCallback(6, [this] { dive(kAmbusherB2); goTo(kAmbusherB2, -1240227, -96870, false); });
         s->setCallback(7, [this] {   // RemoveVehicles: FXImpl::CreateExplosion(type 8) and SoundImpl::PlaySFX(0x313)
             const int32_t at[3] = {fx(-341.03f), fx(19.37f), 0}, still[3] = {0, 0, 0};
             g_->addWaterSplash(at, 8, still, -1);

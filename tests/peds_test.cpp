@@ -626,6 +626,35 @@ int main() {
           std::llabs((int64_t)actor.body.pos[0] - goal[0]) <= 0x1000 && std::llabs((int64_t)actor.body.pos[1] - goal[1]) <= 0x1000,
           "the goto ends within a unit of its point and the ped stands there");
     check(farthest >= 8 * 4096 && farthest <= 14 * 4096, "the ped walked the route to the point and did not run past it");
+    {   // Ped::SetDive: the roll out of the car on thread 1, the goto waiting for it
+        peds.peds.clear();
+        g.cars[0].seatUser[0] = -1;
+        const uint32_t diverUid = peds.createMissionPed(g, 1, base);
+        Pedestrians::Ped& diver = *peds.find(diverUid);
+        g.cars[0].right[0] = 4096; g.cars[0].right[1] = 0;   // (the synthetic car faces +y)
+        peds.warpIntoVehicle(g, diver, g.cars[0], 0);
+        diver.body.health = 127;
+        check(peds.setDive(diver, 0x20000000) && !peds.setDive(diver, 0x20080000), "SetDive is taken in a vehicle");
+        peds.setGoTo(diver, goal);
+        PedsTestAccess::order(peds, g, diver);
+        check(diver.vehicle == 500 && diver.script.cur.kind == Pedestrians::Ped::Script::Order::None,
+              "the hub gives thread 0 its frame before thread 1 takes over");
+        PedsTestAccess::order(peds, g, diver);
+        const int64_t side = (int64_t)diver.rollVel[0] * g.cars[0].right[0] + (int64_t)diver.rollVel[1] * g.cars[0].right[1];
+        check(!diver.vehicle && g.cars[0].seatUser[0] == -1 && !diver.body.hidden && diver.body.health == 117 &&
+              diver.rollFrames >= 0 && side < 0 && diver.script.cur.kind == Pedestrians::Ped::Script::Order::None,
+              "HandleCarJump puts the ped out of its seat, takes 10 of its health and rolls it off the driver's side");
+        int rolled = 0;
+        while (diver.rollFrames >= 0 && rolled < 200) {
+            PedsTestAccess::order(peds, g, diver);
+            PedsTestAccess::script(peds, g, diver);
+            diver.body.advance(&g.collision, true);
+            ++rolled;
+        }
+        PedsTestAccess::order(peds, g, diver);
+        check(rolled >= 1 && rolled < 200 && diver.script.cur.kind == Pedestrians::Ped::Script::Order::GoTo,
+              "the goto begins once the roll is over");
+    }
     // The yoke's rates (ConstrainWalkSpeed): a goto runs at most (Constrain(least, 2)); SetWalking holds it to a walk.
     peds.peds.clear();
     const int32_t far[3] = {base[0] + 20 * 4096, base[1], 0};
