@@ -3966,6 +3966,21 @@ static void kenA01PortIntroEnd() {
         frame(*m, g);
         check(!m->finished(), "a skip with B reaches StartIntro without SetDefaultCallbacks");
     }
+    for (bool skipped : {false, true}) {   // cPlaneLand::End, IntroEndFinished and Finish
+        Game g;
+        g.startupScreens = false;
+        std::unique_ptr<Mission> m = Mission_Create("kena01");
+        g.scriptProps.push_back({1, 8, {0, 0, 0}, 0, 0});   // (the landing plane)
+        g.screenFade.toBlack(1);
+        g.screenFade.tick();
+        Mission_KenA01Enter(*m, g, skipped ? KenA01Entry::LandingEndSkipped : KenA01Entry::LandingEnd);
+        check(g.scriptProps.empty(), "the landing's end takes the plane away at once on a black screen");
+        g.player.dead = true;
+        frame(*m, g);
+        check(m->finished() == !skipped,
+              skipped ? "a skip of everything goes to StartIntro, which sets no default callbacks"
+                      : "DoneLandingIntro is SetState(WaitAfterLanding): the player's death then fails the mission");
+    }
 }
 
 int main() {

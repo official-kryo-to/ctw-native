@@ -266,20 +266,38 @@ private:
         wait(0x2D, [this] {
             g_->radio.playPauseStream(0x16, false);
             wait(0xF, [this] {
-                // cPreIntro::SequenceEnd -> FadeBeforeEnd: to black over 15 frames unless it is already
-                // (IsScreenFaded), End
-                Sequence* intro = play("CSS_KEN_A01_NewIntro1.seq", [this] {
-                    auto end = [this] { g_->unloadSequence(); endPlaneIntro(); doLandingIntro(); };   // (End: the next is loaded)
-                    if (brightness() != 0) fadeToBlack(0xF, end);
-                    else end();
-                });
-                if (intro) intro->restoreComic = true;   // cPreIntro::Begin: SetRestorePDA(.., 0x3A)
+                // The sequence's end (27) is cPreIntro::SequenceEnd and its skip (28) SequenceEndSkippedWithB, both
+                // FadeBeforeEnd; its skip of everything (29) is SequenceEndSkipped, which notes it (+0x328) first.
+                // None waits a frame: each is a SetState
+                Sequence* intro = g_->startSequence("CSS_KEN_A01_NewIntro1.seq");
+                if (!intro) { wait(1, [this] { preIntroFadeBeforeEnd(); }); return; }
+                preIntroSkipped_ = false;
+                intro->setCallback(Sequence::kEnded, [this] { preIntroFadeBeforeEnd(); });
+                intro->setCallback(Sequence::kSkipped, [this] { preIntroFadeBeforeEnd(); });
+                intro->setCallback(Sequence::kSkippedWithB, [this] { preIntroSkipped_ = true; preIntroFadeBeforeEnd(); });
+                intro->restoreComic = true;   // cPreIntro::Begin: SetRestorePDA(.., 0x3A)
                 wait(5, [this] { if (brightness() == 0) g_->screenFade.in(30); });
             });
         });
     }
 
-    // cPreIntro::End: the plane and its sky go
+    bool preIntroSkipped_ = false;   // cPreIntro +0x328: everything was skipped
+    // cPreIntro::FadeBeforeEnd: to black over 15 frames unless the screen is black already (IsScreenFaded(true,
+    // false): the callback at once); FadedBeforeEnd is SetState(End)
+    void preIntroFadeBeforeEnd() {
+        if (g_->screenFade.fullyFaded()) preIntroEnd();
+        else fadeToBlack(0xF, [this] { preIntroEnd(); });
+    }
+    // cPreIntro::End: the plane and its sky go, the music ends; then the callback it was started with: DonePlaneIntro,
+    // which is SetState(DoLandingIntro), or after a skip of everything StartIntro
+    // Not ported: cScriptSequenceBase::HandleSkippedSequence for CSS_KEN_A01_PlaneLand and CSS_KEN_A01_NewIntro2 after
+    // such a skip (cSequence::AddSkippedTextToBrief puts their lines in the mission brief; the port has no brief)
+    void preIntroEnd() {
+        g_->unloadSequence();
+        endPlaneIntro();
+        if (preIntroSkipped_) startIntro();
+        else setState(&KenA01::doLandingIntro);
+    }
     void endPlaneIntro() {
         g_->radio.stopPauseStream();   // SoundImpl::EndCutsceneMusic
         g_->removeScriptProp(kPlane);
@@ -303,23 +321,47 @@ private:
             planePan_ = 0;
         }, [this] {   // IntroFinished: the landing's music (SoundImpl::StartCutsceneMusic(0x15, false)), PlaySequence
             g_->radio.playPauseStream(0x15, false);
-            Sequence* s = play("CSS_KEN_A01_PlaneLand.seq", [this] {   // SequenceEnd -> End
-                auto end = [this] {   // IntroEndFinished, Finish, then WaitAfterLanding
-                    g_->removeScriptProp(kPlane);
-                    g_->removeScriptProp(kShadow);
-                    TheSound().stopBankSfx(planeSound_);   // SoundImpl::StopSimpleSFX
-                    planeSound_ = -1;
-                    wait(0x1E, [this] { doPortIntro(); });
-                };
-                if (brightness() != 0) fadeToBlack(0xF, end);
-                else end();
-            });
-            if (s) s->setCallback(0, [this] { wait(1, [this] { movePlane(); }); });   // StartPlane
+            // The sequence's end (27) is cPlaneLand::SequenceEnd and its skip (28) SequenceEndSkippedWithB, both
+            // SetState(End); its skip of everything (29) is SequenceEndSkipped, which notes it (+0x32C) first
+            landingSkipped_ = false;
+            Sequence* s = g_->startSequence("CSS_KEN_A01_PlaneLand.seq");
+            if (!s) { wait(1, [this] { landingEnd(); }); return; }
+            s->setCallback(Sequence::kEnded, [this] { landingEnd(); });
+            s->setCallback(Sequence::kSkipped, [this] { landingEnd(); });
+            s->setCallback(Sequence::kSkippedWithB, [this] { landingSkipped_ = true; landingEnd(); });
+            s->setCallback(0, [this] { wait(1, [this] { movePlane(); }); });   // StartPlane
             // PlaneSound: Begin's LoadBankNow(0x13) put carbnkpl in RAM bank 1; its sample 0, full volume, once,
             // from the middle (PlaySimpleSFX(0, 0x7F, 2, false, 1, 0x3F))
             if (s) s->setCallback(1, [this] { planeSound_ = TheSound().playBankSfx(0x13, 0, 0x7F, 0x3F, false); });
         }, 0xF);
     }
+
+    bool landingSkipped_ = false;   // cPlaneLand +0x32C: everything was skipped
+    // cPlaneLand::End: the plane stops being moved (+0x32D) after one last MovePlane a frame back (+0x330 less one);
+    // to black over 15 frames unless the screen is black already, then IntroEndFinished
+    void landingEnd() {
+        planeDone_ = true;
+        --planeFrame_;
+        movePlane();
+        if (g_->screenFade.fullyFaded()) landingIntroEndFinished();
+        else fadeToBlack(0xF, [this] { landingIntroEndFinished(); });
+    }
+    // cPlaneLand::IntroEndFinished: the plane and its shadow go, its sound stops, the camera goes behind the player
+    // (CameraImpl::SetBehindPlayer(0), twice); Finish: the callback it was started with, DoneLandingIntro (which is
+    // SetState(WaitAfterLanding): 30 frames on DoPortIntro) or after a skip of everything StartIntro
+    // Not ported: cScriptSequenceBase::HandleSkippedSequence for CSS_KEN_A01_NewIntro2 after such a skip (see preIntroEnd)
+    void landingIntroEndFinished() {
+        g_->removeScriptProp(kPlane);
+        g_->removeScriptProp(kShadow);
+        if (planeSound_ != -1) TheSound().stopBankSfx(planeSound_);   // SoundImpl::StopSimpleSFX
+        planeSound_ = -1;
+        setBehindPlayer();
+        setBehindPlayer();
+        if (landingSkipped_) { startIntro(); return; }
+        setState(&KenA01::waitAfterLanding);
+    }
+    // cKEN_A01::WaitAfterLanding: 30 frames on DoneWaitingAfterLanding, which is SetState(DoPortIntro)
+    void waitAfterLanding() { wait(0x1E, [this] { setState(&KenA01::doPortIntro); }); }
 
     // cPlaneLand::MovePlane, every frame: down the glide path, the shadow under it, the nose lifting for the last
     // seventy frames; gone after 181
@@ -1601,5 +1643,7 @@ void Mission_KenA01Enter(Mission& mission, Game& game, KenA01Entry entry) {
             break;
         case KenA01Entry::PortIntroEnd: m->portIntroSequenceEnd(); break;
         case KenA01Entry::PortIntroEndSkipped: m->portIntroSequenceEndSkipped(); break;
+        case KenA01Entry::LandingEnd: m->landingSkipped_ = false; m->landingEnd(); break;
+        case KenA01Entry::LandingEndSkipped: m->landingSkipped_ = true; m->landingEnd(); break;
     }
 }
