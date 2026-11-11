@@ -159,8 +159,26 @@ int main() {
 
         g.actStructure.setOnMission(g, true);   // (Game::startMission)
         check(g.actStructure.onMission() && g.actStructure.state() == 1, "a launched mission leaves the defaults owed");
+        // Setup clears its area (x -787.8 .. -86.5, y -299.2 .. 292.8) of the cars and people standing in it
+        const int32_t inside[3] = {-400 * 4096, 0, 0}, outside[3] = {0, 0, 0};
+        g.cars.resize(3);
+        g.cars[0].uid = 900; std::copy(inside, inside + 3, g.cars[0].pos);
+        g.cars[1].uid = 901; std::copy(outside, outside + 3, g.cars[1].pos);
+        g.cars[2].uid = 902; std::copy(inside, inside + 3, g.cars[2].pos); g.cars[2].keep = true;   // a script's car
+        g.peds.peds.resize(4);
+        g.peds.peds[0].uid = 800; std::copy(inside, inside + 3, g.peds.peds[0].body.pos);
+        g.peds.peds[1].uid = 801; std::copy(outside, outside + 3, g.peds.peds[1].body.pos);
+        g.peds.peds[2].uid = 802; std::copy(inside, inside + 3, g.peds.peds[2].body.pos);   // the driver of car 900
+        g.peds.peds[2].vehicle = 900; g.peds.peds[2].seat = 0; g.cars[0].seatUser[0] = 802;
+        g.peds.peds[3].uid = 803; std::copy(inside, inside + 3, g.peds.peds[3].body.pos); g.peds.peds[3].script.on = true;
         g.mission = Mission_Create("kena01");
         Mission_KenA01Enter(*g.mission, g, KenA01Entry::Setup);
+        check(g.cars.size() == 2 && g.cars[0].uid == 901 && g.cars[1].uid == 902,
+              "Setup removes the cars inside its area, and leaves those outside and a script's own");
+        check(g.peds.peds.size() == 2 && g.peds.peds[0].uid == 801 && g.peds.peds[1].uid == 803,
+              "Setup removes the people inside its area, a removed car's driver with it, not a script's ped");
+        g.cars.clear();
+        g.peds.peds.clear();
         check(g.wanted.maxLevel() == 1 && g.wanted.multiplier() == 5 && g.wanted.actualLevel() == 0 && g.wanted.rating() == 0,
               "KEN_A01's Setup allows one star, counts crimes a twentieth and clears the level");
         g.wanted.registerCrime(1, f);

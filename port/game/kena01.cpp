@@ -853,12 +853,10 @@ private:
         TheSound().splashActive = true;   // SoundImpl::SetSplashActive(true)
         // Setup's areas: the docks and the streets behind them (+0x1568) lose their car generators, road nodes and
         // ped nodes until GetToKennys; the street at the apartment (+0x1578) its road nodes until GetToKennysComplete
-        // Not ported: Area::ClearEntities(true, true, false, false, false) of the first area (iPosition::ClearEntities
-        // removes the entities on three of each sector's lists that sClearPositionInArea finds inside; which lists
-        // those are is not read yet), so what already stands in the area stays
         setCarGensOff(setupArea_, true);
         setRoadNodesOff(setupArea_, true);
         setPedNodesOff(setupArea_, true);
+        clearEntities(setupArea_);   // Area::ClearEntities(true, true, false, false, false)
         setRoadNodesOff(apartmentRoads_, true);
         makeCarToSteal();
         // Setup's wanted level: crimes count a twentieth (ScriptPlayer::SetWantedMultiplier(5)), one star at most
@@ -1206,6 +1204,33 @@ private:
     }
     void setPedNodesOff(ScriptArea& area, bool off) {   // Area::SetPedNodesOff
         setSectorsOff(area, area.pedNodesOff, WorldSectors::kPedNodesOff, off);
+    }
+    // Area::ClearEntities(vehicles, peds, .., .., ..) with both set: iPosition::ClearEntities goes over the sectors of
+    // the area's square and, in each, the vehicles (the sector's list 4) and the peds (list 0);
+    // sClearPositionInArea::operator() destroys each one that is inside the area (sAreaPrimitive::IsInArea: a
+    // rectangle takes no margin) and does not hold its sector (cEntity +0x38: the player, and the vehicle he is in).
+    // Not ported: of iPosition::ClearEntities, the sector's list 5, which the first flag selects with the vehicles (no
+    // constructor in the listing puts an entity on it); cEntity::Destroy for an entity a script holds (it leaves the
+    // process list and is deleted
+    // when the script lets go): the port leaves a script's cars and peds and the multiplayer mod's puppets as they
+    // are; the pickups and props of the third and fourth flags, the ped type of iPosition::ClearEntities and
+    // sClearVirtualPeds of the fifth, which this mission does not ask for.
+    void clearEntities(const ScriptArea& area) {
+        if (g_->multiplayerWorld.client()) return;   // (the world's cars and people are the host's)
+        for (int i = (int)g_->cars.size() - 1; i >= 0; --i) {
+            Vehicle& c = g_->cars[i];
+            if (i == g_->playerCar || c.keep || !area.contains(c.pos)) continue;
+            g_->peds.discardOccupants(c);   // (its people are on the peds' list and inside the area with it)
+            g_->removeCar(i);
+        }
+        auto& peds = g_->peds.peds;
+        for (size_t i = peds.size(); i-- > 0;) {
+            const Pedestrians::Ped& p = peds[i];
+            if (p.puppet.on || p.script.on || !area.contains(p.body.pos)) continue;
+            for (Vehicle& c : g_->cars)
+                for (int& user : c.seatUser) if (user == (int)p.uid) user = -1;
+            peds.erase(peds.begin() + (long)i);
+        }
     }
     // the Setup area given back (Failed and GetToKennys: the three switches off, then Location::Delete, whose
     // sAreaPrimitive destructor does the same three again and finds nothing left to undo)
