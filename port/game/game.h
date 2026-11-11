@@ -52,6 +52,7 @@
 #include "minigamecam.h"
 #include "multiplayerworld.h"
 #include "mission.h"
+#include "actstructure.h"
 #include "globalfader.h"
 #include "world/worldrenderer.h"
 #include <cmath>
@@ -282,6 +283,7 @@ public:
     GpsRoute gps;                        // cGPS (gRadar + 0xA0): the route on the radar
     Safehouses safehouses;               // cSafehouseManager and its handler (the save at the safehouse)
     ScriptSwaps scriptSwaps;             // cScriptSwapManager
+    ActStructure actStructure;           // gpActStructure: the wanted cap and the defaults between missions
     // SaveGameImpl::HelpDisplayed(id[, set]): the bit for each help shown once a game (the save's script section)
     bool helpDisplayed(int id) const { return saveGame.helpDisplayed(id); }
     void setHelpDisplayed(int id, bool shown = true) { saveGame.setHelpDisplayed(id, shown); }

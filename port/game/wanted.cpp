@@ -227,6 +227,12 @@ void WantedManager::setMinLevel(int level) {   // cWantedManager::SetMinLevel
     takeDowns_ = 0;
 }
 
+// ScriptPlayer::SetWantedMultiplier: the percentage of a crime's points that count (the player's +0x41E). The compare
+// is unsigned: anything not below 100, a negative value too, is 100.
+void WantedManager::setMultiplier(int percent) {
+    multiplier_ = (uint8_t)((uint32_t)percent < 0x64 ? percent : 0x64);
+}
+
 void WantedManager::forceDropWantedLevel(bool clearRating) {   // cWantedManager::ForceDropWantedLevel
     if (!level_) return;
     changed_ = true;

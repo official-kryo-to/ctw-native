@@ -2,8 +2,11 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 // cWantedRating / cWantedManager with a synthetic wanted_tables.bin (made-up values, not the game's).
+#define SDL_MAIN_HANDLED
+#include "game.h"
 #include "wanted.h"
 #include "stats.h"
+#include <SDL.h>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -34,6 +37,7 @@ static void writeTables(const std::filesystem::path& file) {
 }
 
 int main() {
+    SDL_Init(0);
     const auto dir = std::filesystem::temp_directory_path() / "ctw-wanted-synthetic";
     std::filesystem::create_directories(dir);
     writeTables(dir / "wanted_tables.bin");
@@ -122,6 +126,69 @@ int main() {
         r.recordLongestChase(stats);   // the last level was 6 (no six-star timer left); clear now: the chase is recorded
         check(stats.data().longestPoliceChase == 30 && r.chaseMinutes() == 0 && stats.data().longestChaseWith6Stars == 30,
               "a finished chase with no level is recorded");
+    }
+
+    // ScriptPlayer::SetWantedMultiplier: an unsigned compare with 100
+    {
+        WantedManager m;
+        m.init(dir.string());
+        m.setMultiplier(5);
+        check(m.multiplier() == 5, "a multiplier below 100 is kept");
+        m.setMultiplier(250);
+        check(m.multiplier() == 100, "a multiplier above 100 is 100");
+        m.setMultiplier(5);
+        m.setMultiplier(-1);
+        check(m.multiplier() == 100, "a negative multiplier is 100 (the compare is unsigned)");
+    }
+
+    // The mission structure's cap: four stars with a new game, KEN_A01's Setup (one star, crimes a twentieth), the
+    // defaults given back once the mission is over, five and six stars with missions 0x3B5 and 0x3C7 passed.
+    {
+        Game g;
+        check(g.wanted.init(dir.string()), "the game's wanted table loads");
+        g.actStructure.reset(g);
+        check(g.wanted.maxLevel() == 4 && g.actStructure.maxWantedLevel() == 4 && g.actStructure.state() == 0,
+              "a new mission structure caps the wanted level at four stars");
+        uint32_t f = 100;
+        g.wanted.registerCrime(5, f);
+        g.wanted.process(f++, here, false);
+        for (int i = 0; i < 50; ++i) g.wanted.registerCrime(1, f);   // 580 + 50 x 30: past the fifth star's 2000
+        g.wanted.process(f++, here, false);
+        check(g.wanted.actualLevel() == 4 && g.wanted.rating() == 2000 - 40,
+              "crimes worth five stars are held at four, just below the fifth");
+
+        g.actStructure.setOnMission(g, true);   // (Game::startMission)
+        check(g.actStructure.onMission() && g.actStructure.state() == 1, "a launched mission leaves the defaults owed");
+        g.mission = Mission_Create("kena01");
+        Mission_KenA01Enter(*g.mission, g, KenA01Entry::Setup);
+        check(g.wanted.maxLevel() == 1 && g.wanted.multiplier() == 5 && g.wanted.actualLevel() == 0 && g.wanted.rating() == 0,
+              "KEN_A01's Setup allows one star, counts crimes a twentieth and clears the level");
+        g.wanted.registerCrime(1, f);
+        check(g.wanted.rating() == 1, "a 30-point crime is worth one point in the mission");
+        g.wanted.registerCrime(5, f);
+        g.wanted.process(f++, here, false);
+        check(g.wanted.actualLevel() == 1 && g.wanted.rating() == 150 - 10,
+              "a crime worth three stars at once gives one in the mission");
+        g.actStructure.update(g);
+        check(g.wanted.maxLevel() == 1 && g.wanted.multiplier() == 5, "the defaults are not given while the mission runs");
+
+        g.player.dead = true;   // the mission fails (PlayerSurfaces with the player drowned)
+        Mission_KenA01Enter(*g.mission, g, KenA01Entry::PlayerSurfaces);
+        g.player.dead = false;
+        check(g.mission->finished() && g.wanted.maxLevel() == 1, "the failed mission still holds its cap");
+        g.tick();   // the mission is unloaded
+        check(!g.mission && !g.actStructure.onMission() && g.wanted.maxLevel() == 1,
+              "the frame that unloads the mission has not given the defaults yet");
+        g.tick();   // the structure's update, with no mission active
+        check(g.wanted.maxLevel() == 4 && g.wanted.multiplier() == 100,
+              "with the mission over the four-star cap and the full crime points are back");
+
+        g.saveGame.setMissionPassed(ActStructure::kMission3B5, SaveGame::kPassed);
+        g.tick();
+        check(g.wanted.maxLevel() == 5 && g.actStructure.maxWantedLevel() == 5, "mission 0x3B5 passed allows five stars");
+        g.saveGame.setMissionPassed(ActStructure::kMission3C7, SaveGame::kPassed);
+        g.tick();
+        check(g.wanted.maxLevel() == 6 && g.actStructure.maxWantedLevel() == 6, "mission 0x3C7 passed allows six stars");
     }
 
     std::filesystem::remove_all(dir);

@@ -42,6 +42,9 @@ public:
     void setLevel(int level, bool onlyRaise, bool clearRating);   // cWantedManager::SetLevel
     void setMaxLevel(int level);                                  // SetMaxLevel
     void setMinLevel(int level);                                  // SetMinLevel
+    void setMultiplier(int percent);                              // ScriptPlayer::SetWantedMultiplier
+    int maxLevel() const { return maxLevel_; }                    // +0x0C
+    int multiplier() const { return multiplier_; }                // +0x1E
     // ScriptPlayer::SetWantedLevel: the maximum raised to the level when below it, FailAnyNoCrimeState if asked, then
     // SetLevel
     void scriptSetLevel(int level, bool onlyRaise, bool clearRating, bool failNoCrime);

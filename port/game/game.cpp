@@ -1390,7 +1390,9 @@ void Game::processDeathWatcher() {
         takeMoney(fee);
         if (arrested_) stats.addSpentOnBribingCops(paid);
         else stats.addSpentOnHealthCare(paid);
-        wanted.reset();   // a new life starts unwanted
+        // cPlayer::ReBirth's cWantedManager::SetLevel(0, false, true): a new life starts unwanted, under the same cap
+        // and crime multiplier as the old one (the manager is only ever built with the player)
+        wanted.setLevel(0, false, true);
         arrestingCop = 0;
         arrested_ = arrestGrabbed = arrestStopVehicle = false;
         camera.reset(player.pos, player.heading());
@@ -1459,9 +1461,17 @@ void Game::tick() {
     // the events raised since the last frame, then the waits that are due) before the mission's own process runs
     gEventManager().frameCounter++;
     gEventManager().process();
+    // CScriptMain::Run's cActStructure::Update. Where the main script runs among a frame's script processes is not
+    // established from the listing; here it is before the mission's, so a mission that ends this frame has its
+    // world defaults given back on the next.
+    actStructure.update(*this);
     if (mission) {
         mission->tick(*this);
-        if (mission && mission->finished()) { mission.reset(); if (!sequence) unloadSequence(); }   // (its sequences go)
+        if (mission && mission->finished()) {
+            mission.reset();
+            if (!sequence) unloadSequence();   // (its sequences go)
+            actStructure.setOnMission(*this, false);   // (UnloadCurrentMission: the script released, +1 cleared)
+        }
     }
     processNavigationText();
     radio.update(*this);
@@ -1929,6 +1939,9 @@ void Game::render(int W, int H) {
 
 void Game::newGameOrLoad() {
     saveGame.tryAutoLoad(*this);
+    // CScriptMain::Setup: SetupOverlay's InitaliseMissionStructure (the structure's Reset: the four-star cap) comes
+    // after TryAutoLoad and before LoadSaveInfo
+    actStructure.reset(*this);
     if (saveGame.hasSaveGameLoaded() && saveGame.isMissionPassed(SaveGame::kKenA01)) {
         scriptSwaps.missionPassed(*this, SaveGame::kKenA01Id);   // cActStructure::LoadSaveInfo
         saveGame.loadComplete();             // SaveGameImpl::LoadComplete

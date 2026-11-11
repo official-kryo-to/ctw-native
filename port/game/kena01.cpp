@@ -850,13 +850,17 @@ private:
     void setup() {
         TheSound().splashActive = true;   // SoundImpl::SetSplashActive(true)
         makeCarToSteal();
+        // Setup's wanted level: crimes count a twentieth (ScriptPlayer::SetWantedMultiplier(5)), one star at most
+        // (ScriptPlayer::SetMaxWantedLevel(1)) and none now (ScriptPlayer::SetWantedLevel(0, false, true, true)).
+        // Game::actStructure gives the cap and the multiplier back when the mission is over.
+        g_->wanted.setMultiplier(5);
+        g_->wanted.setMaxLevel(1);
+        g_->wanted.scriptSetLevel(0, false, true, true);
         // Setup's world: the time at 16:18 (0x104CC) with the weather forced to 0 (Failed and Passed release it)
         // Not ported: WorldImpl::ClearExtraColours, the Setup areas (+0x1568: car generators, road nodes and ped
-        // nodes off, its entities cleared; +0x1578: road nodes off),
-        // ScriptPlayer::SetWantedMultiplier(5), SetMaxWantedLevel(1) and SetWantedLevel(0) (cActStructure::
-        // ResetWorldDefaults, which gives the defaults back when no mission runs, is not in the port, so the cap
-        // would stay), SetEmergencyServicesActive(false), SetAmbientTrucksEnabled(false), SetEnableAmbientCriminal(
-        // false) and HUDImpl::SetElementStatus(0..2, 0): the port has none of them
+        // nodes off, its entities cleared; +0x1578: road nodes off), SetEmergencyServicesActive(false),
+        // SetAmbientTrucksEnabled(false), SetEnableAmbientCriminal(false) and HUDImpl::SetElementStatus(0..2, 0):
+        // the port has none of them
         setTime(0x104CC);
         g_->weather.force(*g_, 0);
         // cCarInWater::Begin: FadeOutAndFadeIn(IntroSetup, IntroFinished, 15)
@@ -1617,6 +1621,9 @@ private:
         g_->removeBlip(5);
         g_->saveGame.setMissionPassed(SaveGame::kKenA01, SaveGame::kPassed, g_->stats.data());   // (cActStructure::PassMission)
         g_->scriptSwaps.missionPassed(*g_, SaveGame::kKenA01Id);                // (DoLevelLocks)
+        // (UnloadCurrentMission, after PassMission: ScriptPlayer::SetWantedLevel(0, false, true, true), a passed
+        // mission leaves the player unwanted)
+        g_->wanted.scriptSetLevel(0, false, true, true);
         g_->cutscene = g_->scriptCutscene = false;
         g_->seqCamera.active = false;
         g_->showWinLose(g_->mainText(0x5D), 0x5A);   // "MISSION PASSED" (UnloadCurrentMission, no reward to show)
@@ -1648,5 +1655,6 @@ void Mission_KenA01Enter(Mission& mission, Game& game, KenA01Entry entry) {
         case KenA01Entry::PortIntroEndSkipped: m->portIntroSequenceEndSkipped(); break;
         case KenA01Entry::LandingEnd: m->landingSkipped_ = false; m->landingEnd(); break;
         case KenA01Entry::LandingEndSkipped: m->landingSkipped_ = true; m->landingEnd(); break;
+        case KenA01Entry::Setup: m->setup(); break;
     }
 }

@@ -101,7 +101,7 @@ endforeach()
 file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/generated/uifonts.cpp CONTENT "${CTW_UI_FONT_SOURCE}" @ONLY)
 target_sources(ctw_gameplay PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated/uifonts.cpp)
 target_sources(ctw_gameplay PRIVATE game/vehicledebris.cpp game/vehicleskids.cpp game/trails.cpp game/vehiclereactions.cpp
-    game/wanted.cpp game/crimes.cpp game/deathscreen.cpp)
+    game/wanted.cpp game/crimes.cpp game/deathscreen.cpp game/actstructure.cpp)
 target_sources(ctw_gameplay PRIVATE game/explosions.cpp)
 target_sources(ctw_gameplay PRIVATE game/pausescreen.cpp game/driving.cpp game/trafficavoidance.cpp)
 target_sources(ctw_gameplay PRIVATE game/loadingscreen.cpp)
