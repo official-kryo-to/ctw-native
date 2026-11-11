@@ -357,6 +357,9 @@ public:
     void removeScriptProp(int id);
     void renderScriptProps();
     bool uiPaused = false;               // a full-screen app (the radio) has paused the game
+    // A panel of the game that is used with the pointer is up: the pause screen, the radio, the weapon wheel, the
+    // developer menu, the hotwiring and sinking-car minigames. A mod's mouse look gives the cursor back for it.
+    bool cursorNeeded() const;
     // The original HUD pause screen, opened by the PC binding Esc / controller Start.
     bool pauseOpen = false;
     PauseScreen pauseScreen;

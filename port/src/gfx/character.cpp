@@ -486,7 +486,7 @@ void CharacterModel::release() {
         }
 }
 bool CharacterModel::pose(const char* name, float seconds, bool loop, std::vector<Matrix>& out,
-                          std::vector<Matrix>* frameWorld) const {
+                          std::vector<Matrix>* frameWorld, bool rootMotion) const {
     if (!name || !std::isfinite(seconds))
         return false;
     const Animation* animation = nullptr;
@@ -545,8 +545,8 @@ bool CharacterModel::pose(const char* name, float seconds, bool loop, std::vecto
             m[12 + j] =
                 track.translates ? a.translation[j] * (1 - u) + b.translation[j] * u : local[index][12 + j];
         // Root motion belongs to the simulation; preserve the animation's vertical
-        // movement only.
-        if (track.id == 0) {
+        // movement only, unless the caller asks for the clip's own path.
+        if (track.id == 0 && !rootMotion) {
             m[12] = local[index][12];
             m[13] = local[index][13];
         }
@@ -568,8 +568,10 @@ bool CharacterModel::attachmentTransform(const char* clip, float seconds, bool l
     if (!basis || !anchor || !std::isfinite(scale) || scale <= 0 || scale > 8) return false;
     for (int k = 0; k < 9; ++k) if (!std::isfinite(basis[k]) || std::abs(basis[k]) > 2) return false;
     for (int k = 0; k < 3; ++k) if (!std::isfinite(anchor[k]) || std::abs(anchor[k]) > 32768) return false;
+    // (bone -1 asks for the floor anchor: frames that are not joints carry the id -1 too and are not it)
     int frame = -1;
-    for (size_t i = 0; i < frames.size(); ++i) if (frames[i].id == boneId) { frame = (int)i; break; }
+    if (boneId >= 0)
+        for (size_t i = 0; i < frames.size(); ++i) if (frames[i].id == boneId) { frame = (int)i; break; }
     std::vector<Matrix> skin, world;
     if ((frame < 0 && boneId != -1) || !pose(clip, seconds, loop, skin, &world)) return false;
     const float origin[3] = {frame >= 0 ? world[frame][12] : 0,
@@ -626,9 +628,9 @@ bool CharacterModel::bounds(const char* animation, float seconds, float lo[3], f
     return std::isfinite(lo[2]) && std::isfinite(hi[2]);
 }
 bool CharacterModel::draw(const float p[3], float heading, float scale, const char* animation, float seconds,
-                          bool loop, bool groundPose, const Matrix* attachment) const {
+                          bool loop, bool groundPose, const Matrix* attachment, bool rootMotion) const {
     std::vector<Matrix> bones;
-    if (!pose(animation, seconds, loop, bones))
+    if (!pose(animation, seconds, loop, bones, nullptr, rootMotion))
         return false;
     glPushAttrib(GL_ENABLE_BIT | GL_CURRENT_BIT | GL_TEXTURE_BIT | GL_COLOR_BUFFER_BIT | GL_POLYGON_BIT |
                  GL_LIGHTING_BIT);

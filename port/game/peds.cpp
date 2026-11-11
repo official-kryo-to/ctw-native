@@ -1113,10 +1113,29 @@ bool Pedestrians::vehicleAbove(const Game& g, const Player& body) {
     return false;
 }
 
-void Pedestrians::render(const PedSprites* sprites, const PedLight* light, float alpha) const {
+void Pedestrians::render(const PedSprites* sprites, const PedLight* light, float alpha,
+                         const std::vector<Vehicle>* cars) const {
     for (const Ped& p : peds) {
         if (p.body.hidden) continue;
         auto pose=p.body.renderPose(sprites,p.uid,p.type,p.body.dead ? CTW_CHARACTER_DEAD : 0,alpha);
+        if (cars && p.vehicle && p.body.attached)   // getting out: the vehicle's frame, as the player's has it
+            for (const Vehicle& car : *cars) {
+                if (car.uid != p.vehicle) continue;
+                for (int i = 0; i < 3; ++i) {
+                    pose.attachment_basis[i] = car.right[i] / 4096.f;
+                    pose.attachment_basis[3 + i] = car.fwd[i] / 4096.f;
+                    pose.attachment_basis[6 + i] = car.up[i] / 4096.f;
+                    pose.attachment_anchor[i] = pose.position[i];
+                }
+                if (p.exiting && !car.isBike()) {   // (where it ends up beside the car)
+                    int32_t at[3];
+                    car.localToWorld(p.exitTarget, at);
+                    for (int i = 0; i < 3; ++i) pose.attachment_anchor[i] = at[i] / 4096.f;
+                }
+                pose.flags |= CTW_CHARACTER_ATTACHMENT_FRAME;
+                pose.attachment_vehicle = car.uid;
+                break;
+            }
         if (!Plugins_RenderCharacter(pose)) p.body.render(sprites, light);
     }
 }

@@ -216,6 +216,17 @@ int main() {
     check(m.attachmentTransform("idle",.5f,false,2,-1,basis,anchor,attachment) &&
           attachment[12] == 3 && attachment[13] == 4 && attachment[14] == 5,
           "floor attachments preserve vertical animation rather than pinning a moving root bone");
+    // A frame that is not a joint carries the id -1 as well: the floor anchor must not take it for its bone.
+    CharacterModel::Frame holder;
+    holder.local = CharacterModel::Matrix{1,0,0,0, 0,1,0,0, 0,0,1,0, 7,8,9,1};
+    m.frames.push_back(holder);
+    check(m.attachmentTransform("idle",.5f,false,2,-1,basis,anchor,attachment) &&
+          attachment[12] == 3 && attachment[13] == 4 && attachment[14] == 5,
+          "the floor anchor ignores frames without a joint id");
+    m.frames.pop_back();
+    // A clip that carries the body from one place to another is posed with its own root motion on request.
+    check(m.pose("idle", .5f, false, pose, nullptr, true) && pose[0][12] == 5 && pose[0][14] == 1,
+          "root motion is kept when the caller asks for the clip's own path");
     append(bank, animation());
     check(m.parse(dff, bank) && m.animations.size() == 2,
           "concatenated pedestrian and bike animation banks load");

@@ -46,14 +46,16 @@ class CharacterModel {
     bool load(const std::string& model, const std::string& animation, const std::string& textures,
               std::string* error = nullptr);
     void release(); // with a current GL context
+    // rootMotion: keep the root's movement across the ground (a clip that carries the body from one place to
+    // another); otherwise the root stays over the model's origin and only its height is animated.
     bool pose(const char* animation, float seconds, bool loop, std::vector<Matrix>& out,
-              std::vector<Matrix>* frameWorld = nullptr) const;
+              std::vector<Matrix>* frameWorld = nullptr, bool rootMotion = false) const;
     // Unscaled skinned bounds, before translating the rest-pose floor to zero.
     bool bounds(const char* animation, float seconds, float minimum[3], float maximum[3],
                 float* duration = nullptr) const;
     bool draw(const float position[3], float headingDegrees, float scale, const char* animation,
               float seconds, bool loop, bool groundPose = false,
-              const Matrix* attachment = nullptr) const;
+              const Matrix* attachment = nullptr, bool rootMotion = false) const;
     // Align an animated bone to a native anchor using the complete right/forward/up frame.
     // No rest-floor adjustment: the bone, rather than the feet, owns this attachment.
     bool attachmentTransform(const char* animation, float seconds, bool loop, float scale, int boneId,

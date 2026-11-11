@@ -79,6 +79,30 @@ void run(SDL_Window* window, const std::filesystem::path& dir) {
     host.set_game_input(1);
     check(captured(), "returning plugin input restores its pending camera request");
 
+    // A fly-around camera takes the player's controls, not the keyboard UI switch: its mouse look stays.
+    host.set_player_control(0); Plugins_BeginFrame(640, 480);
+    check(captured() && host.mouse_is_captured() == 1 && !Plugins_GameInput(),
+          "a camera that takes the player's controls keeps its mouse look, and the player stops");
+    key(SDL_SCANCODE_ESCAPE);
+    check(game.pauseOpen && !captured(), "Escape still opens the pause screen while a camera has the controls");
+    key(SDL_SCANCODE_ESCAPE);
+    check(!game.pauseOpen && captured(), "and resuming returns its mouse look");
+    host.set_player_control(1);
+    check(Plugins_GameInput(), "returning the controls gives the player the keyboard back");
+    // A mod's window drawn with the last frame has the cursor, whatever camera asks for mouse look.
+    before = game.controlYaw.yaw;
+    host.claim_mouse_rect(10, 10, 200, 100); motion(60, 0); Plugins_BeginFrame(640, 480);
+    check(!captured() && host.mouse_is_captured() == 0 && game.controlYaw.yaw == before,
+          "a mod window on screen frees the cursor and the third-person camera does not turn");
+    Plugins_BeginFrame(640, 480);
+    check(captured() && host.mouse_is_captured() == 1, "the frame after the window has gone, mouse look is back");
+    // The developer menu is used with the pointer and does not pause the game.
+    key(SDL_SCANCODE_F3); Plugins_BeginFrame(640, 480);
+    check(game.devMenu.open() && !captured() && !game.uiPaused, "the developer menu has the cursor in third person");
+    key(SDL_SCANCODE_ESCAPE); Plugins_BeginFrame(640, 480);
+    check(!game.devMenu.open() && !game.pauseOpen && captured(), "closing the developer menu returns mouse look");
+    before = game.controlYaw.yaw;
+
     focus(window, false);
     check(!captured(), "losing focus immediately releases SDL capture");
     motion(250, 0); Plugins_BeginFrame(640, 480);

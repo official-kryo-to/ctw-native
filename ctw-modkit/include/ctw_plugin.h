@@ -19,7 +19,7 @@
 #include <stddef.h>
 #include "ctw_types.h"
 
-#define CTW_PLUGIN_API_VERSION 16
+#define CTW_PLUGIN_API_VERSION 17
 #define CTW_HOST_HAS(api, member) ((api) && (api)->size >= offsetof(CtwHostApi, member) + sizeof((api)->member) && (api)->member)
 
 #ifdef _WIN32
@@ -276,6 +276,18 @@ typedef struct CtwHostApi {
      * spacing in em, style CTW_TEXT_BOLD | CTW_TEXT_UPPER. y is the top of a line box 1.5 px high. */
     void (*draw_ui_text)(float x, float y, float px, float tracking_em, int style, uint32_t rgba, const char* utf8);
     float (*ui_text_width)(float px, float tracking_em, int style, const char* utf8);
+    /* version 17 */
+    /* 0: the player ignores movement and action input while a camera or tool is in charge. set_game_input(0) is for
+     * a keyboard UI and also frees the cursor; this leaves a requested mouse capture in place. */
+    void (*set_player_control)(int enabled);
+    /* 1 while the cursor is hidden and locked for mouse look. A capture request is not granted while a game panel
+     * (pause, radio, weapon wheel, developer menu, a touch minigame) or a window claimed with claim_mouse_rect
+     * needs the cursor. */
+    int (*mouse_is_captured)(void);
+    /* Like draw_character_model_attached with bone -1, but the clip keeps its own root motion: for a clip that
+     * carries the body from one place to another (a door clip that steps into the seat). The pose's frame anchor is
+     * where the clip starts; the basis is the frame the clip was made in. */
+    int (*draw_character_model_root_motion)(CtwCharacterModel model, const CtwCharacterPose* pose, float scale, const char* animation, float phase, int loop);
 } CtwHostApi;
 
 /* Exported by a plugin DLL. Return 0 from ctw_plugin_init to stay loaded. */

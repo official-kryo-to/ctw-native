@@ -1832,7 +1832,7 @@ void Game::render(int W, int H) {
     targeting.render(*this);
     glEnable(GL_DEPTH_TEST);
     const float characterAlpha = interpolate && interp_.valid ? renderAlpha : 1.f;
-    peds.render(&pedSprites, &light, characterAlpha);
+    peds.render(&pedSprites, &light, characterAlpha, &cars);
     for (const Pedestrians::Ped& p : peds.peds) {   // mods' puppets riding bikes, drawn as the player is below
         if (!p.puppet.on || !p.vehicle) continue;
         for (const Vehicle& c : cars) {
@@ -1845,14 +1845,21 @@ void Game::render(int W, int H) {
     if (!player.hidden) {
         auto pose=player.renderPose(&pedSprites,0,13,CTW_CHARACTER_PLAYER,characterAlpha);
         if (player.attached && task.car >= 0 && task.car < (int)cars.size()) {
+            // The vehicle's own right, forward and up. The ped's turn towards the door while it opens (task.heading)
+            // is in pose.heading: a replacement's door clips are made for a body lined up with the vehicle.
             const Vehicle& car = cars[task.car];
-            const float angle = task.heading * 3.14159265f / 32768.f;
-            const float s = std::sin(angle), c = std::cos(angle);
             for (int i=0;i<3;++i) {
-                pose.attachment_basis[i]=(car.right[i]*c-car.fwd[i]*s)/4096.f;
-                pose.attachment_basis[3+i]=(car.right[i]*s+car.fwd[i]*c)/4096.f;
+                pose.attachment_basis[i]=car.right[i]/4096.f;
+                pose.attachment_basis[3+i]=car.fwd[i]/4096.f;
                 pose.attachment_basis[6+i]=car.up[i]/4096.f;
                 pose.attachment_anchor[i]=pose.position[i];
+            }
+            if (!car.isBike()) {   // a car's door: where a body stands for the clip (getting out, where it ends up)
+                int32_t stand[3], at[3];
+                if (task.op == CarTask::ClimbOut) std::copy(task.end, task.end + 3, stand);
+                else car.doorSpawnPoint(task.door, stand);
+                car.localToWorld(stand, at);
+                for (int i=0;i<3;++i) pose.attachment_anchor[i]=at[i]/4096.f;
             }
             pose.flags |= CTW_CHARACTER_ATTACHMENT_FRAME;
             pose.attachment_vehicle = car.uid;
@@ -1975,6 +1982,10 @@ void Game::run() {
     }
 }
 
+bool Game::cursorNeeded() const {
+    return uiPaused || pauseOpen || devMenu.open() || hotwiring.active() || sinkingCar.active();
+}
+
 bool Game::gameKeyboard() const { return Plugins_GameInput() && !devMenu.open(); }
 
 bool Game::key(int k) {
@@ -1985,7 +1996,8 @@ bool Game::key(int k) {
     // the mods first: a focused text field (chat, a search box) takes the key, and while a mod has the keyboard
     // nothing reaches the game (no cutscene skip, no weapon wheel, no Enter getting into a car)
     if (Plugins_Key(k)) return true;   // (an open mod menu closes on Esc here)
-    if (!Plugins_GameInput()) return true;
+    // (a camera or tool that has only the player's controls leaves Escape to the pause screen)
+    if (!Plugins_GameInput() && (Plugins_KeyboardTaken() || k != SDL_SCANCODE_ESCAPE)) return true;
     if (cutsceneKey(k)) return true;
     if (hotwiring.active() && (k == SDL_SCANCODE_F || k == SDL_SCANCODE_RETURN)) {   // the vehicle button
         hotwiring.quit();   // (cPlayerInVehicleHotwire: it gives up and gets out)

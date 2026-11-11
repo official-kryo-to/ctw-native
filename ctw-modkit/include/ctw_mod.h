@@ -30,7 +30,7 @@
 #include <stddef.h>
 #include "ctw_types.h"
 
-#define CTW_MOD_API_VERSION 16
+#define CTW_MOD_API_VERSION 17
 #define CTW_MOD_HAS(api, member) ((api) && (api)->size >= offsetof(CtwApi, member) + sizeof((api)->member) && (api)->member)
 
 #ifdef _WIN32
@@ -305,6 +305,19 @@ typedef struct CtwApi {
      * spacing in em, style CTW_TEXT_BOLD | CTW_TEXT_UPPER. y is the top of a line box 1.5 px high. */
     void (*draw_ui_text)(float x, float y, float px, float tracking_em, int style, uint32_t rgba, const char* utf8);
     float (*ui_text_width)(float px, float tracking_em, int style, const char* utf8);
+    /* --- version 17: check with CTW_MOD_HAS --- */
+    /* 0: the player ignores movement and action input while your camera or tool is in charge (a fly-around camera).
+     * set_game_input(0) is for your keyboard UI and also frees the cursor; this keeps your mouse capture. Each mod
+     * has its own request: the player moves only when no enabled mod has it off. */
+    void (*set_player_control)(int enabled);
+    /* 1 while your mouse look is in effect: the cursor is hidden and locked, and no other mod's camera has the view.
+     * It is 0 while a game panel, a mod window or the mod menu needs the cursor: do not turn, zoom or read held
+     * camera keys then. */
+    int (*mouse_is_captured)(void);
+    /* Like draw_character_model_attached with bone -1, but the clip keeps its own root motion: for a clip that
+     * carries the body from one place to another (a door clip that steps into the seat). The pose's frame anchor is
+     * where the clip starts; the basis is the frame the clip was made in. */
+    int (*draw_character_model_root_motion)(CtwCharacterModel model, const CtwCharacterPose* pose, float scale, const char* animation, float phase, int loop);
 } CtwApi;
 
 /*

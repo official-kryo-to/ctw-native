@@ -51,7 +51,8 @@ int main() {
     SDL_Init(0);
     Game& g = TheGame();
     const auto& api = Plugins_HostApi();
-    check(api.version == 16 && CTW_HOST_HAS(&api, set_vehicle_pose) && CTW_HOST_HAS(&api, spawn_puppet) && CTW_HOST_HAS(&api, set_prop_physics) && CTW_HOST_HAS(&api, cycle_weapon) && CTW_HOST_HAS(&api, consume_mouse_wheel) && CTW_HOST_HAS(&api, world_line) &&
+    check(api.version == 17 && CTW_HOST_HAS(&api, set_player_control) && CTW_HOST_HAS(&api, mouse_is_captured) &&
+          CTW_HOST_HAS(&api, set_vehicle_pose) && CTW_HOST_HAS(&api, spawn_puppet) && CTW_HOST_HAS(&api, set_prop_physics) && CTW_HOST_HAS(&api, cycle_weapon) && CTW_HOST_HAS(&api, consume_mouse_wheel) && CTW_HOST_HAS(&api, world_line) &&
           CTW_HOST_HAS(&api, get_camera_shake) && CTW_HOST_HAS(&api, get_character_bounds) &&
           CTW_HOST_HAS(&api, draw_character_model_at_time) && CTW_HOST_HAS(&api, draw_character_model_attached) &&
           CTW_HOST_HAS(&api, give_weapon) && CTW_HOST_HAS(&api, get_player_weapon), "v14 append-only host is available");

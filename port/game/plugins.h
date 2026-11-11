@@ -15,7 +15,8 @@ void Plugins_Tick();                     // one 30 fps game frame
 void Plugins_BeginFrame(int width, int height);   // a rendered frame starts: collect input, run on_frame_begin hooks
 void Plugins_DrawHud(int width, int height);   // inside Hud_Begin/End
 bool Plugins_Key(int scancode);          // true = a plugin swallowed the key
-bool Plugins_GameInput();                // false while a plugin (a menu) has taken the keyboard
+bool Plugins_GameInput();                // false while a plugin has taken the keyboard (a menu) or the controls
+bool Plugins_KeyboardTaken();            // a plugin's UI is typed into (set_game_input(0))
 // claim_mouse_rect for the game's own panels; Plugins_MouseOnUi: the button's current press began on a claimed
 // rectangle (a mod window, the dev menu), so it is not gunfire
 void Plugins_ClaimMouseRect(float x, float y, float w, float h);
