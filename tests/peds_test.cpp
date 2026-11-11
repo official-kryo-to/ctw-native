@@ -74,6 +74,11 @@ struct PedsTestAccess {
     static void order(Pedestrians& peds, Game& g, Pedestrians::Ped& p) { peds.scriptOrders(g, p); }
     static void script(Pedestrians& peds, Game& g, Pedestrians::Ped& p) { peds.scriptStep(g, p); }
     static void pavement(LocalArea& area, std::vector<LocalArea::Link> links) { area.links_ = std::move(links); }
+    static void addPavement(LocalArea& area, Game& g, const int32_t at[3]) { area.links_.clear(); area.addPavement(g, at); }
+    static void carGenSlot(CarGenManager& gens, const int32_t at[3]) {   // a generator's car waiting to be made
+        gens.slots_[0] = {{at[0], at[1], at[2]}, 0, 0, 0, 0, 100, 0, true};
+    }
+    static bool carGenSlotUsed(const CarGenManager& gens) { return gens.slots_[0].used; }
     static void roads(RoadNetwork& roads, std::vector<RoadNetwork::Node> nodes, std::vector<uint16_t> links) {
         roads.nodes_ = std::move(nodes); roads.links_ = std::move(links);
     }
@@ -481,6 +486,54 @@ int main() {
     check(offNetwork.wander.phase == Pedestrians::Ped::Wander::Walk && !offNetwork.wander.joining &&
           offNetwork.prev.index == 0 && offNetwork.cur.index == 1 && offNetwork.movementPrepared,
           "completing link rejoin retains the onward path and prepares a normal physics slice");
+    {   // cWorld::Inc, Dec and IsOff: what a script area switches off in its sectors
+        const WorldSectors::OffKind kPed = WorldSectors::kPedNodesOff, kCar = WorldSectors::kCarSpawnersOff;
+        WorldSectors grid;
+        const int lo[2] = {10, 10}, hi[2] = {12, 11};   // sectors (10, 10) and (11, 10)
+        grid.incOff(kPed, lo, hi);
+        check(grid.isOff(kPed, 10, 10) && grid.isOff(kPed, 11, 10) && !grid.isOff(kPed, 12, 10) && !grid.isOff(kPed, 10, 11),
+              "an area's count covers its sectors up to, not including, the far corner's");
+        check(grid.isOff(kCar, 5, 5) && !grid.isOff(kCar, 10, 10),
+              "the kinds share entries: ped nodes off in sector 1010 read as car spawners off in sector 505");
+        grid.incOff(kPed, lo, hi);
+        grid.decOff(kPed, lo, hi);
+        check(grid.isOff(kPed, 10, 10), "of two areas over a sector, one given back leaves it off");
+        grid.decOff(kPed, lo, hi);
+        check(!grid.isOff(kPed, 10, 10) && !grid.isOff(kPed, 11, 10) && !grid.isOff(kCar, 5, 5), "both given back: on again");
+        const int one[2] = {10, 10}, past[2] = {11, 11};
+        for (int i = 0; i < 4; ++i) grid.incOff(kPed, one, past);
+        check(!grid.isOff(kPed, 10, 10) && grid.isOff(kPed, 10, 11),
+              "a fourth count is not masked: it carries into the next sector's two bits");
+
+        // cLocalAreaKnowledge::AddPathingNodes leaves out a sector whose ped nodes are off
+        const int32_t watcher[3] = {-3070 * 4096, -1975 * 4096, 0};   // 90 and 120 units from sector (10, 10)'s nodes
+        PedsTestAccess::addPavement(g.localArea, g, watcher);
+        const size_t links = g.localArea.pavement().size();
+        check(links > 0, "the held sector's pavement link crosses the circle around the watcher");
+        g.sectors.incOff(kPed, one, past);
+        PedsTestAccess::addPavement(g.localArea, g, watcher);
+        check(g.localArea.pavement().empty(), "a sector with its ped nodes switched off gives the pavement network nothing");
+        g.sectors.decOff(kPed, one, past);
+        PedsTestAccess::addPavement(g.localArea, g, watcher);
+        check(g.localArea.pavement().size() == links, "switched on again, its links are back");
+
+        // cCarGenManager::Process drops a waiting car whose sector has the car spawners off
+        Game town;
+        town.vehicleInfos.resize(1);
+        std::memset(town.vehicleInfos.data(), 0, sizeof(VehicleInfo));
+        const int32_t spot[3] = {1000 * 4096, 1000 * 4096, 0};   // sector (90, 70), far from the player
+        const int there[2] = {90, 70}, beyond[2] = {91, 71};
+        town.sectors.incOff(kCar, there, beyond);
+        PedsTestAccess::carGenSlot(town.carGens, spot);
+        town.carGens.update(town);
+        check(!PedsTestAccess::carGenSlotUsed(town.carGens) && town.cars.empty(),
+              "a generator's car in a sector with the car spawners off is dropped, not made");
+        town.sectors.decOff(kCar, there, beyond);
+        PedsTestAccess::carGenSlot(town.carGens, spot);
+        town.carGens.update(town);
+        check(town.cars.size() == 1 && town.cars[0].carGenerated && !PedsTestAccess::carGenSlotUsed(town.carGens),
+              "with the spawners on, the same slot makes its car");
+    }
     PedsTestAccess::pavement(g.localArea, {});
     PedsTestAccess::roads(g.roads, {{0, 4, -23920, -15800, 0, 0}, {1, 8, -23800, -15800, 0, 0},
                                   {3, 4, -23680, -15800, 0, 0}}, {1, 0, 2, 1});

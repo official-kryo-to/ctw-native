@@ -30,6 +30,8 @@ public:
         if (g_) {
             setRoadNodesOff(roadsA_, false);
             setRoadNodesOff(roadsB_, false);
+            releaseSetupArea();                          // (Area::~Area of +0x1568)
+            setRoadNodesOff(apartmentRoads_, false);     // (Area::~Area of +0x1578)
         }
     }
     int id() const override { return SaveGame::kKenA01Id; }
@@ -849,6 +851,15 @@ private:
     // setup: the first car (its car to steal), then cCarInWater::Start(EscapeCar)
     void setup() {
         TheSound().splashActive = true;   // SoundImpl::SetSplashActive(true)
+        // Setup's areas: the docks and the streets behind them (+0x1568) lose their car generators, road nodes and
+        // ped nodes until GetToKennys; the street at the apartment (+0x1578) its road nodes until GetToKennysComplete
+        // Not ported: Area::ClearEntities(true, true, false, false, false) of the first area (iPosition::ClearEntities
+        // removes the entities on three of each sector's lists that sClearPositionInArea finds inside; which lists
+        // those are is not read yet), so what already stands in the area stays
+        setCarGensOff(setupArea_, true);
+        setRoadNodesOff(setupArea_, true);
+        setPedNodesOff(setupArea_, true);
+        setRoadNodesOff(apartmentRoads_, true);
         makeCarToSteal();
         // Setup's wanted level: crimes count a twentieth (ScriptPlayer::SetWantedMultiplier(5)), one star at most
         // (ScriptPlayer::SetMaxWantedLevel(1)) and none now (ScriptPlayer::SetWantedLevel(0, false, true, true)).
@@ -857,10 +868,8 @@ private:
         g_->wanted.setMaxLevel(1);
         g_->wanted.scriptSetLevel(0, false, true, true);
         // Setup's world: the time at 16:18 (0x104CC) with the weather forced to 0 (Failed and Passed release it)
-        // Not ported: WorldImpl::ClearExtraColours, the Setup areas (+0x1568: car generators, road nodes and ped
-        // nodes off, its entities cleared; +0x1578: road nodes off), SetEmergencyServicesActive(false),
-        // SetAmbientTrucksEnabled(false), SetEnableAmbientCriminal(false) and HUDImpl::SetElementStatus(0..2, 0):
-        // the port has none of them
+        // Not ported: WorldImpl::ClearExtraColours, SetEmergencyServicesActive(false), SetAmbientTrucksEnabled(false),
+        // SetEnableAmbientCriminal(false) and HUDImpl::SetElementStatus(0..2, 0): the port has none of them
         setTime(0x104CC);
         g_->weather.force(*g_, 0);
         // cCarInWater::Begin: FadeOutAndFadeIn(IntroSetup, IntroFinished, 15)
@@ -1116,10 +1125,9 @@ private:
         deathWatch_.when([this] { return g_->player.dead; }, [this] { failed(); });     // PlayerDead
         deathWatch_.when([this] { return g_->arrested(); }, [this] { failed(); });      // PlayerBusted
     }
-    // Failed: Stop; cPoliceChase::CleanUp; WorldImpl::ReleaseWeather; the shore's marker and circle go (the apartment
-    // area's road nodes and the Setup areas are not in the port's Setup); WorldImpl::MissionFinished(false, ..)
-    // Not ported: Area::SetCarGensOff, Area::SetRoadNodesOff, Area::SetPedNodesOff and Location::Delete of the Setup
-    // area at +0x1568 (the port's Setup does not make it)
+    // Failed: Stop; cPoliceChase::CleanUp; WorldImpl::ReleaseWeather; the shore's marker and circle go; the Setup area
+    // at +0x1568 is given back (Area::SetCarGensOff, SetRoadNodesOff and SetPedNodesOff(false), Location::Delete);
+    // WorldImpl::MissionFinished(false, ..). The apartment street's road nodes come back with the mission's end.
     void failed() {
         deathWatch_.stop();
         shoreWatch_.stop();
@@ -1128,6 +1136,7 @@ private:
         chaseCleanUp();
         g_->weather.force(*g_, 8);   // ReleaseWeather: gTimeCycle's forced weather back to 8 (none)
         g_->removeBlip(4);
+        releaseSetupArea();
         g_->cutscene = g_->scriptCutscene = false;
         g_->showWinLose(g_->mainText(0x5C), 0x46);   // "MISSION FAILED" (cActStructure::UnloadCurrentMission)
         finish();
@@ -1141,6 +1150,7 @@ private:
     struct ScriptArea {   // Area::SetToRectangularArea(centre, half sizes): sAreaPrimitive::IsInArea looks at x and y
         int32_t cx, cy, hx, hy;
         bool roadsOff = false;   // +0x68 bit 2
+        bool carGensOff = false, pedNodesOff = false;   // +0x68 bits 3 and 4
         bool contains(const int32_t p[3]) const {
             const int32_t dx = (int32_t)((uint32_t)p[0] - (uint32_t)cx), dy = (int32_t)((uint32_t)p[1] - (uint32_t)cy);
             return dx >= -hx && dx <= hx && dy >= -hy && dy <= hy;
@@ -1152,6 +1162,10 @@ private:
     ScriptArea roadsB_{189296, -794255, 490679, 27197};                     // +0x168 (qword_47DB80, qword_47B918)
     ScriptArea chaseTrigger_{-492175, -530861, 25887, 59207};               // +0x178 (qword_47A038, qword_47E348)
     ScriptArea chaseTurn_{-273408, -811274, 102277, 82637};                 // +0x188 (qword_47F910, qword_47F5F0)
+    // Setup's areas (cKEN_A01 +0x1568 and +0x1578). SetToRectangularArea takes the half sizes' absolute values: the
+    // binary has them negative.
+    ScriptArea setupArea_{-1790627, -13127, 1436119, 1212231};              // (qword_47ACE0, qword_47CBC8)
+    ScriptArea apartmentRoads_{1471918, -205762, 180695, 56545};            // (qword_47B908, qword_47A920)
     ScriptProcess chase_;
     bool chaseStarted_ = false;
     bool chaseOver_ = false;      // +0x198: past the turn
@@ -1172,6 +1186,33 @@ private:
             if (off) g_->roads.incOffRef(i);
             else g_->roads.decOffRef(i);
         }
+    }
+    // sAreaPrimitive::SetCarSpawnersOff and sAreaPrimitive::SetPedNodesOff: nothing when the area is that way already;
+    // else its bit, and the world's count for the kind stepped in every sector of the square around the centre
+    // (GetCentre) that reaches the area's radius each way (GetXYRadius: the larger half size of a rectangle),
+    // the far corner's sector not included. The corners wrap as 32-bit sums.
+    void setSectorsOff(const ScriptArea& area, bool& flag, WorldSectors::OffKind kind, bool off) {
+        if (flag == off) return;
+        flag = off;
+        const uint32_t r = (uint32_t)std::max(area.hx, area.hy);
+        int lo[2], hi[2];
+        WorldSectors::sectorOf((int32_t)((uint32_t)area.cx - r), (int32_t)((uint32_t)area.cy - r), lo[0], lo[1]);
+        WorldSectors::sectorOf((int32_t)((uint32_t)area.cx + r), (int32_t)((uint32_t)area.cy + r), hi[0], hi[1]);
+        if (off) g_->sectors.incOff(kind, lo, hi);
+        else g_->sectors.decOff(kind, lo, hi);
+    }
+    void setCarGensOff(ScriptArea& area, bool off) {   // Area::SetCarGensOff
+        setSectorsOff(area, area.carGensOff, WorldSectors::kCarSpawnersOff, off);
+    }
+    void setPedNodesOff(ScriptArea& area, bool off) {   // Area::SetPedNodesOff
+        setSectorsOff(area, area.pedNodesOff, WorldSectors::kPedNodesOff, off);
+    }
+    // the Setup area given back (Failed and GetToKennys: the three switches off, then Location::Delete, whose
+    // sAreaPrimitive destructor does the same three again and finds nothing left to undo)
+    void releaseSetupArea() {
+        setCarGensOff(setupArea_, false);
+        setRoadNodesOff(setupArea_, false);
+        setPedNodesOff(setupArea_, false);
     }
     // cEntity's callbacks, polled by the script process as the entity's listener polls them. cAreaCallback: WhenEnters
     // and WhenLeaves note whether it is inside when asked, and only a change from there counts; cVicinityCallback: on x
@@ -1460,12 +1501,14 @@ private:
     }
 
     // GetToKennys: the car to steal is no more (cCarToSteal's Stop and +0xE9), the restaurant's chevrons
-    // Not ported: the Setup area at +0x1568 given back (SetCarGensOff, SetRoadNodesOff, SetPedNodesOff and
-    // Location::Delete): the port's Setup does not make it; Entity::Release of the copy at +0xF0 (see carToStealCleanup)
+    // The Setup area at +0x1568 is given back (SetCarGensOff, SetRoadNodesOff and SetPedNodesOff(false),
+    // Location::Delete).
+    // Not ported: Entity::Release of the copy at +0xF0 (see carToStealCleanup)
     // Not ported: cKEN_A01::SetupEnteredKennysCallback, which the watch at the end only partly is
     void getToKennys() {
         carToSteal_.stop();
         carToStealOn_ = false;
+        releaseSetupArea();
         const int32_t kenny[3] = {fx(325.86f), fx(-57.59f), 0};
         g_->addChevron(kenny, 0xFFE000FF, 2, 180, 2, 7, 0);   // CreateChevron(.., 180, two, palette 7, style 0)
         const int32_t restaurant[3] = {0x145DC2, -0x39970, 0};   // qword_47C1B0
@@ -1489,6 +1532,7 @@ private:
     // restaurant (cDoorHandler::CreateDoor at heading 0, DoMainStuff(enter, true)), then IntroSetup
     void getToKennysComplete() {
         g_->removeBlip(2);
+        setRoadNodesOff(apartmentRoads_, false);   // (Area::SetRoadNodesOff(false) of the area at +0x1578)
         g_->gps.clearScripted(true);   // HUDImpl::ClearScriptedGPSRoute(true)
         secondHelp_.stop();
         g_->contextHelp.clearHelp(*g_);

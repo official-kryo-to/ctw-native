@@ -144,6 +144,29 @@ void WorldSectors::sectorOf(int32_t x, int32_t y, int& sx, int& sy) {   // wv2d:
     sy = std::clamp(((y >> 12) + 2500) / 50, 0, kRows - 1);
 }
 
+// cWorld::Inc and cWorld::Dec: every sector from lo up to, not including, hi. An entry past the table (its index over
+// 32 above 0x36A) is left alone. The count is taken out of its byte, stepped and put back without a mask, so one more
+// than three, or one less than none, spills into the higher bits of that byte.
+void WorldSectors::stepOff(OffKind kind, const int lo[2], const int hi[2], uint32_t step) {
+    const uint32_t scale = (uint32_t)kind + 1;
+    for (int sx = lo[0]; sx < hi[0]; ++sx)
+        for (int sy = lo[1]; sy < hi[1]; ++sy) {
+            const uint32_t entry = scale * (uint32_t)(sx * 100 + sy);
+            if (entry >> 5 > 0x36A) continue;
+            const uint32_t shift = (entry * 2) & 6;
+            uint8_t& byte = off_[entry >> 2];
+            const uint32_t count = ((uint32_t)byte >> shift & 3) + step;
+            byte = (uint8_t)(((uint32_t)byte & ~(3u << shift)) | (count << shift));
+        }
+}
+void WorldSectors::incOff(OffKind kind, const int lo[2], const int hi[2]) { stepOff(kind, lo, hi, 1); }
+void WorldSectors::decOff(OffKind kind, const int lo[2], const int hi[2]) { stepOff(kind, lo, hi, 0xFFFFFFFFu); }
+
+bool WorldSectors::isOff(OffKind kind, int sx, int sy) const {   // cWorld::IsOff
+    const uint32_t entry = (uint32_t)(sx * 100 + sy) * ((uint32_t)kind + 1);
+    return (off_[entry >> 2] >> ((entry & 3) << 1) & 3) != 0;
+}
+
 void WorldSectors::reset() {
     memset(refs_, 0, sizeof refs_);
     memset(loaded_, 0, sizeof loaded_);
@@ -378,6 +401,7 @@ void LocalArea::addPavement(Game& g, const int32_t player[3]) {   // AddPathingN
             if (!g.sectors.loaded(sx, sy)) continue;
             const Collision::PedPaths* paths = g.collision.pedPaths(sx, sy);
             if (!paths) continue;
+            if (g.sectors.isOff(WorldSectors::kPedNodesOff, sx, sy)) continue;   // (a script area's SetPedNodesOff)
             for (size_t n = 0; n < paths->nodes.size(); ++n) {
                 if (links_.size() > 47) break;
                 const Collision::PathNode& node = paths->nodes[n];
@@ -387,7 +411,8 @@ void LocalArea::addPavement(Game& g, const int32_t player[3]) {   // AddPathingN
                 if (std::abs(at[0] - player[0]) >= 0x8D7AC || std::abs(at[1] - player[1]) >= 0x8D7AC) continue;
                 const NodeRef self{(int16_t)sx, (int16_t)sy, (uint16_t)n};
                 // cNodeId::NeighbourCount / NeighbourIndex: the links, and at a bridge into a loaded neighbouring
-                // sector one more: the node past the crossing (ResolveBridgeNode)
+                // sector one more: the node past the crossing (ResolveBridgeNode), unless that sector's ped nodes
+                // are switched off (cSectorNodeData::NeighbourCountResolved)
                 std::vector<NodeRef> next;
                 const int count = node.flags >> 2 & 7;
                 for (int k = 0; k < count; ++k) {
@@ -396,7 +421,9 @@ void LocalArea::addPavement(Game& g, const int32_t player[3]) {   // AddPathingN
                         next.push_back({(int16_t)sx, (int16_t)sy, paths->links[li]});
                 }
                 NodeRef across;
-                if ((node.flags & 0x80) && g.peds.resolveBridge(g, self, across)) next.push_back(across);
+                if ((node.flags & 0x80) && g.peds.resolveBridge(g, self, across) &&
+                    !g.sectors.isOff(WorldSectors::kPedNodesOff, across.cx, across.cy))
+                    next.push_back(across);
                 for (const NodeRef& other : next) {
                     bool added = false;   // IsAddedLink, the other way round
                     for (const Link& l : links_) added = added || (l.a == other && l.b == self);

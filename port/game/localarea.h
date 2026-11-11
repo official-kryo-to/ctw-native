@@ -71,7 +71,17 @@ public:
     // `radius` around `centre`?
     static bool inBox(const int32_t centre[3], int32_t radius, int32_t x, int32_t y);
     const std::vector<uint16_t>& list() const { return list_; }   // sx * 100 + sy, in load order
+    // cWorld::Inc, cWorld::Dec and cWorld::IsOff (cWorld +0x1EC38): two-bit counts of what is switched off in a
+    // sector, kind 0 the ped nodes and kind 1 the car spawners. Sector s = sx * 100 + sy keeps its count for kind k
+    // in entry s * (k + 1), so the two kinds share entries, and a count stepped past its two bits runs into the bits
+    // beside it: both as the original has them. lo and hi are {sx, sy} (wv2d::Set), hi not included.
+    enum OffKind { kPedNodesOff = 0, kCarSpawnersOff = 1 };
+    void incOff(OffKind kind, const int lo[2], const int hi[2]);
+    void decOff(OffKind kind, const int lo[2], const int hi[2]);
+    bool isOff(OffKind kind, int sx, int sy) const;
 private:
+    void stepOff(OffKind kind, const int lo[2], const int hi[2], uint32_t step);
+    uint8_t off_[7000] = {};
     void area(int sx, int sy, int delta);
     uint8_t refs_[kColumns * kRows] = {};
     bool loaded_[kColumns * kRows] = {};
