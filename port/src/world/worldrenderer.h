@@ -56,6 +56,12 @@ public:
     // The ground under (x, y) below z; false when unknown (lights there get no pool).
     std::function<bool(float x, float y, float z, float& ground)> groundBelow;
     bool lightsOn() const;    // cLight::Process: street lights are on (20:00 .. 07:00)
+    // PC addition (off by default): the view is not the game's overhead camera (a mod's third-person or free
+    // camera). cLightManager::Render sizes a light's glow and streak by how far the light is from the camera
+    // across the ground. The overhead camera keeps that small; a low camera with a long view makes each distant
+    // lamp a glow tens of units across, and the horizon a white band. With this set the growth stops at the reach
+    // of the overhead view, a far lamp keeps a visible point and dims with distance.
+    bool freeView = false;
 
 private:
     BuildingSwaps swaps_;

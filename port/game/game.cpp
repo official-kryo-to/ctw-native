@@ -1778,6 +1778,7 @@ void Game::render(int W, int H) {
     if (freeCam.on && !gameCameraForced()) world.stream(cam.eye[0], cam.eye[1], 2);   // also while paused
     world.propLights.clear();
     world.lightPools = renderStyle.lightPools;
+    world.freeView = freeCam.on && !gameCameraForced();   // (a mod's camera: lights sized for any distance)
     renderProps(cam, false);   // their lights, drawn by the world renderer with its own
     world.drawBeforeLights = [&] { renderProps(cam, true); };
     world.render(cam, W, H);
