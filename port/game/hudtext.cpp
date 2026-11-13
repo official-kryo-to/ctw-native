@@ -868,6 +868,58 @@ void Hud::addMiscText(std::unique_ptr<ScriptText> t, const std::u16string& text,
     misc_.add(std::move(t),true);
 }
 
+namespace {
+float screenAspect() { return (float)OS_ScreenGetWidth() / (float)OS_ScreenGetHeight(); }
+bool isWideScreen() { return screenAspect() > 1.34f; }       // IsWideScreen
+bool isVeryWideScreen() { return screenAspect() > 1.8f; }    // IsVeryWideScreen
+float wideScreenMultiplier() {                                // GetWideScreenMultiplier
+    const float a = std::fmax(std::fmin(screenAspect(), 2.25f), 1.8f);
+    return (a + -1.8f) / 0.45000005f;
+}
+}
+
+// HUDText::SetMissionTitle. Not ported: its refusal during a replay (gReplayMgr +0x30: the port has no replays) and
+// the script text heap's count.
+void Hud::setMissionTitle(const std::u16string& text, unsigned id) {
+    auto t = std::make_unique<ScriptText>();
+    int x = isVeryWideScreen() ? 0x1C : 8;
+    int y = isVeryWideScreen() ? 0x90 : 0x85;
+    const uint32_t k = id - 0x336u;
+    if (k <= 0x14 && ((1u << k) & 0x100007u)) {
+        GameText::FontManager& m = GameText::Fonts();
+        const uint32_t size = m.ok() ? m.textSize(text.c_str(), 0x400, 5, 0, 0xFFFF) : 0;
+        const int16_t w = (int16_t)(uint16_t)((size & 0xFFFF) + ((size & 0x8000) >> 15));
+        x = 0x200 - (w >> 1);
+        y = isWideScreen() ? (int)(wideScreenMultiplier() * 66.f + 95.f) : 8;
+    }
+    t->init(text, x, y, 0xF0, 5, false, false);
+    // the zones flag (cScriptText bUseZonesHack) is up for the Add: a title printed now takes the zone-text projection, one queued
+    // behind another is printed later without it
+    t->ortho = missionName_.top() ? 8 : 0x20;
+    missionName_.add(std::move(t), false);
+    titleFade_ = 0;
+}
+
+// HUDText::UpdateText's mission title: while not paused, its sprite starts invisible, comes in by 0.02 a frame to 1,
+// then goes out by 0.01 a frame to 0 (cSprite::SetAlphaValue: the sprite and its shadow)
+void Hud::fadeMissionTitle(bool paused) {
+    ScriptText* t = missionName_.top();
+    if (!t || !t->sprite || paused) return;
+    Sprite& s = *t->sprite;
+    float alpha = s.alpha;
+    if (titleFade_ == 0) {
+        alpha = 0.f;
+        ++titleFade_;
+    } else if (titleFade_ == 1) {
+        alpha = s.alpha + 0.02f;
+        if (!(alpha < 1.f)) { alpha = 1.f; ++titleFade_; }
+    } else if (titleFade_ == 2) {
+        alpha = s.alpha + -0.01f;
+        if (!(alpha > 0.f)) { alpha = 0.f; ++titleFade_; }
+    } else return;
+    for (Sprite* q = &s; q; q = q->shadow.get()) q->alpha = alpha;
+}
+
 void Hud::updateMisc(bool paused, float widescreenAmount, int8_t widescreenDirection) {
     const bool hidden = widescreenAmount > 0.f && widescreenDirection >= 0;
     if (auto* text = misc_.top(); text && text->sprite) {

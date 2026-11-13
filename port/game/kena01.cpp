@@ -894,8 +894,8 @@ private:
         s->restoreComic = true;   // cCarInWater::IntroSetup: SetRestorePDA(.., 0x3A)
         // cCarInWater::IntroFinished: SoundImpl::SetcarEnginesActive(true) (its flag, cAudioManager +0x30A6, is read by
         // nothing, as in startIntro) and cScriptSequenceBase::SetCamWrappers(.., false, false) before the sequence plays.
-        // Not ported: HUDImpl::SetMissionTitle(0x3B1) (HUDText::SetMissionTitle puts the mission's title card up as a
-        // cScriptText; the port has no script-text title element), and so RemoveMissionTitle in SkipFadedOut.
+        // then HUDImpl::SetMissionTitle(0x3B1): the mission's name from the global text
+        g_->hudText.setMissionTitle(g_->mainText(0x3B1), 0x3B1);
         s->setCallback(Sequence::kEnded, [this] { wait(1, [this] { carInWaterEnd(); }); });   // SequenceEnd -> End
         s->setCallback(Sequence::kSkipped, [this] {   // cCarInWater::Skipped
             carSkipped_ = true;                       // +0x530
@@ -920,9 +920,9 @@ private:
         if (g_->screenFade.fullyFaded()) displaySinkingCar();
         else fadeToBlack(15, [this] { displaySinkingCar(); });
     }
-    // SkipFadedOut: HUDImpl::RemoveMissionTitle (not ported with SetMissionTitle, see splashSequence), then 5 frames
-    // (WaitedBeforeDisplaySinkingCar is DisplaySinkingCar)
+    // SkipFadedOut: HUDImpl::RemoveMissionTitle, then 5 frames (WaitedBeforeDisplaySinkingCar is DisplaySinkingCar)
     void skipFadedOut() {
+        g_->hudText.removeMissionTitle();
         wait(5, [this] { displaySinkingCar(); });
     }
     bool carSkipped_ = false;   // cCarInWater +0x530: the sequence was skipped

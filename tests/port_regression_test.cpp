@@ -33,6 +33,7 @@ struct HudInfoTestAccess {
     static size_t miscCount(const Hud& hud);
     static const ScriptText* miscTop(Hud& hud);
     static void miscRegression();
+    static void missionTitle();
     static void run();
 };
 }
@@ -3581,6 +3582,36 @@ void HudText::HudInfoTestAccess::run() {
         }
 }
 
+void HudText::HudInfoTestAccess::missionTitle() {   // HUDText::SetMissionTitle and UpdateText's fade
+    Hud hud;
+    hud.setMissionTitle(u"THE WAGES OF HSIN", 0x3B1);
+    ScriptText* t = hud.missionName_.top();
+    check(t && hud.isMissionTitleDisplayed() && t->font == 5 && t->frames == 0xF0 && t->ortho == 0x20 &&
+          (t->x == 8 || t->x == 0x1C) && (t->y == 0x85 || t->y == 0x90),
+          "a mission title is a 240-frame font 5 text at the top left, in the zone-text projection");
+    auto sprite = AddImage(nullptr);
+    sprite->shadow = AddImage(nullptr);
+    t->sprite = sprite;
+    hud.update(false);
+    check(sprite->alpha == 0.f && sprite->shadow->alpha == 0.f && hud.titleFade_ == 1,
+          "the title starts invisible, its shadow with it");
+    hud.update(true);
+    check(sprite->alpha == 0.f && t->frames == 0xEF, "a paused HUD neither fades nor ages it");
+    int in = 0;
+    while (hud.titleFade_ == 1 && in < 100) { hud.update(false); ++in; }
+    check(in == 51 && sprite->alpha == 1.f, "it comes in by 0.02 a frame (51 float steps)");
+    int out = 0;
+    while (hud.titleFade_ == 2 && out < 200) { hud.update(false); ++out; }
+    check(out == 101 && sprite->alpha == 0.f && hud.isMissionTitleDisplayed(), "and goes out by 0.01, still queued");
+    while (hud.isMissionTitleDisplayed() && out < 400) { hud.update(false); ++out; }
+    check(!hud.isMissionTitleDisplayed() && out == 0xF0 - 1 - 51, "the queue drops it after its 240 frames");
+    hud.setMissionTitle(u"centred", 0x337);
+    check(hud.missionName_.top()->x == 0x200 - (int16_t)hud.missionName_.top()->width / 2 || !GameText::Fonts().ok(),
+          "ids 0x336, 0x337, 0x338 and 0x34A are centred by their width");
+    hud.removeMissionTitle();
+    check(!hud.isMissionTitleDisplayed(), "HUDText::RemoveMissionTitle clears the queue");
+}
+
 void HudText::HudInfoTestAccess::miscRegression() {
     Hud hud;
     const auto add = [&](const std::u16string& text, uint32_t width, uint32_t divisor) {
@@ -4015,6 +4046,7 @@ int main() {
     appHudLayout();
     HudText::HudInfoTestAccess::run();
     HudText::HudInfoTestAccess::miscRegression();
+    HudText::HudInfoTestAccess::missionTitle();
     NavigationTestAccess::run();
     globalFaderFrames();
     completionPercentages();

@@ -308,13 +308,20 @@ public:
     // HUDText::DisplayBustedWasted(text, font, frames, now, clearObjectives): centred by its width on the screen, or
     // just above the middle with a win / lose line up (which then sits at the middle)
     void displayBustedWasted(const std::u16string& text, int font, unsigned frames, bool now, bool clearObjectives);
+    // HUDText::SetMissionTitle(id) with the global text's string for it: a cScriptText at the top left (centred for
+    // the four ids 0x336, 0x337, 0x338 and 0x34A) for 240 frames in the zone-text projection, faded in and out
+    void setMissionTitle(const std::u16string& text, unsigned id);
+    void removeMissionTitle() { missionName_.clear(); }   // HUDText::RemoveMissionTitle
+    bool isMissionTitleDisplayed() { return missionName_.top() != nullptr; }   // HUDText::IsMissionTitleDisplayed
     // Supported script-text queues precede g_DynamicHud, in the original relative order.
-    // Not ported: UpdateText's dialog, win/lose-reason and mission-name queues, their fade/layout and
-    // help-input flags (the corresponding native queues, app visibility and script HUD flags are absent).
+    // Not ported: UpdateText's dialog and win/lose-reason queues, the dialog text's place, and the help-input flags
+    // (the corresponding native queues, app visibility and script HUD flags are absent).
     void update(bool paused, const int* touch = nullptr, const int* runningAppBottom = nullptr) {
         winLose_.update(paused);
         bustedWasted_.update(paused);
+        missionName_.update(paused);
         info_.update(paused);
+        fadeMissionTitle(paused);
         layout_.updateAndLayout(paused, touch, runningAppBottom);
     }
 private:
@@ -328,6 +335,9 @@ private:
     ScriptTextQueue bustedWasted_;         // m_BustedWastedTextQueue
     ScriptTextQueue info_;                 // m_InfoTextQueue: its entries may be displayed concurrently
     ScriptTextQueue misc_;                 // m_MiscTextQueue: latest area name interrupts the previous head
+    ScriptTextQueue missionName_;          // m_MissionNameTextQueue
+    int titleFade_ = 0;                    // dword_1080248: 0 the title's alpha to 0, 1 fading in, 2 fading out, 3 done
+    void fadeMissionTitle(bool paused);
     friend struct HudInfoTestAccess;
 };
 
