@@ -7,6 +7,7 @@
 #include "os/gamefs.h"
 #include "os/pak.h"
 #include "text/gxt.h"
+#include "random.h"
 #include <glad/gl.h>
 #include <algorithm>
 #include <cmath>
@@ -34,13 +35,16 @@ float appLeft(int W, int H) {
 
 bool HotWiring::start(const std::string& dataDir, int hotwireClass, bool showTimer, std::function<void(bool, bool)> done) {
     stop();
-    if (hotwireClass != 1) return false;   // (medium and hard are not ported)
+    if (hotwireClass != 1 && hotwireClass != 3) return false;   // (medium mode is not ported)
     std::vector<uint8_t> directory, slots, backgrounds, defs, always;
     GameFs fs;
     if (!Assets_Pak().read(0, directory) || directory.size() < 27 * 2) return false;
     if (!Assets_Pak().read(tableEntry(directory, 23), slots) || !Assets_Pak().read(tableEntry(directory, 26), backgrounds))
         return false;
-    if (!fs.open(dataDir) || !fs.read("SS_HotWire_Easy.bin", defs) || !sprites_.parse(defs) || sprites_.sprites().size() < 11)
+    // cHotWiringApp::Init: the sprites of the class (SS_HotWire_Easy.bin or SS_HotWire_Hard.bin)
+    const bool hard = hotwireClass == 3;
+    if (!fs.open(dataDir) || !fs.read(hard ? "SS_HotWire_Hard.bin" : "SS_HotWire_Easy.bin", defs) || !sprites_.parse(defs) ||
+        sprites_.sprites().size() < (hard ? 31u : 11u))
         return false;
     if (!fs.read("SS_AlwaysLoaded.bin", always) || !always_.parse(always) || always_.sprites().size() < 94) return false;
     const int sheet = tableEntry(slots, sprites_.sprites()[0].sheetSlot + 1);
@@ -58,10 +62,24 @@ bool HotWiring::start(const std::string& dataDir, int hotwireClass, bool showTim
     };
     textureOf(sprites_.sprites()[1], timerFrame_);
     textureOf(sprites_.sprites()[0], timerBar_);
-    // the help text: e_hwire.gxt (InitAppText("HWIRE")), string 0x533 - 0x52F
+    // the help text: e_hwire.gxt (InitAppText("HWIRE")), string 0x533 - 0x52F (hard mode: 0x537 - 0x52F)
     GxtFile hwire;
-    if (!hwire.load(dataDir + "/e_hwire.gxt") || hwire.count() <= 4) return false;
-    std::u16string helpText = hwire.get(4);
+    if (!hwire.load(dataDir + "/e_hwire.gxt") || hwire.count() <= (hard ? 8u : 4u)) return false;
+    std::u16string helpText = hwire.get(hard ? 8 : 4);
+    mode_ = hotwireClass;
+    if (hard) {
+        done_ = std::move(done);
+        timer_ = showTimer && sprites_.sprites().size() >= 2;
+        if (!startHard(backgrounds)) return false;
+        help_ = helpText;
+        helpShown_ = false;
+        active_ = true;
+        return true;
+    }
+    exitX_ = kExitX;
+    exitY_ = kExitY;
+    timerLayer_ = 5;
+    timerUp_ = false;
     dashboard_ = tableEntry(backgrounds, 0x4E);
     frameLine_ = tableEntry(backgrounds, 0x4F);
     done_ = std::move(done);
@@ -161,7 +179,7 @@ void HotWiring::click(int x, int y, int W, int H) {   // the exit button's windo
     if (!active_ || finished_ || W <= 0 || H <= 0) return;
     float ax, ay;
     toApp(x, y, W, H, ax, ay);
-    if (ax >= kExitX - 42 && ax < kExitX + 42 && ay >= kExitY - 42 && ay < kExitY + 42) finish(false, true);   // OnExitButtonPress
+    if (ax >= exitX_ - 42 && ax < exitX_ + 42 && ay >= exitY_ - 42 && ay < exitY_ + 42) finish(false, true);   // OnExitButtonPress
 }
 
 void HotWiring::finish(bool success, bool quit) {
@@ -202,6 +220,10 @@ void HotWiring::process(uint32_t frame, float timeOfDay) {
             finish(true, false);
             return;
         }
+    }
+    if (mode_ == 3) {   // cHotWiringApp::Process: Process_HardMode for the class
+        processHard();
+        return;
     }
     switch (state_) {
     case 0: {
@@ -315,6 +337,300 @@ void HotWiring::ratchet() {
     inserted_[1].shown = (eighth & 1) != 0;
 }
 
+// ---- hard mode ------------------------------------------------------------------------------------------------
+
+namespace {
+constexpr StrokeVec kCableA{860, 690}, kCableB{895, 640};   // dword_E0598C, dword_E05994
+}
+
+void HotWiring::Glow::update() {   // cPromptAlpha's step (as Process_HardMode inlines it)
+    prev = flag;
+    if (flag) {
+        t = t + step;
+        if (t > 1.f) t = 1.f;
+    } else {
+        t = t - step;
+        if (t < 0.f) t = 0.f;
+    }
+}
+
+bool HotWiring::DigitButton::isOver(float px, float py) const {   // cRectButtonRegion::IsOver: [x, x + w) x [y, y + h)
+    const int ix = (int)px, iy = (int)py;
+    return x <= ix && x + w > ix && y <= iy && y + h > iy;
+}
+
+// cButtonRegion_OnDown::UpdateButtonRegion: 0 and 3 wait for no touch (then 1); 1 takes a touch that comes down on
+// the button (2, highlighted: the press) or elsewhere (3); 2 follows it until it lifts (1) or leaves (3).
+// The touch screen's count and the last touch's lifted flag are the app's touch state (touchDown_), as easy mode has it.
+bool HotWiring::DigitButton::update(bool down, float px, float py) {
+    switch (state) {
+    case 0:
+    case 3:
+        if (!down) state = 1;
+        setHighlight(false);
+        return false;
+    case 1:
+        if (!down) { setHighlight(false); return false; }
+        if (isOver(px, py)) { state = 2; setHighlight(true); return true; }
+        state = 3;
+        setHighlight(false);
+        return false;
+    case 2:
+        if (!down) { state = 1; setHighlight(false); return false; }
+        if (isOver(px, py)) { setHighlight(true); return false; }
+        state = 3;
+        setHighlight(false);
+        return false;
+    }
+    return false;
+}
+
+StrokeVec HotWiring::sliderPoint(float lamda) const {   // cLinearSlider::ComputePoint: dir x lamda + start
+    return {sliderDir_.x * lamda + sliderStart_.x, sliderDir_.y * lamda + sliderStart_.y};
+}
+
+// cLinearSlider::ReturnClosestPointParameter: the projection on the slot, kept between MinLamda (0) and MaxLamda (its
+// length)
+float HotWiring::sliderClosest(float px, float py) const {
+    const float v = (px - sliderStart_.x) * sliderDir_.x + (py - sliderStart_.y) * sliderDir_.y;
+    if (0.f > v) return 0.f;
+    if (sliderLength_ < v) return sliderLength_;
+    return v;
+}
+
+void HotWiring::nubSignal(int signal) {   // CableNub::ReceiveSignal
+    if (signal == 1) { nubGlow_.flag = false; nubGrabbed_ = true; }
+    else if (signal == 2) { nubGlow_.flag = true; nubGrabbed_ = false; }
+    else { nubGlow_.t = 1.f; nubGlow_.flag = true; nubGrabbed_ = false; }
+}
+
+bool HotWiring::nubOver(float px, float py) const {   // CableNub::IsOver: its 60 x 60 rectangle at its position
+    const int ix = (int)nubPos_.x, iy = (int)nubPos_.y;
+    const int left = (int)(0.f + (float)ix), right = left + (int)(60.f - 0.f);
+    const int top = (int)(0.f + (float)iy), bottom = top + (int)(60.f - 0.f);
+    const int x = (int)px, y = (int)py;
+    return left <= x && right > x && top <= y && bottom > y;
+}
+
+// cSlider::UpdateSlider (ModifyNewParamameter is cSlider's: the parameter unchanged)
+void HotWiring::updateSlider() {
+    const float tx = touchX_, ty = touchY_;
+    auto grabIfOver = [&] {
+        if (!nubOver(tx, ty)) return;
+        const StrokeVec p = sliderPoint(lamda_);
+        grab_ = {tx - p.x, ty - p.y};
+        nubSignal(1);
+        sliderState_ = 1;
+    };
+    if (sliderState_ == 0) {
+        if (touchDown_) grabIfOver();
+    } else if (sliderState_ == 1) {
+        if (!touchDown_) { nubSignal(2); sliderState_ = 0; return; }
+        lamda_ = sliderClosest(tx - grab_.x, ty - grab_.y);
+        const StrokeVec p = sliderPoint(lamda_);
+        nubPos_ = p;   // CableNub::SetPosition
+        if (nubOver(tx, ty)) grab_ = {tx - p.x, ty - p.y};
+        else { nubSignal(2); sliderState_ = 2; }
+    } else if (sliderState_ == 2) {
+        if (!touchDown_) { sliderState_ = 0; return; }
+        grabIfOver();
+    }
+}
+
+void HotWiring::setDigit(int i, int glyph) { buttons_[i].digit.index = 0x13 + glyph; }   // cSprite::SetSpriteData
+
+// ResetPanelDigitAnimation: a random digit shown at half alpha, a random delay of 1 to 3 frames, unlocked
+void HotWiring::resetPanelDigitAnimation(int i) {
+    entered_[i] = (uint8_t)Rand16NonCritical(10);
+    setDigit(i, entered_[i]);
+    buttons_[i].digit.alpha = 0.5f;
+    delay_[i] = 0;
+    do delay_[i] = (uint8_t)Rand16NonCritical(4);
+    while (delay_[i] == 0);
+    hold_[i] = 0;
+    locked_[i] = false;
+}
+
+// AnimatePanelDigits(hold): each unlocked digit steps on (9 to 0) every 4 frames; with hold, the digit being entered
+// stays 10 frames on its code digit
+void HotWiring::animatePanelDigits(bool hold) {
+    for (int i = 0; i < 4; ++i) {
+        if (locked_[i]) continue;
+        if (hold_[i]) { --hold_[i]; continue; }
+        if (--delay_[i] != 0) continue;
+        entered_[i] = entered_[i] + 1 == 10 ? 0 : (uint8_t)(entered_[i] + 1);
+        setDigit(i, entered_[i]);
+        if (entered_[i] == code_[i] && hold && i == current_) hold_[i] = 10;
+        delay_[i] = 4;
+    }
+}
+
+// ResetEnteringDigits(reset): every button back to its start (its region reset, its ring up and fading in), the
+// lights out, unlocked (with reset, the locked digits spin again); the first digit next, its ring alone shown.
+// cSprite::SetAlpha(true) on the digit is the flag byte's bit 2, which no routine in the listing tests: the port draws
+// the digit at its alpha value throughout.
+void HotWiring::resetEnteringDigits(bool reset) {
+    for (int i = 0; i < 4; ++i) {
+        if (reset && locked_[i]) resetPanelDigitAnimation(i);
+        DigitButton& b = buttons_[i];
+        b.state = 0;   // cButtonRegion_OnDown::ResetButtonRegion
+        b.glow.t = 1.f;
+        b.glow.flag = true;
+        b.ring.shown = i == 0;   // only the first digit's ring: the next one shows as it comes
+        lights_[i].shown = false;
+        locked_[i] = false;
+    }
+    current_ = 0;
+}
+
+// Init_HardMode. Not ported: the PDA's zoom rectangle (+0x17AC from g_NoZoom: the whole 1024 x 768, so nothing is
+// zoomed) and its layer masks (+0x179C, +0x179D 0x7C); cPdaApp +0x188 (0x300 less the panel's height).
+bool HotWiring::startHard(const std::vector<uint8_t>& backgrounds) {
+    hardPanel_ = tableEntry(backgrounds, 0x50);
+    hardLine_ = tableEntry(backgrounds, 0x51);
+    // the four panel digits: buttons 104 square from (604, 547), 105 apart; their sprites 20 to the right
+    for (int i = 0; i < 4; ++i) {
+        DigitButton& b = buttons_[i];
+        b = DigitButton{};
+        b.glow.step = 0.25f;
+        b.x = 0x25C + i * 0x69;
+        b.y = 547;
+        b.w = 104;
+        b.h = 0x68;
+        const float px = (float)(b.x + 0x14), py = 0x237;
+        b.digit = {0x13, px, py, true, 0.5f, 0, 4};
+        b.ring = {2, px - 20, py - 20, false, 1, 0, 4};
+    }
+    for (int i = 0; i < 4; ++i) {
+        code_[i] = (uint8_t)Rand16NonCritical(10);
+        resetPanelDigitAnimation(i);
+    }
+    for (int i = 0; i < 5; ++i) lights_[i] = {4 + i, 0x28A, 0x190, true, 1, 0, 0};
+    // the scanner's four digits (sprite 9) from (650, 680), 29 apart; they and the first four lights are hidden
+    for (int k = 0; k < 4; ++k) {
+        scanner_[k] = {9, (float)(0x28A + k * 0x1D), 0x2A8, false, 1, 0, 5};
+        lights_[k].priority = 5;
+        lights_[k].shown = false;
+    }
+    lights_[4].priority = 6;
+    // the cable in its slot: cLinearSlider::Initialise, its nub bound and reset
+    const float dx = kCableB.x - kCableA.x, dy = kCableB.y - kCableA.y;
+    const float inv = 1.f / std::sqrt(dx * dx + dy * dy);
+    sliderStart_ = kCableA;
+    sliderDir_ = {dx * inv, dy * inv};
+    sliderLength_ = std::sqrt(dy * dy + dx * dx);
+    nubGlow_ = Glow{};   // cHotWiringApp::cHotWiringApp: 0.5 to 1 by 0.1
+    sliderState_ = 0;    // cSlider::Reset
+    nubSignal(0);
+    lamda_ = 0;
+    nubPos_ = sliderPoint(0);
+    cable_[0] = {0x1D, (float)(int)kCableA.x, (float)(int)kCableA.y, true, 1, 0, 5};
+    cable_[1] = {3, (float)((int)kCableA.x - 8), (float)((int)kCableA.y - 13), true, nubGlow_.alpha(), 0, 5};
+    plug_ = {0x1E, 0x39D, 0x28A, false, 1, 0, 5};
+    // the timer bar, when shown: bottom to top, 450 frames, at (980, 390), the bar 4, 7 in; drawn in layer 4
+    timerLayer_ = 4;
+    timerUp_ = true;
+    timerFrames_ = 0; timerLimit_ = 0x1C2;
+    timerX_ = 980; timerY_ = 390; timerOffX_ = 4; timerOffY_ = 7;
+    hardState_ = 0;
+    current_ = 0;
+    scanPos_ = scanDigit_ = 0;
+    // AddMinigameExitButton(0x29E, 0x348 - 448)
+    exitX_ = 0x29E;
+    exitY_ = 0x348 - 448;
+    exit_ = {93, exitX_, exitY_, true, 0, 0, 0};
+    exitAlpha_ = 0;
+    epilogue_ = false;
+    state_ = 0;
+    finished_ = false;
+    touchDown_ = false;
+    pdaState_ = 1;
+    transition_.set(0x200, 0, 0, 0);
+    return true;
+}
+
+// Process_HardMode.
+// Not ported: the pad's +0xE bit 0 (cPlayer::GetPad), which takes the cable and the digits as well as a touch (the
+// port's input has no such bit); cAudioManager::PlaySfx's fifth argument (minus the digit, for the digit sounds:
+// the port's HUD sound takes a sample and a volume); and state 5's cAudioManager +0x2D00 (0x46).
+void HotWiring::processHard() {
+    switch (hardState_) {
+    case 0: {   // the cable
+        animatePanelDigits(false);
+        updateSlider();
+        nubGlow_.update();
+        cable_[0].x = (float)(int)nubPos_.x;   // cMultiSprite::SetPosition at the nub
+        cable_[0].y = (float)(int)nubPos_.y;
+        cable_[1].x = cable_[0].x - 8;
+        cable_[1].y = cable_[0].y - 13;
+        cable_[1].alpha = nubGlow_.alpha();
+        if (!(std::fabs(lamda_ - sliderLength_) < 3.f)) break;
+        cable_[0].shown = cable_[1].shown = false;
+        plug_.shown = true;
+        if (playSfx) playSfx(0x2B9, 0x7F);
+        scanPos_ = scanDigit_ = 0;   // (one STRH over +0x4BC and +0x4BD)
+        for (Sprite& s : scanner_) s.shown = true;
+        hardState_ = 1;
+        break;
+    }
+    case 1: {   // the scanner: its digits spin until each shows its code digit
+        animatePanelDigits(false);
+        scanDigit_ = scanDigit_ + 1 > 9 ? 0 : scanDigit_ + 1;
+        for (int k = scanPos_; k < 4; ++k) scanner_[k].index = 9 + scanDigit_;
+        if (code_[scanPos_] != scanDigit_) break;
+        if (playSfx) playSfx(0x144, 0x7F);
+        if (++scanPos_ != 4) break;
+        resetEnteringDigits(false);
+        hardState_ = 2;
+        break;
+    }
+    case 2:
+    case 3:
+    case 4: {   // a digit: its button, its ring's fade
+        animatePanelDigits(true);
+        DigitButton& b = buttons_[current_];
+        const bool pressed = b.update(touchDown_, touchX_, touchY_);
+        b.glow.update();
+        b.ring.alpha = b.glow.alpha();
+        if (hardState_ == 2) {
+            if (!pressed) break;
+            if (entered_[current_] == code_[current_]) {
+                if (playSfx) playSfx(0x144, 0x7F);
+                locked_[current_] = true;
+                b.digit.alpha = 1.f;
+                lights_[current_].shown = true;
+                hardState_ = 3;
+            } else {
+                if (playSfx) playSfx(0x239, 0x7F);
+                if (current_ != 0) hardState_ = 4;
+            }
+            break;
+        }
+        if (!b.glow.flag) break;   // the finger is still down
+        if (hardState_ == 4) {     // a wrong digit: the panel is put back
+            resetEnteringDigits(true);
+            hardState_ = 2;
+            break;
+        }
+        b.ring.shown = false;
+        if (current_ == 3) {   // the last: the starter (BeginEpilogue)
+            if (hud) hud->deleteCurrentHelp();
+            if (playSfx) playSfx(0x191, 0x7F);
+            epilogue_ = true;
+            hardState_ = 5;
+            break;
+        }
+        ++current_;
+        buttons_[current_].ring.shown = true;
+        hardState_ = 2;
+        break;
+    }
+    case 5:   // +0x750 = 0x101: done and started
+        finish(true, false);
+        return;
+    }
+}
+
 void HotWiring::drawBackground(int texture, float x, float y, int W, int H) const {   // cBg::Render
     const auto at = drawnPosition(x, y);   // the window tree moves with the container's offset
     x = at.first;
@@ -393,6 +709,25 @@ void HotWiring::drawTimer(int ox, int oy, int W, int H) const {
         {(uint16_t)(tx + fw), (uint16_t)(ty + fh), (uint16_t)(fu + fw), (uint16_t)(fv + fh)}};
     // RenderBar: fraction = frames / limit (float), width = trunc(bar w x fraction), clamped to int16
     const float fraction = (float)timerFrames_ / (float)timerLimit_;
+    if (timerUp_) {
+        // MiniGameTimerBar_BottomToTop::RenderBar: the bar's bottom edge at its full height, its top at
+        // trunc(h - fraction x h) (clamped to int16): it fills upwards as the frames pass
+        const int16_t hs = (int16_t)bar.h;
+        const int top = std::clamp((int)((float)hs - fraction * (float)bar.h), -0x8000, 0x7FFF);
+        const uint16_t bx = (uint16_t)(tx + timerOffX_), by = (uint16_t)(ty + timerOffY_);
+        const uint16_t bw = bar.w, bh = bar.h, bu = bar.x, bv = bar.y;
+        const Vtx up[4] = {
+            {bx, (uint16_t)(by + bh), bu, (uint16_t)(bv + bh)},
+            {(uint16_t)(bx + bw), (uint16_t)(by + bh), (uint16_t)(bu + bw), (uint16_t)(bv + bh)},
+            {bx, (uint16_t)(by + top), bu, (uint16_t)(bv + top)},
+            {(uint16_t)(bx + bw), (uint16_t)(by + top), (uint16_t)(bu + bw), (uint16_t)(bv + top)}};
+        glEnable(GL_TEXTURE_2D);
+        glColor4f(1, 1, 1, 1);
+        send(framed, timerFrame_);
+        send(up, timerBar_);
+        glDisable(GL_TEXTURE_2D);
+        return;
+    }
     const int bw = std::clamp((int)((float)bar.w * fraction), -0x8000, 0x7FFF);
     const uint16_t bx = (uint16_t)(tx + timerOffX_), by = (uint16_t)(ty + timerOffY_);
     const uint16_t bh = bar.h, bu = bar.x, bv = bar.y;
@@ -414,6 +749,25 @@ void HotWiring::render(int W, int H) const {
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     // cPda::Render, layers 6 down to 0: each layer's background, then its sprites
+    if (mode_ == 3) {   // hard mode's windows: the panel (0x50, layer 6) and its frame (0x51, layer 1)
+        std::vector<const Sprite*> all;
+        for (const DigitButton& b : buttons_) { all.push_back(&b.digit); all.push_back(&b.ring); }
+        for (const Sprite& s : lights_) all.push_back(&s);
+        for (const Sprite& s : scanner_) all.push_back(&s);
+        all.push_back(&cable_[0]);
+        all.push_back(&cable_[1]);
+        all.push_back(&plug_);
+        for (int layer = 6; layer >= 0; --layer) {
+            if (layer == 6) drawBackground(hardPanel_, 0x400 - 0x245, 0x300 - 0x140, W, H);
+            if (layer == 1) drawBackground(hardLine_, 0x400 - 0x245, 0x300 - 0x140, W, H);
+            if (layer == timerLayer_) drawTimer(transition_.cur[0], transition_.cur[1], W, H);
+            for (const Sprite* s : all)
+                if (s->priority == layer) drawSprite(sprites_, sheet_, sheetW_, sheetH_, *s, W, H);
+            if (layer == 0) drawSprite(always_, alwaysSheet_, alwaysW_, alwaysH_, exit_, W, H);
+        }
+        Hud_End();
+        return;
+    }
     const Sprite* all[] = {&screwdriver_, &glow_, &inserted_[0], &inserted_[1], &arrows_[0], &arrows_[1], &lock_, &revCounter_};
     for (int layer = 6; layer >= 0; --layer) {
         if (layer == 6) drawBackground(dashboard_, 0x400 - 0x19F, 0x300 - 0x172, W, H);

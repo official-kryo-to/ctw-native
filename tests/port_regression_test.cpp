@@ -2269,6 +2269,65 @@ static void hotwireIntro() {
           "mid-intro the dashboard is drawn at its rest position plus the container's offset");
 }
 
+struct HotWiringTestAccess {   // hard mode (Init_HardMode / Process_HardMode) on synthetic touches
+    static void run() {
+        HotWiring app;
+        std::vector<int> sfx;
+        int result = -1;
+        app.playSfx = [&](int sample, int) { sfx.push_back(sample); };
+        app.done_ = [&](bool success, bool quit) { result = success && !quit ? 1 : 0; };
+        app.mode_ = 3;
+        check(app.startHard({}), "hard mode starts");
+        app.active_ = true;
+        app.pdaState_ = 2;
+        bool codeOk = true;
+        for (int i = 0; i < 4; ++i) codeOk = codeOk && app.code_[i] < 10 && app.entered_[i] < 10 && app.delay_[i] >= 1 &&
+                                             app.delay_[i] <= 3 && !app.locked_[i];
+        check(codeOk && app.cable_[1].alpha == 1.f && app.exitX_ == 0x29E && app.exitY_ == 392 && app.timerLimit_ == 450,
+              "four code digits, the panel spinning, the cable in its slot, the exit button and a 450-frame timer");
+        auto frame = [&](bool down, float x, float y) {
+            app.touchDown_ = down; app.touchX_ = x; app.touchY_ = y; app.processHard();
+        };
+        // the cable: grab the nub, drag it along the slot to its end
+        const float gx = app.nubPos_.x + 30, gy = app.nubPos_.y + 30;
+        frame(true, gx, gy);
+        check(app.sliderState_ == 1 && app.nubGrabbed_ && !app.nubGlow_.flag, "a touch on the nub grabs the cable");
+        frame(true, gx + 35, gy - 50);
+        check(app.hardState_ == 1 && std::fabs(app.lamda_ - app.sliderLength_) < 3.f && app.plug_.shown &&
+              !app.cable_[0].shown && !sfx.empty() && sfx.back() == 0x2B9,
+              "dragged to the slot's end the cable plugs in (sfx 0x2B9) and the scanner starts");
+        frame(false, 0, 0);
+        int n = 0;
+        while (app.hardState_ == 1 && n < 100) { frame(false, 0, 0); ++n; }
+        check(app.hardState_ == 2 && app.scanPos_ == 4 && app.current_ == 0 && app.buttons_[0].ring.shown &&
+              !app.buttons_[1].ring.shown, "the scanner reveals the four digits; then the first digit's ring alone shows");
+        // a press on the first digit while it shows another number: the sound, nothing reset
+        while (app.entered_[0] == app.code_[0] || app.buttons_[0].state != 1) frame(false, 0, 0);   // (its region ready)
+        const auto& first = app.buttons_[0];
+        const float bx = first.x + 50.f, by = first.y + 50.f;
+        sfx.clear();
+        frame(true, bx, by);
+        check(app.hardState_ == 2 && !app.locked_[0] && sfx.size() == 1 && sfx[0] == 0x239,
+              "a wrong first digit only plays its sound");
+        frame(false, 0, 0);
+        // each digit: wait for its code number (it holds 10 frames there), press, lift
+        for (int d = 0; d < 4; ++d) {
+            const auto& b = app.buttons_[d];
+            n = 0;
+            while ((app.entered_[d] != app.code_[d] || app.buttons_[d].state != 1) && n < 400) { frame(false, 0, 0); ++n; }
+            frame(true, b.x + 50.f, b.y + 50.f);
+            check(app.locked_[d] && app.hardState_ == 3 && app.lights_[d].shown && app.buttons_[d].digit.alpha == 1.f,
+                  "a press while the digit shows its code locks it and lights its lamp");
+            frame(false, 0, 0);
+            if (d < 3) check(app.current_ == d + 1 && app.hardState_ == 2 && app.buttons_[d + 1].ring.shown,
+                             "lifted, the next digit is up");
+        }
+        check(app.hardState_ == 5 && app.epilogue_ && !sfx.empty() && sfx.back() == 0x191, "the fourth digit turns the starter");
+        frame(false, 0, 0);
+        check(result == 1, "and the app finishes hotwired");
+    }
+};
+
 struct InteriorTestAccess {
     static void run() {
         Game g;
@@ -4034,6 +4093,7 @@ int main() {
     for (int i = 0; i < 50 && Audio_SfxPlaying(voice); ++i) SDL_Delay(20);
     check(!Audio_SfxPlaying(voice), "resumed sound effect finishes normally");
     hotwireIntro();
+    HotWiringTestAccess::run();
     kenA01Escape();
     kenA01CarToSteal();
     kenA01PortIntroEnd();

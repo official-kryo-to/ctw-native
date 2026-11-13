@@ -26,7 +26,13 @@
 // The app's intro (state 1) slides the transition offset (+0x17A) from (0x21E, 0) to (0, 0); the timer bar draws at
 // that offset. The help text (e_hwire.gxt string 4) goes to the HUD's queue on the first frame.
 // The whole app slides with the offset: the dashboard, the sprite windows and the timer bar.
-// Not ported yet: medium and hard mode (classes 2 and 3); the outro (cPdaApp::ProcessMinigameOutro after
+// Hard mode (class 3, Process_HardMode): drag the cable (SS_HotWire_Hard sprite 0x1D) along its slot from (860, 690)
+// to (895, 640) (cLinearSlider, a 60-wide nub); a scanner then spins and reveals the four code digits
+// (Rand16NonCritical(10) each) one by one; the four panel digits below spin by themselves, the current one holding
+// for 10 frames when it shows its code digit; a press on that digit's button while it shows the code locks it (a
+// wrong one puts the panel back unless it is the first); after the fourth the starter turns. Its timer bar runs
+// bottom to top for 450 frames.
+// Not ported yet: medium mode (class 2); the outro (cPdaApp::ProcessMinigameOutro after
 // cHotWiringApp::Shutdown: the slide back, which needs the app to outlive its finish); the intro's 2-frame input delay
 // (Gui::cPda::DelayInput); and HUDText::AddHelpToBrief (the help text's mission brief entry: the port's HUD has no brief).
 #pragma once
@@ -40,7 +46,7 @@
 
 class HotWiring {
 public:
-    // cHotWiringApp::Init for a hotwire class (only 1 is ported: false for the others). done(success, quit).
+    // cHotWiringApp::Init for a hotwire class (1 and 3 are ported: false for the others). done(success, quit).
     bool start(const std::string& dataDir, int hotwireClass, bool showTimer, std::function<void(bool success, bool quit)> done);
     void stop();
     bool active() const { return active_; }
@@ -85,6 +91,62 @@ private:
     void finish(bool success, bool quit);
     // MiniGameTimerBar::Render(ox, oy) (RenderPostBGPreSprites, layer 5 with the transition's offset)
     void drawTimer(int ox, int oy, int W, int H) const;
+
+    friend struct HotWiringTestAccess;
+    // ---- hard mode (Init_HardMode / Process_HardMode) ----
+    struct Glow {   // cPromptAlpha: t up by step while flag is set, down while it is clear
+        float min = 0.5f, max = 1.f, step = 0.1f;
+        bool flag = true, prev = true;
+        float t = 1.f;
+        void update();
+        float alpha() const { return (max - min) * t + min; }
+    };
+    struct DigitButton {   // the app's DigitButton (0x68 bytes from +0x570)
+        int x = 0, y = 0, w = 0, h = 0;   // cRectButtonRegion +8 .. +0x14
+        Glow glow;                        // +0x18 .. +0x2C (the step 0.25)
+        int state = 0;                    // cButtonRegion_OnDown +8 (+0x50)
+        Sprite digit, ring;               // its cMultiSprite's elements (+0x30): the digit, the ring at (-20, -20)
+        bool isOver(float px, float py) const;   // cRectButtonRegion::IsOver
+        bool update(bool down, float px, float py);   // cButtonRegion_OnDown::UpdateButtonRegion: true on a press
+        void setHighlight(bool on) { glow.flag = !on; }   // DigitButton::SetHighlight
+    };
+    bool startHard(const std::vector<uint8_t>& backgrounds);
+    void processHard();
+    void animatePanelDigits(bool hold);       // AnimatePanelDigits
+    void resetPanelDigitAnimation(int i);     // ResetPanelDigitAnimation
+    void resetEnteringDigits(bool reset);     // ResetEnteringDigits
+    void setDigit(int i, int glyph);          // the digit's sprite data, SS_HotWire_Hard 0x13 + glyph
+    // cLinearSlider (+0x520) with cSlider (+0x540) and the CableNub (+0x4E0)
+    StrokeVec sliderPoint(float lamda) const;            // cLinearSlider::ComputePoint
+    float sliderClosest(float px, float py) const;       // cLinearSlider::ReturnClosestPointParameter
+    void updateSlider();                                 // cSlider::UpdateSlider
+    void nubSignal(int signal);                          // CableNub::ReceiveSignal
+    bool nubOver(float px, float py) const;              // CableNub::IsOver
+    int mode_ = 1;                             // +0x748: the hotwire class
+    float exitX_ = 0, exitY_ = 0;              // AddMinigameExitButton's place
+    int timerLayer_ = 5;                       // +0x72C: the layer the timer bar is drawn in
+    bool timerUp_ = false;                     // MiniGameTimerBar_BottomToTop instead of _LeftToRight
+    int hardState_ = 0;                        // +0x4B8
+    DigitButton buttons_[4];
+    uint8_t code_[4] = {0, 0, 0, 0};           // +0x715: the code
+    uint8_t entered_[4] = {0, 0, 0, 0};        // +0x719: what each panel digit shows
+    uint8_t delay_[4] = {0, 0, 0, 0};          // +0x71D: frames to its next step
+    uint8_t hold_[4] = {0, 0, 0, 0};           // +0x721: frames it holds on its code digit
+    bool locked_[4] = {false, false, false, false};   // +0x726
+    int current_ = 0;                          // +0x725: the digit being entered
+    Sprite lights_[5];                         // +0x710 .. +0x714 (sprites 4 to 8)
+    Sprite scanner_[4];                        // +0x4BF .. +0x4C2 (sprites 9 + the scanned digit)
+    int scanPos_ = 0, scanDigit_ = 0;          // +0x4BC, +0x4BD
+    Sprite cable_[2], plug_;                   // cMultiSprite +0x4C8 (0x1D, 3 at (-8, -13)), +0x568 (0x1E)
+    StrokeVec sliderDir_, sliderStart_;        // cLinearSlider +8, +0x10
+    float sliderLength_ = 0;                   // +0x18
+    int sliderState_ = 0;                      // cSlider +8
+    float lamda_ = 0;                          // cSlider +0xC
+    StrokeVec grab_;                           // cSlider +0x20
+    Glow nubGlow_;                             // CableNub +8 .. +0x1C
+    StrokeVec nubPos_;                         // CableNub +0x20
+    bool nubGrabbed_ = false;                  // CableNub +0x38
+    int hardPanel_ = 0, hardLine_ = 0;         // the backgrounds 0x50 and 0x51
 
     bool active_ = false;
     std::function<void(bool, bool)> done_;

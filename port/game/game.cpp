@@ -2028,7 +2028,7 @@ bool Game::key(int k) {
 // runs the app; cPlayerInVehicleHotwire::OnFinished: hotwired, cHotWire::OnHotwired (the type learnt, a success for
 // the class), ClearIsGeneratedCar and the engine on; given up, the immobiliser fires and the player gets out.
 // (The task's further conditions, vehicle +0x948 bit 5 and player +0x1184 bit 7, are not ported; nor
-// are medium and hard hotwiring: those cars start as before.)
+// is medium hotwiring: those cars start as before.)
 void Game::updateHotwire() {
     if (hotwiring.active() || playerCar < 0 || playerSeat != 0 || task.op != CarTask::None || player.dead) return;
     Vehicle& c = cars[playerCar];
