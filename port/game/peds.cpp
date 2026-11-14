@@ -1150,7 +1150,7 @@ bool Pedestrians::vehicleAbove(const Game& g, const Player& body) {
 }
 
 void Pedestrians::render(const PedSprites* sprites, const PedLight* light, float alpha,
-                         const std::vector<Vehicle>* cars) const {
+                         const std::vector<Vehicle>* cars, const int32_t* camera) const {
     for (const Ped& p : peds) {
         if (p.body.hidden) continue;
         auto pose=p.body.renderPose(sprites,p.uid,p.type,p.body.dead ? CTW_CHARACTER_DEAD : 0,alpha);
@@ -1172,7 +1172,7 @@ void Pedestrians::render(const PedSprites* sprites, const PedLight* light, float
                 pose.attachment_vehicle = car.uid;
                 break;
             }
-        if (!Plugins_RenderCharacter(pose)) p.body.render(sprites, light);
+        if (!Plugins_RenderCharacter(pose)) p.body.render(sprites, light, camera);
     }
 }
 

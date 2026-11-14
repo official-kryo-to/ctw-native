@@ -1953,7 +1953,7 @@ void Game::render(int W, int H) {
     targeting.render(*this);
     glEnable(GL_DEPTH_TEST);
     const float characterAlpha = interpolate && interp_.valid ? renderAlpha : 1.f;
-    peds.render(&pedSprites, &light, characterAlpha, &cars);
+    peds.render(&pedSprites, &light, characterAlpha, &cars, view.pos);
     for (const Pedestrians::Ped& p : peds.peds) {   // mods' puppets riding bikes, drawn as the player is below
         if (!p.puppet.on || !p.vehicle) continue;
         for (const Vehicle& c : cars) {
@@ -1985,7 +1985,7 @@ void Game::render(int W, int H) {
             pose.flags |= CTW_CHARACTER_ATTACHMENT_FRAME;
             pose.attachment_vehicle = car.uid;
         }
-        if (!Plugins_RenderCharacter(pose)) player.render(&pedSprites, &light);
+        if (!Plugins_RenderCharacter(pose)) player.render(&pedSprites, &light, view.pos);
     }
     if (playerCar >= 0 && cars[playerCar].isBike() && player.hidden) {   // riding: drawn where the bike says
         int32_t up[3], legs[3];

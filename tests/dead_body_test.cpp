@@ -78,6 +78,26 @@ int main() {
         for (int i = 0; i < 700; ++i) frame(g);
         check(g.peds.find(4) && g.peds.find(4)->deadTimer == 0x258, "a mission ped's body is not timed out");
     }
+    {   // the heights the body is drawn at: state 2's pose 3 (0x733) through cPedSprite::Z, raised by cPed::RenderDead
+        Game g;
+        Pedestrians::Ped& p = addPed(g, 5, false);
+        int32_t z[4];
+        const int32_t near[3] = {p.body.pos[0], p.body.pos[1] - 10 * 4096, p.body.pos[2]};
+        const int32_t far[3] = {p.body.pos[0], p.body.pos[1] - 100 * 4096, p.body.pos[2]};
+        check(!p.body.poseHeights(nullptr, near, z), "a standing ped has no cAnimation pose");
+        const int32_t back[3] = {0, -4096, 0};
+        p.body.explosionHit(1, back);   // knocked down, alive: state 7, then 2
+        while (p.body.reacting() && !p.body.poseHeights(nullptr, near, z)) p.body.actReaction(nullptr);
+        check(p.body.poseHeights(nullptr, near, z) && z[0] == 0x733 && z[1] == 0x733 && z[2] == 0x733 && z[3] == 0x733,
+              "a living ped lying in state 2 is drawn at pose 3's 0x733");
+        p.body.setHealth(0);
+        check(p.body.poseHeights(nullptr, near, z) && z[0] == 0xA66 && z[1] == 0xF33 && z[2] == 0xA66 && z[3] == 0xF33,
+              "a dead body: Z + 0x333 for the first layers, Z + 0x800 for the rest");
+        check(p.body.poseHeights(nullptr, far, z) && z[0] == 0x399 + 0x333 && z[1] == 0x399 + 0x800,
+              "100 units from the camera pose 3's height is halved before RenderDead's offsets");
+        Pedestrians::Ped& killed = addPed(g, 6, true);
+        check(killed.body.poseHeights(nullptr, near, z) && z[0] == 0xA66 && z[3] == 0xF33, "a ped killed outright falls in state 2");
+    }
     if (failures) std::fprintf(stderr, "%d failures\n", failures);
     else std::printf("dead bodies: all checks passed\n");
     return failures ? 1 : 0;

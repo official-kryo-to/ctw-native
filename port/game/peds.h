@@ -68,9 +68,10 @@ public:
     bool init(const std::string& dataDir);   // pedinfo.bin
     bool ok() const { return !records_.empty(); }
     void update(Game& g);                     // once per game frame, after traffic
-    // cars: the vehicles, for the frame of a ped drawn at a vehicle's door (a mod's 3D characters)
+    // cars: the vehicles, for the frame of a ped drawn at a vehicle's door (a mod's 3D characters); camera: the active
+    // camera's position (Player::render)
     void render(const PedSprites* sprites, const PedLight* light, float alpha = 1.f,
-                const std::vector<Vehicle>* cars = nullptr) const;
+                const std::vector<Vehicle>* cars = nullptr, const int32_t* camera = nullptr) const;
     void clear() { peds.clear(); }
 
     struct NodeRef {

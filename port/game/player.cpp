@@ -399,6 +399,9 @@ bool Player::applyDamageResponse(int effect, const int32_t direction[3], bool fo
 
 void Player::reactionPose(int state) {
     reaction_ = state; reactionTicks_ = 0;
+    // cAnimation::SetupForState's poses (+0x24 from, +0x25 to) for state 2: 0x303, the fallen pose 3 (Not ported: the
+    // other states' poses here)
+    if (state == 2) poseFrom_ = poseTo_ = 3;
     if (state == 5) recoveryAge_ = 0;
     // cAnimation::SetupForState: direction relative to the existing facing
     // selects front/back variants; the ped does not snap to face the car.
@@ -1074,7 +1077,17 @@ bool Player::stepOneShot(const PedSprites* sprites) {   // cOneShotAnimationTask
     return false;
 }
 
-void Player::render(const PedSprites* sprites, const PedLight* light) const {
+// The sprites' heights for the cAnimation poses the port keeps (cPedSprite::Z through dazeZ): state 2's 0x303 and the
+// states 27 to 30. A dead body's are cPed::RenderDead's (uncut): the upper body's Z(0) + 0x333 for its first layers
+// and Z(1) + 0x800 for the rest, the legs' Z(2) + 0x333 and Z(3) + 0x800; a living ped's are cPed::Render's, Z(0) to
+// Z(3) as they are. camera: the active camera's position (nullptr: no camera, no distance scaling).
+bool Player::poseHeights(const PedSprites* sprites, const int32_t* camera, int32_t z[4]) const {
+    if (reaction_ != 2 && reaction_ < 27) return false;
+    for (int i = 0; i < 4; ++i) z[i] = dazeZ(i, sprites, camera) + (dead ? (i & 1 ? 0x800 : 0x333) : 0);
+    return true;
+}
+
+void Player::render(const PedSprites* sprites, const PedLight* light, const int32_t* camera) const {
     if (!sprites || !sprites->ok() || animUpper_ < 0 || hidden) return;
     glEnable(GL_TEXTURE_2D);
     glDisable(GL_LIGHTING);
@@ -1094,6 +1107,26 @@ void Player::render(const PedSprites* sprites, const PedLight* light) const {
     const bool lowUpper = fallen || reaction_ == 1;
     const bool lowLegs = fallen || reaction_ == 7 || reaction_ == 14;
     const float low = 0x733 / 4096.f;
+    int32_t posed[4];
+    // cPed::Render hands a dead ped (+0x77 bit 2 clear) to cPed::RenderDead: the upper sprite, then the legs, both at
+    // the ped's position along its facing (the sprite's rotation applied as for any sprite), each with the fade the
+    // timer gives (Pedestrians::spriteFades). Not ported: the heights of a dead body in a cAnimation state whose poses
+    // the port does not keep (it draws those as a living ped); +0x391, which RenderDead sets for a body lying still
+    // (speed squared under 0x3FE66 on the ground or with +0x31B, palette +0x2AA not 0xF, the upper anim base x 0x113 +
+    // 24, 26, 134, 136 or 0xB0) for cPed::ManagedRender's immsprite3d 0xFF080068, which the port does not draw, and its
+    // clearing of +0x338 bit 10 at speed 0 (the port never sets it).
+    // Not ported: the cut, with its SetVelocity(0) (+0x338 bits 22 and 23, after nLimbs::CreateLimbs, not ported) and
+    // the legs hidden (bit 23): bit 21, which the port's cPed::CutPedInHalf does not set, draws the halves apart at
+    // angles from the ped's slot in gGamePoolManager's ped pool, (slot & 31) << 9 and << 11; the port's peds are a
+    // vector whose order is not the pool's.
+    if (dead && poseHeights(sprites, camera, posed)) {
+        sprites->draw(p, h, animUpper_, frameUpper_, palUpper, palUpper, posed[0] / 4096.f, posed[1] / 4096.f, light, flip_);
+        sprites->draw(p, h, animLegs_, frameLegs_, palUpper, palLegs, posed[2] / 4096.f, posed[3] / 4096.f, light, flip_);
+        glDisable(GL_ALPHA_TEST);
+        glDisable(GL_BLEND);
+        glDisable(GL_TEXTURE_2D);
+        return;
+    }
     if (inWater && !reacting()) {   // AnimateSwimCycle's SetPose(5, 5): cPedSprite's mZPositions pose 5
         sprites->draw(p, h, animLegs_, frameLegs_, palUpper, palLegs, 0x1800 / 4096.f, 0x1800 / 4096.f, light, flip_);
         sprites->draw(p, h, animUpper_, frameUpper_, palUpper, palUpper, 0x1B33 / 4096.f, 0x1800 / 4096.f, light, flip_);
@@ -1103,9 +1136,9 @@ void Player::render(const PedSprites* sprites, const PedLight* light) const {
         return;
     }
     float z[4] = {lowUpper ? low : 2.0f, lowUpper ? low : 1.5f, lowLegs ? low : 1.0f, lowLegs ? low : 0.5f};
-    // the states 27 to 30: the cAnimation's poses (Not ported: cPedSprite::Z's camera distance, as for every pose here)
-    if (reaction_ >= 27)
-        for (int i = 0; i < 4; ++i) z[i] = dazeZ(i, sprites, nullptr) / 4096.f;
+    // state 2 and the states 27 to 30: the cAnimation's poses
+    if (poseHeights(sprites, camera, posed))
+        for (int i = 0; i < 4; ++i) z[i] = posed[i] / 4096.f;
     sprites->draw(p, h, animLegs_, frameLegs_, palUpper, palLegs, z[2], z[3], light, flip_);
     const float hu = upperAim && !lowUpper ? atan2f((float)-fireDir[0], (float)fireDir[1]) : h;
     sprites->draw(p, hu, animUpper_, frameUpper_, palUpper, palUpper, z[0], z[1], light, flip_);

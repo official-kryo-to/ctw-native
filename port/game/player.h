@@ -128,10 +128,14 @@ public:
     bool playerControlled = true; // cPlayer's extra static slide/grace behavior
     // cPed::ConstrainByCollision (player): still, upright vehicles nearby act as extra boxes (set by the game)
     std::vector<Collision::Box> obstacles;
-    void render(const PedSprites* sprites, const PedLight* light) const;
+    // camera: the active camera's position (cPedSprite::Z's distance scaling), nullptr for none
+    void render(const PedSprites* sprites, const PedLight* light, const int32_t* camera = nullptr) const;
+    bool poseHeights(const PedSprites* sprites, const int32_t* camera, int32_t z[4]) const;   // false: pose not kept
     // cPedSprite +0x3F of the upper body (cPed +0x2B8) and of the legs (+0x2C0): the sprite's fade, 1 from the
     // cPedSprite constructor. Each frame the sprite is drawn where the camera sees it, its render steps it: fading (the
     // dead body's drawing passes it for a body whose timer is under 2) by -2 down to 1, otherwise by +2 up to 0x1F.
+    // The render turns it into the colour's top byte ((counter << 12) x (0x8420000 + 0x1085) >> 32 = a, then a x 0xFF000
+    // & 0xFF000000), but no alpha reaches the screen: cPedSprite::DrawPedPrim ORs 0xFF000000 into every vertex colour.
     uint8_t spriteFade[2] = {1, 1};
     void stepSpriteFade(int sprite, bool fading);
 
