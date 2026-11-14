@@ -10,6 +10,7 @@
 #include "sound.h"
 #include "straightline.h"
 #include "fixedmath.h"
+#include "fire.h"
 #include "gfx/pedsprites.h"
 #include "os/gamefs.h"
 #include <algorithm>
@@ -25,6 +26,7 @@ constexpr int32_t kNearPlayer = 0x19000;             // HandleEvasiveManeuvers: 
 constexpr int kSectorColumns = 140;                  // cNodeId / cWorld sector grid
 
 int16_t padAngle(int64_t x, int64_t y) { return (int16_t)(atan2f((float)x, (float)y) * 10430.f); }
+int fastsinq(int a) { return (int)(sinf((float)a * 9.587378e-05f) * 4096.f); }   // fastsin
 int64_t dist2(const int32_t a[2], const int32_t b[2]) {
     const int64_t dx = (int64_t)a[0] - b[0], dy = (int64_t)a[1] - b[1];
     return dx * dx + dy * dy;
@@ -1039,10 +1041,20 @@ void Pedestrians::update(Game& g) {
         if (p.script.on) scriptOrders(g, p);
         if(p.vehicle) { updateOccupant(g,p); continue; }
         p.body.obstacles = still;
-        if (p.body.reacting()) { p.body.actReaction(&g.pedSprites,vehicleAbove(g,p.body)); p.movementPrepared = true; }
+        bool beginDazed = false;
+        if ((p.dazed.on || p.dazed.pending) && dazedThread(g, p, beginDazed)) {}
+        else if (p.body.reacting()) {
+            p.body.actReaction(&g.pedSprites, vehicleAbove(g, p.body), Fires_PedOnFire(g, p.uid), g.view.pos);
+            p.movementPrepared = true;
+        }
         else if (p.deadFrames >= 0) { p.body.stepOneShot(&g.pedSprites); p.movementPrepared = true; }
         else if (p.script.on) scriptStep(g, p);
         else if (!policeStep(g, p)) wander(g, p);
+        if (beginDazed) {   // cAITaskThread::OnSleep for thread 0, then BeginPending on thread 2
+            p.dazed.cur = p.dazed.next;
+            p.dazed.on = true;
+            p.dazed.pending = false;
+        }
         updateSocialSensor(g,p);
         if (!p.body.reacting() && !p.body.dead && p.deadFrames >= 0) p.deadFrames = -1;
     }
@@ -1798,4 +1810,178 @@ void Pedestrians::puppetStep(Game& g, Ped& p) {
     }
     p.body.act(in, &g.pedSprites);
     p.movementPrepared = true;
+}
+
+// cPed::Daze: a cDazed(0x41B, ped, damage, source) ordered through cSimpleMover::AddOrder(thread 2, replace)
+// (cAITaskHub::Add, cAITaskThread::AddPending: with an order already pending the new one replaces it, or is refused).
+// cDazed::cDazed: +0x1C the ped's heading (-ATan2(-x, y) of its facing), +0x1E the damage (a halfword), +0x18 1 (its entity
+// is the ped, ClassId 0x35, so cDazed::Process never calls ChooseVehicleDriverReaction), +0x21 cPed::IsOnFire (vtable
+// +0x1E0). Its source (+0x28) is read by nothing.
+// Not ported: cPed::Daze for a mission ped (its orders run on the port's threads 0 and 1, which have no thread 2) and for
+// a puppet (moved by its mod). For a dead ped (a lethal fire point), cPed::Daze's order replaces the death's cAnimation
+// and the cDazed it begins ends at once: the original then draws the body by cPed::RenderDead, which the port does not
+// have, so the port keeps the fall.
+bool Pedestrians::daze(Game& g, Ped& p, uint32_t damage, bool replace) {
+    if (p.script.on || p.puppet.on || p.vehicle || p.body.dead) return false;
+    auto& d = p.dazed;
+    if (d.pending && !replace) return false;
+    d.next = {};
+    d.next.heading = p.body.heading();
+    d.next.timer = (uint16_t)damage;
+    d.next.burning = Fires_PedOnFire(g, p.uid);
+    d.overReaction = d.pending ? d.overReaction : p.body.reacting() && !(d.on && d.cur.sub == Ped::Dazed::Animation);
+    d.pending = true;
+    return true;
+}
+
+// cAITaskHub::Process for a ped with a cDazed on thread 2. A pending cDazed: the running task has this frame, the
+// stopped one with the stop request (sTaskIn +0x20: a cDazed it replaces, or a cAnimation of thread 2) and then deleted,
+// the sleeping one (thread 0: the wander, the police) as it is; the new cDazed is processed from the next frame
+// (BeginPending). Then cDazed::Process each frame until it is done; thread 0's task comes back the frame after.
+// A damage response (cPed::ApplyDamageResponse orders its cAnimation on thread 2, replacing) ends the cDazed, unless
+// iAITask::FindTask finds the cDazed's own cAnimation, which refuses it (Player::applyDamageResponse sees it
+// reacting).
+// Not ported: the frame the original gives the replaced cDazed (its last process with the stop request) and the one
+// before the response's cAnimation begins (the port's responses start at once); a response in the frame between
+// cDazed::ChoosePedReaction and its cAnimation's first process (FindTask finds that cAnimation, the port's body is not
+// reacting yet); cAITaskThread::OnSleep's hook of the sleeping task (vtable +0x20) and the sleep request (sTaskIn +0x22)
+// the wander gets on its last frame.
+bool Pedestrians::dazedThread(Game& g, Ped& p, bool& begin) {
+    auto& d = p.dazed;
+    begin = false;
+    const bool own = d.on && d.cur.sub == Ped::Dazed::Animation && d.cur.subBegun;
+    if (p.body.reacting() && !own && !(d.pending && !d.on && d.overReaction)) {
+        if (d.on) d.on = false;
+        else d.pending = false;
+        return false;
+    }
+    if (d.pending) {
+        if (d.on) dazedStep(g, p, true);
+        else if (p.body.reacting()) {
+            p.body.actReaction(&g.pedSprites, vehicleAbove(g, p.body), Fires_PedOnFire(g, p.uid), g.view.pos);
+            p.body.resetReaction();
+            p.movementPrepared = true;
+        } else {
+            begin = true;
+            return false;
+        }
+        d.cur = d.next;
+        d.on = true;
+        d.pending = false;
+        return true;
+    }
+    if (!dazedStep(g, p, false)) return true;
+    // done: the hub deletes thread 2's tasks; a ped standing this frame
+    d.on = false;
+    // Not ported: cAITaskHub's deletion of the cDazed's cAnimation when the ped has died (cDazed::Process ends before
+    // processing it) and cPed::RenderDead, which then draws the body: the port's cAnimation goes on to its fall (2).
+    if (p.body.reacting()) p.body.actReaction(&g.pedSprites, vehicleAbove(g, p.body), Fires_PedOnFire(g, p.uid), g.view.pos);
+    else p.body.act(Player::Input{}, &g.pedSprites);
+    p.movementPrepared = true;
+    return true;
+}
+
+// cDazed::Process (+0x18 1: the ped's reactions). Done when the ped is dead (+0x77 bit 2), when the timer (+0x1E, one a
+// frame) is out with no sub-task, or, with no sub-task, when the ped was burning (+0x21, set once cPed::IsOnFire is) and
+// no longer is. With no sub-task it makes one, processed from the next frame: first a cAnimation of eEffect 9 along
+// -facing (strength 1, +0x20 set), then cDazed::ChoosePedReaction's each time the last has ended. With one, the sub-task
+// runs (iAITask::ProcessSubTask), then sVirtYoke::ConstrainWalkSpeed(3, 3) for a burning ped, (1, 1) otherwise, which
+// change none of the rates the sub-tasks leave (cAnimation's 0 and 0, the run's 2 and 2), and
+// iAITask::HandleStdTaskRequests deletes it once it has ended, when the timer is out (sTaskIn +0x20) or on the hub's stop
+// request.
+bool Pedestrians::dazedStep(Game& g, Ped& p, bool stop) {
+    Ped::Dazed::Task& t = p.dazed.cur;
+    if (p.body.dead) return true;
+    const bool onFire = Fires_PedOnFire(g, p.uid);   // cPed::IsOnFire (vtable +0x1E0)
+    if (onFire) t.burning = true;
+    const bool counting = t.timer != 0;
+    if (counting) --t.timer;
+    if (t.sub == Ped::Dazed::None) {
+        if (!counting || t.timer == 0 || (t.burning && !onFire)) return true;
+        if (!t.started) {   // cAnimation(ped, 9, -facing, 1)
+            t.sub = Ped::Dazed::Animation;
+            t.subBegun = false;
+            t.effect = 9;
+            for (int k = 0; k < 3; ++k) t.dir[k] = -p.body.fwd[k];
+            t.flip = false;
+            t.started = true;
+        } else chooseDazedReaction(g, p);
+        p.body.act(Player::Input{}, &g.pedSprites);   // (the sub-task's first process is the next frame's)
+        p.movementPrepared = true;
+        return false;
+    }
+    bool ended;
+    if (t.sub == Ped::Dazed::Animation) {
+        if (!t.subBegun) {
+            t.subBegun = true;
+            p.body.createAnimation(t.effect, t.dir, 1);
+            if (t.flip) p.body.setAnimationFlipped();
+        }
+        p.body.actReaction(&g.pedSprites, vehicleAbove(g, p.body), onFire, g.view.pos);
+        p.movementPrepared = true;
+        ended = !p.body.reacting();
+    } else ended = dazedRun(g, p);
+    if (ended || stop || t.timer == 0) {
+        if (!ended && t.sub == Ped::Dazed::Animation) p.body.resetReaction();
+        t.sub = Ped::Dazed::None;
+    }
+    return false;
+}
+
+// cDazed::ChoosePedReaction: +0x1C turns by Rand16Critical(0x4000) - 0x2000; Rand16Critical(6) picks, rolled again as
+// Rand16Critical(2) when it is 2 to 5 and the ped is not on fire (cPed::IsOnFire). 2 to 5: the run, a cTargetHarness over
+// cGotoTargetOnFootStraightLine to six units along the facing turned by +0x1C (cTarget::Set(tv2d, 0x1000)); 0: a
+// cAnimation of eEffect 10 along the facing (strength 1), flipped when Rand16Critical(2) is 1; 1: one of eEffect 11.
+void Pedestrians::chooseDazedReaction(Game& g, Ped& p) {
+    Ped::Dazed::Task& t = p.dazed.cur;
+    t.heading = (int16_t)((uint32_t)(uint16_t)t.heading + Rand16Critical(0x4000) - 0x2000);
+    uint32_t pick = Rand16Critical(6);
+    if (!Fires_PedOnFire(g, p.uid) && (uint16_t)(pick - 6) >= 0xFFFC) pick = Rand16Critical(2);
+    pick &= 0xFFFF;
+    const int16_t* f = p.body.fwd;
+    t.subBegun = false;
+    if (pick - 2 < 4) {
+        const int32_t c = fastsinq(t.heading + 0x4000), s = fastsinq(t.heading);
+        const int32_t x = (int32_t)(((int64_t)f[0] * c + (int64_t)f[1] * s) >> 12);
+        const int32_t y = (int32_t)(((int64_t)f[1] * c - (int64_t)f[0] * s) >> 12);
+        t.target[0] = (int32_t)((uint32_t)p.body.pos[0] + (uint32_t)(x * 6));
+        t.target[1] = (int32_t)((uint32_t)p.body.pos[1] + (uint32_t)(y * 6));
+        t.sub = Ped::Dazed::Run;
+        return;
+    }
+    if (pick > 1) return;   // (Rand16Critical(6) gives 0 to 5)
+    t.sub = Ped::Dazed::Animation;
+    t.effect = pick == 0 ? 10 : 11;
+    for (int k = 0; k < 3; ++k) t.dir[k] = f[k];
+    t.flip = pick == 0 && (Rand16Critical(2) & 0xFFFF) == 1;
+}
+
+// cDazed's run: cTargetHarness::Process over cGotoTargetOnFootStraightLine(target, 0x20800000, true, false), done (both) when
+// the target is reached (cTarget::WillComplete: within a unit; its z is 0, a tv2d). Its first process (+0x44) heads for
+// a point 10 units off in a direction (int16)(Rand32Critical(0xFFFF) - 0x7FFF) picks (the avoidance target, +0x42 0x3C
+// frames, which the next process clears: flag 0x800000 with +0x44 clear), and from then on it makes no detour. The
+// rates: ProcessSubTask's ConstrainWalkSpeed(2, 3) (flag 0x20000000) on the hub's maximum of 2, which cDazed's (3, 3) or
+// (1, 1) cannot move: the ped runs. On its way, the goto's pedAvoidance, as a mission ped's goto has it. At the target,
+// cGotoTargetOnFootStraightLine::Complete's SetFacing leaves the facing (+0x43 0) and the ped stands.
+bool Pedestrians::dazedRun(Game& g, Ped& p) {
+    Ped::Dazed::Task& t = p.dazed.cur;
+    int32_t aim[3] = {t.target[0], t.target[1], 0};
+    if (!t.subBegun) {
+        t.subBegun = true;
+        const int16_t angle = (int16_t)(Rand32Critical(0xFFFF) - 0x7FFF);
+        aim[0] = (int32_t)((uint32_t)p.body.pos[0] + (uint32_t)(((int64_t)fastsinq(angle) * 0xA000) >> 12));
+        aim[1] = (int32_t)((uint32_t)p.body.pos[1] + (uint32_t)(((int64_t)fastsinq(angle + 0x4000) * 0xA000) >> 12));
+    } else if (dist2(p.body.pos, t.target) <= (int64_t)kArrive * kArrive) {
+        p.body.act(Player::Input{}, &g.pedSprites);
+        p.movementPrepared = true;
+        return true;
+    }
+    pedAvoidance(g, p, aim);
+    Player::Input in;
+    in.moving = true;
+    in.heading = padAngle(aim[0] - p.body.pos[0], aim[1] - p.body.pos[1]);
+    in.maxLevel = 2;
+    p.body.act(in, &g.pedSprites);
+    p.wantsMovement = p.movementPrepared = true;
+    return false;
 }

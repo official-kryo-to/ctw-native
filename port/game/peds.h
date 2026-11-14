@@ -184,6 +184,25 @@ public:
         } script;
         int weapon = 0;
         uint16_t proofs = 0;   // cEntity +0x6E: what cEntity::CanBeHit refuses (Entity::SetProofs)
+        // cDazed (cPed::Daze) on cAITaskHub's thread 2, which goes before the ped's own task (thread 0): pending until the
+        // hub's next process, which gives the running task that frame; processed from the frame after.
+        struct Dazed {
+            enum Sub { None, Animation, Run };
+            struct Task {
+                int16_t heading = 0;      // +0x1C: the run's way, turned by up to 0x2000 each reaction
+                uint16_t timer = 0;       // +0x1E: frames left (the daze's damage)
+                bool started = false;     // +0x20: the first animation (eEffect 9) has been made
+                bool burning = false;     // +0x21: the ped was on fire (cPed::IsOnFire)
+                Sub sub = None;           // +0x10: the sub-task
+                bool subBegun = false;    // it has been processed once
+                int effect = 0;           // Animation: the cAnimation's eEffect, direction and +0x2C (flip)
+                int32_t dir[3]{};
+                bool flip = false;
+                int32_t target[2]{};      // Run: the cTarget
+            } cur, next;
+            bool on = false, pending = false;
+            bool overReaction = false;    // pending over a cAnimation thread 2 was running when it was ordered
+        } dazed;
         uint8_t moneyTier = 0;
         bool dropWeapon = true, dropMoney = true, dropPending = false, deathSeen = false;
         uint32_t socialFriend = 0;
@@ -277,6 +296,11 @@ public:
     // cThreats::IsSet on the friends mask of a ped's record (cPed::IsFriendOf): is (type, subtype) a friend of the
     // ped of (ownType, ownSubtype)
     bool friendsWith(int ownType, int ownSubtype, int type, int subtype) const;
+    // cPed::Daze for a ped: a cDazed of `damage` frames ordered on thread 2 (replace: over a pending order, which is
+    // otherwise kept and the new one refused). True when taken.
+    bool daze(Game& g, Ped& p, uint32_t damage, bool replace);
+    // IsOn<cDazed>(hub, thread 2, true): a cDazed running or pending on thread 2
+    static bool dazed(const Ped& p) { return p.dazed.on || p.dazed.pending; }
     // cPed::HandleReaction on foot: the threat is a point, or follows a vehicle (fromCar != 0)
     void react(Game& g, Ped& p, int action, const int32_t from[3], uint32_t fromCar, bool fromPlayer = true);
     void explosion(Game& g, const struct ExplosionBlast& blast);
@@ -316,6 +340,11 @@ private:
     void scriptStep(Game& g, Ped& p);     // the order's on-foot half: cGotoTargetOnFootStraightLine, cKill, cIdle
     bool killOver(const Ped& p) const;    // cKill::Process's first tests: the target is gone or dead
     bool killStep(Game& g, Ped& p);       // cKill::Process on foot and the ped's aim; true: the fire is held
+    // thread 2 with a cDazed: true when it took the frame; begin: the ped's own task has this frame, then the cDazed begins
+    bool dazedThread(Game& g, Ped& p, bool& begin);
+    bool dazedStep(Game& g, Ped& p, bool stop);   // cDazed::Process; true when it is done
+    void chooseDazedReaction(Game& g, Ped& p);    // cDazed::ChoosePedReaction
+    bool dazedRun(Game& g, Ped& p);               // its run: true when the target is reached
     void puppetStep(Game& g, Ped& p);   // a puppet walks to its target, sits in its vehicle, dies and lives again
     bool rejoin(Game& g, Ped& p);
     bool idle(Game& g, Ped& p);

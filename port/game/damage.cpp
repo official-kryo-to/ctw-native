@@ -256,10 +256,12 @@ void damagePed(Game& g, const Victim& v, const DamageInfo& info) {
     case 4:   // the Daze virtual (vtable +0x2E0) with the info's damage
         // cPlayer::Daze: for the local player, cScreenFade::FadeIn(min(damage, 127), white, from full)
         if (!ped) g.screenFade.in(info.damage < 0x7F ? (int)info.damage : 0x7F, false, true);
-        // Not ported: cPed::Daze(damage, source, false) for a ped (the cDazed task)
+        else g.peds.daze(g, *ped, info.damage, false);   // cPed::Daze(damage, source, false): a cDazed of `damage` frames
         break;
     case 5:
-        // Not ported: cPed::Daze(100, source, true) for a ped who is not the player and not already dazed
+        // the Daze virtual with (100, source, true) for a ped who is not the player (ClassId 0x36), not on
+        // IsOn<cDazed>(thread 2, with the pending order), and whose upper palette (+0x2AA, Player::palUpper) is not 6 or 7
+        if (ped && !Pedestrians::dazed(*ped) && (ped->body.palUpper & 0xFE) != 6) g.peds.daze(g, *ped, 100, true);
         break;
     case 12:
         // Not ported: cParticleEmitterBloodSpray and cAudioManager::AddGibSound

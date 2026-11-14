@@ -343,6 +343,79 @@ static void dazeAnimations() {
     check(!once.reacting(), "state 28 ends for a living ped");
 }
 
+// cDazed: a flash bang dazes the peds near it (cPed::Daze, type 4), a burning ped dazes itself (type 5)
+static Pedestrians::Ped& dazePed(Game& g, uint32_t uid, int32_t dx) {
+    g.peds.peds.emplace_back();
+    Pedestrians::Ped& p = g.peds.peds.back();
+    p.uid = uid;
+    p.body.playerControlled = false;
+    p.body.pos[0] = origin[0] + dx; p.body.pos[1] = origin[1]; p.body.pos[2] = origin[2];
+    return p;
+}
+
+static void dazedPeds() {
+    Game g;
+    move(g.player, 0);
+    dazePed(g, 71, 3 * 4096);
+    GameTestAccess::flash(g);
+    GameTestAccess::process(g);
+    Pedestrians::Ped* p = g.peds.find(71);
+    check(p && p->dazed.pending && !p->dazed.on && p->dazed.next.timer > 240 && p->dazed.next.timer <= 250,
+          "a flash bang three units away orders a cDazed of its daze damage on thread 2");
+    const uint16_t timer = p->dazed.next.timer;
+    check(!g.peds.daze(g, *p, 50, false) && p->dazed.next.timer == timer, "a second type-4 daze does not replace the pending one");
+    const int32_t startY = p->body.pos[1];
+    g.peds.update(g);
+    p = g.peds.find(71);
+    check(p && p->dazed.on && !p->dazed.pending && p->dazed.cur.timer == timer, "the ped's own task has the next frame");
+    g.peds.update(g);
+    p = g.peds.find(71);
+    check(p && p->dazed.cur.sub == Pedestrians::Ped::Dazed::Animation && p->dazed.cur.effect == 9 && !p->body.reacting() &&
+          p->dazed.cur.timer == timer - 1, "the first process makes the eEffect-9 cAnimation, run from the next frame");
+    g.peds.update(g);
+    p = g.peds.find(71);
+    check(p && p->body.pos[1] < startY, "the dazed ped staggers backwards (state 29)");
+    // the switch frame, then one process a frame: the timer runs out on process `timer`, and the cDazed is done then
+    // or, when a sub-task was running, on the next
+    int updates = 3;
+    while (updates < timer + 4) {
+        g.peds.update(g);
+        ++updates;
+        p = g.peds.find(71);
+        if (!p || !Pedestrians::dazed(*p)) break;
+        check(p->dazed.cur.sub != Pedestrians::Ped::Dazed::Run, "a ped not on fire never runs");
+    }
+    check(p && (updates == timer + 1 || updates == timer + 2) && !Pedestrians::dazed(*p) && !p->body.reacting(),
+          "the daze lasts its timer, then the ped's own task comes back");
+
+    Game fire;
+    move(fire.player, 0);
+    dazePed(fire, 72, 3 * 4096);
+    Pedestrians::Ped& painted = dazePed(fire, 73, -3 * 4096);
+    painted.body.palUpper = 7;
+    Fires_SetPedOnFire(fire, 72);
+    Fires_SetPedOnFire(fire, 73);
+    fire.frame = 0;
+    fire.fires.process(fire);
+    Pedestrians::Ped* burning = fire.peds.find(72);
+    check(burning && burning->dazed.pending && burning->dazed.next.timer == 100 && burning->dazed.next.burning,
+          "a burning ped's fire point dazes it for 100 frames");
+    check(!Pedestrians::dazed(*fire.peds.find(73)), "not a ped in the burnt palettes (+0x2AA 6 or 7)");
+    fire.peds.update(fire);
+    fire.frame = 2;
+    fire.fires.process(fire);
+    burning = fire.peds.find(72);
+    check(burning && burning->dazed.on && !burning->dazed.pending && burning->dazed.cur.timer == 100,
+          "a dazed ped's fire does not daze it again");
+    bool ran = false;
+    for (int i = 0; i < 99 && !ran; ++i) {
+        fire.peds.update(fire);
+        burning = fire.peds.find(72);
+        ran = burning && burning->dazed.cur.sub == Pedestrians::Ped::Dazed::Run && burning->dazed.cur.subBegun;
+    }
+    check(ran && burning->wantsMovement, "a burning ped runs about (2 to 5 of Rand16Critical(6))");
+}
+
 static void duplicateSuppression() {
     Game ordinary; ordinary.addPropExplosion(origin); ordinary.addPropExplosion(origin);
     check(GameTestAccess::count(ordinary)==2,"native Reset leaves radius suppression off by default");
@@ -409,7 +482,7 @@ int main() {
         f.write((const char*)table.defaultAmmo,sizeof table.defaultAmmo); f.write((const char*)table.traceLife,sizeof table.traceLife);
     }
     check(Weapons_Init(dir.string()),"synthetic blast weapon table loads");
-    RandInit(0); arithmetic(); pedestrians(); vehicles(); queues(); propHealth(); flashBang(); dazeAnimations(); duplicateSuppression();
+    RandInit(0); arithmetic(); pedestrians(); vehicles(); queues(); propHealth(); flashBang(); dazeAnimations(); dazedPeds(); duplicateSuppression();
     fs::remove_all(dir);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }
