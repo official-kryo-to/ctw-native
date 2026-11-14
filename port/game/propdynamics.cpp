@@ -268,6 +268,95 @@ void PropDynamics::damage(Game& g, Loose& l, int amount, int damageKind, const i
     smash(g,l,source,force,nullptr,nullptr,false,beyond);
 }
 
+void PropDynamics::meleeDamage(Game& g, Loose& l, uint32_t amount, const int32_t direction[3], const int32_t source[3],
+                               const int32_t sourceVelocity[3], int weaponType, bool localPlayer) {
+    const auto* kind = g.props.kindForProp(l.prop.prop);
+    // the prop's collide-against flags against its own collision flag: none left, no damage
+    if (!kind || !l.collidable) return;
+    // the force: the direction normalised, times the whole damage (Q12), applied at the attacker's position
+    int32_t force[3] = {direction[0], direction[1], direction[2]};
+    Normalise3(force);
+    const int32_t scale = (int32_t)(amount << 12);
+    for (int k = 0; k < 3; ++k) force[k] = (int32_t)(((int64_t)force[k] * scale) >> 12);
+    // Not ported: cPlayer::TriggerHitsObjectCallback for the player's hits (the port has no listener callback lists)
+    // the prop definition's melee byte (+4) lets the hit push it: ApplyWorldForce(source, force, 8) for a prop with mass
+    if (kind->meleeDamage && l.body.mass_ != 0) applyForce(g, l, source, force, nullptr, nullptr, false, 8);
+    if (health(g, l) >= 1) {
+        if (!kind->meleeDamage) return;
+        // Not ported: cEntity::Damage (the prop's last damager, its damage type and damage callback; nothing in the
+        // port reads them)
+        const int before = health(g, l);
+        uint32_t beyond = 0;
+        int8_t remaining;
+        if (amount > (uint32_t)before) { remaining = 0; beyond = amount - (uint32_t)before; }
+        else remaining = (int8_t)(before - (int)amount);
+        auto& state = damaged_[{l.cx*100+l.cy,l.index}];
+        state.health = remaining; std::copy(l.body.pos,l.body.pos+3,state.pos);
+        // Not ported: the melee flag Smash passes to Smash1 and Smash2 (Smash2 keeps a prop of smash effect 40 whole
+        // when a melee weapon breaks it); PropDynamics::smash has no melee case
+        if (!remaining) smash(g, l, source, force, source, sourceVelocity, false, beyond);
+    }
+    // cSimpleMover::UpdateWeaponKills: the player's hit that leaves the prop with no health is a kill for the weapon
+    if (localPlayer && health(g, l) == 0 && weaponType != 0x1D) g.stats.incWeaponKills(weaponType);
+}
+
+void PropDynamics::meleeHit(Game& g, const int32_t pos[3], const int16_t fire[3], const int32_t vel[3], int32_t range,
+                            uint32_t amount, int weaponType, bool localPlayer) {
+    // cWorldIterator::SetRadius(position, range + 1): the sectors from (x - r, y - r) to (x + r, y + r)
+    const uint32_t r = (uint32_t)range + 0x1000;
+    int lo[2], hi[2];
+    WorldSectors::sectorOf((int32_t)((uint32_t)pos[0] - r), (int32_t)((uint32_t)pos[1] - r), lo[0], lo[1]);
+    WorldSectors::sectorOf((int32_t)((uint32_t)pos[0] + r), (int32_t)((uint32_t)pos[1] + r), hi[0], hi[1]);
+    auto abs32 = [](int32_t v) { return v < 0 ? (int32_t)(0u - (uint32_t)v) : v; };
+    auto hit = [&](Loose& l) {
+        // the point 2 units along the fire direction, from the prop, turned into the prop's frame (CMatrix43::
+        // FastInverse, then TransformNormals: the rows right, forward and up)
+        const int32_t v[3] = {(int32_t)((uint32_t)pos[0] + 2u * (uint32_t)(int32_t)fire[0] - (uint32_t)l.body.pos[0]),
+                              (int32_t)((uint32_t)pos[1] + 2u * (uint32_t)(int32_t)fire[1] - (uint32_t)l.body.pos[1]),
+                              (int32_t)((uint32_t)pos[2] + ((uint32_t)(int32_t)fire[2] << 1) - (uint32_t)l.body.pos[2])};
+        int32_t local[3];
+        for (int i = 0; i < 3; ++i) {
+            const int32_t unit[3] = {i == 0 ? 4096 : 0, i == 1 ? 4096 : 0, i == 2 ? 4096 : 0};
+            int32_t axis[3];
+            l.body.worldPosition(unit, axis);   // pos + the row (a Q12 unit times the row, >> 12, is the row)
+            for (int k = 0; k < 3; ++k) axis[k] -= l.body.pos[k];
+            local[i] = (int32_t)(((int64_t)axis[0] * v[0] + (int64_t)axis[1] * v[1] + (int64_t)axis[2] * v[2]) >> 12);
+        }
+        // inside the box: across and along within twice the half size (at least 1 unit), up within the half height
+        const int32_t across = (int32_t)((uint32_t)l.body.hx << 1), along = (int32_t)((uint32_t)l.body.hy << 1);
+        if (abs32(local[0]) >= (across > 0x1000 ? across : 0x1000)) return;
+        if (abs32(local[1]) >= (along > 0x1000 ? along : 0x1000)) return;
+        if (abs32(local[2]) >= l.body.hz) return;
+        // the hit's direction: from the attacker to the prop, flat
+        int32_t dir[3] = {(int32_t)((uint32_t)l.body.pos[0] - (uint32_t)pos[0]),
+                          (int32_t)((uint32_t)l.body.pos[1] - (uint32_t)pos[1]), 0};
+        Normalise3(dir);
+        meleeDamage(g, l, amount, dir, pos, vel, weaponType, localPlayer);
+        // Not ported: cMeleeBasedWeapon::HitPropSfx unless this hit smashed the prop (cAudioManager::
+        // AddPropWeaponCollision: event 0x5D on the attacker with the smash effect's gPropSfx sample and volume,
+        // radius 0x12C; Sound has no call that adds an event with its own sample on a ped)
+    };
+    // the moving props by the sector they are in now, then the standing ones of each sector. Not ported: melee hits
+    // on garage doors (the port's garage controller owns them, as in PropDynamics::explosion)
+    for (Loose& l : loose_) {
+        int sx, sy;
+        WorldSectors::sectorOf(l.body.pos[0], l.body.pos[1], sx, sy);
+        if (sx >= lo[0] && sx <= hi[0] && sy >= lo[1] && sy <= hi[1]) hit(l);
+    }
+    for (int x = lo[0]; x <= hi[0]; ++x)
+        for (int y = lo[1]; y <= hi[1]; ++y) {
+            const auto* list = g.collision.props(x, y);
+            if (!list) continue;
+            for (int i = 0; i < (int)list->size(); ++i) {
+                const auto& prop = (*list)[i];
+                if (prop.state || prop.kind == 1 || !g.props.kindForProp(prop.prop)) continue;
+                Loose l = makeBody(g, x, y, i);
+                hit(l);
+                if (l.broken || l.uprooted) loose_.push_back(std::move(l));
+            }
+        }
+}
+
 void PropDynamics::setOnFire(Game& g, Loose& l) {   // cDynamicProp::SetOnFire
     const auto* kind = g.props.kindForProp(l.prop.prop);
     if (!kind) return;

@@ -602,8 +602,8 @@ void createBullet(Game& g, Weapon& w, Player* shooter = nullptr, uint32_t uid = 
 
 // cMeleeBasedWeapon::HitStuffHelper for the player: every ped within the weapon's range (and in sight) inside
 // +-angle of the fire direction, measured to a point 2 units in front of it, takes pedDamage; a vehicle whose box
-// holds the point 2 units in front of the player takes vehicleDamage. (Props are not ported here yet.)
-void hitStuff(Game& g, Weapon& w, int16_t angle, int pedDamage, int vehicleDamage, int type,
+// holds the point 2 units in front of the player takes vehicleDamage; a prop whose box holds it takes propDamage.
+void hitStuff(Game& g, Weapon& w, int16_t angle, int pedDamage, int vehicleDamage, int propDamage, int type,
               Player* shooter = nullptr, uint32_t uid = 0) {
     const int32_t range = Weapons_Info(w.type).range;   // cPed::PrimaryWeaponRange
     const int64_t range2 = (((int64_t)range * range) << 20 >> 20) & ~0xFFFLL;
@@ -681,6 +681,8 @@ void hitStuff(Game& g, Weapon& w, int16_t angle, int pedDamage, int vehicleDamag
         Damage(g, target, di);
         hitCar = true;
     }
+    // the props (ClassId 0x23..0x27): damage type 0 from the attacker, by the weapon
+    g.propDynamics.meleeHit(g, a, f, body.vel, range, (uint32_t)propDamage, w.type, !shooter);
     // HitSfx (a ped: only the fists make a sound; the chainsaw marks it for DoSound) and HitVehicleSfx
     if (hitPed) {
         if (w.type == 0) weaponSound(shooter, uid, 35, 50, 200);   // cFistWeapon::HitSfx
@@ -698,11 +700,11 @@ void fireWeapon(Game& g, Weapon& w, Player* shooter = nullptr, uint32_t uid = 0)
     if (w.state != 0) return;
     if (w.melee()) {   // the weapon's HitStuff, then the swing's timer
         const int dmg = Weapons_Info(w.type).damage;
-        if (w.type == 0) hitStuff(g, w, 0x2000, dmg, 1, 0, shooter, uid);           // cFistWeapon
-        else if (w.type == 1) hitStuff(g, w, 0x2000, dmg, 3, 0, shooter, uid);      // cNiteStick (props 3)
-        else if (w.type == 2) hitStuff(g, w, 0x2000, dmg, 3, 0);      // cBaseballBat (props 12)
+        if (w.type == 0) hitStuff(g, w, 0x2000, dmg, 1, 1, 0, shooter, uid);           // cFistWeapon
+        else if (w.type == 1) hitStuff(g, w, 0x2000, dmg, 3, 3, 0, shooter, uid);      // cNiteStick
+        else if (w.type == 2) hitStuff(g, w, 0x2000, dmg, 3, 0xC, 0);      // cBaseballBat
         else if (w.type == 3) w.delayedHit = 7;                     // cSword::HitStuff
-        else if (w.type == 4) hitStuff(g, w, 0x2000, 200, dmg, 12);   // cChainsaw (props 35)
+        else if (w.type == 4) hitStuff(g, w, 0x2000, 200, dmg, 0x23, 12);   // cChainsaw
         w.flags = 0;
         w.setState(1, 0);
         return;
@@ -1124,8 +1126,8 @@ void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld) {
         // Native animation branch at 0x87e258 checks the previous sprite update, before advancing it again.
         if (g.player.enteredUpperFrame(8) || g.player.enteredUpperFrame(12))
             TheSound().playerEvent(152,127,200); // native sword cue at 0x906058
-        if (sword.delayedHit && --sword.delayedHit == 0)
-            hitStuff(g, sword, 0x2000, Weapons_Info(3).damage, 3, 11);
+        if (sword.delayedHit && --sword.delayedHit == 0)   // cSword::ProcessDelayedHit: props take 0xA
+            hitStuff(g, sword, 0x2000, Weapons_Info(3).damage, 3, 0xA, 11);
     }
     g.player.weaponType = c.type;
     g.player.weaponMovementScale=Weapons_Info(c.type).scale[fire ? 1 : 0];
