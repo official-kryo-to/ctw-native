@@ -44,14 +44,15 @@ void ActStructure::update(Game& game) {
 // From cActStructure::ResetWorldDefaults (state 1 or below): the safehouses are off the mission; the cap is six stars
 // with mission 0x3C7 passed (status 3), else five with mission 0x3B5 passed, else what it was, and the player gets it
 // (ScriptPlayer::SetMaxWantedLevel); crimes are worth their full points again (ScriptPlayer::SetWantedMultiplier(100))
-// and the hotwire's time limit is no longer held back (ScriptPlayer::SuppressHotwireTimelimit(false)).
+// and the hotwire's time limit is no longer held back (ScriptPlayer::SuppressHotwireTimelimit(false)). The map's
+// dumpsters are locked until mission 0x3B2 is passed (WorldImpl::LockAllPickupDumpsters(1 & ~IsMissionPassed(0x3B2))).
 // Not ported: the rest of cActStructure::ResetWorldDefaults (cops arresting at every level, the ambient car and
 // foot missions, the context help released once mission 0x3BA has no prerequisites left, the emergency services,
 // ambient criminals, trucks and accidents, the trip taxi, the mission and utility garages (locked by missions 0x3BA
 // and 0x3DC), DisableSafehouses(false), the gates, the death and arrest override dropped with mission 0x3B1 passed,
 // the exit-car and hotwire locks, SetIgnoredBy, the cop, ped, car and gang densities, the sinking-car minigame's
 // auto start, the GPS routes, the trip skip, the stock market, dealers, molotovs, toll booths, the building swap of
-// group 13, the dumpsters locked until mission 0x3B2, the petrol station's blip after 0x3B4, the Ammu-Nation app
+// group 13, the petrol station's blip after 0x3B4, the Ammu-Nation app
 // before 0x3BF, the GPS lock by missions 0x3B3 and 0x3B1, the PDA tutorial by email 0x537 and mission 0x3BC, the
 // Social Club unlocks and SwitchContactHalos: each needs its own system in the port, or its own check against
 // the listing; this is the wanted cap)
@@ -62,4 +63,5 @@ void ActStructure::resetWorldDefaults(Game& game) {
     game.wanted.setMaxLevel(maxWantedLevel_);
     game.wanted.setMultiplier(0x64);
     game.suppressHotwireTimer = false;
+    game.pickups.dumpstersLocked = !game.saveGame.isMissionPassed(kMission3B2);
 }

@@ -7,6 +7,7 @@
 #include "trails.h"
 #include "lightning.h"
 #include "particles.h"
+#include "random.h"
 #include "gfx/assets.h"
 #include "world/worldrenderer.h"
 #include <cstddef>
@@ -51,6 +52,13 @@ int cellKey(const int32_t pos[3]) {
     Collision::cellOfPos(pos[0], pos[1], cx, cy);
     return cx * 100 + cy;
 }
+int atan2Turn(int32_t y, int32_t x) {   // ATan2(cFixed, cFixed): atan2f x 10430 (FCVTZS), clamped to a short
+    const int v = (int)(atan2f((float)y, (float)x) * 10430.f);
+    return std::max(std::min(v, 0x7FFF), -0x8000);
+}
+constexpr int kSearchHelp = 0x36E;               // the global text the dumpster's help box shows
+constexpr int kMission3B3 = 39;   // mission 0x3B3's place (InitaliseMissionStructure adds it 40th)
+constexpr uint32_t kPropOwner = 0x80000000u;     // the props' runtime collision shapes: kPropOwner | key
 }
 
 int Pickups::weaponFromType(int type) { return type >= 0 && type < 32 ? kPickupWeapon[type] : 0; }
@@ -64,10 +72,101 @@ int Pickups::typeFromWeapon(int weapon) {   // cPickupManager::AddDroppedWeapon'
 void Pickups::reset() {   // cPickupManager::Reset (and the pickups of the old game going away)
     for (const Pickup& p : pickups_) destroyed(p);
     pickups_.clear();
+    while (!props_.empty()) destroyProp(props_.back().key);   // (the old game's sectors go)
     cells_.clear();
     for (Collected& c : collected_) c = Collected{};
-    allowMelee = allowMoney = true;
+    allowMelee = allowMoney = true;   // +0x191
+    dumpstersLocked = true;           // +0x190 (both bytes 1, one STRH)
     lionReset();
+}
+
+// cDynamicPropManager::CreateDynamicProp(model, player: the entity's +0x74, AssociateWithPlayer), and the callers'
+// SetRotation(0, 0, heading) and SetPos(pos) through the prop's vtable: a prop of its definition at that heading (cPhysical::SetRotation's MakeRotationZ gives the
+// forward row (sin, cos), as cPhysical::SetHeading does for the map's props, so it is drawn and collides as they are:
+// its definition's shapes, fixed, the way the port keeps the map's props).
+// Not ported: the rest of the cDynamicProp CreateDynamicProp makes (its cPhysical body, Damage, ProcessAlways,
+// SetUpLights, SetupDynamimcPropData): the port makes no free-standing dynamic props. (cell: the port's sector the prop
+// streams with.)
+uint32_t Pickups::createProp(Game& g, int model, int cell, const int32_t pos[3], int16_t heading) {
+    DumpsterProp d{nextProp_++, cell, {(uint16_t)model, 0, heading, 0, pos[0], pos[1], pos[2]}};
+    // (+0x6E | 0x100: the player's sensor cone does not target it)
+    Collision::RuntimeShapes shapes;
+    g.props.shapes(d.prop, shapes.boxes, shapes.cyls, shapes.meshes);
+    propCollision_ = &g.collision;
+    g.collision.setRuntimeShapes(kPropOwner | d.key, std::move(shapes));
+    props_.push_back(d);
+    return d.key;
+}
+
+void Pickups::destroyProp(uint32_t key) {   // cDynamicProp::Destroy: it leaves the world
+    auto it = std::find_if(props_.begin(), props_.end(), [key](const DumpsterProp& d) { return d.key == key; });
+    if (it == props_.end()) return;
+    if (propCollision_) propCollision_->removeRuntimeShapes(kPropOwner | key);
+    props_.erase(it);
+}
+
+// cBasePickup::SetAsDumpster(heading): +0xCA set, the prop (model 0xC8 for type 33, else 0x3F) for the pickup's +0x74
+// (its player) and +0x98 weak to it, the heading at +0xC4, the prop's +0x6E | 0x100; for a script pickup (+0xC9) also
+// +0x4F4 = 0x1F and +0x4E8 | 0x200 (the map's dumpsters are not script pickups); then SetRotation(0, 0, heading) and
+// SetPos(the pickup's position).
+void Pickups::setAsDumpster(Game& g, Pickup& p, int16_t heading) {
+    p.dumpster = true;
+    p.prop = createProp(g, p.type == Dumpster ? 0xC8 : 0x3F, p.cell, p.pos, heading);
+    p.heading = (uint16_t)heading;
+}
+
+// cBasePickup::IsPlayerNearDumpster: gPlayers[0] (the player, cPlayer +0x50) within 4 units across (x unsigned, y and
+// z by the vector compare against xmmword_468CA0: -0x4001 < dy < 0x4001, -0x8001 < dz < 0x8001) and in front of the
+// dumpster: (heading + ATan2(player x - x, y - player y) - 0x4000) & 0xFFFF above 0x8000. Then the same for gPlayers[1],
+// which the port does not have (one cPlayer), so it is 2: nobody.
+int Pickups::nearDumpster(const Game& g, const Pickup& p) const {
+    int32_t at[3];
+    g.focus(at);
+    const int32_t dx = (int32_t)((uint32_t)p.pos[0] - (uint32_t)at[0]);
+    if ((uint32_t)dx + 0x4000u > 0x8000u) return 2;
+    const int32_t dy = (int32_t)((uint32_t)p.pos[1] - (uint32_t)at[1]);
+    const int32_t dz = (int32_t)((uint32_t)p.pos[2] - (uint32_t)at[2]);
+    if (!(dy > -0x4001 && dz > -0x8001 && dy < 0x4001 && dz < 0x8001)) return 2;
+    const int a = atan2Turn((int32_t)(0u - (uint32_t)dx), dy);
+    if (((uint32_t)p.heading + (uint32_t)a - 0x4000u & 0xFFFFu) > 0x8000u) return 0;
+    return 2;
+}
+
+// cBasePickup::Process in state 0 for a dumpster (+0xCA). Nobody near (IsPlayerNearDumpster 2): a script pickup (+0xC9)
+// not hidden (+0x38 clear) goes, +0xC0 = 4 (no fade: it is a dumpster). The player near: nothing while the dumpsters
+// are locked (gPickupManager +0x190). With the player (gPlayers[id]) neither arrested nor dead (+0x1108 bit 31), on foot
+// (cPed::Vehicle), the dumpster's prop there (+0x98), no trip skip or replay message and no taxi trip (the port has none
+// of them) and not getting into a car (IsOn<cGetInVehiclePlayer> on thread 0): the help. The help showing is
+// 0x36E (UnicodeStrcmp with the global text): ResetCurrentHelpTimer; else DisplayHelp(0x36E, font 0, 10 frames, shown
+// now, the queue cleared; no callback, a cPersistentCallBack of no script). Otherwise the help 0x36E showing is deleted.
+// (cPlayer::ControlWrapper is called and its result not used.)
+// Not ported: the search, cDumpsterManager::LaunchDumpster when the help box is touched (cPlayer::IsInControl and
+// HUDText::IsTextBoxBeingTouched; SetHeading(the prop's cEntity::Heading) and SetTextBoxTouchedRequired(false) first),
+// +0xCE (cBasePickup::SetAsDumpsterCollected, from cDumpsterManager::CollectPickUp) collecting it for +0xCC, and state 3
+// (the dumpster opened: CreateDynamicProp(0xC9 or 0x50) for its prop, gDumpsterManager's pickup let go): it needs
+// Gui::cDumpsterWeaponStashApp, which the port does not have (nor gDumpsterManager, whose +0 launched flag, which also
+// holds the help back, is never set).
+// Not ported: cIPhonePad::ActivateControllerInstructions(1, 5.0) and HUDText::SetTextBoxTouchedRequired(true) with the
+// help shown (the port has no on-screen controller instructions, nor a help box to touch).
+void Pickups::dumpsterFrame(Game& g, Pickup& p) {
+    if (nearDumpster(g, p) == 2) {
+        if (p.scriptOwned && !p.hidden) p.state = 4;
+        return;
+    }
+    if (dumpstersLocked) return;
+    const std::u16string text = g.mainText(kSearchHelp);
+    auto showing = [&] {
+        const std::u16string* help = g.hudText.currentHelp();
+        return help && *help == text;
+    };
+    const bool gettingIn = g.task.op == Game::CarTask::GotoDoor || g.task.op == Game::CarTask::OpenDoor ||
+                           g.task.op == Game::CarTask::SlideIn;
+    if (g.player.dead || g.arrested() || g.playerCar >= 0 || !p.prop || gettingIn) {
+        if (showing()) g.hudText.deleteCurrentHelp();
+        return;
+    }
+    if (showing()) g.hudText.resetCurrentHelpTimer();
+    else g.hudText.displayHelp(text, 0xA, true, true);
 }
 
 void Pickups::lionReset() {   // cPickupLuckLion::Reset: no trails, the swirl from the start, no lion collected
@@ -94,6 +193,7 @@ void Pickups::releaseLionTrails() {   // ReleaseTrail of each of gLionTrailIDs (
 // Not ported: CWaterCannons::RemoveAnyAudioEntitys of the lion's audio id (+0x72): the port has no CWaterCannons pool
 // (see collectingFrame).
 void Pickups::destroyed(const Pickup& p) {
+    if (p.dumpster && (p.scriptOwned || p.state != 4)) destroyProp(p.prop);   // cBasePickup::Destroy's, for a dumpster
     if (p.type != LuckLion) return;
     releaseLionTrails();
     lionCollectDelay_ = 0x1E;
@@ -141,6 +241,15 @@ Pickups::Pickup* Pickups::add(int type, const int32_t pos[3], int amount, int16_
     } else if (type == LuckLion) {   // (addLion's)
         p.texture = 0xF;
         p.colour = 0x7FE0;
+    } else if (type == Dumpster) {
+        // cPickupRandomStuff::cPickupRandomStuff(pos, player): cBasePickup(pos, 0x21, colour 0x7FFF, texture 0xF) with no
+        // amount or lifetime; +0xD4 = Rand32NonCritical(10), drawn again while it is 9 and mission 0x3B3 is not passed
+        p.texture = 0xF;
+        p.colour = 0x7FFF;
+        amount = 0;
+        lifetime = -1;
+        do p.randomStuff = Rand32NonCritical(0xA);
+        while (p.randomStuff == 9 && !TheGame().saveGame.isMissionPassed(kMission3B3));
     } else {
         const TypeInfo info = typeInfo(type);
         if (info.texture < 0) return nullptr;   // dumpsters, random stuff, luck lions and script pickups
@@ -195,6 +304,7 @@ bool Pickups::forceFree() {   // cPickupManager::ForceFreePickup: the active dro
 
 void Pickups::setState(Pickup& p, uint8_t state) {   // cBasePickup::SetState
     p.state = state;
+    if (p.dumpster) return;   // (+0xCA: a dumpster does not fade)
     if ((state == 4 || state == 1) && !p.fade) p.fade = 1;
 }
 
@@ -209,20 +319,36 @@ bool Pickups::addToCollected(const Pickup& p) {   // cCollectedAmbientPickupStor
     return true;
 }
 
-void Pickups::loadCell(Game& g, int cx, int cy) {   // cPickupManager::LoadPickupGridCell
+// cPickupManager::LoadPickupGridCell: each placement of the sector. One with flag 0x40 needs the story flags (the save
+// game's script section, GetScriptSectionOfSaveGame, +0x64 & 0x3000; clear in a new game). One the collected list holds (the same x, y and type)
+// is not made again; in a dumpster (flag 0x80) it leaves the open dumpster, CreateDynamicProp(0xC9 for type 33, else
+// 0x50) with +0x6E | 0x100, SetRotation(0, 0, parameter x 0x38E) and SetPos. Otherwise AddPickup(type, the position, the
+// amount, no lifetime, the player), and one of type 33 or with flag 0x80 SetAsDumpster(parameter x 0x38E).
+void Pickups::loadCell(Game& g, int cx, int cy) {
     const auto* placements = g.collision.pickups(cx, cy);
     if (!placements) return;
-    for (const Collision::PickupPlacement& d : *placements) {
-        if (d.flags & 0x40) continue;   // needs the story flag (save game +0x64 & 0x3000), not set in a new game
-        const int type = d.flags & 0x3F;
-        if (d.flags & 0x80 || type == Dumpster) continue;   // dumpsters are not ported
-        bool taken = false;
-        for (const Collected& c : collected_)
-            taken |= c.active && c.x == d.x && c.y == d.y && c.type == type;
-        if (taken) continue;
-        const int32_t at[3] = {d.x, d.y, d.z};
-        if (Pickup* p = type == LuckLion ? addLion(g, at, d.amount) : add(type, at, d.amount, -1)) p->ambient = true;
+    const uint8_t* script = g.saveGame.data() + SaveGame::kScript;
+    const uint32_t story = (uint32_t)script[0x64] | (uint32_t)script[0x65] << 8 | (uint32_t)script[0x66] << 16 |
+                           (uint32_t)script[0x67] << 24;
+    for (const Collision::PickupPlacement& d : *placements) loadPlacement(g, d, cx * 100 + cy, story & 0x3000);
+}
+
+void Pickups::loadPlacement(Game& g, const Collision::PickupPlacement& d, int cell, uint32_t story) {
+    if (d.flags & 0x40 && !story) return;
+    const int type = d.flags & 0x3F;
+    const int16_t heading = (int16_t)(d.param * 0x38E);   // (MUL, then a short)
+    bool taken = false;
+    for (const Collected& c : collected_)
+        taken |= c.active && c.x == d.x && c.y == d.y && c.type == type;
+    const int32_t at[3] = {d.x, d.y, d.z};
+    if (taken) {
+        if (d.flags & 0x80) createProp(g, type == Dumpster ? 0xC9 : 0x50, cell, at, heading);
+        return;
     }
+    Pickup* p = type == LuckLion ? addLion(g, at, d.amount) : add(type, at, d.amount, -1);
+    if (!p) return;
+    p->ambient = true;
+    if (type == Dumpster || d.flags & 0x80) setAsDumpster(g, *p, heading);
 }
 
 int Pickups::touching(const Game& g, const Pickup& p) const {   // cBasePickup::IsTouchingPlayer
@@ -322,7 +448,7 @@ bool Pickups::eligible(const Game& g, const Pickup& p) const {
 int Pickups::getWorld(int index, CtwWorldPickup* out) const {
     if (!out || out->size < sizeof(*out) || index < 0) return 0;
     for (const Pickup& p : pickups_) {
-        if (p.state != 0) continue;
+        if (p.state != 0 || p.dumpster) continue;   // (what a dumpster holds is not a pickup on the ground)
         if (index-- != 0) continue;
         *out = {}; out->size = sizeof(*out); out->id = p.uid; out->type = p.type;
         out->amount = p.amount; std::copy(p.pos, p.pos + 3, out->position); out->in_vehicle = p.inVehicle;
@@ -363,7 +489,7 @@ uint32_t Pickups::takeWorldClaim(const Game& g) const {
 int Pickups::claimWorld(Game& g, uint32_t id, const int32_t pos[3], int inVehicle, CtwWorldPickup* out) {
     if (g.multiplayerWorld.role() != CTW_MULTIPLAYER_HOST || !pos || !out || out->size < sizeof(*out)) return 0;
     for (Pickup& p : pickups_) {
-        if (p.uid != id || p.state != 0 || (inVehicle && !p.inVehicle)) continue;
+        if (p.uid != id || p.state != 0 || p.dumpster || (inVehicle && !p.inVehicle)) continue;
         const int64_t reach = inVehicle ? 0x4000 : 0x2000, height = inVehicle ? 0x8000 : 0x4000;
         if (std::abs((int64_t)pos[0] - p.pos[0]) > reach || std::abs((int64_t)pos[1] - p.pos[1]) > reach ||
             std::abs((int64_t)pos[2] - p.pos[2]) > height) return 0;
@@ -388,6 +514,10 @@ int Pickups::grantWorld(Game& g, const CtwWorldPickup* s) {
 void Pickups::process(Game& g, Pickup& p) {   // cBasePickup::Process
     switch (p.state) {
     case 0: {
+        if (p.dumpster) {
+            dumpsterFrame(g, p);
+            break;
+        }
         p.fade = 0;
         if (touching(g, p) == 2) {
             if (p.timer >= 1) {   // a dropped pickup's lifetime
@@ -433,6 +563,8 @@ void Pickups::update(Game& g) {
                                       if (gone) destroyed(p);
                                       return gone;
                                   }), pickups_.end());
+    for (size_t i = props_.size(); i-- > 0;)   // the sector's dumpsters with it
+        if (!now.count(props_[i].cell)) destroyProp(props_[i].key);
     for (int k : now)
         if (!cells_.count(k)) loadCell(g, k / 100, k % 100);
     cells_ = std::move(now);
@@ -581,6 +713,7 @@ void Pickups::render(Game& g, const WorldCamera& cam) {   // cBasePickup::Manage
         const float M[16] = {s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, p.pos[0] / 4096.f, p.pos[1] / 4096.f, p.pos[2] / 4096.f, 1};
         PropLibrary::drawModel(*m, M);
     }
+    for (const DumpsterProp& d : props_) g.props.draw(d.prop);   // the dumpsters (cPhysical::Render)
     int texture = 0;
     uint16_t rect[4];
     if (!Assets_PickupSprite(0, texture, rect)) return;
@@ -599,6 +732,7 @@ void Pickups::render(Game& g, const WorldCamera& cam) {   // cBasePickup::Manage
     for (const Pickup& p : pickups_) {
         if (p.state != 0 && p.fade < 1) continue;
         if (p.type == LuckLion) continue;   // (the lion's Render draws nothing, its ManagedRender the sparkles below)
+        if (p.dumpster) continue;           // (ManagedRender draws nothing for a dumpster, +0xCA)
         if (!Assets_PickupSprite(p.texture, texture, rect) || !rect[3]) continue;
         uint16_t colour;
         uint32_t alpha = 255;

@@ -36,6 +36,18 @@ struct ParticlesTestAccess {
 };
 struct PickupsTestAccess {
     static Pickups::Pickup* lion(Game& g, const int32_t pos[3], int id) { return g.pickups.addLion(g, pos, id); }
+    static void place(Game& g, const Collision::PickupPlacement& d) {   // a placement of the player's sector
+        int cx, cy;
+        Collision::cellOfPos(d.x, d.y, cx, cy);
+        g.pickups.loadPlacement(g, d, cx * 100 + cy, 0);
+    }
+    static void collected(Game& g, const int32_t pos[3], int type) {   // taken from the map, respawning
+        Pickups::Pickup p;
+        std::copy(pos, pos + 3, p.pos);
+        p.type = type;
+        p.timer = 0x4650;
+        g.pickups.addToCollected(p);
+    }
 };
 
 int main() {
@@ -378,6 +390,83 @@ int main() {
         check(e.collectingFrames() == 128, "the frames count while a particle is alive");
         e.addParticle(true);
         check(ParticlesTestAccess::newest(e).size == 2863, "after 128 frames collected a new particle is a unit smaller");
+    }
+    {   // dumpsters: the map's pickups in their props, not taken by touch, and the search help in front of one
+        Game& g = TheGame();
+        g.pickups.reset();
+        g.money = 0;
+        g.player.dead = false;
+        g.player.pos[0] = 8 * 4096;
+        g.player.pos[1] = -4096;   // one unit south of the money dumpster below
+        g.player.pos[2] = 0;
+        const std::u16string search = u"search the dumpster";
+        GameTestAccess::text(g, 0x36E, search);
+        check(g.pickups.dumpstersLocked, "a new game's dumpsters are locked");
+        uint32_t seed = 1;   // a seed whose first draw of ten is 9
+        for (RandInit(seed); Rand32NonCritical(10) != 9 && seed < 100000; RandInit(++seed)) {}
+        RandInit(seed);
+        uint32_t held = 9;
+        while (held == 9) held = Rand32NonCritical(10);
+        const uint32_t next = Rand32NonCritical(0);
+        RandInit(seed);
+        PickupsTestAccess::place(g, {0, 0x21, 2, 0, 0, 0});   // random stuff, heading 2 x 0x38E
+        check(g.pickups.list().size() == 1 && g.pickups.dumpsterProps().size() == 1, "the random stuff is placed with its dumpster");
+        const Pickups::Pickup& stuff = g.pickups.list()[0];
+        check(stuff.type == Pickups::Dumpster && stuff.texture == 0xF && stuff.colour == 0x7FFF && stuff.dumpster &&
+              stuff.heading == 0x71C && stuff.timer == -1, "random stuff: texture 0xF, white, in a dumpster turned by 0x71C");
+        const Collision::Prop& closed = g.pickups.dumpsterProps()[0].prop;
+        check(closed.prop == 0xC8 && closed.heading == 0x71C && closed.x == 0 && stuff.prop == g.pickups.dumpsterProps()[0].key,
+              "its dumpster is prop 0xC8 at the pickup, at its heading");
+        check(stuff.randomStuff == held && Rand32NonCritical(0) == next,
+              "what it holds is drawn again while it is 9 and mission 0x3B3 is not passed");
+        g.saveGame.setMissionPassed(39, SaveGame::kPassed);   // mission 0x3B3
+        RandInit(seed);
+        PickupsTestAccess::place(g, {0, 0x21, 0, 0, 0x2000, 0});
+        check(g.pickups.list().size() == 2 && g.pickups.list()[1].randomStuff == 9, "with mission 0x3B3 passed it may be 9");
+        g.saveGame.setMissionPassed(39, 0);
+        PickupsTestAccess::place(g, {50, 0x80, 0, 8 * 4096, 0, 0});   // money in a dumpster
+        check(g.pickups.list().size() == 3 && g.pickups.list()[2].dumpster && g.pickups.dumpsterProps().size() == 3 &&
+              g.pickups.dumpsterProps()[2].prop.prop == 0x3F && g.pickups.dumpsterProps()[2].prop.heading == 0,
+              "any pickup with flag 0x80 lies in a dumpster, prop 0x3F");
+        g.pickups.update(g);
+        check(g.pickups.list().size() == 3 && g.pickups.list()[2].state == 0 && g.money == 0,
+              "what a dumpster holds is not collected by touch");
+        check(!g.hudText.help().findInQueue(search), "while the dumpsters are locked no help");
+        g.saveGame.setMissionPassed(ActStructure::kMission3B2, SaveGame::kPassed);
+        g.actStructure.update(g);   // (no mission: ResetWorldDefaults)
+        check(!g.pickups.dumpstersLocked, "with mission 0x3B2 passed ResetWorldDefaults unlocks the dumpsters");
+        g.pickups.update(g);
+        const HudText::HudString* help = g.hudText.help().findInQueue(search);
+        check(help && help->frames == 0xA && g.money == 0, "in front of a dumpster the help 0x36E, for ten frames");
+        g.hudText.clearHelp();
+        g.player.pos[1] = 4096;   // north of it: behind the dumpster
+        g.pickups.update(g);
+        check(!g.hudText.help().findInQueue(search), "behind a dumpster no help");
+        g.player.pos[1] = -4096;
+        g.player.dead = true;
+        g.pickups.update(g);
+        check(!g.hudText.help().findInQueue(search), "nor for a dead player");
+        g.player.dead = false;
+        g.saveGame.setMissionPassed(ActStructure::kMission3B2, 0);
+        g.actStructure.update(g);
+        check(g.pickups.dumpstersLocked, "and locked again without it");
+        const int32_t taken[3] = {0, 0x6000, 0};
+        PickupsTestAccess::collected(g, taken, 0);
+        PickupsTestAccess::place(g, {50, 0x80, 4, 0, 0x6000, 0});
+        check(g.pickups.list().size() == 3 && g.pickups.dumpsterProps().size() == 4 &&
+              g.pickups.dumpsterProps()[3].prop.prop == 0x50 && g.pickups.dumpsterProps()[3].prop.heading == 4 * 0x38E,
+              "a dumpster's pickup in the collected list leaves the open dumpster, prop 0x50");
+        PickupsTestAccess::collected(g, taken, 0x21);
+        PickupsTestAccess::place(g, {0, 0x21, 0, 0, 0x6000, 0});
+        check(g.pickups.dumpsterProps().size() == 4, "random stuff without flag 0x80 in the list leaves nothing");
+        PickupsTestAccess::place(g, {0, 0xA1, 0, 0, 0x6000, 0});
+        check(g.pickups.dumpsterProps().size() == 5 && g.pickups.dumpsterProps()[4].prop.prop == 0xC9,
+              "random stuff with flag 0x80 leaves prop 0xC9");
+        g.player.pos[0] = 1000 * 4096;   // far away: the sectors go
+        g.pickups.update(g);
+        check(g.pickups.list().empty() && g.pickups.dumpsterProps().empty(), "the dumpsters go with their sector");
+        g.player.pos[0] = g.player.pos[1] = 0;
+        g.pickups.reset();
     }
     if (!failures) std::puts("PASS: money, cash meter, pickups and dropped goodies");
     return failures ? 1 : 0;

@@ -30,12 +30,23 @@
 // negated, the weather is forced to the lightning colours (7) with a strike started, sound 0x249 plays, the stats count
 // it and the help text is 0x36F for the first lion, 0x370 for the second.
 //
-// Not ported: dumpsters (sSectorPickupData flag 0x80 and type 33), cPickupRandomStuff, other script pickup types; a
-// weapon that would replace a different one in its slot waits for the phone's "touch to swap" box, which the port does
-// not have, so it stays where it is.
+// Dumpsters: a map pickup with flag 0x80 (any type), or of type 33 (cPickupRandomStuff: Rand32NonCritical(10) picks what
+// it holds, 9 only once mission 0x3B3 is passed), lies in a dumpster (SetAsDumpster): a dynamic prop (model 0xC8 for
+// type 33, else 0x3F) turned by the placement's parameter x 0x38E, with the pickup's sprite not drawn and not
+// collected by touch. One taken from the map (in the collected list) leaves an open dumpster (0xC9, else 0x50).
+// While dumpsters are unlocked (cPickupManager +0x190: locked at Reset, unlocked by ResetWorldDefaults once mission
+// 0x3B2 is passed) the player on foot in front of one (IsPlayerNearDumpster) gets the help text 0x36E.
+//
+// Not ported: searching a dumpster, from touching that help box (HUDText::IsTextBoxBeingTouched) on: cDumpsterManager
+// (LaunchDumpster, ScriptPlayer::SetDumpsterStart) and the PDA app it runs, Gui::cDumpsterWeaponStashApp, which gives
+// what the dumpster holds (cDumpsterManager::CollectPickUp) and opens or closes it (cBasePickup::CloseDumpster): the
+// port has no cDumpsterWeaponStashApp. Other script pickup types are not ported either; a weapon that would replace a
+// different one in its slot waits for the phone's "touch to swap" box, which the port does not have, so it stays where
+// it is.
 #pragma once
 #include <cstdint>
 #include "ctw_types.h"
+#include "world/collision.h"
 #include <set>
 #include <vector>
 
@@ -70,8 +81,16 @@ public:
         bool statue = false;          // +0x98: the lion's statue, a dynamic prop of model 0xCD
         bool statueShown = false;     // the statue is in the world (cEntity::Destroy takes it out)
         int32_t statueScale = 0x1000; // its matrix: MakeScale(statueScale) at the lion's position
+        bool dumpster = false;        // +0xCA: in a dumpster (SetAsDumpster)
+        uint16_t heading = 0;         // +0xC4: the dumpster's heading
+        uint32_t prop = 0;            // +0x98: the dumpster's dynamic prop (its key in dumpsterProps(); 0 none)
+        uint32_t randomStuff = 0;     // cPickupRandomStuff +0xD4: what the dumpster holds
     };
     static constexpr int kLionStatueModel = 0xCD;   // the statue's ePropModel
+    // a dynamic prop the pickups make (cDynamicPropManager::CreateDynamicProp): a dumpster, an entity of its sector
+    struct DumpsterProp { uint32_t key; int cell; Collision::Prop prop; };
+    const std::vector<DumpsterProp>& dumpsterProps() const { return props_; }
+    bool dumpstersLocked = true;                     // +0x190 (WorldImpl::LockAllPickupDumpsters)
 
     void setShared(bool shared) { shared_ = shared; }
     void reset();                                   // cPickupManager::Reset
@@ -126,6 +145,17 @@ private:
     Pickup* addLion(Game& g, const int32_t pos[3], int id);   // AddPickup's case 34
     void destroyed(const Pickup& p);                 // what a pickup's destructor does with the shared state
     void loadCell(Game& g, int cx, int cy);          // LoadPickupGridCell
+    // LoadPickupGridCell's loop body (story: the save's script section +0x64 & 0x3000)
+    void loadPlacement(Game& g, const Collision::PickupPlacement& d, int cell, uint32_t story);
+    // CreateDynamicProp(model, cell), then through its vtable SetRotation(0, 0, heading) and SetPos(pos): the key
+    uint32_t createProp(Game& g, int model, int cell, const int32_t pos[3], int16_t heading);
+    void destroyProp(uint32_t key);                  // cDynamicProp::Destroy (through the prop's vtable)
+    void setAsDumpster(Game& g, Pickup& p, int16_t heading);   // cBasePickup::SetAsDumpster
+    int nearDumpster(const Game& g, const Pickup& p) const;    // IsPlayerNearDumpster: 0 the player, 2 nobody
+    void dumpsterFrame(Game& g, Pickup& p);          // cBasePickup::Process, state 0, for a dumpster
+    std::vector<DumpsterProp> props_;
+    uint32_t nextProp_ = 1;
+    Collision* propCollision_ = nullptr;             // the collision the props' shapes are in
     bool addToCollected(const Pickup& p);            // AddToAmbientCollectedList
     bool forceFree();                                // ForceFreePickup
     int touching(const Game& g, const Pickup& p) const;   // IsTouchingPlayer: 0 the player, 2 nobody
