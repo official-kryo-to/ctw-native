@@ -1038,7 +1038,9 @@ void Pedestrians::update(Game& g) {
         p.movementPrepared = false;
         p.wantsMovement = false;
         if (p.puppet.on) { p.body.obstacles = still; puppetStep(g, p); continue; }
-        if (p.script.on) scriptOrders(g, p);
+        // (cAITaskHub::Process runs the hub's current thread: while thread 2's cDazed is it, the orders' threads 0 and 1
+        // wait, their pending orders too)
+        if (p.script.on && !p.dazed.on) scriptOrders(g, p);
         if(p.vehicle) { updateOccupant(g,p); continue; }
         p.body.obstacles = still;
         bool beginDazed = false;
@@ -1051,6 +1053,7 @@ void Pedestrians::update(Game& g) {
         else if (p.script.on) scriptStep(g, p);
         else if (!policeStep(g, p)) wander(g, p);
         if (beginDazed) {   // cAITaskThread::OnSleep for thread 0, then BeginPending on thread 2
+            if (p.script.on) scriptSleep(p);
             p.dazed.cur = p.dazed.next;
             p.dazed.on = true;
             p.dazed.pending = false;
@@ -1491,6 +1494,25 @@ void Pedestrians::scriptOrders(Game& g, Ped& p) {
     if (s.cur.kind == Ped::Script::Order::ExitVehicle) s.cur = {};
 }
 
+// cAITaskThread::OnSleep for a mission ped's thread 0, when thread 2's cDazed takes the hub from it (cAITaskHub::Process:
+// thread 2 has the highest pending order, the running thread's task has its frame with the sleep request, sTaskIn +0x22,
+// which none of the orders' tasks reads). With an order pending, the running one is deleted. Otherwise the running
+// order is put back as the pending one, to begin again (cAITaskThread::BeginPending, processed that frame) once the
+// cDazed is done and deleted: the first task of its chain that is not auxiliary (IsAuxiliaryTask, vtable +0x50: true for
+// cTargetHarness alone) is Reset (vtable +0x20) and its sub-task deleted (iAITask::DeleteSubTask): the goto's
+// (cGotoTargetOnFootStraightLine::Reset does nothing; its sub-task is ClearedVehicle's cExitCar), cKill's (cKill::Reset:
+// +0x38 back to 2; cStandStillAndFire deleted, its OnDelete iAITask's) and cIdle's (cIdle::Reset does nothing). An order
+// the script gives meanwhile replaces the slept one (cAITaskThread::AddPending, replacing).
+// Not ported: cAITaskThread::OnSleep for thread 1 (daze refuses a ped rolling out of its vehicle) and the sleep of thread
+// 0 under a damage response's cAnimation (the port's mission peds keep their orders through a reaction).
+void Pedestrians::scriptSleep(Ped& p) {
+    auto& s = p.script;
+    if (s.pending.kind == Ped::Script::Order::None) s.pending = s.cur;
+    s.cur = {};
+    s.exit = {};
+    s.kill = {};
+}
+
 // sVirtYoke::ConstrainWalkSpeed(min, max) on the yoke's rate limits: +0xAE is the least rate, +0xAD the most (the port's
 // Player::Input.maxLevel; its level_ is the ePedMoveRate itself: 0 standing, 1 walk, 2 run, 3 sprint, as wander's walk
 // at 1 and a jogger's run at 2 have it). A least rate of 3 asks for the sprint (+0x6B).
@@ -1816,13 +1838,15 @@ void Pedestrians::puppetStep(Game& g, Ped& p) {
 // (cAITaskHub::Add, cAITaskThread::AddPending: with an order already pending the new one replaces it, or is refused).
 // cDazed::cDazed: +0x1C the ped's heading (-ATan2(-x, y) of its facing), +0x1E the damage (a halfword), +0x18 1 (its entity
 // is the ped, ClassId 0x35, so cDazed::Process never calls ChooseVehicleDriverReaction), +0x21 cPed::IsOnFire (vtable
-// +0x1E0). Its source (+0x28) is read by nothing.
-// Not ported: cPed::Daze for a mission ped (its orders run on the port's threads 0 and 1, which have no thread 2) and for
-// a puppet (moved by its mod). For a dead ped (a lethal fire point), cPed::Daze's order replaces the death's cAnimation
+// +0x1E0). Its source (+0x28) is read by nothing. A mission ped takes it as an ambient one does: thread 2 is above its
+// orders' threads 0 and 1 (scriptSleep).
+// Not ported: cPed::Daze for a puppet (moved by its mod) and for a mission ped rolling out of its vehicle (thread 1's
+// cRollOutOfVehicle: its sleep deletes the roll's cAnimation, which the port's roll is not, and JumpLikeWoo then ends
+// the task). For a dead ped (a lethal fire point), cPed::Daze's order replaces the death's cAnimation
 // and the cDazed it begins ends at once: the original then draws the body by cPed::RenderDead, which the port does not
 // have, so the port keeps the fall.
 bool Pedestrians::daze(Game& g, Ped& p, uint32_t damage, bool replace) {
-    if (p.script.on || p.puppet.on || p.vehicle || p.body.dead) return false;
+    if (p.puppet.on || p.vehicle || p.body.dead || p.script.dive.state != Ped::Script::Dive::None) return false;
     auto& d = p.dazed;
     if (d.pending && !replace) return false;
     d.next = {};
@@ -1836,7 +1860,7 @@ bool Pedestrians::daze(Game& g, Ped& p, uint32_t damage, bool replace) {
 
 // cAITaskHub::Process for a ped with a cDazed on thread 2. A pending cDazed: the running task has this frame, the
 // stopped one with the stop request (sTaskIn +0x20: a cDazed it replaces, or a cAnimation of thread 2) and then deleted,
-// the sleeping one (thread 0: the wander, the police) as it is; the new cDazed is processed from the next frame
+// the sleeping one (thread 0: the wander, the police) as it is, a mission ped's order by scriptSleep; the new cDazed is processed from the next frame
 // (BeginPending). Then cDazed::Process each frame until it is done; thread 0's task comes back the frame after.
 // A damage response (cPed::ApplyDamageResponse orders its cAnimation on thread 2, replacing) ends the cDazed, unless
 // iAITask::FindTask finds the cDazed's own cAnimation, which refuses it (Player::applyDamageResponse sees it
@@ -1861,6 +1885,9 @@ bool Pedestrians::dazedThread(Game& g, Ped& p, bool& begin) {
             p.body.actReaction(&g.pedSprites, vehicleAbove(g, p.body), Fires_PedOnFire(g, p.uid), g.view.pos);
             p.body.resetReaction();
             p.movementPrepared = true;
+            // (thread 0 slept when the cAnimation took the hub; the port's mission ped kept its orders through the
+            // reaction, so they sleep here)
+            if (p.script.on) scriptSleep(p);
         } else {
             begin = true;
             return false;

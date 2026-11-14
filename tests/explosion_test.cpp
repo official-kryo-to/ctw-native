@@ -421,6 +421,71 @@ static void dazedPeds() {
     check(ran && moving, "a burning ped runs about (2 to 5 of Rand16Critical(6))");
 }
 
+// A mission ped's daze: thread 2's cDazed puts its goto to sleep (back to pending) and the goto begins again after it
+static void dazedMissionPed() {
+    using Order = Pedestrians::Ped::Script::Order;
+    const int32_t at[3] = {origin[0] + 3 * 4096, origin[1], origin[2]};
+    const int32_t goal[3] = {origin[0] + 23 * 4096, origin[1], 0};
+    RandInit(3);
+    Game g;
+    move(g.player, 0);
+    const uint32_t uid = g.peds.createMissionPed(g, 1, at);
+    // (no weapon manager: with this file's synthetic weapon tables a ped's weapon frame keeps it from walking)
+    g.peds.find(uid)->script.weapons.reset();
+    g.peds.setGoTo(*g.peds.find(uid), goal);
+    g.peds.update(g);
+    Pedestrians::Ped* p = g.peds.find(uid);
+    check(p && p->script.cur.kind == Order::GoTo, "the mission ped's goto begins");
+    GameTestAccess::flash(g);
+    GameTestAccess::process(g);
+    p = g.peds.find(uid);
+    check(p && p->dazed.pending && p->dazed.next.timer > 240 && p->dazed.next.timer <= 250, "a flash bang dazes a mission ped");
+    const uint16_t timer = p ? p->dazed.next.timer : 0;
+    g.peds.update(g);
+    p = g.peds.find(uid);
+    check(p && p->dazed.on && p->script.cur.kind == Order::None && p->script.pending.kind == Order::GoTo &&
+          p->script.pending.point[0] == goal[0], "the goto has its frame, then sleeps: it is the pending order again");
+    int updates = 1;
+    while (p && updates < timer + 4) {
+        g.peds.update(g);
+        ++updates;
+        p = g.peds.find(uid);
+        if (!p || !Pedestrians::dazed(*p)) break;
+        check(p->script.cur.kind == Order::None && p->script.pending.kind == Order::GoTo,
+              "while the cDazed has the hub the pending goto waits");
+    }
+    check(p && !Pedestrians::dazed(*p) && p->script.cur.kind == Order::None && p->script.pending.kind == Order::GoTo,
+          "the daze ends with the goto still pending");
+    const int32_t x = p ? p->body.pos[0] : 0;
+    g.peds.update(g);
+    p = g.peds.find(uid);
+    check(p && p->script.cur.kind == Order::GoTo && p->script.pending.kind == Order::None,
+          "the frame after, the slept goto begins again");
+    for (int i = 0; i < 30; ++i) g.peds.update(g);
+    p = g.peds.find(uid);
+    check(p && p->body.pos[0] > x + 4096, "and the ped walks on to its point");
+
+    // an order given during the daze replaces the slept one
+    RandInit(3);
+    Game h;
+    move(h.player, 0);
+    const uint32_t other = h.peds.createMissionPed(h, 1, at);
+    h.peds.find(other)->script.weapons.reset();
+    h.peds.setGoTo(*h.peds.find(other), goal);
+    h.peds.update(h);
+    GameTestAccess::flash(h);
+    GameTestAccess::process(h);
+    h.peds.update(h);
+    h.peds.update(h);
+    const int32_t back[3] = {origin[0] - 17 * 4096, origin[1], 0};
+    h.peds.setGoTo(*h.peds.find(other), back);
+    for (int i = 0; i < 260 && Pedestrians::dazed(*h.peds.find(other)); ++i) h.peds.update(h);
+    h.peds.update(h);
+    p = h.peds.find(other);
+    check(p && p->script.cur.kind == Order::GoTo && p->script.cur.point[0] == back[0],
+          "a goto the script gives during the daze replaces the slept one");
+}
+
 static void duplicateSuppression() {
     Game ordinary; ordinary.addPropExplosion(origin); ordinary.addPropExplosion(origin);
     check(GameTestAccess::count(ordinary)==2,"native Reset leaves radius suppression off by default");
@@ -487,7 +552,7 @@ int main() {
         f.write((const char*)table.defaultAmmo,sizeof table.defaultAmmo); f.write((const char*)table.traceLife,sizeof table.traceLife);
     }
     check(Weapons_Init(dir.string()),"synthetic blast weapon table loads");
-    RandInit(0); arithmetic(); pedestrians(); vehicles(); queues(); propHealth(); flashBang(); dazeAnimations(); dazedPeds(); duplicateSuppression();
+    RandInit(0); arithmetic(); pedestrians(); vehicles(); queues(); propHealth(); flashBang(); dazeAnimations(); dazedPeds(); dazedMissionPed(); duplicateSuppression();
     fs::remove_all(dir);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

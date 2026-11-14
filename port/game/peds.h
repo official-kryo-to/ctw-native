@@ -338,6 +338,7 @@ private:
     bool policeStep(Game& g, Ped& p);   // supported on-foot enforcer/arrest task branches (police.cpp)
     void scriptOrders(Game& g, Ped& p);   // cAITaskHub::Process for a mission ped: the pending order, the exit from a car
     void scriptStep(Game& g, Ped& p);     // the order's on-foot half: cGotoTargetOnFootStraightLine, cKill, cIdle
+    static void scriptSleep(Ped& p);      // cAITaskThread::OnSleep for thread 0: thread 2's cDazed takes the hub
     bool killOver(const Ped& p) const;    // cKill::Process's first tests: the target is gone or dead
     bool killStep(Game& g, Ped& p);       // cKill::Process on foot and the ped's aim; true: the fire is held
     // thread 2 with a cDazed: true when it took the frame; begin: the ped's own task has this frame, then the cDazed begins
