@@ -600,7 +600,7 @@ void createBullet(Game& g, Weapon& w, Player* shooter = nullptr, uint32_t uid = 
     if (w.type == 6) ++w.shots;
 }
 
-// cMeleeBasedWeapon::HitStuffHelper for the player: every ped within the weapon's range (and in sight) inside
+// cMeleeBasedWeapon::HitStuffHelper for the player: every ped within the weapon's range (the player's: in sight) inside
 // +-angle of the fire direction, measured to a point 2 units in front of it, takes pedDamage; a vehicle whose box
 // holds the point 2 units in front of the player takes vehicleDamage; a prop whose box holds it takes propDamage.
 void hitStuff(Game& g, Weapon& w, int16_t angle, int pedDamage, int vehicleDamage, int propDamage, int type,
@@ -621,8 +621,10 @@ void hitStuff(Game& g, Weapon& w, int16_t angle, int pedDamage, int vehicleDamag
     auto inRange = [&](const int32_t t[3]) {
         const int64_t dx = t[0] - a[0], dy = t[1] - a[1], dz = t[2] - a[2];
         if (range2 < dx * dx + dy * dy + dz * dz) return false;
+        // the line of sight (boxes), 2 units up, only when the attacker is the player (its ClassId 0x36); a ped's
+        // swing reaches through walls
         const int32_t s[3] = {a[0], a[1], a[2] + 0x2000}, e[3] = {t[0], t[1], t[2] + 0x2000};
-        if (g.collision.staticLine(s, e, 0x80000200)) return false;   // line of sight (boxes)
+        if (!shooter && g.collision.staticLine(s, e, 0x80000200)) return false;
         const int16_t to = atan2q(a[0] - (t[0] + 2 * f[0]), (t[1] + 2 * f[1]) - a[1]);
         const int16_t diff = (int16_t)(facing - to);
         return diff < angle && diff > -angle;

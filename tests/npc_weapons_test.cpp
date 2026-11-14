@@ -200,7 +200,8 @@ int main() {
         check(game.player.health == 127, "NPC melee respects the native facing cone");
         scene(game); game.player.pos[1] = 2 * 4096; CollisionTestAccess::wall(game.collision, 1); melee = Weapon(type);
         Weapons_NpcFrame(game, game.peds.peds[0].body, melee, true, 41);
-        check(game.player.health == 127, "NPC melee cannot reach through a wall");
+        // HitStuffHelper tests the line of sight only when the attacker is the player (ClassId 0x36)
+        check(game.player.health == 126, "NPC melee takes no line of sight: it reaches through a wall");
         scene(game); melee = Weapon(type); game.peds.peds.emplace_back();
         auto& bystander = game.peds.peds.back(); bystander.uid = 42; bystander.body.health = 5;
         bystander.body.pos[0] = bystander.body.pos[2] = 0; bystander.body.pos[1] = 2 * 4096;
