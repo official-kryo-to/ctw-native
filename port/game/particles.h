@@ -45,6 +45,9 @@ protected:
     uint8_t sprite_;
     bool billboard_;
     bool additive_ = false;                  // cEffectRenderable +0x11: emissive pass before ordinary alpha
+    // +0xD8 null (no texture of its own): ManagedRender maps every corner to the centre texel of the global sheet's
+    // sprite 0, so the quads are flat in that texel's colour times the particle's
+    bool centreTexel_ = false;
     std::vector<Particle> parts_;
     uint8_t next_ = 0;
     int alive_ = 0;
@@ -313,6 +316,26 @@ protected:
 private:
     Particle tmpl_{};
     bool init_ = false;
+};
+
+// cParticleEmitterShrapnel: the local general particle controller's 20 flat flakes (range 7). Its texture 0x1A is past
+// the sheet's 0x19, so the constructor skips the texture lookup (id - 0x1F40, 0xFFFFE0C0, and NewTextures at
+// 0xFFFFFFFFFFFF0600) and leaves +0x106 and +0xD8 as the base sets them: no texture of its own (sprite 0's centre texel). AddParticle throws one flake from pos along dir, jittered by +-0.1 (z 0.2 more), in the colour given,
+// alpha 29, no spin, sized by the throw's horizontal length unless a size is given; the base update moves it. A
+// flickering emitter (the constructor's flag) shows white one frame in three.
+class ShrapnelEmitter : public Emitter {
+public:
+    ShrapnelEmitter(const int32_t pos[3], int count, bool flicker)
+        : Emitter(pos, count, 0x70000, 0, false), flicker_(flicker) {
+        centreTexel_ = true;
+    }
+    void addParticle(const int32_t at[3], const int16_t dir[3], uint16_t colour, uint8_t life, int16_t size);
+protected:
+    void updateParticle(Particle& p) override;
+private:
+    Particle tmpl_{};
+    bool init_ = false;
+    bool flicker_;   // +0x108
 };
 
 // cParticleEmitterClouds (cClouds, FXImpl::CreateClouds): 20 white clouds, 0.8..1.2 wide at alpha 20, sprite 21,

@@ -114,6 +114,21 @@ namespace { GameplayTables g_gameplayTables; }
 const GameplayTables& TheGameplayTables() { return g_gameplayTables; }
 bool LoadGameplayTables(const std::string& dataDir) { return g_gameplayTables.load(dataDir + "/gameplay_tables.bin"); }
 
+bool VehicleTables::load(const std::string& path) {
+    *this = VehicleTables{};
+    std::istringstream file = openTable(path);
+    VehicleTables next;
+    if (!magic(file, "CTWVEH01") || !read(file, next.shrapnelVehicle, sizeof next.shrapnelVehicle) ||
+            !read(file, next.shrapnelColour, sizeof next.shrapnelColour) || !end(file)) return false;
+    next.loaded = true;
+    *this = next;
+    return true;
+}
+
+namespace { VehicleTables g_vehicleTables; }
+const VehicleTables& TheVehicleTables() { return g_vehicleTables; }
+bool LoadVehicleTables(const std::string& dataDir) { return g_vehicleTables.load(dataDir + "/vehicle_tables.bin"); }
+
 bool RadioTables::load(const std::string& path) {
     *this = RadioTables{};
     auto file = openTable(path);

@@ -52,6 +52,15 @@ bool LoadVehicleInfos(std::vector<VehicleInfo>& out) {
     return true;
 }
 
+bool LoadVehiclePalettes(std::vector<uint8_t>& out) {   // cVehicleInfoManager::Init: Load(gGameDir[5])
+    std::vector<uint8_t> dir;
+    uint16_t gd[28];
+    out.clear();
+    if (!Assets_Pak().read(0, dir) || dir.size() < sizeof gd) return false;
+    memcpy(gd, dir.data(), sizeof gd);
+    return Assets_Pak().read(gd[5], out) && !out.empty();
+}
+
 // speed (units/s, 20.12) -> the engine code's km/h-like value (x 3.6, / 51.4)
 static int32_t speedUnits(int32_t speed) {
     int64_t t = ((int64_t)speed * 0x399900000LL) & (int64_t)0xFFFFFFFF00000000ULL;
@@ -70,6 +79,14 @@ void Vehicle::init(const VehicleInfo& info, int id, const int32_t p[3], int16_t 
     // in a crash, so riders may fall off bikes (an assumption) and never out of other vehicles
     canFallOff = bike_;
     palette = pal;
+    // cVehicle::cVehicle: +0x9A8 = 0xFFFF0000, then the first of the 54 vehicle ids (dword_4870EC) that is this one
+    // gives its shrapnel colour (word_487122)
+    shrapnelColour = 0xFFFF;
+    {
+        const VehicleTables& t = TheVehicleTables();
+        for (int i = 0; t.loaded && i < 54; ++i)   // (the game does not start without the table)
+            if (t.shrapnelVehicle[i] == (uint32_t)id) { shrapnelColour = t.shrapnelColour[i]; break; }
+    }
     // cWheeledVehicle::SetPropertiesFromVehicleInfo
     hx = (info.s16(0x28) * 0x2332 >> 12) >> 1;
     hy = (info.s16(0x2A) * 0x2332 >> 12) >> 1;

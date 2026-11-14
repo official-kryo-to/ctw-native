@@ -336,6 +336,10 @@ class GameBinary:
                 self.read(0x481b4b, 7) + self.read(0x481b52, 52) + self.read(0x481b86, 52) +
                 self.read(0x48718e, 10) + self.read(0x469dd0, 16))
 
+    def vehicles(self):
+        # cVehicle::cVehicle's shrapnel colours: 54 vehicle ids (bytes) and their 54 RGB555 colours.
+        return b'CTWVEH01' + self.read(0x4870ec, 54) + self.read(0x487122, 108)
+
     def driving(self):
         # gDrivingProps: 103 vehicles, five {acceleration, deceleration} byte pairs each.
         return (b'CTWDRIV4' + self.symbol_data('gDrivingProps', 1030) +
@@ -419,4 +423,5 @@ def extract_tables(binary):
             'driving_props.bin': game.driving(), 'ped_comments.bin': game.ped_comments(),
             'marker_tables.bin': game.markers(), 'font_tables.bin': game.fonts(),
             'save_tables.bin': game.saves(), 'gps_tables.bin': game.gps(), 'interior_tables.bin': game.interiors(),
-            'safehouse_tables.bin': game.safehouses(), 'garage_tables.bin': game.garages()}
+            'safehouse_tables.bin': game.safehouses(), 'garage_tables.bin': game.garages(),
+            'vehicle_tables.bin': game.vehicles()}

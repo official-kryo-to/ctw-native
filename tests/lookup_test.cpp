@@ -100,6 +100,23 @@ int main() {
     save(path, bytes);
     check(!game.load(path.string()), "invalid top ratio rejected");
 
+    // vehicle_tables.bin: 54 vehicle ids, then their 54 shrapnel colours
+    bytes.clear();
+    append(bytes, "CTWVEH01", 8);
+    uint8_t ids[54] = {};
+    uint16_t colours[54] = {};
+    ids[3] = 40; colours[3] = 0x1234; ids[53] = 102; colours[53] = 0x7FFF;
+    append(bytes, ids, sizeof ids);
+    append(bytes, colours, sizeof colours);
+    save(path, bytes);
+    VehicleTables vehicles;
+    check(vehicles.load(path.string()) && vehicles.loaded && vehicles.shrapnelVehicle[3] == 40 &&
+          vehicles.shrapnelColour[3] == 0x1234 && vehicles.shrapnelVehicle[53] == 102 && vehicles.shrapnelColour[53] == 0x7FFF,
+          "vehicle shrapnel table decodes");
+    bytes.push_back(0);
+    save(path, bytes);
+    check(!vehicles.load(path.string()) && !vehicles.loaded, "vehicle table with trailing bytes rejected");
+
     RenderTables renderFixture;
     renderFixture.renderList[0] = 3;
     renderFixture.layerSlot[0][0] = 5;

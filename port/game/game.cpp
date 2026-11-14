@@ -50,6 +50,10 @@ bool Game::init(const std::string& data, const std::string& mods) {
         fprintf(stderr, "gameplay_tables.bin missing or invalid: run scripts/setup_game.py\n");
         return false;
     }
+    if (!LoadVehicleTables(dataDir)) {
+        fprintf(stderr, "vehicle_tables.bin missing or invalid: run scripts/setup_game.py\n");
+        return false;
+    }
     if (!loadingFrame()) return false;
     if (!world.init(dataDir)) return false;
     world.setRadius(1);   // the game keeps a 3 x 3 sector window; one block ring around the player covers it
@@ -129,9 +133,11 @@ bool Game::init(const std::string& data, const std::string& mods) {
     weather.rain = TheParticles().add<RainEmitter>(player.pos);
     blood = TheParticles().add<BloodEmitter>(player.pos);   // cGeneralParticleController::Init
     sparks = TheParticles().add<SparksEmitter>(player.pos);
+    shrapnel = TheParticles().add<ShrapnelEmitter>(player.pos, 0x14, false);   // texture 0x1A
     steamClouds = TheParticles().add<SteamEmitter>(player.pos, false);
     skidSmoke = TheParticles().add<SkidSmokeEmitter>(player.pos);
     LoadVehicleInfos(vehicleInfos);   // parked cars come from the map's car generators (cargens.cpp)
+    if (!LoadVehiclePalettes(vehiclePalettes)) fprintf(stderr, "vehicle palettes missing: shrapnel is magenta\n");
     carGens.reset();
     pickups.reset();
     money = 0;
@@ -299,6 +305,7 @@ void Game::updateWorldObjects() {   // once per game frame, after the vehicles m
         focus(at);
         blood->setPos(at);
         if (sparks) sparks->setPos(at);
+        if (shrapnel) shrapnel->setPos(at);
         if (steamClouds) steamClouds->setPos(at);
         if (skidSmoke) skidSmoke->setPos(at);
     }
@@ -318,6 +325,18 @@ void Game::addBlood(const int32_t pos[3], int count) {
 void Game::addSpark(const int32_t pos[3], const int16_t dir[3], uint8_t life, bool useAngle, int16_t angle, bool jitter,
                     uint16_t colour, uint16_t colourRand, int16_t scale) {
     if (sparks) sparks->addParticle(pos, dir, life, useAngle, angle, jitter, colour, colourRand, scale);
+}
+
+void Game::addVehicleShrapnel(const int32_t pos[3], const int16_t dir[3], uint16_t colour) {
+    if (shrapnel) shrapnel->addParticle(pos, dir, colour, 0x14, 0);
+}
+
+uint16_t Game::shrapnelColour(const Vehicle& car) const {
+    // cVehicleInfoManager::PaletteInMainRam(palette): the table + 32 bytes a palette; its colour 6 at +0xC. (The game
+    // always has the table; a palette past its end reads nothing here.)
+    const size_t at = (size_t)(uint32_t)car.palette * 32 + 0xC;
+    if (vehiclePalettes.empty() || at + 2 > vehiclePalettes.size()) return 0x7C1F;
+    return (uint16_t)(vehiclePalettes[at] | vehiclePalettes[at + 1] << 8);
 }
 
 void Game::addSkidSmoke(const int32_t pos[3], const int16_t velocity[3], bool dark) {

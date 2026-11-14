@@ -66,6 +66,15 @@ struct GameplayTables {
     bool load(const std::string& path);
 };
 const GameplayTables& TheGameplayTables();
+// cVehicle::cVehicle's shrapnel colours: 54 vehicle ids (bytes) and their RGB555 colours
+struct VehicleTables {
+    uint8_t shrapnelVehicle[54]{};
+    uint16_t shrapnelColour[54]{};
+    bool loaded = false;
+    bool load(const std::string& path);
+};
+const VehicleTables& TheVehicleTables();
+bool LoadVehicleTables(const std::string& dataDir);
 bool LoadGameplayTables(const std::string& dataDir);
 
 struct RadioTables {

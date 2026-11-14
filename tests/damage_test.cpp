@@ -5,8 +5,30 @@
 #define SDL_MAIN_HANDLED
 #include "damage.h"
 #include "game.h"
+#include "lookups.h"
+#include "particles.h"
 #include <SDL.h>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+
+struct ParticlesTestAccess {
+    static int active(const Emitter& e) { return e.alive_; }
+    static const Particle* first(const Emitter& e) {
+        for (const Particle& p : e.parts_) if (p.active) return &p;
+        return nullptr;
+    }
+    static void step(Emitter& e, Particle& p) { e.updateParticle(p); }
+    static int count(const Emitter& e, uint16_t colour) {
+        int n = 0;
+        for (const Particle& p : e.parts_) n += p.active && p.colour == colour;
+        return n;
+    }
+    static Particle& firstMutable(Emitter& e) {
+        for (Particle& p : e.parts_) if (p.active) return p;
+        return e.parts_.front();
+    }
+};
 
 static int failures;
 static void check(bool ok, const char* why) {
@@ -144,6 +166,99 @@ int main() {
     rocket.damage = 500;
     Damage(g, onPed, rocket);
     check(ped->body.dead, "a rocket's direct hit kills a ped");
+
+    // cVehicle::Damage's hit effects: the player's bullet from ten units along x throws a spark and a shrapnel flake
+    // one unit from the car towards him (the general particle controller's emitters at the origin)
+    {
+        const int32_t origin[3] = {0, 0, 0};
+        g.sparks = TheParticles().add<SparksEmitter>(origin);
+        g.shrapnel = TheParticles().add<ShrapnelEmitter>(origin, 0x14, false);
+        // a synthetic palette table: palette 2's colour 6 is 0x2468
+        g.vehiclePalettes.assign(4 * 32, 0);
+        g.vehiclePalettes[2 * 32 + 0xC] = 0x68;
+        g.vehiclePalettes[2 * 32 + 0xD] = 0x24;
+        reset(g);
+        VehicleInfo info{};
+        Vehicle car;
+        car.init(info, 0, origin, 0, 2);
+        car.uid = 21;
+        g.cars.push_back(car);
+        onCar.car = &g.cars[0];
+        g.player.pos[0] = 10 * 4096; g.player.pos[1] = 0; g.player.pos[2] = 0;
+        check(g.cars[0].shrapnelColour == 0xFFFF, "a vehicle missing from the shrapnel table keeps 0xFFFF");
+        Damage(g, onCar, bullet(40, 0));
+        check(ParticlesTestAccess::active(*g.sparks) == 1, "a bullet hit on a car throws one spark");
+        check(ParticlesTestAccess::active(*g.shrapnel) == 1, "and one shrapnel flake");
+        if (const Particle* p = ParticlesTestAccess::first(*g.shrapnel)) {
+            // at (1, 0, 0) x 1/7 of the range; dir 0x333 along x: angle -ATan2(-0x333, 0) = 16383; size
+            // (0x1A6 = 0.1 + 0.1 x 0x333^2) x inv 36 >> 12 = 3; jittered velocity within +-0.1 of dir, scaled
+            check(p->p[0] == 36 && p->p[1] == 0 && p->p[2] == 0, "the flake starts one unit towards the shooter");
+            check(p->colour == 0x2468, "a car without its own colour throws its palette's colour 6");
+            check(p->alpha == 0x1D && p->life == 0x14 && p->spin == 0 && p->grow == 0, "alpha 29 for 20 frames, no spin");
+            check(p->angle == 16383 && p->size == 3, "turned along its throw and sized by its length");
+            check(p->v[0] >= 3 && p->v[0] <= 10 && p->v[1] >= -4 && p->v[1] <= 3, "thrown along x within the jitter");
+        }
+        // a taser (type 3) is not one of the types (mask 0x1807) that throw anything
+        DamageInfo taser = DamageInfo::from(DamageInfo::LocalPlayer, 0, 10, 3);
+        Damage(g, onCar, taser);
+        check(ParticlesTestAccess::active(*g.sparks) == 1 && ParticlesTestAccess::active(*g.shrapnel) == 1,
+              "a taser hit throws no spark and no flake");
+        // a source within 0x29 on x + y: the effects start at the source itself, unnormalised
+        g.player.pos[0] = 0x10; g.player.pos[1] = 0x10; g.player.pos[2] = 0;
+        Damage(g, onCar, bullet(4, 0));
+        check(ParticlesTestAccess::active(*g.shrapnel) == 2, "a hit from close by throws another flake");
+
+        // the table (vehicle_tables.bin) gives vehicle 40 its own colour, which wins over the palette
+        const auto dir = std::filesystem::current_path() / "damage-test-data";
+        std::filesystem::create_directories(dir);
+        {
+            std::ofstream f(dir / "vehicle_tables.bin", std::ios::binary);
+            uint8_t ids[54] = {};
+            uint16_t colours[54] = {};
+            for (uint8_t& id : ids) id = 0xFF;
+            ids[5] = 40; colours[5] = 0x1357;
+            f.write("CTWVEH01", 8);
+            f.write((const char*)ids, sizeof ids);
+            f.write((const char*)colours, sizeof colours);
+        }
+        check(LoadVehicleTables(dir.string()), "a synthetic vehicle table loads");
+        reset(g);
+        Vehicle own;
+        own.init(info, 40, origin, 0, 2);
+        own.uid = 22;
+        g.cars.push_back(own);
+        onCar.car = &g.cars[0];
+        check(g.cars[0].shrapnelColour == 0x1357, "cVehicle::cVehicle takes vehicle 40's shrapnel colour from the table");
+        g.player.pos[0] = 0; g.player.pos[1] = -10 * 4096; g.player.pos[2] = 0;
+        const int before = ParticlesTestAccess::active(*g.shrapnel);
+        Damage(g, onCar, bullet(40, 0));
+        check(ParticlesTestAccess::active(*g.shrapnel) == before + 1, "the own-colour car throws a flake");
+        check(ParticlesTestAccess::count(*g.shrapnel, 0x1357) == 1, "in the table's colour, not the palette's");
+        std::filesystem::remove_all(dir);
+
+        // a flickering emitter shows white one frame in three; the controller's does not flicker
+        ShrapnelEmitter flicker(origin, 4, true);
+        const int16_t up[3] = {0, 0, 0x333};
+        flicker.addParticle(origin, up, 0x0421, 0x14, 0x1000);
+        Particle& q = ParticlesTestAccess::firstMutable(flicker);
+        bool white = false, coloured = false;
+        for (int i = 0; i < 60; ++i) {
+            q.life = 0x14;
+            ParticlesTestAccess::step(flicker, q);
+            white |= q.colour == 0x7FFF;
+            coloured |= q.colour == 0x0421;
+        }
+        check(white && coloured, "a flickering flake alternates between white and its colour");
+        Particle& c = ParticlesTestAccess::firstMutable(*g.shrapnel);
+        const uint16_t was = c.colour;
+        c.life = 0x14;
+        ParticlesTestAccess::step(*g.shrapnel, c);
+        check(c.colour == was, "the controller's flakes keep their colour");
+        TheParticles().remove(g.sparks);
+        TheParticles().remove(g.shrapnel);
+        g.sparks = nullptr;
+        g.shrapnel = nullptr;
+    }
 
     std::fprintf(stderr, failures ? "damage test: %d failures\n" : "damage test ok\n", failures);
     return failures ? 1 : 0;

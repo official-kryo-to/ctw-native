@@ -43,6 +43,7 @@ struct VehicleInfo {   // one record of resource 1994
     int32_t s32(int off) const { return (int32_t)(raw[off] | raw[off + 1] << 8 | raw[off + 2] << 16 | (uint32_t)raw[off + 3] << 24); }
 };
 bool LoadVehicleInfos(std::vector<VehicleInfo>& out);   // needs Assets_Open
+bool LoadVehiclePalettes(std::vector<uint8_t>& out);    // gGameDir[5] (cVehicleInfoManager::Init's +0x18)
 
 class Vehicle {
 public:
@@ -187,6 +188,7 @@ public:
     int32_t pos[3];
     int32_t vel[3] = {0, 0, 0}, angVel[3] = {0, 0, 0};   // +0xB8 (units/s), +0xEC
     int infoId = 0, palette = 26;
+    uint16_t shrapnelColour = 0xFFFF;   // +0x9AA: 0xFFFF = the palette's (cVehicle::cVehicle)
     int32_t hx = 0, hy = 0, hz = 0;   // collision box half size (+0xC4)
 
     int16_t heading() const;

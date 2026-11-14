@@ -4,6 +4,7 @@
 // The damage dispatch (damage.h): cEntity::CanBeHit, cPed::CanBeHit, cVehicle::CanBeHit, cPlayer::Damage and
 // cPed::Damage for the peds and the player; the vehicles follow in the same file.
 #include "damage.h"
+#include "fixedmath.h"
 #include "game.h"
 #include "plugins.h"
 #include "random.h"
@@ -297,11 +298,38 @@ bool carCanBeHit(const Vehicle& car, const DamageInfo& info, const Source& s) {
 }
 
 // cVehicle::Damage. Type 8 (a collision) comes from Vehicle::DoOnCollisionWorking, which has no Game: it is not taken here.
-// Not ported: cVehicle::Damage's hot-wire alarm (+0x96C and cEventManager::Event), cVehicle::IsFriendOf (the player's ePedType)
-// Not ported: cVehicle::Damage's knock-off of a bike driver for type 0 (cSeats::HelperWarpOutOf, cVehicle::GetDriverPedType)
-// Not ported: cVehicle::Damage's takedown bookkeeping (cTakeDownProperties::TakedownDamage, cVehicle::SignalPossibleTakeDown)
-// Not ported: cVehicle::Damage's lethal-hit work (cVehicle::CreateDebris rolls, Explosion::AddExplosion, cVehicle::OnCriticallyDamaged, cVehicle::SetHealth's SetDead and the cStatsManager::IncNumberOfCarsAndBikesDestroyed counters: Vehicle::loseHealth and Game::processVehicleDeaths do the wreck)
-// Not ported: cVehicle::Damage's hit sparks (cGeneralParticleController::AddSpark, AddVehicleShrapnel with cVehicleModelInstance::GetShrapnelColour)
+// Not ported: cVehicle::Damage's hot-wire alarm (+0x944 & 0x3000 with bit 11, +0x96C and cEventManager::Event), and
+// cVehicle::IsFriendOf (the player's ePedType)
+// Not ported: cVehicle::Damage's knock-off of a bike driver for type 0 (seat flags +0x8E0 & 0x110, cSeats::Get,
+// cSeats::HelperWarpOutOf, cVehicle::GetDriverPedType) and, for type 8, the 0x3B33 scale of a player-driven source and
+// the +0x948 scale table; type 8 is not taken (above)
+// Not ported: cVehicle::Damage's takedown bookkeeping (cTakeDownProperties::TakedownDamage, cVehicle::SignalPossibleTakeDown,
+// cPed::Vehicle of the players, the damage types 0x1C87 and the blasts (type & 0xFFFFFFFE) == 6, the +0x9A1 sums with
+// 0xFFFFFFB0 and 0xFFFFFFE2 floors, the +0x970 timer 0x1E0)
+// Not ported: cVehicle::Damage's lethal-hit work (cEntity::LastDamagedBy, the four Rand16Critical rolls of cVehicle::CreateDebris
+// at 0xA000, the 0x20000000008080 flags, Explosion::AddExplosion, cVehicle::OnCriticallyDamaged, cVehicle::SetHealth's
+// SetDead, cStatsManager::IncNumberOfCarsAndBikesDestroyed and IncNumberOfBoatsDestroyed by the info's type, records of
+// 0x138: Vehicle::loseHealth and Game::processVehicleDeaths do the wreck)
+// cVehicle::Damage's air ram (sDamageInfo +0x2C bits 0-1: CanPerformTrickShot, PerformAirRam at 0x6000 + 0x90000, +0x972 =
+// 0x640000 | 0x10) is not reached: nothing in the port sets those bits. The damage percent's / 100 is 0x51EB851F >> 0x25.
+// cVehicle::Damage's hit effects, for types 0, 1, 2, 11 and 12 (mask 0x1807): from the car towards the source, one unit
+// off when the source is at least 0x29 away on x + y (Normalise), else at the source itself; a spark along a fifth of
+// that, and a shrapnel flake in the car's shrapnel colour (+0x9AA, or GetShrapnelColour's palette colour if 0xFFFF).
+// These types always carry a source in the original (it reads the source's position unchecked).
+void hitEffects(Game& g, const Vehicle& car, int type, const Source& src) {
+    if ((unsigned)type > 12 || !(1u << type & 0x1807) || !src.pos) return;
+    int32_t d[3];
+    for (int k = 0; k < 3; ++k) d[k] = (int32_t)((uint32_t)src.pos[k] - (uint32_t)car.pos[k]);
+    const int32_t ax = d[0] < 0 ? (int32_t)(0u - (uint32_t)d[0]) : d[0], ay = d[1] < 0 ? (int32_t)(0u - (uint32_t)d[1]) : d[1];
+    if ((int32_t)((uint32_t)ax + (uint32_t)ay) >= 0x29) Normalise3(d);
+    int16_t dir[3];
+    for (int k = 0; k < 3; ++k) dir[k] = (int16_t)((uint32_t)d[k] * 0x333u >> 12);
+    int32_t at[3];
+    for (int k = 0; k < 3; ++k) at[k] = (int32_t)((uint32_t)d[k] + (uint32_t)car.pos[k]);
+    g.addSpark(at, dir, 0x10, false, 0, true, 0x11F, 0x2E0, 0x1000);
+    g.addVehicleShrapnel(at, dir, car.shrapnelColour == 0xFFFF ? g.shrapnelColour(car) : car.shrapnelColour);
+}
+
 void damageCar(Game& g, Vehicle& car, const DamageInfo& info) {
     const int type = info.type;
     if (car.dead() || type == 8) return;                      // +0x77 bit 2
@@ -321,6 +349,7 @@ void damageCar(Game& g, Vehicle& car, const DamageInfo& info) {
         amount = std::max<uint32_t>(amount, 1);
     }
     car.damage((int)amount);                                  // DamageDoors, then SetHealth (the player's car only catches fire)
+    hitEffects(g, car, type, src);
     // the driver's reaction (GetReaction), for the sources the port's reaction code knows: the player and vehicles
     if (src.player || src.car) g.vehicleReaction(car, type, (int)info.damage, sourceCar, src.pos);
     // cSimpleMover::UpdateWeaponKills: the player's kill (or any taser hit) by the weapon in effect

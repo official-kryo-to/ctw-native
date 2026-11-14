@@ -670,6 +670,10 @@ void Emitter::render(const WorldCamera& cam) const {   // cParticleEmitterBase::
     int tw = 256, th = 256;
     if (sprite_ != 255) Assets_TextureSize(texture, &tw, &th);
     float u0 = r[0] / (float)tw, v0 = r[1] / (float)th, u1 = (r[0] + r[2]) / (float)tw, v1 = (r[1] + r[3]) / (float)th;
+    if (centreTexel_) {   // +0xD8 null: x + w / 2 and y + h / 2 of sprite 0 for all four corners
+        u0 = u1 = (r[0] + (r[2] >> 1)) / (float)tw;
+        v0 = v1 = (r[1] + (r[3] >> 1)) / (float)th;
+    }
     if (tex) { glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, tex); } else glDisable(GL_TEXTURE_2D);
     float R = range_ / 4096.f;
     glBegin(GL_QUADS);
@@ -994,6 +998,57 @@ void SparksEmitter::updateParticle(Particle& q) {   // cParticleEmitterSparks::U
     const unsigned g = (c & 0x3E0) == 0x3E0 ? c : c + 0x20;
     if ((~q.colour & 0x1F) || (c & 0x3E0) != 0x3E0 || (g & 0x7C00) != 0x7C00)
         q.colour = (uint16_t)((g & 0x7C00) == 0x7C00 ? g : g + 0x400);
+}
+
+// ============================================================================================== shrapnel
+
+static int16_t shrapnelATan2(int32_t a, int32_t b) {   // ATan2(cFixed, cFixed): atan2f(a, b) x 10430, clamped
+    const int v = (int)(atan2f((float)a, (float)b) * 10430.f);
+    return (int16_t)std::clamp(v, -32768, 32767);
+}
+
+// cParticleEmitterShrapnel::AddParticle(pos, dir, colour, life, size)
+void ShrapnelEmitter::addParticle(const int32_t at[3], const int16_t dir[3], uint16_t colour, uint8_t life,
+                                  int16_t size) {
+    if (!init_) {   // +0x104 bit 6: the template's constant part, once
+        tmpl_.spin = 0;
+        tmpl_.grow = 0;
+        tmpl_.alpha = 0x1D;
+        tmpl_.size = (int16_t)((uint32_t)(inv_ * 0x19A) >> 12);
+        tmpl_.v[2] = (int16_t)((uint32_t)(inv_ * 0x666) >> 12);
+        init_ = true;
+    }
+    tmpl_.life = life;   // SetStandardDataLifeTime
+    tmpl_.v[0] = (int16_t)(randNC(0x334) + (uint16_t)dir[0] - 0x19A);
+    tmpl_.v[1] = (int16_t)(randNC(0x334) + (uint16_t)dir[1] - 0x19A);
+    const uint32_t rz = randNC(0x333);
+    tmpl_.colour = colour;
+    tmpl_.v[2] = (int16_t)(rz + (uint16_t)dir[2] + 0x333);
+    const int32_t x = dir[0];                                   // LDRSH
+    const int16_t y = (int16_t)(0u - (uint16_t)dir[1]);         // NEG, SXTH
+    tmpl_.angle = (uint16_t)(0 - shrapnelATan2(-x, y));
+    int16_t s = size;
+    if (!size) {   // the throw's horizontal length: 0.1 + 0.1 x |dir|^2, at most 1 (the sheet has no texture: x 1)
+        const int64_t l2 = (int64_t)x * x + (int64_t)y * y;
+        const uint64_t k = (uint64_t)(uint32_t)(l2 >> 12) * 0x19A + (0x19AULL << 12);
+        const uint32_t w = (uint32_t)(k >> 12);
+        s = (int16_t)(w < 0x1000 ? w : 0x1000);
+    }
+    for (int k = 0; k < 3; ++k) tmpl_.v[k] = (int16_t)((uint32_t)(tmpl_.v[k] * inv_) >> 12);
+    tmpl_.size = (int16_t)((uint32_t)(s * inv_) >> 12);
+    tmpl_.grow = (int16_t)((uint32_t)(tmpl_.grow * inv_) >> 12);
+    int32_t rel[3];
+    for (int k = 0; k < 3; ++k)
+        rel[k] = (int32_t)(((int64_t)inv_ * (int32_t)((uint32_t)at[k] - (uint32_t)pos[k])) >> 12);
+    for (int k = 0; k < 3; ++k)   // DoesV3dOverflowV3d16
+        if (std::abs((rel[k] + tmpl_.size) >> 12) > 6) return;
+    for (int k = 0; k < 3; ++k) tmpl_.p[k] = (int16_t)rel[k];
+    addFromData(tmpl_);
+}
+
+void ShrapnelEmitter::updateParticle(Particle& q) {   // cParticleEmitterShrapnel::UpdateParticle
+    Emitter::updateParticle(q);
+    if (flicker_) q.colour = Rand16NonCritical(3) ? tmpl_.colour : 0x7FFF;
 }
 
 void SteamEmitter::addCloud(const int32_t at[3], uint16_t colour, int16_t scale) {   // AddParticle(pos, colour, scale)

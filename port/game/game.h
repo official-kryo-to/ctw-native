@@ -93,6 +93,11 @@ public:
     void addSpark(const int32_t pos[3], const int16_t dir[3], uint8_t life, bool useAngle, int16_t angle, bool jitter,
                   uint16_t colour, uint16_t colourRand, int16_t scale);
     void addSteamCloud(const int32_t pos[3], uint16_t colour, int16_t scale);
+    // cGeneralParticleController::AddVehicleShrapnel: one flake of 20 frames in colour (its size from dir)
+    void addVehicleShrapnel(const int32_t pos[3], const int16_t dir[3], uint16_t colour);
+    // cVehicleModelInstance::GetShrapnelColour: colour 6 of the car's palette (resource gGameDir[5]), 0x7C1F without it
+    uint16_t shrapnelColour(const Vehicle& car) const;
+    std::vector<uint8_t> vehiclePalettes;    // cVehicleInfoManager +0x18: 16 RGB555 colours a palette
     std::map<int, std::vector<class Emitter*>> cityEmitters;   // cell key -> its emitters
     std::map<int, std::vector<std::unique_ptr<Fountain>>> fountains;   // cell key -> its fountains (type 1)
     PropDynamics propDynamics;               // street furniture knocked over by vehicles
@@ -119,6 +124,7 @@ public:
     MuzzleFlashes muzzleFlashes;             // cMuzzleFlashes
     BloodEmitter* blood = nullptr;           // LocalGeneralParticles' cParticleEmitterBlood
     SparksEmitter* sparks = nullptr;         // its cParticleEmitterSparks
+    ShrapnelEmitter* shrapnel = nullptr;     // its cParticleEmitterShrapnel (AddVehicleShrapnel)
     SteamEmitter* steamClouds = nullptr;     // its cParticleEmitterSteam (AddSteamCloud)
     SkidSmokeEmitter* skidSmoke = nullptr;   // its cParticleEmitterSkidSmoke (AddSkidSmoke)
     void addSkidSmoke(const int32_t pos[3], const int16_t velocity[3], bool dark);   // AddSkidSmoke
