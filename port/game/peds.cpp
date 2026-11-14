@@ -8,6 +8,7 @@
 #include "plugins.h"
 #include "random.h"
 #include "sound.h"
+#include "straightline.h"
 #include "fixedmath.h"
 #include "gfx/pedsprites.h"
 #include "os/gamefs.h"
@@ -1484,6 +1485,60 @@ void Pedestrians::scriptOrders(Game& g, Ped& p) {
 // Not ported: +0xAE as a floor (the on-foot controller has no least rate: it matters only to a ped told to move).
 namespace {
 struct YokeRates { int max, min; bool sprint; };
+
+// cSimpleMover::ApplyDynamicAvoidance(target, nullptr, true, true, ignore, side, &obstacle) for a ped on foot: nothing
+// for a ped standing still (its velocity, cSimpleMover +0xB8, all zero); otherwise cLocalAreaKnowledge::GetIntercept on
+// the player's knowledge (+0x438) for the ped's entry, against vehicles and peds both. An intercept nearer than the target
+// (the distances squared from the ped, the point of contact against the target) gives cDynamicAvoidance's course round
+// it (cDynamicAvoidance::Calculate(nullptr, side)) as the new target. `obstaclePed`: the obstacle is a cPed or the player
+// (class 0x35 or 0x36). The ignored entity is the goto's target entity (yoke +0xA6 bit 3 clear and cTarget +0x1E bit 5):
+// none for a point, so none here.
+bool pedDynamicAvoidance(Game& g, const Pedestrians::Ped& p, int32_t target[3], bool& obstaclePed) {
+    const int32_t* v = p.body.vel;
+    if ((int64_t)v[0] * v[0] + (int64_t)v[1] * v[1] + (int64_t)v[2] * v[2] == 0) return false;
+    TrafficAvoidance::Intercept hit;
+    if (!g.traffic.avoidance().interceptPed(g, p.uid, hit, true, true)) return false;
+    int64_t toHit = 0, toTarget = 0;
+    for (int k = 0; k < 3; ++k) {
+        const int64_t h = (int32_t)((uint32_t)hit.source[k] - (uint32_t)p.body.pos[k]);
+        const int64_t t = (int32_t)((uint32_t)target[k] - (uint32_t)p.body.pos[k]);
+        toHit += h * h;
+        toTarget += t * t;
+    }
+    if (toTarget < toHit) return false;
+    obstaclePed = hit.pedestrian;
+    bool side = false;
+    int32_t aim[3];
+    DynamicAvoidance(p.body.pos, hit, target).calculate(aim, side);
+    std::copy(aim, aim + 3, target);
+    return true;
+}
+}  // namespace
+
+// The on-foot goto's process (cGotoTargetOnFootStraightLine) between cTarget::WillComplete and the cPed +0x2F0 object:
+// the ped's way round what is in its path, on the target it heads for this frame (cTarget::GetWorldPos: the goto's
+// point). It is tried for a ped in view, alive and visible (cEntity +0x77 bits 1 to 3), and not while the player drives
+// faster than 0x13F21B79 (the speed squared) unless the ped is a cop (cPed +0x34C 10); a ped in a vehicle (sTaskIn +8)
+// never comes here. Going round a ped or the player, it says so (cAudioManager::AddPedComment(0x15, .., true, 0x46,
+// 0x258)). Then cSimpleMover::ApplyWallAvoidance, which leaves the target as it is.
+// In view: bit 1 is UpdateIsInViewStatus's copy of +0x64 bit 2, which the world sectors' UpdateObjectVisibility sets
+// when cBaseCam::CanSee(cEntity) sees its sphere: the ped constructor's +0x5C and +0x5E, centre one unit along the
+// entity's up row (+0x48: (0, 0, 1) for the port's peds, which stand upright) and radius two units; seen by the camera of
+// either player (gPlayers, the second as another player's view). The port tests the camera as it is this frame.
+void Pedestrians::pedAvoidance(Game& g, const Ped& p, int32_t target[3]) {
+    const int32_t centre[3] = {p.body.pos[0], p.body.pos[1], (int32_t)((uint32_t)p.body.pos[2] + 0x1000)};
+    const bool inView = g.view.canSee(centre, 0x2000) || g.multiplayerWorld.seenByOthers(g, centre, 0x2000);
+    if (!inView || p.body.dead || p.body.hidden) return;
+    if (g.playerCar >= 0 && g.playerCar < (int)g.cars.size() && p.type != 10) {
+        const int32_t* v = g.cars[g.playerCar].vel;
+        if ((int64_t)v[0] * v[0] + (int64_t)v[1] * v[1] + (int64_t)v[2] * v[2] > 0x13F21B79) return;
+    }
+    bool obstaclePed = false;
+    if (pedDynamicAvoidance(g, p, target, obstaclePed) && obstaclePed)
+        TheSound().addPedComment(g, p.uid, 0x15, 0x46, 0x258);
+}
+
+namespace {
 void constrainWalkSpeed(YokeRates& y, int least, int most) {
     if ((least | most) == 0) { y.max = y.min = 0; return; }
     const int oldMin = y.min, oldMax = y.max;
@@ -1508,11 +1563,11 @@ void constrainWalkSpeed(YokeRates& y, int least, int most) {
 //  - the slow-down near the target (radius * 100 / distance above 0x32) cannot fire: cTarget::GetRadius is 0 for a point
 //    (its flag bit 0 is clear), and every goto here is to a point;
 //  - the sprint request of the branch at loc_710AE0 needs the most rate 3: the script's reference leaves it at 2.
+// Before that, the way round what is in its path (pedAvoidance): the point it heads for may be moved past an obstacle.
 // The ped then goes for the point at those rates by gotoTarget (heading to the target, its stuck detour).
-// Not ported: cSimpleMover::ApplyDynamicAvoidance, ApplyWallAvoidance, iAITask::IsTargetBlocked and StandardSlice, the
-// stuck/blocked timers (+0x42, +0x44, +0x45), the wall-jump and jump animations (task flags 0x1000000 and 0x2000000, clear
-// in a goto's 0x41B), yoke +0x84 (set within 3 units of the target), SetFacing (the task may always finish), the vehicle-side
-// checks (the player's vehicle) and the cPed +0x2F0 object.
+// Not ported: iAITask::IsTargetBlocked and StandardSlice, the stuck/blocked timers (+0x42, +0x44, +0x45), the wall-jump
+// and jump animations (task flags 0x1000000 and 0x2000000, clear in a goto's 0x41B), yoke +0x84 (set within 3 units of
+// the target), SetFacing (the task may always finish) and the cPed +0x2F0 object.
 void Pedestrians::scriptStep(Game& g, Ped& p) {
     auto& s = p.script;
     if (p.body.dead) return;
@@ -1530,7 +1585,9 @@ void Pedestrians::scriptStep(Game& g, Ped& p) {
                 if (s.moveRate == 3 || s.moveRate == 4) constrainWalkSpeed(y, 2, 3);
                 else constrainWalkSpeed(y, s.moveRate - 1, s.moveRate - 1);
             }
-            gotoTarget(g, p, s.cur.point, y.max, y.sprint);
+            int32_t aim[3] = {s.cur.point[0], s.cur.point[1], s.cur.point[2]};
+            pedAvoidance(g, p, aim);
+            gotoTarget(g, p, aim, y.max, y.sprint);
             acted = true;
         } else s.cur = {};
     }

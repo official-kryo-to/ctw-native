@@ -739,6 +739,58 @@ int main() {
     shoot(g, *peds.find(heldUid + 1), 10, 1, true);
     check(peds.find(heldUid)->body.health < 127 && !peds.find(heldUid)->flee.on, "a mission ped takes the hit and does not flee");
     check(peds.find(heldUid + 1)->flee.on, "an ambient ped flees from the same hit");
+    {   // The on-foot goto's cSimpleMover::ApplyDynamicAvoidance: a parked car on the way to the point. A ped in view
+        // walks round it; out of view (cEntity +0x77 bit 1 clear) it walks straight at it.
+        const int32_t start[3] = {base[0], base[1] - 10 * 4096, 0};
+        const int32_t point[3] = {base[0], base[1] + 10 * 4096, 0};
+        auto walk = [&](bool inView, int32_t& reachedY) {
+            peds.peds.clear();
+            g.cars.clear(); g.cars.resize(1);
+            const VehicleInfo info{};
+            const int32_t carAt[3] = {base[0], base[1], 0};
+            g.cars[0].init(info, 0, carAt, 0, 0);
+            g.cars[0].uid = 700; g.cars[0].hx = 4096; g.cars[0].hy = 8192; g.cars[0].hz = 4096;
+            g.playerCar = -1;
+            const int32_t playerAt[3] = {base[0], base[1] - 30 * 4096, 0};
+            std::copy(playerAt, playerAt + 3, g.player.pos);
+            g.view = CameraView{};   // looking down from above the car, or up from under it
+            const int32_t eye[3] = {base[0], base[1], (inView ? 40 : -40) * 4096};
+            std::copy(eye, eye + 3, g.view.pos);
+            g.view.tanH = g.view.tanV = 0x1000; g.view.invCos = 0x1000;
+            g.scheduler.reset(); g.localArea.reset(g.scheduler); g.traffic.avoidance().reset();
+            Pedestrians::Ped& walker = *peds.find(peds.createMissionPed(g, 1, start));
+            bool cached = false;   // the local-area schedule's entity rebuild takes the ped and the car in
+            for (int tick = 0; tick < 64 && !cached; ++tick) {
+                ++g.frame;
+                g.localArea.update(g);
+                g.traffic.avoidance().update(g);
+                cached = g.localArea.rebuiltEntities();
+            }
+            check(cached, "the local-area schedule reaches an entity rebuild");
+            peds.setGoTo(walker, point);
+            int32_t wide = 0;
+            reachedY = walker.body.pos[1];
+            // (SetGoTo leaves the order pending: the hub's next process, scriptOrders, makes it the current one)
+            for (int tick = 0; tick < 240 && (walker.script.cur.kind != Pedestrians::Ped::Script::Order::None ||
+                                              walker.script.pending.kind != Pedestrians::Ped::Script::Order::None); ++tick) {
+                ++g.frame;
+                g.localArea.update(g);
+                g.traffic.avoidance().update(g);
+                PedsTestAccess::order(peds, g, walker);
+                PedsTestAccess::script(peds, g, walker);
+                walker.body.advance(&g.collision, true);
+                if (walker.body.pos[1] < base[1]) wide = std::max(wide, std::abs(walker.body.pos[0] - base[0]));
+                reachedY = walker.body.pos[1];
+            }
+            return wide;
+        };
+        int32_t reachedSeen = 0, reachedUnseen = 0;
+        const int32_t aside = walk(true, reachedSeen), straight = walk(false, reachedUnseen);
+        check(aside >= 0x1800, "a ped in view steps aside of the parked car on its way to the point");
+        check(straight < 0x100, "out of view the ped walks straight at the car");
+        check(reachedSeen > base[1] && reachedUnseen > base[1], "both walk on towards the point");
+        g.cars.clear();
+    }
     peds.peds.clear();
     SDL_Quit();
     return failures ? 1 : 0;

@@ -333,6 +333,7 @@ private:
     void contacts(Game& g); // dynamic sphere contacts, after Act and before Integrate
     bool evade(Game& g, Ped& p);   // true while the ped evades the player's car
     void startRoll(Ped& p, const int32_t dir[2]);   // dir: unit vector (Q12)
+    void pedAvoidance(Game& g, const Ped& p, int32_t target[3]);   // the on-foot goto's way round an obstacle
     bool handleCarJump(Game& g, Ped& p, int32_t dir[2]);   // cRollOutOfVehicle::HandleCarJump
     bool roll(Game& g, Ped& p);                     // true while rolling
     void fleeStep(Game& g, Ped& p);

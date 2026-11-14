@@ -170,9 +170,12 @@ bool AITarget::willComplete(const Game& g, const Vehicle& v, bool noSample) {
     return hit;
 }
 
-DynamicAvoidance::DynamicAvoidance(const Vehicle& source, const TrafficAvoidance::Intercept& hit, const int32_t target[3]) {
+DynamicAvoidance::DynamicAvoidance(const Vehicle& source, const TrafficAvoidance::Intercept& hit, const int32_t target[3])
+    : DynamicAvoidance(source.pos, hit, target) {}
+
+DynamicAvoidance::DynamicAvoidance(const int32_t source[3], const TrafficAvoidance::Intercept& hit, const int32_t target[3]) {
     sum_ = hit.sourceRadius + hit.obstacleRadius;
-    std::copy(source.pos, source.pos + 3, at_);
+    std::copy(source, source + 3, at_);
     for (int k = 0; k < 3; ++k) rel_[k] = (int32_t)((uint32_t)hit.obstacle[k] - (uint32_t)at_[k]);
     relLen_ = (int32_t)usqrt((uint64_t)((int64_t)rel_[1] * rel_[1] + (int64_t)rel_[0] * rel_[0] + (int64_t)rel_[2] * rel_[2]));
     int32_t unit[3] = {rel_[0], rel_[1], rel_[2]};

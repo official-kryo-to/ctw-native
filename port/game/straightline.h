@@ -48,6 +48,9 @@ public:
     // cDynamicAvoidance::cDynamicAvoidance (source and obstacle radii as cVehicle::AvoidanceRadius gives them:
     // SetFatForAvoidancePurposes, +0x958, is not ported and nothing in the port's missions calls it)
     DynamicAvoidance(const Vehicle& source, const TrafficAvoidance::Intercept& hit, const int32_t target[3]);
+    // the same from the source's position (cEntity +0x50), for a source that is not a vehicle (a ped: its radius is
+    // the intercept's, cVehicle::AvoidanceRadius being for vehicles only)
+    DynamicAvoidance(const int32_t source[3], const TrafficAvoidance::Intercept& hit, const int32_t target[3]);
     // cDynamicAvoidance::Calculate(nullptr, side): the point to steer at
     void calculate(int32_t out[3], bool& side) const;
 private:

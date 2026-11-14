@@ -133,6 +133,13 @@ void TrafficAvoidance::avoidanceVelocity(Entry& entry, const Entity& entity) {
     if (entity.car) {
         const auto target = targets_.find(entity.ref.uid);
         if (target != targets_.end()) aim = target->second.data();
+    } else if (entity.person && entity.person->script.on && entity.person->script.dive.state ==
+               Pedestrians::Ped::Script::Dive::None && entity.person->script.cur.kind ==
+               Pedestrians::Ped::Script::Order::GoTo) {
+        // cAITaskHub::GetTarget of a ped on a script's goto (asked when its speed squared is 0x23FFFFFF or less): the
+        // goto's own GetTarget, its point (cTarget::GetWorldPos of a point target is the point, its height too); a way
+        // to it under 0x901 squared is no velocity
+        aim = entity.person->script.cur.point;
     } else if (entity.person && entity.person->rollFrames < 0 &&
                entity.person->wander.phase != Pedestrians::Ped::Wander::Mooch) {
         const auto& person = *entity.person;
@@ -247,11 +254,11 @@ bool TrafficAvoidance::intercept(Game& game, const Vehicle& vehicle, Intercept& 
     return query(game,*found,out,vehicles,pedestrians,ignore);
 }
 
-bool TrafficAvoidance::interceptPed(Game& game, uint32_t uid, Intercept& out) {
+bool TrafficAvoidance::interceptPed(Game& game, uint32_t uid, Intercept& out, bool vehicles, bool pedestrians) {
     auto found=std::find_if(peds_.begin(),peds_.end(),[&](const Entry& entry) {
         return entry.ref.kind==Kind::Pedestrian && entry.ref.uid==uid;
     });
-    return found!=peds_.end() && query(game,*found,out,true,false);
+    return found!=peds_.end() && query(game,*found,out,vehicles,pedestrians);
 }
 
 bool TrafficAvoidance::query(Game& game, Entry& entry, Intercept& out, bool vehicles, bool pedestrians, uint32_t ignore) {
