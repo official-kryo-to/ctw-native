@@ -611,7 +611,13 @@ void hitStuff(Game& g, Weapon& w, int16_t angle, int pedDamage, int vehicleDamag
     const int32_t* a = body.pos;
     const int16_t* f = body.fireDir;
     const int16_t facing = atan2q(-f[0], f[1]);
-    bool hitPed = false, hitCar = false;
+    // the weapon's HitSfx (vtable +0xA0) after each ped it damages: cFistWeapon::HitSfx is AddSoundEvent(0x23, 0x32,
+    // the attacker, 200); cChainsaw::HitSfx marks the hit for its DoSound (+0x18); cNiteStick, cBaseballBat and
+    // cSword::HitSfx do nothing
+    auto hitSfx = [&] {
+        if (w.type == 0) weaponSound(shooter, uid, 0x23, 0x32, 200);   // cFistWeapon::HitSfx
+        else if (w.type == 4) w.sawHit = true;                       // cChainsaw::HitSfx
+    };
     auto inRange = [&](const int32_t t[3]) {
         const int64_t dx = t[0] - a[0], dy = t[1] - a[1], dz = t[2] - a[2];
         if (range2 < dx * dx + dy * dy + dz * dz) return false;
@@ -638,13 +644,16 @@ void hitStuff(Game& g, Weapon& w, int16_t angle, int pedDamage, int vehicleDamag
             DamageTarget target;
             target.ped = &p;
             Damage(g, target, di);
+            hitSfx();
             TheSound().fightGrunt(p.uid, p.body.pos, p.body.bodySet != 0, false, false);   // HitStuffHelper: DoFightGrunt
         } else {
-            // Not routed: the chainsaw (cChainsaw::GetDamageEffect is stateful and not ported) and the sword
+            // Not routed: the chainsaw (cChainsaw::GetDamageEffect is stateful and not ported) and the sword. Their
+            // HitSfx makes no sound (the sword's does nothing, the chainsaw's sets its flag), so it can follow the
+            // grunt meleeHit gives.
             g.peds.meleeHit(g, p, pedDamage, type, a, Weapons_Info(w.type).effect, !shooter);
+            hitSfx();
             if (!shooter) g.pedCrime(p, type);
         }
-        hitPed = true;
     }
     if (shooter && g.playerCar < 0 && !g.player.dead && !g.player.hidden && !g.arrested() && inRange(g.player.pos)) {
         if (type == 0) {
@@ -660,7 +669,8 @@ void hitStuff(Game& g, Weapon& w, int16_t angle, int pedDamage, int vehicleDamag
             g.player.takeDamage(pedDamage);   // Not routed with the chainsaw and the sword above
             g.addBlood(g.player.pos, Weapons_Info(w.type).effect == 0x1D ? 0 : 4);
         }
-        hitPed = true;
+        hitSfx();
+        // Not ported: DoFightGrunt for the player as the victim (Sound::fightGrunt has no player entity)
     }
     for (Vehicle& c : g.cars) {
         if (c.dead()) continue;
@@ -679,19 +689,15 @@ void hitStuff(Game& g, Weapon& w, int16_t angle, int pedDamage, int vehicleDamag
         DamageTarget target;
         target.car = &c;
         Damage(g, target, di);
-        hitCar = true;
-    }
-    // the props (ClassId 0x23..0x27): damage type 0 from the attacker, by the weapon
-    g.propDynamics.meleeHit(g, a, f, body.vel, range, (uint32_t)propDamage, w.type, !shooter);
-    // HitSfx (a ped: only the fists make a sound; the chainsaw marks it for DoSound) and HitVehicleSfx
-    if (hitPed) {
-        if (w.type == 0) weaponSound(shooter, uid, 35, 50, 200);   // cFistWeapon::HitSfx
-        else if (w.type == 4) w.sawHit = true;                  // cChainsaw::HitSfx
-    }
-    if (hitCar) {
-        static const int kHitVehicleSfx[5][2] = {{85, 127}, {83, 127}, {81, 127}, {84, 127}, {82, 30}};
+        // the weapon's HitVehicleSfx (vtable +0xA8) after each vehicle it damages: AddSoundEvent(event, volume, the
+        // attacker, 200), cFistWeapon::HitVehicleSfx (0x55, 0x7F), cNiteStick::HitVehicleSfx (0x53, 0x7F),
+        // cBaseballBat::HitVehicleSfx (0x51, 0x7F), cSword::HitVehicleSfx (0x54, 0x7F), cChainsaw::HitVehicleSfx
+        // (0x52, 0x1E)
+        static const int kHitVehicleSfx[5][2] = {{0x55, 0x7F}, {0x53, 0x7F}, {0x51, 0x7F}, {0x54, 0x7F}, {0x52, 0x1E}};
         if (w.type >= 0 && w.type <= 4) weaponSound(shooter, uid, kHitVehicleSfx[w.type][0], kHitVehicleSfx[w.type][1], 200);
     }
+    // the props (ClassId 0x23..0x27): damage type 0 from the attacker, by the weapon, and HitPropSfx for each
+    g.propDynamics.meleeHit(g, a, f, body.vel, range, (uint32_t)propDamage, w.type, !shooter, shooter ? uid : 0);
 }
 
 void fireWeapon(Game& g, Weapon& w, Player* shooter = nullptr, uint32_t uid = 0) {   // cBulletBasedWeapon::Fire / cMeleeBasedWeapon::Fire

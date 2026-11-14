@@ -534,6 +534,17 @@ void Sound::pedEvent(uint32_t uid, const int32_t pos[3], int event, int volume, 
     addEvent(entity, event, volume, radius, -1);
 }
 
+void Sound::propWeaponCollision(bool player, uint32_t uid, const int32_t pos[3], int smashEffect) {
+    // gPropSfx has 57 entries (the port's table); AddPropWeaponCollision indexes it by the effect unchecked
+    if (!ok() || smashEffect < 0 || smashEffect >= 57) return;
+    const auto& sfx = tables_.propSfx[smashEffect];
+    if (player) { addEvent(ped_, 0x5D, sfx.volume, 0x12C, sfx.sample); return; }
+    if (!uid) return;
+    Entity& entity = people_[uid];
+    std::copy_n(pos, 3, entity.pos);
+    addEvent(entity, 0x5D, sfx.volume, 0x12C, sfx.sample);
+}
+
 void Sound::pedThrownBack(const int32_t pos[3]) {
     if (!ok() || thrownBackFrames_) return;
     for (int k = 0; k < 3; ++k) ped_.pos[k] = pos[k];

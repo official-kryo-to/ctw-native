@@ -44,6 +44,9 @@ public:
     // cAudioManager::PedThrownBackSfx: the player lands after being thrown (event 0x82, volume 0x1E, radius 200),
     // at most every 55 frames
     void pedThrownBack(const int32_t pos[3]);
+    // cAudioManager::AddPropWeaponCollision: a melee weapon hits a prop; event 0x5D on the attacker (the player, or
+    // the ped uid at pos) with the gPropSfx sample and volume of the prop's smash effect, squared radius 0x12C
+    void propWeaponCollision(bool player, uint32_t uid, const int32_t pos[3], int smashEffect);
     void waterStream(uint32_t id, const int32_t pos[3], int volume); // cannon event 0x6C, refreshed each tick
     void playerEvent(int event, int volume, int radius);           // AddSoundEvent on the player ped (weapons)
     void pedEvent(uint32_t uid, const int32_t pos[3], int event, int volume, int radius);

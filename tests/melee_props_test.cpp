@@ -5,6 +5,7 @@
 // table and synthetic props; no game data.
 #define SDL_MAIN_HANDLED
 #include "game.h"
+#include "sound.h"
 #include <SDL.h>
 #include <algorithm>
 #include <cstdio>
@@ -48,6 +49,29 @@ struct CollisionTestAccess {
             cell->propShapes.push_back(std::move(shapes));
         }
         g.collision.cells_[70 * 100 + 50] = std::move(cell);
+    }
+};
+struct SoundTestAccess {
+    // sound on with synthetic tables: the one-shot events 0x23 (the fist's hit) and 0x5D (a prop hit), smash effect
+    // 0's gPropSfx entry sample 77 at volume 66
+    static void prepare() {
+        Sound& sound = TheSound(); sound.res_.data.resize(1);
+        sound.tables_.events[0x23].mode = sound.tables_.events[0x5D].mode = 2;
+        sound.tables_.propSfx[0].sample = 77; sound.tables_.propSfx[0].volume = 66;
+        sound.stopSlots(sound.ped_);
+    }
+    // the player's slots holding the event (prop hits checked for their sample, volume and radius); clears them
+    static int playerEvents(int event) {
+        Sound& sound = TheSound(); int count = 0;
+        for (const auto& slot : sound.ped_.s) {
+            if (slot.event != event) continue;
+            if (event == 0x5D)
+                check(slot.sfx == 77 && slot.volume == 66 && slot.radius == 0x12C,
+                      "a prop hit plays the smash effect's gPropSfx sample and volume, squared radius 0x12C");
+            ++count;
+        }
+        sound.stopSlots(sound.ped_);
+        return count;
     }
 };
 struct PropDynamicsTestAccess {
@@ -133,6 +157,37 @@ int main() {
     scene(g, 25, false, {{0, 2}});
     swing(g);
     check(PropDynamicsTestAccess::health(g, 0) == 25, "a prop that takes no melee damage keeps its health");
+
+    // the hit sounds, once for each thing hit: HitPropSfx for every prop the swing reaches, none for the hit that
+    // smashes one (its Smash makes the sound)
+    scene(g, 25, true, {{0, 2}, {0.75, 2}});
+    SoundTestAccess::prepare();
+    swing(g);
+    check(SoundTestAccess::playerEvents(0x5D) == 2, "a swing that reaches two props plays two prop hits");
+    swing(g);
+    check(SoundTestAccess::playerEvents(0x5D) == 2, "each swing plays them again");
+    swing(g);
+    check(PropDynamicsTestAccess::health(g, 0) == 0 && SoundTestAccess::playerEvents(0x5D) == 0,
+          "the hits that smash the props play no prop hit");
+    scene(g, 25, false, {{0, 2}});
+    SoundTestAccess::prepare();
+    swing(g);
+    check(SoundTestAccess::playerEvents(0x5D) == 1, "a prop that takes no melee damage still sounds the hit");
+    // cFistWeapon::HitSfx after each ped the punch damages
+    scene(g, 25, true, {});
+    g.playerWeapons.setUse(0, false);
+    for (int i = 0; i < 2; ++i) {
+        Pedestrians::Ped p;
+        p.uid = (uint32_t)i + 1;
+        p.body.playerControlled = false;
+        p.body.pos[0] = i * 2048; p.body.pos[1] = 6144; p.body.pos[2] = 0;
+        g.peds.peds.push_back(std::move(p));
+    }
+    SoundTestAccess::prepare();
+    const int health0 = g.peds.peds[0].body.health, health1 = g.peds.peds[1].body.health;
+    Weapons_PlayerFrame(g, true, 0);
+    check(g.peds.peds[0].body.health < health0 && g.peds.peds[1].body.health < health1, "the punch hits both peds");
+    check(SoundTestAccess::playerEvents(0x23) == 2, "a punch that hits two peds plays the fist's hit twice");
 
     if (failures) return EXIT_FAILURE;
     std::printf("melee props: all checks passed\n");

@@ -268,11 +268,12 @@ void PropDynamics::damage(Game& g, Loose& l, int amount, int damageKind, const i
     smash(g,l,source,force,nullptr,nullptr,false,beyond);
 }
 
-void PropDynamics::meleeDamage(Game& g, Loose& l, uint32_t amount, const int32_t direction[3], const int32_t source[3],
+bool PropDynamics::meleeDamage(Game& g, Loose& l, uint32_t amount, const int32_t direction[3], const int32_t source[3],
                                const int32_t sourceVelocity[3], int weaponType, bool localPlayer) {
     const auto* kind = g.props.kindForProp(l.prop.prop);
     // the prop's collide-against flags against its own collision flag: none left, no damage
-    if (!kind || !l.collidable) return;
+    if (!kind || !l.collidable) return false;
+    bool smashed = false;
     // the force: the direction normalised, times the whole damage (Q12), applied at the attacker's position
     int32_t force[3] = {direction[0], direction[1], direction[2]};
     Normalise3(force);
@@ -282,7 +283,7 @@ void PropDynamics::meleeDamage(Game& g, Loose& l, uint32_t amount, const int32_t
     // the prop definition's melee byte (+4) lets the hit push it: ApplyWorldForce(source, force, 8) for a prop with mass
     if (kind->meleeDamage && l.body.mass_ != 0) applyForce(g, l, source, force, nullptr, nullptr, false, 8);
     if (health(g, l) >= 1) {
-        if (!kind->meleeDamage) return;
+        if (!kind->meleeDamage) return false;
         // Not ported: cEntity::Damage (the prop's last damager, its damage type and damage callback; nothing in the
         // port reads them)
         const int before = health(g, l);
@@ -294,14 +295,16 @@ void PropDynamics::meleeDamage(Game& g, Loose& l, uint32_t amount, const int32_t
         state.health = remaining; std::copy(l.body.pos,l.body.pos+3,state.pos);
         // Not ported: the melee flag Smash passes to Smash1 and Smash2 (Smash2 keeps a prop of smash effect 40 whole
         // when a melee weapon breaks it); PropDynamics::smash has no melee case
-        if (!remaining) smash(g, l, source, force, source, sourceVelocity, false, beyond);
+        // Smash sets the smashed bit unless the prop is already smashed (smash's broken guard)
+        if (!remaining) { smashed = !l.broken; smash(g, l, source, force, source, sourceVelocity, false, beyond); }
     }
     // cSimpleMover::UpdateWeaponKills: the player's hit that leaves the prop with no health is a kill for the weapon
     if (localPlayer && health(g, l) == 0 && weaponType != 0x1D) g.stats.incWeaponKills(weaponType);
+    return smashed;
 }
 
 void PropDynamics::meleeHit(Game& g, const int32_t pos[3], const int16_t fire[3], const int32_t vel[3], int32_t range,
-                            uint32_t amount, int weaponType, bool localPlayer) {
+                            uint32_t amount, int weaponType, bool localPlayer, uint32_t uid) {
     // cWorldIterator::SetRadius(position, range + 1): the sectors from (x - r, y - r) to (x + r, y + r)
     const uint32_t r = (uint32_t)range + 0x1000;
     int lo[2], hi[2];
@@ -331,10 +334,12 @@ void PropDynamics::meleeHit(Game& g, const int32_t pos[3], const int16_t fire[3]
         int32_t dir[3] = {(int32_t)((uint32_t)l.body.pos[0] - (uint32_t)pos[0]),
                           (int32_t)((uint32_t)l.body.pos[1] - (uint32_t)pos[1]), 0};
         Normalise3(dir);
-        meleeDamage(g, l, amount, dir, pos, vel, weaponType, localPlayer);
-        // Not ported: cMeleeBasedWeapon::HitPropSfx unless this hit smashed the prop (cAudioManager::
-        // AddPropWeaponCollision: event 0x5D on the attacker with the smash effect's gPropSfx sample and volume,
-        // radius 0x12C; Sound has no call that adds an event with its own sample on a ped)
+        const bool smashed = meleeDamage(g, l, amount, dir, pos, vel, weaponType, localPlayer);
+        // the weapon's HitPropSfx (vtable +0xB0, cMeleeBasedWeapon::HitPropSfx for all five) with GetHitEffect and
+        // GetSmashEffect, unless this hit smashed the prop (Smash plays AddPropCollision instead):
+        // cAudioManager::AddPropWeaponCollision uses the smash effect only
+        const auto* kind = g.props.kindForProp(l.prop.prop);
+        if (!smashed && kind) TheSound().propWeaponCollision(localPlayer, uid, pos, kind->smashEffect);
     };
     // the moving props by the sector they are in now, then the standing ones of each sector. Not ported: melee hits
     // on garage doors (the port's garage controller owns them, as in PropDynamics::explosion)
