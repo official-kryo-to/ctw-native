@@ -65,11 +65,14 @@ void Pickups::reset() {   // cPickupManager::Reset (and the pickups of the old g
     cells_.clear();
     for (Collected& c : collected_) c = Collected{};
     allowMelee = allowMoney = true;
-    // then the luck lions' Reset: no trails, the swirl from the start, no lion collected (its gLionCollectDelay
-    // belongs to the collecting, which is not ported)
+    lionReset();
+}
+
+void Pickups::lionReset() {   // cPickupLuckLion::Reset: no trails, the swirl from the start, no lion collected
+    lionCollectDelay_ = 0x1E;
     lionTrailIds_[0] = lionTrailIds_[1] = lionTrailIds_[2] = -1;
     lionSwirlAngle_ = 0;
-    lionCollectedOne_ = 0xFF;
+    lionCollectedOne_ = 0xFF;   // (bCollecting is left as it is)
 }
 
 void Pickups::releaseLionTrails() {   // ReleaseTrail of each of gLionTrailIDs (-1 is none), then 0xFF
@@ -79,25 +82,41 @@ void Pickups::releaseLionTrails() {   // ReleaseTrail of each of gLionTrailIDs (
     }
 }
 
-// The pickup's destructor. A luck lion's releases the lions' trails (its gLionCollectDelay = 0x1E and
-// CWaterCannons::RemoveAnyAudioEntitys belong to the collecting, not ported); cBasePickup's then drops the weak
-// pointers to it, so the trails it owns are free again.
+// The pickup's destructor. A luck lion's releases the lions' trails and sets gLionCollectDelay back to 0x1E;
+// cBasePickup's then drops the weak pointers to it, so the trails it owns are free again. (The statue is an entity of
+// the lion's sector, which goes with it.)
+// Not ported: CWaterCannons::RemoveAnyAudioEntitys of the lion's audio id (+0x72): the port has no CWaterCannons pool
+// (see collectingFrame).
 void Pickups::destroyed(const Pickup& p) {
     if (p.type != LuckLion) return;
     releaseLionTrails();
+    lionCollectDelay_ = 0x1E;
     TheTrails().forgetEntity(p.uid);
 }
 
 // AddPickup's case 34, the lion's constructor: cBasePickup(pos, 0x22, colour 0x7FE0, texture 0xF), the id (+0xD1, the
 // amount) and +0xD2 clear. The lion whose id is the save game's code section +0xC1 or +0xC2 (compared as signed bytes)
-// gets the statue, which is not ported (see pickups.h): that lion is not placed. Every lion releases the lions' trails
-// and starts the swirl from 0.
+// gets the statue: CreateDynamicProp(model 0xCD, the lion's +0x74), its proof bit +0x6E | 0x100 (the player's sensor
+// cone does not target it), the lion's weak pointer +0x98 to it, then through its vtable SetRotation(0, 0, 0), SetPos(the
+// lion's position) and SetMatrix(MakeScale(0x1000) at the lion's position). Every lion releases the lions' trails, sets
+// gLionCollectDelay to 0x1E and starts the swirl from 0.
+// Not ported: the body cDynamicPropManager::CreateDynamicProp gives the statue (cPhysical collision, cDynamicProp::Damage,
+// ProcessAlways, SetUpLights, cDynamicPropManager::SetupDynamimcPropData): the port makes no free-standing dynamic
+// props; the statue is its model drawn at its matrix, as the port's script props are.
+// Not ported: the statue's cParticleEmitterEnergy (gLionEmitter, 0x110 bytes from cGamePoolManager::Allocate pool 6).
 Pickups::Pickup* Pickups::addLion(Game& g, const int32_t pos[3], int id) {
     const uint8_t* code = g.saveGame.codeSection();
     const bool statue = (int8_t)id == (int8_t)code[0xC1] || (int8_t)id == (int8_t)code[0xC2];
-    Pickup* p = statue ? nullptr : add(LuckLion, pos, id, -1);
-    if (p) p->lionId = (uint8_t)id;
+    Pickup* p = add(LuckLion, pos, id, -1);
+    if (p) {
+        p->lionId = (uint8_t)id;
+        if (statue) {
+            p->statue = p->statueShown = true;
+            p->statueScale = 0x1000;
+        }
+    }
     releaseLionTrails();
+    lionCollectDelay_ = 0x1E;
     lionSwirlAngle_ = 0;
     return p;
 }
@@ -215,7 +234,8 @@ int Pickups::touching(const Game& g, const Pickup& p) const {   // cBasePickup::
 bool Pickups::collect(Game& g, Pickup& p) {
     auto chime = [] { TheSound().playResident(0x26B, 0x7F); };
     switch (p.type) {
-    case LuckLion:   // the lion's Collect: without a statue (+0x98) nothing, and it stays
+    case LuckLion:   // cPickupLuckLion::Collect: with a statue (+0x98) the collecting starts; the lion stays
+        if (p.statue) lionCollecting_ = true;   // (and cBasePickup::Collect's +0xCC: the collector, player 0)
         return false;
     case Generic:   // cPickupGeneric::Collect
         setState(p, 1); p.timer = 0;
@@ -427,8 +447,16 @@ void Pickups::update(Game& g) {
 // MakeRotation(a << 6, a << 7, a << 8) (a: gLionSwirlAngle), two units above the lion. The first frame (+0xD2 clear)
 // takes a trail for each (GetFreeTrail(lion), InitTrail(colour 0x7E94, width 0x4CC, across the camera's right row,
 // tapering, 12 points)); every frame adds the point to its trail and draws a sparkle there; the angle steps by 0x16 and
-// past 0x400 starts again; +0xD2 is set. Out of view the lions' trails are released and +0xD2 cleared.
-// Not ported: cPickupLuckLion::ManagedRender's statue part and its collecting (see pickups.h), which only a statue's Collect starts.
+// past 0x400 starts again; +0xD2 is set. Out of view the lions' trails are released, +0xD2 cleared and gLionCollectDelay
+// set back to 0x1E.
+// A lion in view with a statue: the player (cPlayer +0x50) within 10 units (the root of the squared distance as an
+// unsigned 64-bit sum, cut to 32 bits and compared signed, as the original's FCVTZU / B.GE) forces the storm as the next
+// weather, ForceWeather(5, false); further away cTimeCycle +0x1DD8 = 8. +0xD2 is set.
+// Not ported: within the 10 units, gLionEmitter's cParticleEmitterEnergy::AddParticle(false) every eighth frame while
+// the lion is not gone (+0xC0 != 4): the port has no energy emitter.
+// Not ported: cLightningMngr::CreateLightning(the lion, from its position z + 0x1E000 down to it) when a flash is on
+// (cTimeCycle +0x1E09 == 1) and frame bit 1 is clear: the port has no cLightningMngr bolts.
+// Then every lion past the early outs runs the collecting (collectingFrame).
 void Pickups::lionFrame(Game& g) {
     const uint8_t* code = g.saveGame.codeSection();
     for (Pickup& p : pickups_) {
@@ -440,6 +468,23 @@ void Pickups::lionFrame(Game& g) {
         if (!g.view.canSee(centre, 0x800) && !g.multiplayerWorld.seenByOthers(g, centre, 0x800)) {
             p.lionSwirling = false;
             releaseLionTrails();
+            lionCollectDelay_ = 0x1E;
+            collectingFrame(g, p);
+            continue;
+        }
+        if (p.statue) {
+            int32_t at[3];
+            g.focus(at);
+            const int64_t dx = (int32_t)((uint32_t)at[0] - (uint32_t)p.pos[0]);
+            const int64_t dy = (int32_t)((uint32_t)at[1] - (uint32_t)p.pos[1]);
+            const int64_t dz = (int32_t)((uint32_t)at[2] - (uint32_t)p.pos[2]);
+            const uint64_t squared = (uint64_t)(dx * dx) + (uint64_t)(dy * dy) + (uint64_t)(dz * dz);
+            const double root = std::sqrt((double)squared);
+            const uint32_t distance = root >= 4294967296.0 ? 0xFFFFFFFFu : (uint32_t)root;
+            if ((int32_t)distance >= 0xA000) g.weather.forced = 8;
+            else g.weather.forced = 5;   // ForceWeather(5, false): the next weather only
+            p.lionSwirling = true;
+            collectingFrame(g, p);
             continue;
         }
         int16_t m[9];
@@ -463,13 +508,60 @@ void Pickups::lionFrame(Game& g) {
         lionSwirlAngle_ += 0x16;
         if (lionSwirlAngle_ > 0x400) lionSwirlAngle_ = 0;
         p.lionSwirling = true;
+        collectingFrame(g, p);
     }
+}
+
+// ManagedRender's collecting, while bCollecting: gLionCollectDelay (a signed byte) at 0 or below collects the lion:
+// +0xC0 = 4 (stored, not SetState), bCollecting clear, collectedOne = its id, the statue's Destroy(false, false) through
+// its vtable (it leaves the world), each save slot holding the id negated, ForceWeather(7, true), cTimeCycle +0x1DE4 = 1
+// and +0x1E09 = 1 (a strike from the start, flashing), PlaySfx(0x249, 0x7F, channel 8, loop 2, 0, false; the port's
+// resident sounds have no channels), +0x1DD8 = 8, IncLionsCollected and DisplayHelp(GetLionsCollected <= 1 ? 0x36F :
+// 0x370 from the global text, font 0, 0xFA frames, shown now, the queue cleared; the callback none, a cPersistentCallBack
+// of no script). Then the statue (while the weak pointer holds it) gets
+// SetMatrix(MakeScale(delay * 0x1000 / 30) at the lion's position), and the delay steps down by one.
+// Not ported: with the delay at 0x10 or more, gLionEmitter's cParticleEmitterEnergy::AddParticle(true): no energy emitter.
+// Not ported: then the water beam, CWaterCannons::UpdateOne(the lion, its position, 1 unit a frame up, +0x72, false),
+// Not ported: with the cannon's +0x1A4 = 0 and CWaterCannon::GetCurrentPoint: the port's cannons belong to the
+// fountains and the fire truck (no CWaterCannons pool).
+// Not ported: after the second lion cScriptEmailManager::SendMissionEmails(0): the port has no emails.
+void Pickups::collectingFrame(Game& g, Pickup& p) {
+    if (!lionCollecting_) return;
+    if (lionCollectDelay_ < 1) {   // (with 0x10 or more the delay is read again after the water beam: still above 0)
+        // (Printf "Lion pickup collected!": a debug line)
+        p.state = 4;
+        lionCollecting_ = false;
+        lionCollectedOne_ = p.lionId;
+        p.statueShown = false;   // (the original calls Destroy through +0x98 untested: a collecting lion has its statue)
+        uint8_t* code = g.saveGame.codeSection();
+        if (code[0xC1] == p.lionId) code[0xC1] = (uint8_t)-code[0xC1];
+        if (code[0xC2] == p.lionId) code[0xC2] = (uint8_t)-p.lionId;
+        g.weather.force(g, 7);
+        g.weather.lionStrike();
+        TheSound().playResident(0x249, 0x7F);
+        g.weather.forced = 8;
+        g.stats.incLionsCollected();
+        const bool first = (g.stats.lionsCollected() & 0xFFFF) <= 1;
+        g.hudText.displayHelp(g.mainText(first ? 0x36F : 0x370), 0xFA, true, true);
+    }
+    const int8_t delay = lionCollectDelay_;
+    if (p.statue) p.statueScale = (int16_t)((int32_t)((uint32_t)(int32_t)delay << 12) / 30);   // (MakeScale's STRH)
+    lionCollectDelay_ = (int8_t)((uint8_t)delay - 1);
 }
 
 void Pickups::render(Game& g, const WorldCamera& cam) {   // cBasePickup::ManagedRender
     if (g.frame != lionFrame_) {   // (once a game frame, drawn after the trails as the original's effect list)
         lionFrame_ = g.frame;
         lionFrame(g);
+    }
+    // the statues: the prop's model at the matrix SetMatrix gave it, the rotation part MakeScale's diagonal
+    for (const Pickup& p : pickups_) {
+        if (!p.statue || !p.statueShown) continue;
+        const Model* m = g.props.model(kLionStatueModel);
+        if (!m) continue;
+        const float s = p.statueScale / 4096.f;
+        const float M[16] = {s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, p.pos[0] / 4096.f, p.pos[1] / 4096.f, p.pos[2] / 4096.f, 1};
+        PropLibrary::drawModel(*m, M);
     }
     int texture = 0;
     uint16_t rect[4];

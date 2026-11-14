@@ -19,6 +19,10 @@ struct GameTestAccess {
         if (g.player.dead || g.arrested()) g.updateDeath();
         g.processDeathWatcher();
     }
+    static void text(Game& g, int id, const std::u16string& s) {   // a global text string
+        if ((int)g.mainText_.size() <= id) g.mainText_.resize((size_t)id + 1);
+        g.mainText_[(size_t)id] = s;
+    }
 };
 struct PickupsTestAccess {
     static Pickups::Pickup* lion(Game& g, const int32_t pos[3], int id) { return g.pickups.addLion(g, pos, id); }
@@ -162,9 +166,9 @@ int main() {
         code[0xC1] = 5;
         code[0xC2] = 12;
         const int32_t at[3] = {0, 0, 0};
-        check(!PickupsTestAccess::lion(g, at, 12), "the lion the save game names (the statue) is not placed");
         Pickups::Pickup* lion = PickupsTestAccess::lion(g, at, 3);
-        check(lion && lion->type == Pickups::LuckLion && lion->lionId == 3, "another lion is placed with its id");
+        check(lion && lion->type == Pickups::LuckLion && lion->lionId == 3 && !lion->statue,
+              "another lion is placed with its id, without a statue");
         const int32_t eye[3] = {0, -10 * 4096, 2 * 4096};
         g.view.set(eye, 0, 0, 640, 480);   // looking along +y at the lion
         g.pickups.lionFrame(g);
@@ -201,6 +205,67 @@ int main() {
         check(ids[0] == 0 && g.pickups.list()[0].sparkles, "in a new game every lion swirls");
         g.pickups.reset();
         check(ids[0] == -1 && TheTrails().getFree(999u, far) == 0, "a lion going away releases its trails");
+        TheTrails().reset();
+    }
+    {   // the statue lion: the storm while near it; touched, it shrinks over 30 frames and is collected
+        Game& g = TheGame();
+        g.pickups.reset();
+        TheTrails().reset();
+        GameTestAccess::text(g, 0x36F, u"first lion");
+        GameTestAccess::text(g, 0x370, u"second lion");
+        g.player.pos[0] = g.player.pos[1] = g.player.pos[2] = 0;
+        uint8_t* code = g.saveGame.codeSection();
+        code[0xC1] = 5;
+        code[0xC2] = 12;
+        const uint16_t before = g.stats.lionsCollected();
+        const int32_t at[3] = {0, 0, 0};
+        Pickups::Pickup* lion = PickupsTestAccess::lion(g, at, 12);
+        check(lion && lion->statue && lion->statueShown && lion->statueScale == 0x1000 && lion->colour == 0x7FE0 &&
+              g.pickups.lionCollectDelay() == 0x1E, "the lion the save game names is placed with its statue");
+        const int32_t eye[3] = {0, -10 * 4096, 2 * 4096};
+        g.view.set(eye, 0, 0, 640, 480);
+        g.weather.forced = 8;
+        g.pickups.lionFrame(g);
+        const Pickups::Pickup& l = g.pickups.list()[0];
+        check(g.weather.forced == 5 && g.pickups.lionTrailIds()[0] == -1 && !l.sparkles && l.lionSwirling,
+              "within 10 units the statue makes the storm the next weather, and it does not swirl");
+        check(!g.pickups.lionCollecting() && g.pickups.lionCollectDelay() == 0x1E && l.statueScale == 0x1000,
+              "nothing happens to it before it is touched");
+        g.player.pos[0] = 10 * 4096;
+        g.pickups.lionFrame(g);
+        check(g.weather.forced == 8, "10 units away the weather may change again");
+        g.player.pos[0] = 0;
+        g.pickups.update(g);
+        check(g.pickups.lionCollecting() && g.pickups.list()[0].state == 0, "touching the statue starts the collecting");
+        for (int i = 0; i < 16; ++i) g.pickups.lionFrame(g);
+        check(g.pickups.lionCollectDelay() == 14 && g.pickups.list()[0].statueScale == 0x800,
+              "the statue shrinks to delay / 30 of its size as the delay counts down");
+        for (int i = 16; i < 30; ++i) g.pickups.lionFrame(g);
+        check(g.pickups.lionCollectDelay() == 0 && g.pickups.list()[0].statueScale == 0x88 &&
+              g.pickups.list()[0].state == 0, "thirty frames in it is not collected yet");
+        g.pickups.lionFrame(g);
+        const Pickups::Pickup& c = g.pickups.list()[0];
+        check(c.state == 4 && !c.statueShown && c.statueScale == 0 && !g.pickups.lionCollecting() &&
+              g.pickups.lionCollectedOne() == 12 && g.pickups.lionCollectDelay() == -1, "at 0 the lion is collected");
+        check(code[0xC2] == (uint8_t)-12 && code[0xC1] == 5, "its save slot is negated");
+        check(g.weather.forced == 8 && g.world.timeCycle().weather() == 7 && g.weather.lightningState() == 1,
+              "the weather turns to the lightning colours with a strike, and may change again");
+        check(g.stats.lionsCollected() == before + 1, "the stats count the lion");
+        const std::u16string* help = g.hudText.currentHelp();
+        check(help && *help == u"first lion", "the first lion's help text");
+        g.pickups.lionFrame(g);
+        check(g.pickups.lionCollectDelay() == -1, "the lion collected runs no more");
+        g.pickups.reset();   // the other lion: its slot negated, the second help text
+        lion = PickupsTestAccess::lion(g, at, 5);
+        check(lion && lion->statue, "the other lion the save names has its statue");
+        g.pickups.update(g);
+        for (int i = 0; i < 31; ++i) g.pickups.lionFrame(g);
+        help = g.hudText.currentHelp();
+        check(code[0xC1] == (uint8_t)-5 && g.stats.lionsCollected() == before + 2 && help && *help == u"second lion",
+              "the second lion's slot is negated and its help text shown");
+        g.pickups.reset();
+        code[0xC1] = code[0xC2] = 0;
+        g.weather.forced = 8;
         TheTrails().reset();
     }
     if (!failures) std::puts("PASS: money, cash meter, pickups and dropped goodies");
