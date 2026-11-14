@@ -1140,7 +1140,8 @@ void Game::processBigExplosion(Explosion& e) {   // cExplosionBigVehicle::Proces
     e.counter = 0;
 }
 
-void Game::addWaterSplash(const int32_t at[3], int type, const int32_t velocity[3], int32_t sourceMass) {
+void Game::addWaterSplash(const int32_t at[3], int type, const int32_t velocity[3], int32_t sourceMass,
+                          bool projectileOwner) {
     if (WaterSplashEmitter::aliveCount() > 9) return;   // sNumWaterSplashExplosions
     Explosion e{{at[0],at[1],at[2]},0,type,false,0x1000};
     // the splash's direction: the faller's velocity, a quarter of it (and upwards) once normalised when it is fast
@@ -1155,6 +1156,12 @@ void Game::addWaterSplash(const int32_t at[3], int type, const int32_t velocity[
         }
         d[0] = v[0]; d[1] = v[1]; d[2] = z >> 1;
         e.scale = (int16_t)std::min(sourceMass * 4, 0x3000);
+    } else if (projectileOwner) {
+        // cExplosionWaterSplashPed's constructor: an owner (cExplosionWaterSplashPed::Owner, the source) of ClassId 0x13..0x21 that is
+        // not a vehicle (0x22..0x34) splashes at 0x800; its velocity, zero from the projectiles, leaves the direction 0
+        // (a vehicle splashes at 4 x its mass up to 0x3000, any other at 0x2000 for type 8, else 0x1000)
+        for (int k = 0; k < 3; ++k) d[k] = 0;
+        e.scale = 0x800;
     } else e.scale = type == 8 ? 0x2000 : 0x1000;
     for (int k = 0; k < 3; ++k) e.dir[k] = (int16_t)d[k];
     queueExplosion(e);

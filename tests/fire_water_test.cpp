@@ -32,6 +32,15 @@ struct ProjectilesTestAccess {
         const int32_t normal[3] = {0, 0, 0x1000};
         g.projectiles.onCollision(g, p, normal, car, false);
     }
+    // a static collision with the water (the record's surface 2)
+    static void water(Game& g, Projectiles::Projectile& p) {
+        const int32_t normal[3] = {0, 0, 0x1000};
+        g.projectiles.onCollision(g, p, normal, -1, true);
+    }
+};
+
+struct GameTestAccess {
+    static std::vector<Game::Explosion>& explosions(Game& g) { return g.explosions_; }
 };
 
 struct VehicleTestAccess {
@@ -194,6 +203,36 @@ int main() {
         check(again.size() == 4 && again[0].out && again[1].out && !again[2].out && !again[3].out &&
               again[2].carSlot == 0 && again[3].carSlot == 1,
               "a second molotov puts the car's burning fires out and lights new ones in both slots");
+    }
+
+    // cGrenade::OnCollision and cMolotov::OnCollision in water: one type-9 splash at the projectile, scale 0x800 (a
+    // projectile owner), no direction; the grenade slows to 1/32, the molotov's timer ends; nothing more once in water
+    {
+        GameTestAccess::explosions(g).clear();
+        Projectiles::Projectile grenade;
+        grenade.kind = Projectiles::Grenade;
+        grenade.pos[0] = 3 * 4096; grenade.pos[1] = 5 * 4096; grenade.pos[2] = -0x800;
+        grenade.vel[0] = 0x40000; grenade.vel[1] = -0x20000; grenade.vel[2] = -0x60000;
+        ProjectilesTestAccess::water(g, grenade);
+        auto& ex = GameTestAccess::explosions(g);
+        check(ex.size() == 1 && ex[0].type == 9 && ex[0].scale == 0x800 && ex[0].pos[0] == 3 * 4096 &&
+                  ex[0].pos[1] == 5 * 4096 && ex[0].pos[2] == -0x800 && ex[0].dir[0] == 0 && ex[0].dir[1] == 0 &&
+                  ex[0].dir[2] == 0,
+              "a grenade landing in water splashes (type 9, 0x800, no direction)");
+        check(grenade.inWater && grenade.vel[0] == 0x2000 && grenade.vel[1] == -0x1000 && grenade.vel[2] == -0x3000,
+              "and sinks at a 32nd of its speed");
+        ProjectilesTestAccess::water(g, grenade);
+        check(ex.size() == 1 && grenade.vel[0] == 0x2000, "a grenade in water already does nothing more");
+        Projectiles::Projectile molotov;
+        molotov.kind = Projectiles::Molotov;
+        molotov.lifetime = 50;
+        ProjectilesTestAccess::water(g, molotov);
+        check(ex.size() == 2 && ex[1].type == 9 && ex[1].scale == 0x800 && molotov.inWater && molotov.lifetime == 0,
+              "a molotov landing in water splashes and its timer ends");
+        molotov.lifetime = 7;
+        ProjectilesTestAccess::water(g, molotov);
+        check(ex.size() == 2 && molotov.lifetime == 7, "a molotov in water already keeps its timer");
+        ex.clear();
     }
 
     g.fires.clear();

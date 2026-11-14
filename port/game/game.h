@@ -236,7 +236,9 @@ public:
     // Explosion::AddExplosion for types 8 and 9: a cExplosionWaterSplashPed. sourceMass: the mass of the physical
     // entity that fell in (scale 4 x mass, at most 3), or -1 for none (scale 2 for type 8, 1 for type 9). Nothing
     // happens while ten splash emitters are alive.
-    void addWaterSplash(const int32_t pos[3], int type, const int32_t velocity[3], int32_t sourceMass);
+    // projectileOwner: the splash's entity is a projectile (ClassId 0x13..0x21: a grenade 0x1B, a molotov 0x1C)
+    void addWaterSplash(const int32_t pos[3], int type, const int32_t velocity[3], int32_t sourceMass,
+                        bool projectileOwner = false);
     void enableExplosionRadiusCheck(bool enable) { explosionRadiusCheck_ = enable; } // native script switch; off at Reset
     struct FreeCamera { bool on = false; WorldCamera cam; } freeCam;   // mods: replaces the game camera
     // cutscenes (cutscene.cpp): the playing sequence (cSequenceManager), its camera and the comic overlay
