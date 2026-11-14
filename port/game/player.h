@@ -129,6 +129,11 @@ public:
     // cPed::ConstrainByCollision (player): still, upright vehicles nearby act as extra boxes (set by the game)
     std::vector<Collision::Box> obstacles;
     void render(const PedSprites* sprites, const PedLight* light) const;
+    // cPedSprite +0x3F of the upper body (cPed +0x2B8) and of the legs (+0x2C0): the sprite's fade, 1 from the
+    // cPedSprite constructor. Each frame the sprite is drawn where the camera sees it, its render steps it: fading (the
+    // dead body's drawing passes it for a body whose timer is under 2) by -2 down to 1, otherwise by +2 up to 0x1F.
+    uint8_t spriteFade[2] = {1, 1};
+    void stepSpriteFade(int sprite, bool fading);
 
     // Attached to a vehicle (cAttachedManager, while getting in or out): the game places the ped every frame and
     // plays one-shot animations (cOneShotAnimationTask: upper body + legs, optionally flipped).

@@ -1114,6 +1114,12 @@ void Player::render(const PedSprites* sprites, const PedLight* light) const {
     glDisable(GL_TEXTURE_2D);
 }
 
+void Player::stepSpriteFade(int sprite, bool fading) {   // the sprite render's +0x3F step (the counter, not the drawing)
+    uint8_t& a = spriteFade[sprite];
+    if (fading) { if (a >= 2) a = a - 2 > 1 ? (uint8_t)(a - 2) : 1; }   // SUBS / B.CC, CSINC ..., HI
+    else if (a <= 0x1E) a = (uint8_t)((a < 0x1D ? a : 0x1D) + 2);
+}
+
 CtwCharacterPose Player::renderPose(const PedSprites* sprites, uint32_t id, int type, uint32_t flags, float alpha) const {
     CtwCharacterPose p{};p.size=sizeof p;p.id=id;p.flags=flags|(attached?CTW_CHARACTER_ATTACHED:0)|(dead?CTW_CHARACTER_DEAD:0)|(flip_?CTW_CHARACTER_FLIPPED:0);
     p.ped_type=type;p.body_set=bodySet;p.speed_level=level_;posf(p.position);p.heading=-heading()*360.f/65536.f;

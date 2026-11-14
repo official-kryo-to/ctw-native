@@ -93,6 +93,7 @@ public:
         NodeRef cur, prev;           // walking from prev towards cur
         int32_t target[2] = {0, 0};  // cWanderPath's cTarget
         int deadFrames = -1;         // >= 0: knocked down
+        uint16_t deadTimer = 0x258;  // cPed +0x34A, the dead body's frames left (cPed::Reset: 0x258)
         // The process manager's movement-intent flag and sStuckRecord, retained across AI subtasks.
         bool wantsMovement = false;
         struct Stuck {
@@ -261,6 +262,7 @@ public:
     // affluence; other affluences keep `current`)
     static uint8_t moneyTier(int affluence, uint8_t current);
     void dropGoodies(Game& g, Ped& p);   // cPed::DropGoodiesWhenDead
+    void spriteFades(Game& g);           // the frame's sprite fade counters, after the frame's camera (Game::updateView)
     // PC multiplayer: puppets (see Ped::Puppet). spawnPuppet returns the ped's uid (0: failed).
     uint32_t spawnPuppet(Game& g, const int32_t pos[3], int16_t heading, int body, int upper, int legs);
     bool removePuppet(Game& g, uint32_t uid);

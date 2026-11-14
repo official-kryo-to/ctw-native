@@ -1419,6 +1419,7 @@ void Game::finishShortFrame() {
     updateView();
     updateSectors();
     updatePopulation();
+    peds.spriteFades(*this);   // the frame's sprite fade counters, as the frame's drawing steps them
     updateWorldObjects();
     TheParticles().update(frame, world.timeCycle().time(),playerCar >= 0 ? cars[playerCar].pos : player.pos);
     collectSectors();
@@ -1740,6 +1741,7 @@ void Game::tick() {
         updateView();
         updateSectors();
         updatePopulation();
+        peds.spriteFades(*this);
         sprintHeld_ = false;
         world.tick();
         Stats_PlayerProcess(*this);
@@ -1867,6 +1869,7 @@ void Game::tick() {
     updateView();
     updateSectors();
     updatePopulation();
+    peds.spriteFades(*this);
     world.tick();
     Stats_PlayerProcess(*this);
     processTimeCycle();

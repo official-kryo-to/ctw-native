@@ -1030,6 +1030,26 @@ void Pedestrians::update(Game& g) {
         if (c.vel[0] || c.vel[1] || c.vel[2] || c.up[2] < 0xFD8) continue;
         still.push_back({c.pos[0], c.pos[1], c.pos[2] + c.hz, c.hx, c.hy, c.hz, (int16_t)-c.heading(), 0});
     }
+    // cPed::Process's dead-body timer (+0x34A), ahead of the ped's think (here for all the peds before the first one
+    // thinks). A living ped (health +0x35F) keeps 0x258. A dead one the script does not hold (cEntity +0x77 bit 0, set by
+    // cEntity::OnReferenced) counts down by 1 << time slice (0) to 0, and at 0 is held at 1 while its upper sprite has
+    // not faded (cPedSprite +0x3F >= 2; the fade starts once the timer is under 2). At 0 the ped is destroyed:
+    // cPed::OnPreDestroyFromDespawn (nothing for a ped on foot), then the vtable +0x48 Destroy, the erase here.
+    // (Before the count, cPed::SetDead, vtable +0x1F0, returns at once: +0x77 bit 2 is already clear for a dead ped.)
+    // Not ported: the legs' sprite in place of the upper one when +0x338 bit 22 is set (cPed::CutPedInHalf sets it after
+    // nLimbs::CreateLimbs, whose limbs the port does not have); the destruction of a dead ped in a vehicle (cPed::OnPreDestroyFromDespawn warps the driver out
+    // and destroys the vehicle with it: the port keeps both).
+    // (Its other removal, a timer not 0, out of view, 0x1C39000000 or more from the player, is ShouldBeDestroyed's below.)
+    for (Ped& p : peds) {
+        if (p.puppet.on) continue;
+        if (p.body.health) { p.deadTimer = 0x258; continue; }
+        if (p.script.on) continue;
+        p.deadTimer = p.deadTimer < 1 ? 0 : (uint16_t)(p.deadTimer - 1);
+        if (!p.deadTimer && p.body.spriteFade[0] >= 2) p.deadTimer = 1;
+    }
+    peds.erase(std::remove_if(peds.begin(), peds.end(), [](const Ped& p) {
+        return !p.puppet.on && !p.deadTimer && !p.vehicle;
+    }), peds.end());
     for (Ped& p : peds) {
         p.body.playerControlled = false;
         if (p.talkingCooldown) --p.talkingCooldown; // native 0x8576ac, time slice zero
@@ -1153,6 +1173,29 @@ void Pedestrians::render(const PedSprites* sprites, const PedLight* light, float
                 break;
             }
         if (!Plugins_RenderCharacter(pose)) p.body.render(sprites, light);
+    }
+}
+
+// The frame's sprite fade counters (Player::spriteFade, stepped by the sprite's render), after the frame's camera, as the original draws
+// after its processes: each sprite the port draws (Pedestrians::render's peds, a puppet on its bike, the player on foot
+// or riding) that the camera sees, cBaseCam::CanSee(the point it is drawn at, 0x2000). The fading argument is
+// the dead body's drawing's, for a dead ped, its timer (+0x34A) under 2; cPed::Render passes false.
+void Pedestrians::spriteFades(Game& g) {
+    auto step = [&](Player& b, const int32_t upper[3], const int32_t legs[3], bool fading) {
+        if (g.view.canSee(upper, 0x2000)) b.stepSpriteFade(0, fading);
+        if (g.view.canSee(legs, 0x2000)) b.stepSpriteFade(1, fading);
+    };
+    int32_t up[3], legs[3];
+    for (Ped& p : peds) {
+        if (!p.body.hidden) { step(p.body, p.body.pos, p.body.pos, p.body.dead && p.deadTimer < 2); continue; }
+        if (!p.puppet.on || !p.vehicle) continue;
+        for (const Vehicle& c : g.cars)
+            if (c.uid == p.vehicle && c.isBike()) { c.riderRenderPos(up, legs); step(p.body, up, legs, false); }
+    }
+    if (!g.player.hidden) step(g.player, g.player.pos, g.player.pos, false);
+    else if (g.playerCar >= 0 && g.cars[g.playerCar].isBike()) {
+        g.cars[g.playerCar].riderRenderPos(up, legs);
+        step(g.player, up, legs, false);
     }
 }
 
