@@ -5,6 +5,7 @@
 #define SDL_MAIN_HANDLED
 #include "game.h"
 #include "random.h"
+#include "trails.h"
 #include <SDL.h>
 #include <cstdio>
 
@@ -18,6 +19,9 @@ struct GameTestAccess {
         if (g.player.dead || g.arrested()) g.updateDeath();
         g.processDeathWatcher();
     }
+};
+struct PickupsTestAccess {
+    static Pickups::Pickup* lion(Game& g, const int32_t pos[3], int id) { return g.pickups.addLion(g, pos, id); }
 };
 
 int main() {
@@ -148,6 +152,56 @@ int main() {
         for (int i = 0; i < 100 && g.player.dead; ++i) GameTestAccess::death(g);
         check(!g.player.dead && g.money == 0, "being reborn at the hospital costs up to $200");
         check(g.stats.data().spentOnHealthCare == spent + 150, "the stats count what could be paid");
+    }
+    {   // luck lions: the one a save names would be the statue; the others swirl in view with three trails
+        Game& g = TheGame();
+        g.pickups.reset();
+        TheTrails().reset();
+        g.player.pos[0] = g.player.pos[1] = g.player.pos[2] = 0;
+        uint8_t* code = g.saveGame.codeSection();
+        code[0xC1] = 5;
+        code[0xC2] = 12;
+        const int32_t at[3] = {0, 0, 0};
+        check(!PickupsTestAccess::lion(g, at, 12), "the lion the save game names (the statue) is not placed");
+        Pickups::Pickup* lion = PickupsTestAccess::lion(g, at, 3);
+        check(lion && lion->type == Pickups::LuckLion && lion->lionId == 3, "another lion is placed with its id");
+        const int32_t eye[3] = {0, -10 * 4096, 2 * 4096};
+        g.view.set(eye, 0, 0, 640, 480);   // looking along +y at the lion
+        g.pickups.lionFrame(g);
+        const int8_t* ids = g.pickups.lionTrailIds();
+        const Pickups::Pickup& l = g.pickups.list()[0];
+        check(ids[0] == 0 && ids[1] == 1 && ids[2] == 2 && l.lionSwirling, "a lion in view takes three trails");
+        // MakeRotation(0, 0, 0) has 8192 on its diagonal: the points are three units out, two units up
+        check(l.sparkles && l.sparkle[0][0] == 0x3000 && l.sparkle[0][2] == 0x2000 && l.sparkle[1][1] == 0x3000 &&
+              l.sparkle[2][2] == 0x5000, "the swirl's points are the rows of the rotation, 1.5 units each");
+        check(g.pickups.lionSwirlAngle() == 0x16, "the swirl turns by 0x16 a frame");
+        const int32_t far[3] = {0, 0, 0};
+        check(TheTrails().getFree(999u, far) == 3, "the lion owns trails 0 to 2");
+        TheTrails().release(3);
+        g.pickups.lionFrame(g);
+        check(ids[0] == 0 && ids[2] == 2 && TheTrails().getFree(999u, far) == 3, "the trails are taken only once");
+        TheTrails().release(3);
+        for (int i = 2; i < 47; ++i) g.pickups.lionFrame(g);   // the 47th frame: 47 x 0x16 is past 0x400
+        check(g.pickups.lionSwirlAngle() == 0, "past 0x400 the angle starts again");
+        g.pickups.update(g);
+        check(g.pickups.list().size() == 1 && g.pickups.list()[0].state == 0, "standing on a lion without a statue takes nothing");
+        g.view.set(eye, 0x8000, 0, 640, 480);   // looking away
+        g.pickups.lionFrame(g);
+        check(ids[0] == -1 && ids[1] == -1 && ids[2] == -1 && !g.pickups.list()[0].lionSwirling &&
+              !g.pickups.list()[0].sparkles, "out of view the lions' trails are released");
+        check(TheTrails().getFree(999u, far) == 0, "and free again");
+        TheTrails().release(0);
+        g.view.set(eye, 0, 0, 640, 480);
+        code[0xC1] = (uint8_t)-5;
+        code[0xC2] = (uint8_t)-12;
+        g.pickups.lionFrame(g);
+        check(ids[0] == -1 && !g.pickups.list()[0].sparkles, "with both save slots negative no lion swirls");
+        code[0xC1] = code[0xC2] = 0;   // a new game: every lion swirls
+        g.pickups.lionFrame(g);
+        check(ids[0] == 0 && g.pickups.list()[0].sparkles, "in a new game every lion swirls");
+        g.pickups.reset();
+        check(ids[0] == -1 && TheTrails().getFree(999u, far) == 0, "a lion going away releases its trails");
+        TheTrails().reset();
     }
     if (!failures) std::puts("PASS: money, cash meter, pickups and dropped goodies");
     return failures ? 1 : 0;

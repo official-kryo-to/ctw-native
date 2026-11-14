@@ -16,9 +16,21 @@
 // ManagedRender draws it as a camera-facing sprite of the pickup sheet (gGameDir[12]) one unit above its position,
 // pulsing between dark and light grey, white while it fades.
 //
-// Not ported: dumpsters (sSectorPickupData flag 0x80 and type 33), cPickupRandomStuff, cPickupLuckLion,
-// other script pickup types; a weapon that would replace a different one in its slot waits for the
-// phone's "touch to swap" box, which the port does not have, so it stays where it is.
+// Luck lions (type 34, the map's ids 1 to 20 in the amount): the lion whose id is the save game's code section +0xC1
+// or +0xC2 is a statue to collect; the others draw a swirl while in view (cEntity +0x77 bits 1 and 2) and either save
+// slot is not negative (a collected lion): three trails (cTrailManager, owned by the lion) and three sparkles (effect
+// sprite 14) that turn round the lion two units up. A new game has 0 in both slots (ClearCurrentSaveData), so every
+// lion swirls; SaveGameImpl::SetTimeToCompleteStoryMissions (from cActStructure::DoLevelLocks) picks two at random.
+//
+// Not ported: dumpsters (sSectorPickupData flag 0x80 and type 33), cPickupRandomStuff, other script pickup types (the lion's cPickupLuckLion::cPickupLuckLion statue, ~cPickupLuckLion and Collect below); a
+// weapon that would replace a different one in its slot waits for the phone's "touch to swap" box, which the port does
+// not have, so it stays where it is. Not ported: the lion statue (cDynamicPropManager::CreateDynamicProp of model 0xCD,
+// which the port's props do not make) with its cParticleEmitterEnergy, and so the collecting (bCollecting, the 30-frame
+// gLionCollectDelay with cLightningMngr::CreateLightning, CWaterCannons::UpdateOne, cTimeCycle::ForceWeather,
+// cStatsManager::IncLionsCollected, HUDImpl::DisplayHelp 0x36F / 0x370, cScriptEmailManager::SendMissionEmails,
+// cAudioManager::PlaySfx 0x249, the save slot negated): the lion a save game names is not placed.
+// (The statue's constants: its prop's +0x6E | 0x100 and MakeScale 0x1000; the collecting's 0xA000, 0x1E000,
+// 0x8889 and 0x88880000 steps.)
 #pragma once
 #include <cstdint>
 #include "ctw_types.h"
@@ -32,7 +44,7 @@ class Pickups {
 public:
     // cPickupManager::AddPickup's types
     enum Type { Money = 0, Health = 1, Armour = 2, Bribe = 3, Bat = 4, Pistol = 7, NiteStick = 30, Tazer = 31,
-                Dumpster = 33, Generic = 35 };
+                Dumpster = 33, LuckLion = 34, Generic = 35 };
     struct Pickup {
         uint32_t uid = 0;
         int type = 0;                 // +0xCB
@@ -48,12 +60,22 @@ public:
         bool ambient = false;         // placed by the map (LoadPickupGridCell)
         int cell = -1;                // the 50-unit sector it belongs to (x * 100 + y)
         bool scriptOwned = false;     // +0xC9: a script keeps it independently of streaming
+        uint8_t lionId = 0;           // a luck lion's +0xD1
+        bool lionSwirling = false;    // +0xD2: its trails have been taken
+        bool sparkles = false;        // the last lion frame drew its three sparkles, at:
+        int32_t sparkle[3][3]{};
     };
 
     void setShared(bool shared) { shared_ = shared; }
     void reset();                                   // cPickupManager::Reset
     void update(Game& g);                           // streaming, cPickupManager::Process and each pickup's Process
-    void render(const Game& g, const WorldCamera& cam) const;   // cBasePickup::ManagedRender
+    // cBasePickup::ManagedRender, and the lions' frame (lionFrame) once per game frame
+    void render(Game& g, const WorldCamera& cam);
+    // the luck lions' ManagedRender for a frame: the swirl of each lion without a statue (it runs while drawing, after
+    // cTrailManager::Render, as cEffectManager::Render has it)
+    void lionFrame(Game& g);
+    const int8_t* lionTrailIds() const { return lionTrailIds_; }
+    uint32_t lionSwirlAngle() const { return lionSwirlAngle_; }
     // cPickupManager::AddPickup (lifetime -1: none). nullptr when there is no such pickup or it is not ported.
     Pickup* add(int type, const int32_t pos[3], int amount, int16_t lifetime);
     Pickup* addGeneric(const int32_t pos[3], int texture, uint16_t colour);
@@ -80,6 +102,13 @@ private:
     struct Collected { int32_t x = 0, y = 0; uint8_t type = 0; bool active = false; int16_t timer = 0; };
     Collected collected_[25];                        // cCollectedAmbientPickupStore
     std::set<int> cells_;                            // the streamed-in sectors (x * 100 + y)
+    int8_t lionTrailIds_[3] = {-1, -1, -1};          // gLionTrailIDs
+    uint32_t lionSwirlAngle_ = 0;                    // gLionSwirlAngle
+    uint8_t lionCollectedOne_ = 0xFF;                // collectedOne: the id of the lion collected
+    uint32_t lionFrame_ = 0xFFFFFFFF;                // the game frame the lions' frame last ran in
+    void releaseLionTrails();                        // the three gLionTrailIDs released and cleared
+    Pickup* addLion(Game& g, const int32_t pos[3], int id);   // AddPickup's case 34
+    void destroyed(const Pickup& p);                 // what a pickup's destructor does with the shared state
     void loadCell(Game& g, int cx, int cy);          // LoadPickupGridCell
     bool addToCollected(const Pickup& p);            // AddToAmbientCollectedList
     bool forceFree();                                // ForceFreePickup
@@ -88,5 +117,6 @@ private:
     bool collect(Game& g, Pickup& p);                // the pickup's Collect: true to keep counting it as taken
     void setState(Pickup& p, uint8_t state);         // cBasePickup::SetState
     void process(Game& g, Pickup& p);                // cBasePickup::Process
+    friend struct PickupsTestAccess;
     int freeSlots() const { return (shared_ ? 256 : kPoolSize) - (int)pickups_.size(); }
 };

@@ -17,6 +17,9 @@ struct WorldCamera;
 class Trails {
 public:
     int getFree(const Emitter* owner);   // GetFreeTrail: the first free slot, owned by owner, or -1
+    // GetFreeTrail(cEntity const*) for an entity: the port names it by a key (a pickup's uid) and keeps the position
+    // Render reads from it (cEntity +0x50; a pickup does not move)
+    int getFree(uint32_t entity, const int32_t pos[3]);
     // InitTrail(id, pos, dir, colour, width, a, taper, drift, d, segments, additive)
     void init(int id, const int32_t pos[3], const int32_t dir[3], uint16_t colour, int32_t width, bool a, bool taper,
               bool drift, int d, int segments, bool additive);
@@ -24,6 +27,7 @@ public:
     void release(int id);                          // ReleaseTrail
     void stop(int id);                             // StopTrail
     void forget(const Emitter* owner);             // the weak pointers of an emitter being deleted
+    void forgetEntity(uint32_t entity);            // the weak pointers of an entity being deleted
     void process();                                // Process
     void render();                                 // Render (it moves each trail's origin to its owner)
     void reset();                                  // Reset
@@ -46,6 +50,9 @@ private:
     void renderTrail(Trail& t, const int32_t at[3]) const;   // cSimpleTrail::Render
     Trail trails_[12];
     const Emitter* owners_[12] = {};
+    uint32_t entities_[12] = {};                   // an entity owner instead (0: none)
+    int32_t entityPos_[12][3] = {};
+    bool owned(int i) const { return owners_[i] || entities_[i]; }
     friend struct TrailsTestAccess;
 };
 

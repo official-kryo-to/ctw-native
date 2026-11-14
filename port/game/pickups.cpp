@@ -4,11 +4,13 @@
 #include "pickups.h"
 #include "game.h"
 #include "sound.h"
+#include "trails.h"
 #include "gfx/assets.h"
 #include "world/worldrenderer.h"
 #include <cstddef>
 #include <glad/gl.h>
 #include <algorithm>
+#include <cmath>
 
 namespace {
 // cPickupManager::AddPickup's switch: the sprite (ePickupTexture) and colour of each pickup type it creates
@@ -33,6 +35,15 @@ TypeInfo typeInfo(int type) {
 // the weapon each weapon pickup gives (its cPickupX::Collect -> cBaseWeaponPickup::GiveStuff)
 constexpr int8_t kPickupWeapon[32] = {0, 0, 0, 0, 2, 3, 4, 5, 7, 6, 8, 9, 10, 11, 12, 13,
                                       14, 15, 16, 17, 20, 21, 22, 23, 18, 0, 0, 0, 0, 0, 1, 19};
+int fastsin(int a) { return (int)(sinf((float)a * 9.587378e-05f) * 4096.f); }
+// CMatrix43::MakeRotation(x, y, z) as the original builds it: on the diagonal the sum of two cosines
+void makeRotation(int16_t m[9], int16_t x, int16_t y, int16_t z) {
+    const int cx = fastsin(x + 0x4000), sx = fastsin(x), cy = fastsin(y + 0x4000), sy = fastsin(y);
+    const int cz = fastsin(z + 0x4000), sz = fastsin(z);
+    m[0] = (int16_t)(cz + cx); m[1] = (int16_t)-sz; m[2] = (int16_t)-sx;
+    m[3] = (int16_t)sz; m[4] = (int16_t)(cz + cy); m[5] = (int16_t)-sy;
+    m[6] = (int16_t)sx; m[7] = (int16_t)sy; m[8] = (int16_t)(cy + cx);
+}
 int cellKey(const int32_t pos[3]) {
     int cx, cy;
     Collision::cellOfPos(pos[0], pos[1], cx, cy);
@@ -49,10 +60,46 @@ int Pickups::typeFromWeapon(int weapon) {   // cPickupManager::AddDroppedWeapon'
 }
 
 void Pickups::reset() {   // cPickupManager::Reset (and the pickups of the old game going away)
+    for (const Pickup& p : pickups_) destroyed(p);
     pickups_.clear();
     cells_.clear();
     for (Collected& c : collected_) c = Collected{};
     allowMelee = allowMoney = true;
+    // then the luck lions' Reset: no trails, the swirl from the start, no lion collected (its gLionCollectDelay
+    // belongs to the collecting, which is not ported)
+    lionTrailIds_[0] = lionTrailIds_[1] = lionTrailIds_[2] = -1;
+    lionSwirlAngle_ = 0;
+    lionCollectedOne_ = 0xFF;
+}
+
+void Pickups::releaseLionTrails() {   // ReleaseTrail of each of gLionTrailIDs (-1 is none), then 0xFF
+    for (int8_t& id : lionTrailIds_) {
+        TheTrails().release(id);
+        id = -1;
+    }
+}
+
+// The pickup's destructor. A luck lion's releases the lions' trails (its gLionCollectDelay = 0x1E and
+// CWaterCannons::RemoveAnyAudioEntitys belong to the collecting, not ported); cBasePickup's then drops the weak
+// pointers to it, so the trails it owns are free again.
+void Pickups::destroyed(const Pickup& p) {
+    if (p.type != LuckLion) return;
+    releaseLionTrails();
+    TheTrails().forgetEntity(p.uid);
+}
+
+// AddPickup's case 34, the lion's constructor: cBasePickup(pos, 0x22, colour 0x7FE0, texture 0xF), the id (+0xD1, the
+// amount) and +0xD2 clear. The lion whose id is the save game's code section +0xC1 or +0xC2 (compared as signed bytes)
+// gets the statue, which is not ported (see pickups.h): that lion is not placed. Every lion releases the lions' trails
+// and starts the swirl from 0.
+Pickups::Pickup* Pickups::addLion(Game& g, const int32_t pos[3], int id) {
+    const uint8_t* code = g.saveGame.codeSection();
+    const bool statue = (int8_t)id == (int8_t)code[0xC1] || (int8_t)id == (int8_t)code[0xC2];
+    Pickup* p = statue ? nullptr : add(LuckLion, pos, id, -1);
+    if (p) p->lionId = (uint8_t)id;
+    releaseLionTrails();
+    lionSwirlAngle_ = 0;
+    return p;
 }
 
 Pickups::Pickup* Pickups::add(int type, const int32_t pos[3], int amount, int16_t lifetime) {
@@ -64,6 +111,9 @@ Pickups::Pickup* Pickups::add(int type, const int32_t pos[3], int amount, int16_
     if (type == Money) {   // cPickupMoney::cPickupMoney: the blue dollar for more than $99
         p.texture = amount > 99 ? 0x22 : 0;
         p.colour = 0x3E0;
+    } else if (type == LuckLion) {   // (addLion's)
+        p.texture = 0xF;
+        p.colour = 0x7FE0;
     } else {
         const TypeInfo info = typeInfo(type);
         if (info.texture < 0) return nullptr;   // dumpsters, random stuff, luck lions and script pickups
@@ -144,7 +194,7 @@ void Pickups::loadCell(Game& g, int cx, int cy) {   // cPickupManager::LoadPicku
             taken |= c.active && c.x == d.x && c.y == d.y && c.type == type;
         if (taken) continue;
         const int32_t at[3] = {d.x, d.y, d.z};
-        if (Pickup* p = add(type, at, d.amount, -1)) p->ambient = true;
+        if (Pickup* p = type == LuckLion ? addLion(g, at, d.amount) : add(type, at, d.amount, -1)) p->ambient = true;
     }
 }
 
@@ -165,6 +215,8 @@ int Pickups::touching(const Game& g, const Pickup& p) const {   // cBasePickup::
 bool Pickups::collect(Game& g, Pickup& p) {
     auto chime = [] { TheSound().playResident(0x26B, 0x7F); };
     switch (p.type) {
+    case LuckLion:   // the lion's Collect: without a statue (+0x98) nothing, and it stays
+        return false;
     case Generic:   // cPickupGeneric::Collect
         setState(p, 1); p.timer = 0;
         return true;
@@ -224,6 +276,7 @@ bool Pickups::collect(Game& g, Pickup& p) {
 
 bool Pickups::eligible(const Game& g, const Pickup& p) const {
     if (p.type == Generic) return true;
+    if (p.type == LuckLion) return false;
     if (p.type == Money) return p.amount > 0;
     if (p.type == Health) return g.player.health <= 126;
     if (p.type == Armour) return g.player.armour <= 126;
@@ -268,6 +321,7 @@ int Pickups::setWorld(Game& g, const CtwWorldPickup* s) {
 int Pickups::removeWorld(uint32_t id) {
     auto it = std::find_if(pickups_.begin(), pickups_.end(), [id](const Pickup& p) { return p.uid == id; });
     if (it == pickups_.end()) return 0;
+    destroyed(*it);
     pickups_.erase(it); return 1;
 }
 
@@ -346,7 +400,11 @@ void Pickups::update(Game& g) {
             for (int dy = -1; dy <= 1; ++dy) now.insert((cx + dx) * 100 + (cy + dy));
     }
     pickups_.erase(std::remove_if(pickups_.begin(), pickups_.end(),
-                                  [&](const Pickup& p) { return !p.scriptOwned && !now.count(p.cell); }), pickups_.end());
+                                  [&](const Pickup& p) {
+                                      const bool gone = !p.scriptOwned && !now.count(p.cell);
+                                      if (gone) destroyed(p);
+                                      return gone;
+                                  }), pickups_.end());
     for (int k : now)
         if (!cells_.count(k)) loadCell(g, k / 100, k % 100);
     cells_ = std::move(now);
@@ -355,10 +413,64 @@ void Pickups::update(Game& g) {
         if (c.active && (c.timer = (int16_t)(c.timer - 2)) < 0) c.active = false;
     for (size_t i = 0; i < pickups_.size(); ++i) process(g, pickups_[i]);   // (collecting can add none)
     pickups_.erase(std::remove_if(pickups_.begin(), pickups_.end(),
-                                  [](const Pickup& p) { return p.state == 4 && p.fade == -1; }), pickups_.end());
+                                  [&](const Pickup& p) {
+                                      const bool gone = p.state == 4 && p.fade == -1;
+                                      if (gone) destroyed(p);
+                                      return gone;
+                                  }), pickups_.end());
 }
 
-void Pickups::render(const Game& g, const WorldCamera& cam) const {   // cBasePickup::ManagedRender
+// The lions' ManagedRender. Nothing while both save slots are negative (both lions collected) or for the lion collected
+// (collectedOne). In view (+0x77 bits 1 and 2: alive, as a pickup always is, and seen by cBaseCam::CanSee the frame
+// before, the sphere 0x800 round the point 0x400 above it, cEntity +0x5C / +0x5E as the cEntity constructor sets them;
+// the port tests the camera as it is) a lion without a statue swirls: three points 1.5 units along the rows of
+// MakeRotation(a << 6, a << 7, a << 8) (a: gLionSwirlAngle), two units above the lion. The first frame (+0xD2 clear)
+// takes a trail for each (GetFreeTrail(lion), InitTrail(colour 0x7E94, width 0x4CC, across the camera's right row,
+// tapering, 12 points)); every frame adds the point to its trail and draws a sparkle there; the angle steps by 0x16 and
+// past 0x400 starts again; +0xD2 is set. Out of view the lions' trails are released and +0xD2 cleared.
+// Not ported: cPickupLuckLion::ManagedRender's statue part and its collecting (see pickups.h), which only a statue's Collect starts.
+void Pickups::lionFrame(Game& g) {
+    const uint8_t* code = g.saveGame.codeSection();
+    for (Pickup& p : pickups_) {
+        if (p.type != LuckLion) continue;
+        p.sparkles = false;
+        if ((int8_t)code[0xC1] < 0 && (int8_t)code[0xC2] < 0) continue;
+        if (lionCollectedOne_ == p.lionId) continue;
+        const int32_t centre[3] = {p.pos[0], p.pos[1], (int32_t)((uint32_t)p.pos[2] + 0x400)};
+        if (!g.view.canSee(centre, 0x800) && !g.multiplayerWorld.seenByOthers(g, centre, 0x800)) {
+            p.lionSwirling = false;
+            releaseLionTrails();
+            continue;
+        }
+        int16_t m[9];
+        const uint32_t a = lionSwirlAngle_ & 0xFFFF;
+        makeRotation(m, (int16_t)(a << 6), (int16_t)(a << 7), (int16_t)(a << 8));
+        const int32_t right[3] = {g.view.m[0], g.view.m[1], g.view.m[2]};   // the camera's +0x94 row
+        for (int i = 0; i < 3; ++i) {
+            int32_t at[3];   // TransformCoords of 0x1800 along axis i, then the lion's position two units up
+            for (int k = 0; k < 3; ++k) {
+                const int32_t v = (int32_t)(((int64_t)m[3 * i + k] * 0x1800) >> 12);
+                at[k] = (int32_t)((uint32_t)p.pos[k] + (k == 2 ? 0x2000u : 0u) + (uint32_t)v);
+            }
+            if (!p.lionSwirling) {
+                lionTrailIds_[i] = (int8_t)TheTrails().getFree(p.uid, p.pos);
+                TheTrails().init(lionTrailIds_[i], at, right, 0x7E94, 0x4CC, true, true, false, 1, 0xC, false);
+            }
+            TheTrails().addPoint(lionTrailIds_[i], at);
+            std::copy(at, at + 3, p.sparkle[i]);
+        }
+        p.sparkles = true;
+        lionSwirlAngle_ += 0x16;
+        if (lionSwirlAngle_ > 0x400) lionSwirlAngle_ = 0;
+        p.lionSwirling = true;
+    }
+}
+
+void Pickups::render(Game& g, const WorldCamera& cam) {   // cBasePickup::ManagedRender
+    if (g.frame != lionFrame_) {   // (once a game frame, drawn after the trails as the original's effect list)
+        lionFrame_ = g.frame;
+        lionFrame(g);
+    }
     int texture = 0;
     uint16_t rect[4];
     if (!Assets_PickupSprite(0, texture, rect)) return;
@@ -376,6 +488,7 @@ void Pickups::render(const Game& g, const WorldCamera& cam) const {   // cBasePi
     glBegin(GL_QUADS);
     for (const Pickup& p : pickups_) {
         if (p.state != 0 && p.fade < 1) continue;
+        if (p.type == LuckLion) continue;   // (the lion's Render draws nothing, its ManagedRender the sparkles below)
         if (!Assets_PickupSprite(p.texture, texture, rect) || !rect[3]) continue;
         uint16_t colour;
         uint32_t alpha = 255;
@@ -406,5 +519,35 @@ void Pickups::render(const Game& g, const WorldCamera& cam) const {   // cBasePi
         vertex(1, 1, u1, v0);
     }
     glEnd();
+    // the lions' sparkles: RenderWorldScaleCamAligned(effect sprite 14, colour bytes A0 A0 F8 A4, 0xCCD each way)
+    unsigned etex = 0;
+    if (Assets_EffectSprite(14, texture, rect) && rect[3]) {
+        etex = Assets_Texture(texture);
+        Assets_TextureSize(texture, &tw, &th);
+    }
+    if (etex && tw > 0 && th > 0) {
+        glBindTexture(GL_TEXTURE_2D, etex);
+        glColor4ub(0xA0, 0xA0, 0xF8, 0xA4);
+        const float s = 0xCCD / 4096.f;
+        const float u0 = rect[0] / (float)tw, v0 = rect[1] / (float)th;
+        const float u1 = (rect[0] + rect[2]) / (float)tw, v1 = (rect[1] + rect[3]) / (float)th;
+        glBegin(GL_QUADS);
+        for (const Pickup& p : pickups_) {
+            if (!p.sparkles) continue;
+            for (const int32_t* at : p.sparkle) {
+                const float c[3] = {at[0] / 4096.f, at[1] / 4096.f, at[2] / 4096.f};
+                auto vertex = [&](float sx, float sy, float u, float v) {
+                    glTexCoord2f(u, v);
+                    glVertex3f(c[0] + s * (sx * cam.right[0] + sy * cam.up[0]), c[1] + s * (sx * cam.right[1] + sy * cam.up[1]),
+                               c[2] + s * (sx * cam.right[2] + sy * cam.up[2]));
+                };
+                vertex(-1, 1, u0, v0);
+                vertex(-1, -1, u0, v1);
+                vertex(1, -1, u1, v1);
+                vertex(1, 1, u1, v0);
+            }
+        }
+        glEnd();
+    }
     glPopAttrib();
 }

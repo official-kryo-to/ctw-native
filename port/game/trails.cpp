@@ -24,6 +24,7 @@ int8_t next(int8_t i) { return (int8_t)(i + 1 > 11 ? 0 : i + 1); }
 
 void Trails::clear(int id) {   // ReleaseTrail / Reset: no owner, the origin at zero, no points
     owners_[id] = nullptr;
+    entities_[id] = 0;
     Trail& t = trails_[id];
     t.origin[0] = t.origin[1] = t.origin[2] = 0;
     t.head = t.tail = 0;
@@ -35,7 +36,17 @@ void Trails::reset() {   // cTrailManager::Reset
 
 int Trails::getFree(const Emitter* owner) {   // cTrailManager::GetFreeTrail
     for (int i = 0; i < 12; ++i)
-        if (!owners_[i]) { owners_[i] = owner; return i; }
+        if (!owned(i)) { owners_[i] = owner; return i; }
+    return -1;
+}
+
+int Trails::getFree(uint32_t entity, const int32_t pos[3]) {   // cTrailManager::GetFreeTrail
+    for (int i = 0; i < 12; ++i)
+        if (!owned(i)) {
+            entities_[i] = entity;
+            for (int k = 0; k < 3; ++k) entityPos_[i][k] = pos[k];
+            return i;
+        }
     return -1;
 }
 
@@ -76,9 +87,13 @@ void Trails::forget(const Emitter* owner) {
     for (const Emitter*& o : owners_) if (o == owner) o = nullptr;
 }
 
+void Trails::forgetEntity(uint32_t entity) {
+    for (uint32_t& e : entities_) if (e == entity) e = 0;
+}
+
 void Trails::process() {   // cTrailManager::Process (cSimpleTrail::Process for each owned trail)
     for (int i = 0; i < 12; ++i) {
-        if (!owners_[i]) continue;
+        if (!owned(i)) continue;
         Trail& t = trails_[i];
         if (t.head == t.tail || (int8_t)(t.head + 1) == t.tail || (int8_t)(t.head + 2) == t.tail) continue;
         if (t.drift) {   // from the newest point back to the oldest: spread out by 1/64 and lift by 1/64 - epsilon
@@ -100,6 +115,7 @@ void Trails::process() {   // cTrailManager::Process (cSimpleTrail::Process for 
 void Trails::render() {   // cTrailManager::Render: each owned trail at its owner's position
     for (int i = 0; i < 12; ++i)
         if (owners_[i]) renderTrail(trails_[i], owners_[i]->pos);
+        else if (entities_[i]) renderTrail(trails_[i], entityPos_[i]);
 }
 
 void Trails::renderTrail(Trail& t, const int32_t at[3]) const {   // cSimpleTrail::Render
