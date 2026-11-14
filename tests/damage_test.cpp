@@ -7,10 +7,15 @@
 #include "game.h"
 #include "lookups.h"
 #include "particles.h"
+#include "random.h"
 #include <SDL.h>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+
+struct PlayerTestAccess {
+    static int reaction(const Player& p) { return p.reaction_; }
+};
 
 struct ParticlesTestAccess {
     static int active(const Emitter& e) { return e.alive_; }
@@ -258,6 +263,72 @@ int main() {
         TheParticles().remove(g.shrapnel);
         g.sparks = nullptr;
         g.shrapnel = nullptr;
+    }
+
+    {   // cPed::CutPedInHalf: a kill with a fatal effect gets that effect's response, forced over the fall, at strength 10
+        // (4 for a blast on the player); then, for a ped that may be cut (+0x338 bit 20), the cut's rolls: none for the
+        // minigun, Rand16Critical(0x1E) for the chainsaw, Rand16Critical(0) for a blast and, when it is odd, the limbs'
+        // roll off the water. Each roll shifts the critical generator by one step against a ped that may not be cut.
+        const int32_t north[3] = {0, 4096, 0};   // (heading 0: the speed is along y alone)
+        struct Kill { int reaction; int32_t vel[3]; uint32_t next; bool dead; };
+        auto kill = [&](uint32_t seed, int type, uint32_t damage, int effect, int fatal, bool cuttable, bool player) {
+            reset(g);
+            DamageTarget t;
+            Player* body = &g.player;
+            if (player) t.player = true;
+            else { t.ped = addPed(g, 70); body = &t.ped->body; }
+            body->cuttable = cuttable;
+            DamageInfo i = DamageInfo::from(DamageInfo::LocalPlayer, 0, damage, type);
+            for (int k = 0; k < 3; ++k) i.dir[k] = north[k];
+            i.effect = effect;
+            i.fatalEffect = fatal;
+            i.weaponType = 0x1D;
+            RandInit(seed);
+            Damage(g, t, i);
+            Kill r{PlayerTestAccess::reaction(*body), {body->vel[0], body->vel[1], body->vel[2]}, Rand16Critical(0), body->dead};
+            body->bloodSpray = nullptr;
+            return r;
+        };
+        auto step = [](uint32_t s) { return s * 0x5D588B65u + 0x269EC3u; };
+        // a bullet hit that does not kill: effect 1 at cPed::Damage's strength 20 gives the unit (fastsin(0x4000))
+        const Kill hit = kill(1, 1, 5, 1, 2, true, false);
+        const int32_t unit = hit.vel[1] / 20;
+        check(!hit.dead && hit.reaction == 6 && hit.vel[1] == unit * 20 && unit > 4000, "a bullet hit's state 6 at strength 20");
+
+        // the chainsaw's killing cut (type 12, fatal effect 1): state 6 at 10 units a second, not the fall
+        const Kill cut = kill(7, 12, 0x12C, 1, 1, true, false), whole = kill(7, 12, 0x12C, 1, 1, false, false);
+        check(cut.dead && cut.reaction == 6, "the chainsaw's kill throws the ped back (state 6) instead of the fall");
+        check(cut.vel[0] == 0 && cut.vel[1] == unit * 10,
+              "at the cut's strength 10, half a bullet hit's 20");
+        check(whole.reaction == 6 && whole.vel[1] == cut.vel[1], "a ped that may not be cut gets the same response");
+        check(cut.next == step(whole.next), "the chainsaw's cut rolls once more (Rand16Critical(0x1E), the arms)");
+
+        // the minigun (type 2, fatal effect 2): state 7, 20 along and 10 up, the cut without a roll
+        const Kill shot = kill(9, 2, 200, 0, 2, true, false), spared = kill(9, 2, 200, 0, 2, false, false);
+        check(shot.dead && shot.reaction == 7 && shot.vel[1] == unit * 20 && shot.vel[2] == 10 * 4096,
+              "a minigun kill throws the ped (state 7) at strength 10");
+        check(shot.next == spared.next, "the minigun always cuts, rolling nothing");
+
+        // a blast (type 6): Rand16Critical(0) decides the cut; an odd one rolls the limbs too (no collision: off the water)
+        int once = 0, twice = 0;
+        for (uint32_t seed = 1; seed <= 16; ++seed) {
+            const Kill b = kill(seed, 6, 200, 2, 2, true, false), n = kill(seed, 6, 200, 2, 2, false, false);
+            check(b.reaction == 7 && b.vel[2] == 10 * 4096, "a blast kill throws the ped at strength 10");
+            if (b.next == step(n.next)) ++once;
+            else if (b.next == step(step(n.next))) ++twice;
+        }
+        check(once && twice && once + twice == 16, "a blast's cut roll, and the limbs' roll after an odd one");
+
+        // the player: strength 4 for a blast, and none of the cut
+        const Kill me = kill(5, 7, 1000, 2, 2, true, true), meToo = kill(5, 7, 1000, 2, 2, false, true);
+        check(me.dead && me.reaction == 7 && me.vel[2] == 4 * 4096, "a blast kills the player at strength 4");
+        check(me.next == meToo.next, "the player is never cut");
+
+        // cPed::Damage's own strengths: 3 for the taser's effect 1
+        const Kill jolt = kill(3, 3, 1, 1, 6, true, false);
+        check(!jolt.dead && jolt.reaction == 6 && jolt.vel[1] == unit * 3,
+              "the taser's effect 1 at strength 3");
+        reset(g);
     }
 
     std::fprintf(stderr, failures ? "damage test: %d failures\n" : "damage test ok\n", failures);

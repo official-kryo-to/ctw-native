@@ -388,32 +388,37 @@ static void dazedPeds() {
     check(p && (updates == timer + 1 || updates == timer + 2) && !Pedestrians::dazed(*p) && !p->body.reacting(),
           "the daze lasts its timer, then the ped's own task comes back");
 
-    Game fire;
-    move(fire.player, 0);
-    dazePed(fire, 72, 3 * 4096);
-    Pedestrians::Ped& painted = dazePed(fire, 73, -3 * 4096);
-    painted.body.palUpper = 7;
-    Fires_SetPedOnFire(fire, 72);
-    Fires_SetPedOnFire(fire, 73);
-    fire.frame = 0;
-    fire.fires.process(fire);
-    Pedestrians::Ped* burning = fire.peds.find(72);
-    check(burning && burning->dazed.pending && burning->dazed.next.timer == 100 && burning->dazed.next.burning,
-          "a burning ped's fire point dazes it for 100 frames");
-    check(!Pedestrians::dazed(*fire.peds.find(73)), "not a ped in the burnt palettes (+0x2AA 6 or 7)");
-    fire.peds.update(fire);
-    fire.frame = 2;
-    fire.fires.process(fire);
-    burning = fire.peds.find(72);
-    check(burning && burning->dazed.on && !burning->dazed.pending && burning->dazed.cur.timer == 100,
-          "a dazed ped's fire does not daze it again");
-    bool ran = false;
-    for (int i = 0; i < 99 && !ran; ++i) {
+    // (the reactions are Rand16Critical's: from seed 1 the burning ped's ChoosePedReaction runs)
+    bool ran = false, moving = false;
+    {
+        RandInit(1);
+        Game fire;
+        move(fire.player, 0);
+        dazePed(fire, 72, 3 * 4096);
+        Pedestrians::Ped& painted = dazePed(fire, 73, -3 * 4096);
+        painted.body.palUpper = 7;
+        Fires_SetPedOnFire(fire, 72);
+        Fires_SetPedOnFire(fire, 73);
+        fire.frame = 0;
+        fire.fires.process(fire);
+        Pedestrians::Ped* burning = fire.peds.find(72);
+        check(burning && burning->dazed.pending && burning->dazed.next.timer == 100 && burning->dazed.next.burning,
+              "a burning ped's fire point dazes it for 100 frames");
+        check(!Pedestrians::dazed(*fire.peds.find(73)), "not a ped in the burnt palettes (+0x2AA 6 or 7)");
         fire.peds.update(fire);
+        fire.frame = 2;
+        fire.fires.process(fire);
         burning = fire.peds.find(72);
-        ran = burning && burning->dazed.cur.sub == Pedestrians::Ped::Dazed::Run && burning->dazed.cur.subBegun;
+        check(burning && burning->dazed.on && !burning->dazed.pending && burning->dazed.cur.timer == 100,
+              "a dazed ped's fire does not daze it again");
+        for (int i = 0; i < 99 && !ran; ++i) {
+            fire.peds.update(fire);
+            burning = fire.peds.find(72);
+            ran = burning && burning->dazed.cur.sub == Pedestrians::Ped::Dazed::Run && burning->dazed.cur.subBegun;
+        }
+        moving = ran && burning->wantsMovement;
     }
-    check(ran && burning->wantsMovement, "a burning ped runs about (2 to 5 of Rand16Critical(6))");
+    check(ran && moving, "a burning ped runs about (2 to 5 of Rand16Critical(6))");
 }
 
 static void duplicateSuppression() {

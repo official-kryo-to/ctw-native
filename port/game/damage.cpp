@@ -139,6 +139,41 @@ struct Victim {
     Pedestrians::Ped* ped;   // nullptr: the local player
 };
 
+// cPed::CutPedInHalf, for a kill whose +0x20 (the fatal eEffect) is set. Its ApplyDamageResponse is forced, and
+// cSimpleMover::AddOrder's thread 2 order replaces (cAITaskThread::AddPending's replace) the fall cPed::SetDead ordered:
+// the port's responses start at once, so the forced one takes over from the fall setHealth(0) began.
+// Not ported: the cut itself, +0x338 bit 21 (0x200000), which only cPed::RenderDead reads, to draw the two halves apart
+// at angles from the ped's slot in gGamePoolManager's ped pool (the port keeps no pool slots and has no RenderDead).
+// Not ported: nLimbs::CreateLimbs (cSegregatedLimb entities: limbs with their own physics and sprites, not in the port),
+// with the +0x338 bits it sets on success (0x400000 for the arms, 0xC00000 for all four) and the 0x500000 test that
+// follows (+0x338 |= 0x400, the upper sprite's +0x3A set).
+// Not ported: sDamageInfo +0x29's branch (+0x338 |= 0x400, +0x348 bit 7, the upper cPedSprite's +0x3A cleared): the
+// port's DamageInfo has no +0x29, which only cBaseExplosion +0xA5 sets (explosions.cpp).
+void cutPedInHalf(Game& g, const Victim& v, const DamageInfo& info) {
+    Player& body = *v.body;
+    const int type = info.type;
+    const bool blast = (type & 0xFFFFFFFE) == 6;   // types 6 and 7
+    // the strength: 4 for a blast on the player (ClassId 0x36), 10 otherwise
+    const int32_t dir[3] = {info.dir[0], info.dir[1], info.dir[2]};
+    body.applyDamageResponse(info.fatalEffect, dir, true, blast && !v.ped ? 4 : 10);
+    if (!v.ped || !body.cuttable) return;   // the player; +0x338 bit 20
+    if (blast) {
+        if (!(Rand16Critical(0) & 1)) return;   // one blast kill in two cuts
+    } else if (type != 2 && type != 12) return;  // the minigun and the chainsaw always cut
+    // (the limbs' direction, sDamageInfo +0xC normalised or the facing when it is zero, goes to CreateLimbs only)
+    if (blast) {
+        // CCollision::GetGround under the ped: off the water (surface 2) the limbs' roll ("gibs randomScope", Printf),
+        // Rand16Critical of max(0, 5 - (damage >> 6)) (5 for type 4, which does not come here), & 0xFFFF == 3
+        const Collision::Ground ground = g.collision.ground(body.pos[0] / 4096.f, body.pos[1] / 4096.f, body.pos[2] / 4096.f);
+        if (ground.surface != 2) {
+            const int32_t scope = 5 - ((int32_t)info.damage >> 6);
+            Rand16Critical((uint32_t)std::max(scope, 0));
+        }
+    } else if (type == 12) {
+        Rand16Critical(0x1E);   // & 3 == 0: the arms (CreateLimbs(ped, 1, ...))
+    }
+}
+
 // cPed::Damage
 void damagePed(Game& g, const Victim& v, const DamageInfo& info) {
     Player& body = *v.body;
@@ -222,18 +257,18 @@ void damagePed(Game& g, const Victim& v, const DamageInfo& info) {
         knockedDown = true;
     }
 
-    // the response to the hit (strength 20, or 3 for the taser's effect 1; neither changes what the port plays)
+    // the response to the hit: strength 0 for type 0x14 (forced), 3 for the taser's effect 1, 20 otherwise
     const int32_t dir[3] = {info.dir[0], info.dir[1], info.dir[2]};
     if (type == 0x14) {
-        body.applyDamageResponse(effect, dir, true);
+        body.applyDamageResponse(effect, dir, true, 0);
         return;
     }
     if (effect != 0) {
         if (body.health == 0 && info.fatalEffect != 0) {
-            // Not ported: cPed::CutPedInHalf (a kill with +0x20 set: its own ApplyDamageResponse with that effect, the
-            // gib and the blood spray), which needs cAITaskThread::AddPending's replacement rule and the ped's
-            // +0x338 bit 20.
-        } else if (body.applyDamageResponse(effect, dir, effect == 4)) {
+            // (the victim is on foot here, inVehicle above: cPed::Damage's vehicle tests, ClassId 0x2E and
+            // cVehicle::IsOpenTop, which give an open-top passenger the plain response instead, are not reached)
+            cutPedInHalf(g, v, info);
+        } else if (body.applyDamageResponse(effect, dir, effect == 4, effect == 1 && type == 3 ? 3 : 0x14)) {
             if (ped) { ped->deadFrames = 0; ped->rollFrames = -1; }
             knockedDown = true;
         }

@@ -347,12 +347,12 @@ bool Player::explosionHit(int damage, const int32_t direction[3]) {
     takeDamage(damage);
     if (hadReaction) return false;
     if (dead) return true; // SetDead's effect-4 task takes priority over the blast response
-    return applyDamageResponse(2, direction, false);
+    return applyDamageResponse(2, direction, false, 20);
 }
 
 bool Player::waterHit(const int32_t direction[3]) {
     if (dead || attached || hidden || invulnerable) return false;
-    return applyDamageResponse(3, direction, false);
+    return applyDamageResponse(3, direction, false, 20);
 }
 
 bool Player::knockedOff(const int32_t direction[3]) {
@@ -361,10 +361,10 @@ bool Player::knockedOff(const int32_t direction[3]) {
     takeDamage(1);
     if (hadReaction) return false;   // FindTask(cAnimation) refuses a second one
     if (dead) return true;           // SetDead's effect-4 task instead
-    return applyDamageResponse(1, direction, false);
+    return applyDamageResponse(1, direction, false, 20);
 }
 
-bool Player::applyDamageResponse(int effect, const int32_t direction[3], bool force) {
+bool Player::applyDamageResponse(int effect, const int32_t direction[3], bool force, uint8_t strength) {
     // cAnimation::cAnimation turns the eEffect into a state through the table at qword_481F40 (1: 6, 2: 7, 3: 14,
     // 4: 2, 5: 15, 6: 16, 7: 23, 8: 24, 9: 29, 10: 28, 11: 30, otherwise 6).
     // Not ported: the states 15, 16, 23 and 24 (the port has no sprites or physics for them), effect 4, which setHealth(0)
@@ -374,18 +374,19 @@ bool Player::applyDamageResponse(int effect, const int32_t direction[3], bool fo
     reactionAge_ = 0;
     // +0x348 bit 4 is set when the damage direction points along the facing
     reactionForward_ = (int64_t)direction[0]*fwd[0] + (int64_t)direction[1]*fwd[1] + (int64_t)direction[2]*fwd[2] > 0;
+    // (cAnimation::ApplyPhysicalEffect: (strength << 12) x sin >> 12, then x cPed::PhysicalReactionPercentage's 0x1000)
     if (effect == 1) {   // state 6: its SetupForState applies physical effect 1 along the animation's heading
         const int16_t angle = atan2q(direction[0], direction[1]);
-        vel[0] = fastsin(angle) * 20;
-        vel[1] = fastsin(angle + 0x4000) * 20;
+        vel[0] = fastsin(angle) * strength;
+        vel[1] = fastsin(angle + 0x4000) * strength;
         vel[2] = Rand16Critical(8) == 0 ? (int32_t)(Rand16Critical(15) << 12) : 0;
         onGround_ = false; airFrames_ = 1;
         reactionPose(6);
     } else if (effect == 2) {   // state 7: ApplyPhysicalEffect(3) uses the animation's heading, not the length or height of the vector
         const int16_t angle = atan2q(direction[0], direction[1]);
-        vel[0] = fastsin(angle) * 40;
-        vel[1] = fastsin(angle + 0x4000) * 40;
-        vel[2] = 20 * 4096;
+        vel[0] = fastsin(angle) * 2 * strength;   // (strength << 13)
+        vel[1] = fastsin(angle + 0x4000) * 2 * strength;
+        vel[2] = strength * 4096;
         onGround_ = false; airFrames_ = 1;
         reactionPose(7);
     } else {   // state 14, the low knockdown of a slow vehicle hit: its physical effect lifts the body two units, no velocity

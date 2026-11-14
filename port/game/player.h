@@ -86,8 +86,9 @@ public:
     // cPed::SetHealth: the byte (127 at most); zero is cPed::SetDead (once), which starts the fall (ApplyDamageResponse 4)
     void setHealth(unsigned amount);
     // cPed::ApplyDamageResponse for the eEffects whose states the port has (1: state 6, 2: state 7, 3: state 14),
-    // `force` being its last argument (it skips the FindTask(cAnimation) test). True when it started a reaction.
-    bool applyDamageResponse(int effect, const int32_t direction[3], bool force);
+    // `force` being its last argument (it skips the FindTask(cAnimation) test) and `strength` the cAnimation's +0x21 (the
+    // speed of the states 6 and 7). True when it started a reaction.
+    bool applyDamageResponse(int effect, const int32_t direction[3], bool force, uint8_t strength);
     void setArmour(unsigned amount);
     void giveArmour(unsigned amount);
     unsigned reduceArmour(unsigned damage); // unabsorbed damage, including double-armour adjustment
@@ -134,6 +135,9 @@ public:
     bool attached = false;
     bool hidden = false;   // inside a vehicle
     bool sawn = false;     // cPed +0x338 bit 26 (+0x33B bit 2): held by a chainsaw (cChainsaw::GetDamageEffect)
+    // cPed +0x338 bit 20: a kill may cut the ped in half (cPed::CutPedInHalf). cPed::cPed sets it; Ped::SetAllowCutInHalf
+    // clears it, called by cAmbDealer::Create and hesa04's cLeader::MakeLeader only, which the port does not have.
+    bool cuttable = true;
     class BloodSprayEmitter* bloodSpray = nullptr;   // cPed +0x388: its cParticleEmitterBloodSpray (a weak pointer)
     bool dead = false;
     bool invulnerable = false;   // PC: a mod's puppet (another player's character) ignores damage and knockdowns here
