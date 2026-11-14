@@ -131,6 +131,10 @@ int main() {
     table.info[0].range = 4 * 4096;
     table.info[3].range = 4 * 4096;
     table.info[3].fireDelay = 24;
+    {   // the chainsaw: 4 units of range, ready again on the next frame, effect 0
+        WeaponInfo& c = table.info[4];
+        c.maxAmmo = -1; c.slot = 1; c.damage = 3; c.range = 4 * 4096; c.fireDelay = 0; c.effect = 0;
+    }
     for (int32_t& life : table.traceLife) life = 3;   // the loader rejects trace lifetimes outside 1..127
     {   // the sniper rifle: 40 units of range, 50 damage
         WeaponInfo& s = table.info[18];
@@ -463,5 +467,39 @@ int main() {
     g.cars.clear(); g.peds.clear();
     fs::remove_all(dir);
     SDL_Quit();
+    {   // cChainsaw: held on a ped it pins him at 10 health (no damage while held) and throws his blood; letting go
+        // makes the 0x12C cut. At 60 counts (two each hit) the first GetDamageEffect lets go with effect 1, which knocks
+        // the ped down, while the second takes hold again: he lies held at 10 health and the swings pass him over.
+        scene(g);
+        g.playerWeapons.clearAll();
+        check(g.playerWeapons.give(4, 0, true), "a chainsaw can be equipped");
+        ped(g, 0, 3);
+        Weapons_PlayerFrame(g, true, 0);
+        const Weapon& saw = *g.playerWeapons.current();
+        Pedestrians::Ped* v = &g.peds.peds[0];
+        check(saw.type == 4 && v->body.sawn && v->body.health == 10 && !v->body.dead && saw.sawCount == 2,
+              "the first cut holds the ped at 10 health, counting twice");
+        check(v->body.bloodSpray != nullptr, "and starts his blood spray");
+        bool pinned = true;
+        for (int i = 0; i < 5; ++i) {
+            Weapons_PlayerFrame(g, true, 0);
+            pinned = pinned && v->body.health == 10 && v->body.sawn && !v->body.dead;
+        }
+        check(pinned && saw.sawCount == 12, "held, the ped stays at 10 health, two counts a frame");
+        Weapons_PlayerFrame(g, false, 0);   // let go: the release's HitStuff
+        check(v->body.dead && !v->body.sawn && saw.sawCount == 0, "letting go makes the 0x12C cut that kills him");
+
+        scene(g);
+        g.playerWeapons.clearAll();
+        g.playerWeapons.give(4, 0, true);
+        ped(g, 0, 3);
+        v = &g.peds.peds[0];
+        int frames = 0;
+        for (; frames < 40 && saw.sawCount != 1; ++frames) Weapons_PlayerFrame(g, true, 0);
+        check(frames == 31 && v->body.sawn && v->body.health == 10 && !v->body.dead,
+              "at 60 counts the hold lets go (effect 1: knocked down) and takes hold again");
+        for (int i = 0; i < 5; ++i) Weapons_PlayerFrame(g, true, 0);
+        check(saw.sawCount == 1 && v->body.health == 10, "the ped on the ground is passed over");
+    }
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

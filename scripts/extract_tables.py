@@ -336,6 +336,10 @@ class GameBinary:
                 self.read(0x481b4b, 7) + self.read(0x481b52, 52) + self.read(0x481b86, 52) +
                 self.read(0x48718e, 10) + self.read(0x469dd0, 16))
 
+    def chainsaw(self):
+        # cAudioManager::AddGibSound's four samples (qword_468E00).
+        return b'CTWSAW01' + self.read(0x468e00, 16)
+
     def vehicles(self):
         # cVehicle::cVehicle's shrapnel colours: 54 vehicle ids (bytes) and their 54 RGB555 colours.
         return b'CTWVEH01' + self.read(0x4870ec, 54) + self.read(0x487122, 108)
@@ -424,4 +428,4 @@ def extract_tables(binary):
             'marker_tables.bin': game.markers(), 'font_tables.bin': game.fonts(),
             'save_tables.bin': game.saves(), 'gps_tables.bin': game.gps(), 'interior_tables.bin': game.interiors(),
             'safehouse_tables.bin': game.safehouses(), 'garage_tables.bin': game.garages(),
-            'vehicle_tables.bin': game.vehicles()}
+            'vehicle_tables.bin': game.vehicles(), 'chainsaw_tables.bin': game.chainsaw()}

@@ -50,6 +50,10 @@ bool Game::init(const std::string& data, const std::string& mods) {
         fprintf(stderr, "gameplay_tables.bin missing or invalid: run scripts/setup_game.py\n");
         return false;
     }
+    if (!LoadChainsawTables(dataDir)) {
+        fprintf(stderr, "chainsaw_tables.bin missing or invalid: run scripts/setup_game.py\n");
+        return false;
+    }
     if (!LoadVehicleTables(dataDir)) {
         fprintf(stderr, "vehicle_tables.bin missing or invalid: run scripts/setup_game.py\n");
         return false;

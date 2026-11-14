@@ -198,7 +198,7 @@ void damagePed(Game& g, const Victim& v, const DamageInfo& info) {
         const uint32_t scaled = kPlayerDamagePercent * amount;
         amount = scaled >= 100 ? scaled / 100 : 1;
     }
-    // Not ported: the chainsaw (type 12) doing no damage to a ped with cPed +0x33B bit 2 set; nothing sets it
+    if (type == 12 && body.sawn) amount = 0;   // a ped the chainsaw holds (+0x33B bit 2) takes nothing from it
     const uint32_t health = (uint32_t)body.health;
     const bool lethal = (int32_t)(health - amount) < 1;
     if (lethal && (flags2C >> 4 & 1)) amount = health < 2 ? 0 : health - 1;   // leave one point
@@ -263,9 +263,22 @@ void damagePed(Game& g, const Victim& v, const DamageInfo& info) {
         // IsOn<cDazed>(thread 2, with the pending order), and whose upper palette (+0x2AA, Player::palUpper) is not 6 or 7
         if (ped && !Pedestrians::dazed(*ped) && (ped->body.palUpper & 0xFE) != 6) g.peds.daze(g, *ped, 100, true);
         break;
-    case 12:
-        // Not ported: cParticleEmitterBloodSpray and cAudioManager::AddGibSound
+    case 12: {   // the direction normalised; the ped's blood spray (+0x388) throws a drop with the gib sound every
+        // fourth frame (gGameFrameCounter & 3), or a new one starts two units above the ped
+        int32_t d[3] = {info.dir[0], info.dir[1], info.dir[2]};
+        Normalise3(d);
+        const int16_t v[3] = {(int16_t)d[0], (int16_t)d[1], (int16_t)d[2]};
+        if (body.bloodSpray && TheParticles().contains(body.bloodSpray)) {
+            if ((g.frame & 3) == 0) {
+                body.bloodSpray->addParticle(v);
+                if (ped) TheSound().addGibSound(ped->uid, body.pos);
+            }
+        } else {
+            const int32_t at[3] = {body.pos[0], body.pos[1], (int32_t)((uint32_t)body.pos[2] + 0x2000)};
+            body.bloodSpray = TheParticles().add<BloodSprayEmitter>(at, v);
+        }
         break;
+    }
     default: g.addBlood(body.pos, 1); break;   // 6..11, 14 and above
     }
 

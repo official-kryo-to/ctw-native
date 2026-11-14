@@ -60,6 +60,7 @@ public:
     uint8_t sawPrevState = 0; // cChainsaw +0x14: the state on the last DoSound
     int16_t sawTimer = 0;     // cChainsaw +0x16: the rev-up's hold, counted down by 0x20
     bool sawHit = false;      // cChainsaw +0x18: HitSfx (a ped was cut this frame)
+    uint8_t sawCount = 0;     // cChainsaw +0x19: GetDamageEffect's frames of holding a victim
     FlameThrowerState flame;  // cFlameThrower +0x18..+0x39
     TazerState tazer;         // cTazer +0x18..+0x30
     bool melee() const { return type <= 4; }

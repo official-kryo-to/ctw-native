@@ -133,6 +133,8 @@ public:
     // plays one-shot animations (cOneShotAnimationTask: upper body + legs, optionally flipped).
     bool attached = false;
     bool hidden = false;   // inside a vehicle
+    bool sawn = false;     // cPed +0x338 bit 26 (+0x33B bit 2): held by a chainsaw (cChainsaw::GetDamageEffect)
+    class BloodSprayEmitter* bloodSpray = nullptr;   // cPed +0x388: its cParticleEmitterBloodSpray (a weak pointer)
     bool dead = false;
     bool invulnerable = false;   // PC: a mod's puppet (another player's character) ignores damage and knockdowns here
     void setHeading(int16_t h);

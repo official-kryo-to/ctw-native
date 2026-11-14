@@ -618,6 +618,17 @@ void Sound::fightGrunt(uint32_t uid, const int32_t pos[3], bool male, bool force
     addEvent(e, 0x71, volume, 0x190, sample);
 }
 
+void Sound::addGibSound(uint32_t uid, const int32_t pos[3]) {   // cAudioManager::AddGibSound
+    if (gibDelay >= 0) { gibDelay = (int8_t)(gibDelay - 1); return; }
+    gibDelay = (int8_t)(Rand32NonCritical(4) + 3);
+    const int sample = TheChainsawTables().gibSamples[Rand32NonCritical(4)];
+    if (!ok()) return;
+    Entity& e = people_[uid];
+    for (int k = 0; k < 3; ++k) e.pos[k] = pos[k];
+    e.seen = true;
+    addEvent(e, 0x7D, 0x7F, 0x12C, sample);
+}
+
 void Sound::startBurnout(const Vehicle& v) {   // cAudioManager::StartBurnout
     if (ok()) addEvent(ents_[v.uid], 0x93, 0x50, 0x12C, -1);
 }

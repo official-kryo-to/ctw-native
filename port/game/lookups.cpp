@@ -125,6 +125,20 @@ bool VehicleTables::load(const std::string& path) {
     return true;
 }
 
+bool ChainsawTables::load(const std::string& path) {
+    *this = ChainsawTables{};
+    std::istringstream file = openTable(path);
+    ChainsawTables next;
+    if (!magic(file, "CTWSAW01") || !read(file, next.gibSamples, sizeof next.gibSamples) || !end(file)) return false;
+    next.loaded = true;
+    *this = next;
+    return true;
+}
+
+namespace { ChainsawTables g_chainsawTables; }
+const ChainsawTables& TheChainsawTables() { return g_chainsawTables; }
+bool LoadChainsawTables(const std::string& dataDir) { return g_chainsawTables.load(dataDir + "/chainsaw_tables.bin"); }
+
 namespace { VehicleTables g_vehicleTables; }
 const VehicleTables& TheVehicleTables() { return g_vehicleTables; }
 bool LoadVehicleTables(const std::string& dataDir) { return g_vehicleTables.load(dataDir + "/vehicle_tables.bin"); }

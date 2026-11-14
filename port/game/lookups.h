@@ -74,6 +74,14 @@ struct VehicleTables {
     bool load(const std::string& path);
 };
 const VehicleTables& TheVehicleTables();
+// cAudioManager::AddGibSound's four samples (qword_468E00)
+struct ChainsawTables {
+    int32_t gibSamples[4]{};
+    bool loaded = false;
+    bool load(const std::string& path);
+};
+const ChainsawTables& TheChainsawTables();
+bool LoadChainsawTables(const std::string& dataDir);
 bool LoadVehicleTables(const std::string& dataDir);
 bool LoadGameplayTables(const std::string& dataDir);
 

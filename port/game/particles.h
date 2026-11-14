@@ -401,3 +401,19 @@ Particles& TheParticles();
 // +-sy along ay, colour 0xAABBGGRR (alpha blended, or GL_SRC_ALPHA/GL_ONE when additive; no depth write)
 void DrawSheetSprite(int sprite, uint32_t abgr, const float pos[3], const float ax[3], const float ay[3], float sx, float sy,
                      bool additive = false);
+
+// cParticleEmitterBloodSpray: five drops (range 4, effect sprite 15) a chainsaw throws from its victim, removed once
+// the last is gone (+0x104 bit 5). AddParticle(dir) throws one dark red drop (colour 0x40D, size 0x333 growing 0x147,
+// neither scaled by the range, alpha 30, 15 frames) along dir x 1/range with 0x199 more upwards; each frame a drop
+// keeps 0xF33 / 0x1000 of its speed and falls 0x85 (cParticleEmitterBloodSpray::Process is the base Process).
+class BloodSprayEmitter : public Emitter {
+public:
+    BloodSprayEmitter(const int32_t pos[3], const int16_t dir[3]);
+    void addParticle(const int16_t dir[3]);   // AddParticle(tv3d<cFixed<4,12>>)
+    void setDir(const int16_t dir[3]);        // SetDir: the template's velocity
+protected:
+    void updateParticle(Particle& p) override;
+private:
+    Particle tmpl_{};
+    bool init_ = false;
+};

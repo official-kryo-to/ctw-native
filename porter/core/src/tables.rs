@@ -571,6 +571,13 @@ impl<'a> GameBinary<'a> {
         Ok(out)
     }
 
+    pub fn chainsaw(&self) -> Result<Vec<u8>, TableError> {
+        // cAudioManager::AddGibSound's four samples (qword_468E00).
+        let mut out = b"CTWSAW01".to_vec();
+        out.extend(self.read(0x468e00, 16)?);
+        Ok(out)
+    }
+
     pub fn vehicles(&self) -> Result<Vec<u8>, TableError> {
         // cVehicle::cVehicle's shrapnel colours: 54 vehicle ids (bytes) and their 54 RGB555 colours.
         let mut out = b"CTWVEH01".to_vec();
@@ -809,6 +816,7 @@ pub fn extract_tables(binary: &[u8]) -> Result<Vec<(&'static str, Vec<u8>)>, Tab
         ("garage_tables.bin", game.garages()?),
         ("gps_tables.bin", game.gps()?),
         ("vehicle_tables.bin", game.vehicles()?),
+        ("chainsaw_tables.bin", game.chainsaw()?),
     ])
 }
 

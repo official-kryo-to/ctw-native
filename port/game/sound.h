@@ -69,6 +69,10 @@ public:
     // cAudioManager::DoFightGrunt: a ped grunts (event 0x71, radius 400) with one of ten samples for its sex, never
     // the same one twice running, at most once every 0.5 to 1.5 s unless forced; loud: full volume, else 30..109
     void fightGrunt(uint32_t uid, const int32_t pos[3], bool male, bool force, bool loud);
+    // cAudioManager::AddGibSound: a cooldown (+0x30A8, 0 from the constructor) counts down; below 0 it restarts at
+    // 3 + Rand32NonCritical(4) and one of four samples plays as event 0x7D (volume 0x7F, radius 0x12C) on the ped
+    void addGibSound(uint32_t uid, const int32_t pos[3]);
+    int8_t gibDelay = 0;
     void startBurnout(const Vehicle& v);   // cAudioManager::StartBurnout: event 0x93 as the burnout launches
     // cCar::UpdateAlarm's AddSoundEvent(event, 0x7F, uid, 0x12C, GetHornSfx(VehicleID), 1, no offset, false)
     void alarmHorn(Game& g, const Vehicle& v, int event);

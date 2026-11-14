@@ -1222,3 +1222,41 @@ void Contrail::render(const WorldCamera& cam) const {
     const float p[3] = {pos_[0] / 4096.f, pos_[1] / 4096.f, pos_[2] / 4096.f};
     DrawSheetSprite(0xE, 0xFFF8C8C8u, p, cam.right, cam.up, 6.f, 1.f, true);
 }
+
+// ============================================================================================== blood spray
+
+// cParticleEmitterBloodSpray::cParticleEmitterBloodSpray(pos, dir): cParticleEmitterBase(pos, 5, 0x4000, 0), sprite
+// +0x106 = 0xF and its texture (+0xD8), +0x108 = 1, the first drop, then +0x104 |= 0x20 (gone with its last drop)
+BloodSprayEmitter::BloodSprayEmitter(const int32_t pos[3], const int16_t dir[3]) : Emitter(pos, 5, 0x4000, 0xF, false) {
+    addParticle(dir);
+    dying = true;
+}
+
+void BloodSprayEmitter::addParticle(const int16_t dir[3]) {   // cParticleEmitterBloodSpray::AddParticle
+    if (!init_) {   // +0x104 bit 6: active, colour 0x40D, size 0x333, grow 0x147, SetStandardDataLifeTime(0xF), +0xB2 0
+        tmpl_.active = 1;
+        tmpl_.colour = 0x40D;
+        tmpl_.size = 0x333;
+        tmpl_.grow = 0x147;
+        tmpl_.life = 0xF;
+        tmpl_.alphaStep = 0;
+        tmpl_.flags = 0;
+        init_ = true;
+    }
+    Particle p = tmpl_;   // the template's position, angle and spin as they are
+    for (int k = 0; k < 3; ++k) p.v[k] = (int16_t)((uint32_t)(dir[k] * inv_) >> 12);
+    p.v[2] = (int16_t)(p.v[2] + 0x199);
+    p.alpha = 0x1E;
+    addFromData(p);
+}
+
+void BloodSprayEmitter::setDir(const int16_t dir[3]) {   // cParticleEmitterBloodSpray::SetDir
+    for (int k = 0; k < 3; ++k) tmpl_.v[k] = (int16_t)((uint32_t)(dir[k] * inv_) >> 12);
+    tmpl_.v[2] = (int16_t)(tmpl_.v[2] + 0x199);
+}
+
+void BloodSprayEmitter::updateParticle(Particle& q) {   // cParticleEmitterBloodSpray::UpdateParticle
+    for (int k = 0; k < 3; ++k) q.v[k] = (int16_t)((uint32_t)(q.v[k] * 0xF33) >> 12);
+    q.v[2] = (int16_t)(q.v[2] - 0x85);
+    Emitter::updateParticle(q);
+}
