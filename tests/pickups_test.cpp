@@ -6,6 +6,7 @@
 #include "game.h"
 #include "random.h"
 #include "trails.h"
+#include "particles.h"
 #include <SDL.h>
 #include <cstdio>
 
@@ -22,6 +23,14 @@ struct GameTestAccess {
     static void text(Game& g, int id, const std::u16string& s) {   // a global text string
         if ((int)g.mainText_.size() <= id) g.mainText_.resize((size_t)id + 1);
         g.mainText_[(size_t)id] = s;
+    }
+};
+struct ParticlesTestAccess {
+    static int active(const Emitter& e) { return e.alive_; }
+    static const Particle& at(const Emitter& e, int i) { return e.parts_[(size_t)i]; }
+    static const Particle& newest(const Emitter& e) {
+        const int n = (int)e.parts_.size();
+        return e.parts_[(size_t)((e.next_ + n - 1) % n)];
     }
 };
 struct PickupsTestAccess {
@@ -222,13 +231,20 @@ int main() {
         Pickups::Pickup* lion = PickupsTestAccess::lion(g, at, 12);
         check(lion && lion->statue && lion->statueShown && lion->statueScale == 0x1000 && lion->colour == 0x7FE0 &&
               g.pickups.lionCollectDelay() == 0x1E, "the lion the save game names is placed with its statue");
+        EnergyEmitter* glow = g.pickups.lionEmitter();
+        check(glow && ParticlesTestAccess::active(*glow) == 0, "the statue lion makes its energy emitter");
         const int32_t eye[3] = {0, -10 * 4096, 2 * 4096};
         g.view.set(eye, 0, 0, 640, 480);
         g.weather.forced = 8;
+        g.frame = 8;
         g.pickups.lionFrame(g);
         const Pickups::Pickup& l = g.pickups.list()[0];
         check(g.weather.forced == 5 && g.pickups.lionTrailIds()[0] == -1 && !l.sparkles && l.lionSwirling,
               "within 10 units the statue makes the storm the next weather, and it does not swirl");
+        check(ParticlesTestAccess::active(*glow) == 1, "on every eighth frame near it the glow adds a particle");
+        g.frame = 9;
+        g.pickups.lionFrame(g);
+        check(ParticlesTestAccess::active(*glow) == 1, "and not on the others");
         check(!g.pickups.lionCollecting() && g.pickups.lionCollectDelay() == 0x1E && l.statueScale == 0x1000,
               "nothing happens to it before it is touched");
         g.player.pos[0] = 10 * 4096;
@@ -240,6 +256,7 @@ int main() {
         for (int i = 0; i < 16; ++i) g.pickups.lionFrame(g);
         check(g.pickups.lionCollectDelay() == 14 && g.pickups.list()[0].statueScale == 0x800,
               "the statue shrinks to delay / 30 of its size as the delay counts down");
+        check(ParticlesTestAccess::active(*glow) == 8, "while the delay is 16 or more the glow adds a particle each frame");
         for (int i = 16; i < 30; ++i) g.pickups.lionFrame(g);
         check(g.pickups.lionCollectDelay() == 0 && g.pickups.list()[0].statueScale == 0x88 &&
               g.pickups.list()[0].state == 0, "thirty frames in it is not collected yet");
@@ -267,6 +284,34 @@ int main() {
         code[0xC1] = code[0xC2] = 0;
         g.weather.forced = 8;
         TheTrails().reset();
+    }
+    {   // cParticleEmitterEnergy: range 10 (1 / range = 409), eight particles
+        const int32_t at[3] = {0, 0, 0};
+        EnergyEmitter e(at);
+        e.addParticle(false);
+        const Particle& q = ParticlesTestAccess::at(e, 0);
+        check(ParticlesTestAccess::active(e) == 1 && q.colour == 0x3DEF && q.alpha == 1 && q.alphaStep == 1 &&
+              q.p[2] == 4090 && q.v[2] == -41 && q.size == 3272 && q.grow == -62 && q.life == 0x64,
+              "a glow particle starts 10 units up, sinking, 8 units in size and shrinking, almost clear");
+        e.process();
+        check(q.p[2] == 4049 && q.size == 3210 && q.alpha == 2 && q.colour == 0x3DEF && e.collectingFrames() == 0,
+              "it sinks, shrinks and grows clearer; not collecting, the frames do not count");
+        e.addParticle(true);
+        e.process();   // (frame 0: an even frame)
+        check(e.collectingFrames() == 1 && q.colour == 0x39CE && q.grow == -102 && q.v[2] == -61 && q.size == 3108,
+              "collecting, the colours darken and the particles shrink and sink faster");
+        int frames = 0;
+        while (ParticlesTestAccess::active(e) && frames < 100) { e.process(); ++frames; }
+        check(ParticlesTestAccess::active(e) == 0 && frames < 30, "a particle shrunk to nothing goes long before its life");
+        e.process();
+        check(e.collectingFrames() == 0, "with none left the count starts again");
+        for (int i = 0; i < 128; ++i) {
+            if (!(i & 3)) e.addParticle(true);
+            e.process();
+        }
+        check(e.collectingFrames() == 128, "the frames count while a particle is alive");
+        e.addParticle(true);
+        check(ParticlesTestAccess::newest(e).size == 2863, "after 128 frames collected a new particle is a unit smaller");
     }
     if (!failures) std::puts("PASS: money, cash meter, pickups and dropped goodies");
     return failures ? 1 : 0;

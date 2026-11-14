@@ -417,3 +417,24 @@ private:
     Particle tmpl_{};
     bool init_ = false;
 };
+
+// cParticleEmitterEnergy: the luck lion statue's glow (gLionEmitter): eight flat particles of effect sprite 5, range
+// 10 units, each starting 10 units above the emitter and sinking 0.1 unit a frame (0x199), grey-blue (0x3DEF), alpha 1
+// rising by 1 a step, 100 life steps. AddParticle(collecting) starts one at a random angle, 8 units less one per 128
+// frames collected (at most four) in size, shrinking 0x266 a step; one that shrinks to nothing goes. While collecting
+// (+0x10C) the frames count up (+0x108) while any particle is alive, the colours darken every second frame, the
+// particles shrink and sink faster, spin faster and rise to alpha 15 (otherwise 10); in their last 32 steps they fade
+// by 3 a step.
+class EnergyEmitter : public Emitter {
+public:
+    explicit EnergyEmitter(const int32_t pos[3]);
+    void addParticle(bool collecting);   // AddParticle(bool)
+    void process(uint32_t hours = 12u << 12) override;
+    uint32_t collectingFrames() const { return counter_; }
+protected:
+    void updateParticle(Particle& p) override;
+private:
+    Particle tmpl_{};
+    bool collecting_ = false;   // +0x10C
+    uint32_t counter_ = 0;      // +0x108
+};

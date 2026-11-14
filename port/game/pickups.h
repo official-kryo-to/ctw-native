@@ -22,9 +22,10 @@
 // sprite 14) that turn round the lion two units up. A new game has 0 in both slots (ClearCurrentSaveData), so every
 // lion swirls; SaveGameImpl::SetTimeToCompleteStoryMissions (from cActStructure::DoLevelLocks) picks two at random.
 //
-// The statue: the lion the save names gets a prop of model 0xCD at its position (scale 1). Within 10 units of the
-// player it forces the storm as the next weather (ForceWeather(5, false)); further away it lets the weather change
-// again (+0x1DD8 = 8). Touching it starts the collecting (bCollecting): gLionCollectDelay counts down from 30 once a
+// The statue: the lion the save names gets a prop of model 0xCD at its position (scale 1) and an energy glow
+// (particles.h's EnergyEmitter) there. Within 10 units of the player the glow adds a particle every eighth frame and
+// the statue forces the storm as the next weather (ForceWeather(5, false)); further away it lets the weather change
+// again (+0x1DD8 = 8). While collecting, the glow adds a particle each frame the delay is 16 or more. Touching it starts the collecting (bCollecting): gLionCollectDelay counts down from 30 once a
 // frame per lion drawn, the statue shrinking to delay / 30 of its size; at 0 the lion is collected: its save slot is
 // negated, the weather is forced to the lightning colours (7) with a strike started, sound 0x249 plays, the stats count
 // it and the help text is 0x36F for the first lion, 0x370 for the second.
@@ -39,6 +40,7 @@
 #include <vector>
 
 class Game;
+class EnergyEmitter;
 struct WorldCamera;
 
 class Pickups {
@@ -84,6 +86,7 @@ public:
     int8_t lionCollectDelay() const { return lionCollectDelay_; }
     bool lionCollecting() const { return lionCollecting_; }
     uint8_t lionCollectedOne() const { return lionCollectedOne_; }
+    EnergyEmitter* lionEmitter() const;              // gLionEmitter (nullptr: none, or gone)
     // cPickupManager::AddPickup (lifetime -1: none). nullptr when there is no such pickup or it is not ported.
     Pickup* add(int type, const int32_t pos[3], int amount, int16_t lifetime);
     Pickup* addGeneric(const int32_t pos[3], int texture, uint16_t colour);
@@ -116,6 +119,7 @@ private:
     uint32_t lionFrame_ = 0xFFFFFFFF;                // the game frame the lions' frame last ran in
     int8_t lionCollectDelay_ = 0x1E;                 // gLionCollectDelay
     bool lionCollecting_ = false;                    // bCollecting
+    EnergyEmitter* lionEmitter_ = nullptr;           // gLionEmitter (in TheParticles())
     void releaseLionTrails();                        // the three gLionTrailIDs released and cleared
     void lionReset();                                // cPickupLuckLion::Reset (from cPickupManager::Reset)
     void collectingFrame(Game& g, Pickup& p);        // ManagedRender's collecting, for a lion past its early outs

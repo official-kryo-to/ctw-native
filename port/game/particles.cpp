@@ -1260,3 +1260,84 @@ void BloodSprayEmitter::updateParticle(Particle& q) {   // cParticleEmitterBlood
     q.v[2] = (int16_t)(q.v[2] - 0x85);
     Emitter::updateParticle(q);
 }
+
+// ============================================================================================== energy
+
+// cParticleEmitterEnergy::cParticleEmitterEnergy(pos): cParticleEmitterBase(pos, 8, 0xA000, 0), +0x10C clear, sprite
+// +0x106 = 5 and its texture (+0xD8, the global sheet's: gGlobalAssetMgr's id through NewTextures or gResMan). The
+// standard data (+0x104 bit 6 is clear in a new emitter): the base's (all zero, active, alpha 0x1F) with colour 0x3DEF,
+// alpha 1 stepping by 1 (+0xB1 = 0x101), z = +0xD0 x 10, velocity z = (+0xD0 x 0xFFFFE67) >> 12 and
+// SetStandardDataLifeTime(0x64); then +0x104 |= 0x40.
+EnergyEmitter::EnergyEmitter(const int32_t pos[3]) : Emitter(pos, 8, 0xA000, 5, false) {
+    tmpl_ = Particle{};
+    tmpl_.active = 1;
+    tmpl_.colour = 0x3DEF;
+    tmpl_.alpha = 1;
+    tmpl_.alphaStep = 1;
+    tmpl_.p[2] = (int16_t)((uint32_t)inv_ * 5u << 1);
+    tmpl_.v[2] = (int16_t)(((uint32_t)inv_ * 0xFFFFE67u) >> 12);
+    tmpl_.life = 0x64;
+}
+
+// cParticleEmitterEnergy::AddParticle(bool): +0x10C = collecting, the angle Rand16NonCritical(0x10000), the size
+// ((0x8000 - min(+0x108 >> 7, 4) << 12) x +0xD0) >> 12, the growth (+0xD0 x 0xFFFFD9A) >> 12, then AddParticleFromData.
+void EnergyEmitter::addParticle(bool collecting) {
+    collecting_ = collecting;
+    tmpl_.angle = (uint16_t)Rand16NonCritical(0x10000);
+    const uint32_t steps = std::min(counter_ >> 7, 4u);
+    tmpl_.size = (int16_t)(((0x8000u - (steps << 12)) * (uint32_t)inv_) >> 12);
+    tmpl_.grow = (int16_t)(((uint32_t)inv_ * 0xFFFFD9Au) >> 12);
+    addFromData(tmpl_);
+}
+
+// cParticleEmitterEnergy::Process: while collecting with a particle alive (+0xCD, a signed byte) +0x108 counts up,
+// otherwise it is 0; then the base Process.
+void EnergyEmitter::process(uint32_t hours) {
+    if ((int8_t)alive_ >= 1 && collecting_) ++counter_;
+    else counter_ = 0;
+    Emitter::process(hours);
+}
+
+// cParticleEmitterEnergy::UpdateParticle. Collecting: on even frames (gGameFrameCounter bit 0) the colour darkens, the
+// low five bits by one while bits 1..4 are set, the middle five by 0x20 while bits 6..9 are, the high five by 0x400
+// while bits 11..14 are (no change once all three are spent); the growth falls by (+0xD0 x 0x199) >> 12 while above
+// -+0xD0, the z velocity by (+0xD0 x 0xCC) >> 12 likewise; the caps alpha 15 and spin 0xB6. Otherwise alpha 10 and spin
+// 0x5B. In the last 32 life steps the alpha falls by 3 a step; else it stops rising at the cap (an unsigned compare
+// against the sign-extended alpha). The spin grows by min(+0x108 >> 3, cap). A particle shrunk to nothing goes (life 0,
+// inactive, one fewer alive); then the base UpdateParticle.
+void EnergyEmitter::updateParticle(Particle& q) {
+    uint32_t alphaCap, spinCap;
+    if (collecting_) {
+        if (!(frame_ & 1)) {
+            uint32_t c = q.colour;
+            const uint32_t low = c & 0x1E;
+            c -= low != 0;
+            const uint32_t mid = c & 0x3C0;
+            if (mid) c -= 0x20;
+            const uint32_t high = c & 0x7800;
+            if (low | mid | high) {
+                if (high) c -= 0x400;
+                q.colour = (uint16_t)c;
+            }
+        }
+        const int64_t floor = -((int64_t)inv_ << 12);
+        if (floor < ((int64_t)q.grow << 12))
+            q.grow = (int16_t)((uint32_t)(uint16_t)q.grow - (((uint32_t)inv_ * 0x199u) >> 12));
+        if (floor < ((int64_t)q.v[2] << 12))
+            q.v[2] = (int16_t)((uint32_t)(uint16_t)q.v[2] - (((uint32_t)inv_ * 0xCCu) >> 12));
+        alphaCap = 0xF;
+        spinCap = 0xB6;
+    } else {
+        alphaCap = 0xA;
+        spinCap = 0x5B;
+    }
+    if (q.life < 0x20) q.alphaStep = (int8_t)0xFD;
+    else if (!(alphaCap > (uint32_t)(int32_t)(int8_t)q.alpha)) q.alphaStep = 0;
+    q.spin = (int16_t)((uint16_t)q.spin + std::min(counter_ >> 3, spinCap));
+    if (q.size <= 0) {
+        q.life = 0;
+        q.active = 0;
+        --alive_;
+    }
+    Emitter::updateParticle(q);
+}

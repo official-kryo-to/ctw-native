@@ -5,6 +5,7 @@
 #include "game.h"
 #include "sound.h"
 #include "trails.h"
+#include "particles.h"
 #include "gfx/assets.h"
 #include "world/worldrenderer.h"
 #include <cstddef>
@@ -75,6 +76,10 @@ void Pickups::lionReset() {   // cPickupLuckLion::Reset: no trails, the swirl fr
     lionCollectedOne_ = 0xFF;   // (bCollecting is left as it is)
 }
 
+EnergyEmitter* Pickups::lionEmitter() const {   // gLionEmitter, a weak pointer: none once the emitter is gone
+    return lionEmitter_ && TheParticles().contains(lionEmitter_) ? lionEmitter_ : nullptr;
+}
+
 void Pickups::releaseLionTrails() {   // ReleaseTrail of each of gLionTrailIDs (-1 is none), then 0xFF
     for (int8_t& id : lionTrailIds_) {
         TheTrails().release(id);
@@ -103,7 +108,8 @@ void Pickups::destroyed(const Pickup& p) {
 // Not ported: the body cDynamicPropManager::CreateDynamicProp gives the statue (cPhysical collision, cDynamicProp::Damage,
 // ProcessAlways, SetUpLights, cDynamicPropManager::SetupDynamimcPropData): the port makes no free-standing dynamic
 // props; the statue is its model drawn at its matrix, as the port's script props are.
-// Not ported: the statue's cParticleEmitterEnergy (gLionEmitter, 0x110 bytes from cGamePoolManager::Allocate pool 6).
+// Then a cParticleEmitterEnergy at the lion's position (0x110 bytes of the particle emitter pool, 6), which gLionEmitter
+// points to.
 Pickups::Pickup* Pickups::addLion(Game& g, const int32_t pos[3], int id) {
     const uint8_t* code = g.saveGame.codeSection();
     const bool statue = (int8_t)id == (int8_t)code[0xC1] || (int8_t)id == (int8_t)code[0xC2];
@@ -113,6 +119,7 @@ Pickups::Pickup* Pickups::addLion(Game& g, const int32_t pos[3], int id) {
         if (statue) {
             p->statue = p->statueShown = true;
             p->statueScale = 0x1000;
+            lionEmitter_ = TheParticles().add<EnergyEmitter>(pos);
         }
     }
     releaseLionTrails();
@@ -451,9 +458,8 @@ void Pickups::update(Game& g) {
 // set back to 0x1E.
 // A lion in view with a statue: the player (cPlayer +0x50) within 10 units (the root of the squared distance as an
 // unsigned 64-bit sum, cut to 32 bits and compared signed, as the original's FCVTZU / B.GE) forces the storm as the next
-// weather, ForceWeather(5, false); further away cTimeCycle +0x1DD8 = 8. +0xD2 is set.
-// Not ported: within the 10 units, gLionEmitter's cParticleEmitterEnergy::AddParticle(false) every eighth frame while
-// the lion is not gone (+0xC0 != 4): the port has no energy emitter.
+// weather, ForceWeather(5, false), after gLionEmitter's AddParticle(false) every eighth frame (frame & 7 clear) while
+// the lion is not gone (+0xC0 != 4) and the emitter is there; further away cTimeCycle +0x1DD8 = 8. +0xD2 is set.
 // Not ported: cLightningMngr::CreateLightning(the lion, from its position z + 0x1E000 down to it) when a flash is on
 // (cTimeCycle +0x1E09 == 1) and frame bit 1 is clear: the port has no cLightningMngr bolts.
 // Then every lion past the early outs runs the collecting (collectingFrame).
@@ -481,8 +487,13 @@ void Pickups::lionFrame(Game& g) {
             const uint64_t squared = (uint64_t)(dx * dx) + (uint64_t)(dy * dy) + (uint64_t)(dz * dz);
             const double root = std::sqrt((double)squared);
             const uint32_t distance = root >= 4294967296.0 ? 0xFFFFFFFFu : (uint32_t)root;
-            if ((int32_t)distance >= 0xA000) g.weather.forced = 8;
-            else g.weather.forced = 5;   // ForceWeather(5, false): the next weather only
+            if ((int32_t)distance >= 0xA000) {
+                g.weather.forced = 8;
+            } else {
+                if (p.state != 4 && !(g.frame & 7))
+                    if (EnergyEmitter* e = lionEmitter()) e->addParticle(false);
+                g.weather.forced = 5;   // ForceWeather(5, false): the next weather only
+            }
             p.lionSwirling = true;
             collectingFrame(g, p);
             continue;
@@ -520,13 +531,15 @@ void Pickups::lionFrame(Game& g) {
 // 0x370 from the global text, font 0, 0xFA frames, shown now, the queue cleared; the callback none, a cPersistentCallBack
 // of no script). Then the statue (while the weak pointer holds it) gets
 // SetMatrix(MakeScale(delay * 0x1000 / 30) at the lion's position), and the delay steps down by one.
-// Not ported: with the delay at 0x10 or more, gLionEmitter's cParticleEmitterEnergy::AddParticle(true): no energy emitter.
+// With the delay at 0x10 or more first gLionEmitter's AddParticle(true) when the emitter is there.
 // Not ported: then the water beam, CWaterCannons::UpdateOne(the lion, its position, 1 unit a frame up, +0x72, false),
 // Not ported: with the cannon's +0x1A4 = 0 and CWaterCannon::GetCurrentPoint: the port's cannons belong to the
 // fountains and the fire truck (no CWaterCannons pool).
 // Not ported: after the second lion cScriptEmailManager::SendMissionEmails(0): the port has no emails.
 void Pickups::collectingFrame(Game& g, Pickup& p) {
     if (!lionCollecting_) return;
+    if (lionCollectDelay_ >= 0x10)
+        if (EnergyEmitter* e = lionEmitter()) e->addParticle(true);
     if (lionCollectDelay_ < 1) {   // (with 0x10 or more the delay is read again after the water beam: still above 0)
         // (Printf "Lion pickup collected!": a debug line)
         p.state = 4;
