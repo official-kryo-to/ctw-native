@@ -1084,7 +1084,9 @@ void Game::processVehicleDeaths() {
         else TheSound().explosion(*this, explosion.pos);
         TheParticles().add<ExplosionFlash>(explosion.pos,explosion.type,explosion.scale);
         if (explosion.type == 2) fires.molotov(*this, explosion.pos, true);   // the player threw it
-        // cExplosionMolotov's blast is the next Process (above); the flash bang's DazeEntities is not ported
+        // cExplosionFlashBang::Process, state 0: DazeEntities(30 units, 900 squared, 250) after the flash
+        if (explosion.type == 5) dazeEntities(explosion.pos, 0x1E000, 0x384000, 0xFA);
+        // cExplosionMolotov's blast is the next Process (above)
         if (explosion.type == 2 || explosion.type == 5) continue;
         affectExplosion(explosion);
         if (explosion.type == 4) ExplosionDebris::create(explosion.pos, 4);

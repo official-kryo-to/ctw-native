@@ -188,6 +188,62 @@ void Game::affectBlast(const ExplosionBlast& blast) {
     }
 }
 
+namespace {
+// wv2d::Set: the world sector of a point (50-unit squares, clamped to sectors 0..0x8B by 0..0x63)
+void sectorOf(int32_t x, int32_t y, int& cx, int& cy) {
+    cx = std::clamp((int32_t)((uint32_t)(x >> 12) + 0xDACu) / 50, 0, 0x8B);
+    cy = std::clamp((int32_t)((uint32_t)(y >> 12) + 0x9C4u) / 50, 0, 0x63);
+}
+}   // namespace
+
+// cBaseExplosion::DazeEntities. cWorldIterator::SetRadius(position, radius + 1 unit) takes the sectors of that square,
+// and the iterator's mask 1 the entity list 0 of each (cWorldSector::Add files an entity under its +0x64 bits 6-9):
+// the peds and the player. Each living one (+0x77 bit 2) whose squared distance (Q12) is at most `reach` takes an
+// sDamageInfo of type 4 (xmmword_467430: no direction), no effects and no weapon (0x1D) through its Damage (vtable
+// +0x130), the daze growing from strength / 2 at the edge of the reach to strength at the centre. The "DAZED HIT PED!"
+// Printf is a debug print. No hit of type 4 without a source rolls a random number or changes what the next one sees,
+// so the order of the sectors' lists (the player here first) does not show.
+// Not ported: the source (cBaseExplosion +0x98, the thrower): the port's explosions carry none, so nobody is blamed.
+void Game::dazeEntities(const int32_t at[3], int32_t radius, int32_t reach, uint32_t strength) {
+    const uint32_t r = (uint32_t)radius + 0x1000u;
+    int minX, minY, maxX, maxY;
+    sectorOf((int32_t)((uint32_t)at[0] - r), (int32_t)((uint32_t)at[1] - r), minX, minY);
+    sectorOf((int32_t)((uint32_t)at[0] + r), (int32_t)((uint32_t)at[1] + r), maxX, maxY);
+    // 1 / reach in Q44, kept to its top bits (& ~0xFFFFF), and half the strength in Q12
+    const uint64_t inverse = (uint64_t)(0x100000000000LL / (int64_t)reach) & 0xFFFFFFFFFFF00000ULL;
+    const int64_t half = (int32_t)(((uint32_t)strength << 11) & 0xFFFFF000u);
+    auto daze = [&](const int32_t pos[3], const DamageTarget& target) {
+        int cx, cy;
+        sectorOf(pos[0], pos[1], cx, cy);
+        if (cx < minX || cx > maxX || cy < minY || cy > maxY) return;
+        uint64_t squared = 0;
+        for (int k = 0; k < 3; ++k) {
+            const int64_t d = (int32_t)((uint32_t)pos[k] - (uint32_t)at[k]);
+            squared += (uint64_t)(d * d);
+        }
+        const int32_t distance = (int32_t)(uint32_t)(squared >> 12);
+        if (reach < distance) return;
+        // (2 - distance / reach) x strength / 2
+        const int32_t scale = (int32_t)((int64_t)(0x200000000000ULL - inverse * (uint64_t)(int64_t)distance) >> 32);
+        const int32_t amount = (int32_t)(uint32_t)((uint64_t)((int64_t)scale * half) >> 12) >> 12;
+        DamageInfo info = DamageInfo::from(DamageInfo::NoSource, 0, (uint32_t)amount, 4);
+        info.weaponType = 0x1D;
+        Damage(*this, target, info);
+    };
+    if (!player.dead) {
+        DamageTarget onPlayer;
+        onPlayer.player = true;
+        daze(player.pos, onPlayer);
+    }
+    if (multiplayerWorld.client()) return;   // (PC multiplayer: the host's game dazes the ambient peds, as affectBlast)
+    for (Pedestrians::Ped& p : peds.peds) {
+        if (p.body.dead) continue;
+        DamageTarget onPed;
+        onPed.ped = &p;
+        daze(p.body.pos, onPed);
+    }
+}
+
 bool Game::queueExplosion(const Explosion& explosion) {
     if (explosionRadiusCheck_) {
         // AddExplosion queries a half-unit cell rectangle, then applies this raw Q24 distance cutoff.

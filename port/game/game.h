@@ -430,6 +430,8 @@ private:
     void processVehicleReactions();      // the occupants' reactions to collision damage (Vehicle::hitBy)
     void affectExplosion(const Explosion& explosion);
     void affectBlast(const struct ExplosionBlast& blast);   // cBaseExplosion::AffectEntities
+    // cBaseExplosion::DazeEntities: the people within reach (a squared distance, Q12) take a daze of up to `strength`
+    void dazeEntities(const int32_t at[3], int32_t radius, int32_t reach, uint32_t strength);
     void processBigExplosion(Explosion& explosion);         // cExplosionBigVehicle::Process
     void processHotDogExplosion(Explosion& explosion);      // cExplosionHotDog::Process
 public:

@@ -21,6 +21,7 @@ struct GameTestAccess {
     static void process(Game& g) { g.processVehicleDeaths(); }
     static size_t count(const Game& g) { return g.explosions_.size(); }
     static void blast(Game& g, int type = 4) { g.explosions_.push_back({{origin[0],origin[1],origin[2]},3,type}); }
+    static void flash(Game& g) { g.explosions_.push_back({{origin[0],origin[1],origin[2]},1,5}); }   // AddExplosion type 5
     static bool waiting(const Game& g, size_t index, int delay) {
         return index < g.explosions_.size() && !g.explosions_[index].fired && g.explosions_[index].delay == delay;
     }
@@ -278,6 +279,32 @@ static void propHealth() {
     check(GameTestAccess::count(impact)==1,"force and health during the same blast cannot smash an explosive prop twice");
 }
 
+// cExplosionFlashBang's first Process: DazeEntities(30, 900, 250), and cPlayer::Daze's white fade for the player
+static void flashBang() {
+    auto run = [](Game& g, const int32_t offset[3]) {
+        for (int k = 0; k < 3; ++k) g.player.pos[k] = origin[k] + offset[k];
+        GameTestAccess::flash(g);
+        GameTestAccess::process(g);
+    };
+    const int32_t edge[3] = {30 * 4096, 0, 0};
+    Game g; run(g, edge);
+    check(g.screenFade.renderColour() == 0xFFFFFFFFu && g.screenFade.fading(),
+          "a flash bang 30 units away fades the screen in from full white");
+    g.screenFade.tick();
+    check(g.screenFade.level() == 0x10000 - 0x10000 / 127, "the daze (at least 140 at the reach) fades over 127 frames");
+    const int32_t beyond[3] = {30 * 4096 + 1, 0, 0}, above[3] = {0, 0, 31 * 4096}, under[3] = {3 * 4096, 4 * 4096, 0};
+    Game far; run(far, beyond);
+    check(far.screenFade.renderColour() == 0 && !far.screenFade.fading(), "beyond the squared reach of 900 nothing is dazed");
+    Game high; run(high, above);
+    check(!high.screenFade.fading(), "the reach includes the height");
+    Game dead; dead.player.dead = true; run(dead, under);
+    check(!dead.screenFade.fading(), "the dead are not dazed (+0x77 bit 2)");
+    Game grenade; for (int k = 0; k < 3; ++k) grenade.player.pos[k] = origin[k];
+    GameTestAccess::blast(grenade, 4);
+    for (int i = 0; i < 3; ++i) GameTestAccess::process(grenade);
+    check(!grenade.screenFade.fading(), "other explosions do not daze");
+}
+
 static void duplicateSuppression() {
     Game ordinary; ordinary.addPropExplosion(origin); ordinary.addPropExplosion(origin);
     check(GameTestAccess::count(ordinary)==2,"native Reset leaves radius suppression off by default");
@@ -344,7 +371,7 @@ int main() {
         f.write((const char*)table.defaultAmmo,sizeof table.defaultAmmo); f.write((const char*)table.traceLife,sizeof table.traceLife);
     }
     check(Weapons_Init(dir.string()),"synthetic blast weapon table loads");
-    RandInit(0); arithmetic(); pedestrians(); vehicles(); queues(); propHealth(); duplicateSuppression();
+    RandInit(0); arithmetic(); pedestrians(); vehicles(); queues(); propHealth(); flashBang(); duplicateSuppression();
     fs::remove_all(dir);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }
