@@ -32,7 +32,13 @@
 // for 10 frames when it shows its code digit; a press on that digit's button while it shows the code locks it (a
 // wrong one puts the panel back unless it is the first); after the fourth the starter turns. Its timer bar runs
 // bottom to top for 450 frames.
-// Not ported yet: medium mode (class 2); the outro (cPdaApp::ProcessMinigameOutro after
+// Medium mode (class 2, Process_MediumMode; ortho mode 1: the 1024 x 768 space aligned to the left, the app sliding in
+// from x -512): unscrew the panel's four screws (SS_HotWire_Med sprite 0x14), each three full turns anticlockwise
+// about it (a cWindingStrokeRegion, radius 10..100); each falls away, then the panel (sprite 0x13); drag the two wires
+// into place (cLinearSlider from (114, 565), then from (95, 565), to x 159); the starter turns and the engine runs; turn
+// the wires together four times clockwise about (167, 565); done. Each step waits 15 frames of the app's zoom (its t),
+// which the original computes for cPda but never draws (see processMedium).
+// Not ported yet: the outro (cPdaApp::ProcessMinigameOutro after
 // cHotWiringApp::Shutdown: the slide back, which needs the app to outlive its finish); the intro's 2-frame input delay
 // (Gui::cPda::DelayInput); and HUDText::AddHelpToBrief (the help text's mission brief entry: the port's HUD has no brief).
 #pragma once
@@ -46,7 +52,7 @@
 
 class HotWiring {
 public:
-    // cHotWiringApp::Init for a hotwire class (1 and 3 are ported: false for the others). done(success, quit).
+    // cHotWiringApp::Init for a hotwire class (1 to 3: false for the others). done(success, quit).
     bool start(const std::string& dataDir, int hotwireClass, bool showTimer, std::function<void(bool success, bool quit)> done);
     void stop();
     bool active() const { return active_; }
@@ -60,6 +66,8 @@ public:
     std::function<void(int sample, int volume)> playSfx;
     // the timer ran out (cHotWiringApp::Process: TryToTriggerAlarm, the engine off); it then finishes as hotwired
     std::function<void()> timedOut;
+    // medium mode's second wire in place: the player's vehicle's vtable +0x428(true), the engine on (Process_MediumMode)
+    std::function<void()> engineStarted;
     // the HUD the help text goes to (the game's hudText: HUDImpl::DisplayHelp / DeleteCurrentHelp)
     HudText::Hud* hud = nullptr;
 
@@ -82,7 +90,8 @@ public:
 
 private:
     struct Tex { unsigned gl = 0; int w = 1, h = 1; };   // a sheet's texture and its size (cTexture::Width, +0x20)
-    struct Sprite { int index = -1; float x = 0, y = 0; bool shown = true; float alpha = 1; uint16_t rotation = 0; int priority = 0; };
+    // inset: cSprite +0x50 .. +0x5C, the texture corners moved in (u, v + inset; u, v + size - inset)
+    struct Sprite { int index = -1; float x = 0, y = 0; bool shown = true; float alpha = 1; uint16_t rotation = 0; int priority = 0; int inset = 0; };
     void toApp(int x, int y, int W, int H, float& ax, float& ay) const;
     void drawSprite(const SpriteSet& set, unsigned tex, int tw, int th, const Sprite& s, int W, int H) const;
     void drawBackground(int texture, float x, float y, int W, int H) const;
@@ -147,6 +156,67 @@ private:
     StrokeVec nubPos_;                         // CableNub +0x20
     bool nubGrabbed_ = false;                  // CableNub +0x38
     int hardPanel_ = 0, hardLine_ = 0;         // the backgrounds 0x50 and 0x51
+    // CableNub +0x28 (left, top, right, bottom about its position): both nubs' (+0x450, +0x508) from the constructor
+    float nubRect_[4] = {-5.f, -5.f, 50.f, 100.f};
+
+    // ---- medium mode (Init_MediumMode / Process_MediumMode) ----
+    struct Wotsit {   // FALLING_WOTSIT (0x28 bytes from +0x2A4: the four screws, then the panel at +0x344)
+        int state = 0;                          // +0: 0 in place, 1 let go (its delay runs), 2 falling, 3 gone
+        Sprite sprite;                          // +4: its window
+        int32_t x = 0, y = 0, vx = 0, vy = 0;   // +8 .. +0x14, 20.12
+        int32_t delay = 0;                      // +0x18
+        int sfx = -1, volume = 0;               // +0x1C, +0x20 (+0x24 is PlaySfx's third argument)
+    };
+    struct Pulser {   // cGlowPulser (+0x468): the constructor's g_PulseDelta, g_MinAlpha, g_MaxAlpha
+        int16_t angle = 0, delta = 0x7D0;
+        float min = 0.5f, max = 1.f, alpha = 1.f;
+        void update();   // cGlowPulser::Update
+    };
+    // cWinderPrompt (+0x7E0): cStrokeVariable_OneWay's change; cStrokePrompt::AddChange (the value's GetValue + change
+    // to SetValue, then the prompt signalled when the change was dropped) and cStrokePrompt::ConsiderTouchState (signalled)
+    // set cStrokePrompt_Alpha::SignalPrompt's flag (+0x7FC): the arrow fades in while the turn goes the wrong way or the
+    // touch changes, out while it goes the right way
+    class WinderPrompt : public StrokeOneWay {
+    public:
+        WinderPrompt(StrokeValue* v, bool* signal) : StrokeOneWay(v), signal_(signal) {}
+        void considerTouchState(int) override { *signal_ = true; }
+        void addChange(float d) override { StrokeVariable::addChange(d); *signal_ = !rightWay; }
+    private:
+        bool* signal_;
+    };
+    bool startMedium(const std::vector<uint8_t>& backgrounds);
+    void processMedium();
+    void beginUnscrewing(Wotsit& w);         // BeginUnscrewing
+    bool updateFallingWotsits();             // UpdateFallingWotsits: true when none is let go or falling
+    bool zoomStep();                         // the zoom's t towards 1 (true at 1)
+    void wireDrag(int wire);                 // states 5 and 6
+    void initWireSlider(float x, float y);   // cLinearSlider::Initialise to (159, y), BindNub, cSlider::Reset
+    void placeWire(int wire, int x, int y);  // cMultiSprite::SetPosition
+    void sparkStep();                        // the starter's sparks (+0x488 .. +0x4AC)
+    void twisting();                         // states 7 (after its zoom) and 8
+    void ratchetSfx(float v);                // RatchetSfx::TriggerRatchetSfx (+0x820)
+    void arrowFadeStep();                    // cStrokePrompt_Alpha's step (+0x7F8 .. +0x804)
+    float arrowAlpha() const;
+    int ortho_ = 2;                            // cPdaApp +0x128: 2 (easy, hard) aligned right, 1 (medium) left
+    int mediumState_ = 0;                      // +0x4B0
+    int screw_ = 0;                            // +0x4B4: the screw being undone
+    Wotsit wotsits_[5];
+    Sprite under_[2];                          // +0x29E (sprite 0x12), +0x29F (sprite 9)
+    Sprite wires_[2][3];                       // cMultiSprite +0x3C0 (the first wire), +0x3A8 (the second)
+    Sprite wireGlow_[2];                       // +0x3D9, +0x3D8: where each wire goes, shown while it is held
+    Sprite twisted_[4];                        // +0x478 .. +0x47B (sprites 10 to 13): a frame per turn of the wires
+    Sprite screwArrow_, twistArrow_;           // +0x2A0 (sprite 7), +0x480 (sprite 6)
+    Sprite sparks_[3];                         // the +0x4A0 array (sprites 0x15 to 0x17)
+    uint32_t sparkAcc_ = 0, sparkStep_ = 1, sparkPeriod_ = 1, sparkIdx_ = 0, sparkLoops_ = 0;   // +0x488 .. +0x494, +0x4A8
+    static constexpr uint32_t kSparkCount = 3;  // +0x498
+    bool sparkOn_ = true;                      // +0x4AC
+    uint32_t twists_ = 0;                      // +0x47C: the wires' full turns so far
+    Pulser pulser_;
+    StrokeValue screwTurn_;                    // the ActualVariable at +0x7C8 (its value +0x7D0)
+    StrokeVariable screwVar_{&screwTurn_};
+    WinderPrompt prompt_{&turn_, &arrowIn_};   // +0x7E0 (its value is turn_, +0x810)
+    struct { int sfx = 0, volume = 0; float step = 1; int last = 0; } ratchet_;   // RatchetSfx +0x820 .. +0x830
+    int mediumBg_ = 0, mediumFrame_ = 0;       // the backgrounds 0x52 and 0x53
 
     bool active_ = false;
     std::function<void(bool, bool)> done_;

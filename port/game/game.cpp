@@ -2053,8 +2053,7 @@ bool Game::key(int k) {
 // cPlayer::ApplyDefaultOrders: in the driver's seat of a car that needs hotwiring, the cPlayerInVehicleHotwire task
 // runs the app; cPlayerInVehicleHotwire::OnFinished: hotwired, cHotWire::OnHotwired (the type learnt, a success for
 // the class), ClearIsGeneratedCar and the engine on; given up, the immobiliser fires and the player gets out.
-// (The task's further conditions, vehicle +0x948 bit 5 and player +0x1184 bit 7, are not ported; nor
-// is medium hotwiring: those cars start as before.)
+// (The task's further conditions, vehicle +0x948 bit 5 and player +0x1184 bit 7, are not ported.)
 void Game::updateHotwire() {
     if (hotwiring.active() || playerCar < 0 || playerSeat != 0 || task.op != CarTask::None || player.dead) return;
     Vehicle& c = cars[playerCar];
@@ -2064,6 +2063,9 @@ void Game::updateHotwire() {
     hotwiring.playSfx = [](int sample, int volume) { TheSound().playHud(sample, volume); };
     hotwiring.timedOut = [this, uid] {   // the hotwiring app's Process: TryToTriggerAlarm(true), then vtable +0x428(false): the engine off
         for (Vehicle& v : cars) if (v.uid == uid) { v.tryToTriggerAlarm(true); v.engineOn = false; }
+    };
+    hotwiring.engineStarted = [this, uid] {   // Process_MediumMode, the wires in place: vtable +0x428(true), the engine on
+        for (Vehicle& v : cars) if (v.uid == uid) v.engineOn = true;
     };
     const bool showTimer = !suppressHotwireTimer && hotwireAttempts[cls] != 0;
     hotwiring.hud = &hudText;   // the help text (HUDImpl::DisplayHelp: g_HelpText in g_DynamicHud)

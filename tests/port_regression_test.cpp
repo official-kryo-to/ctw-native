@@ -2326,6 +2326,99 @@ struct HotWiringTestAccess {   // hard mode (Init_HardMode / Process_HardMode) o
         frame(false, 0, 0);
         check(result == 1, "and the app finishes hotwired");
     }
+
+    // medium mode (Init_MediumMode / Process_MediumMode) through Process on synthetic touches
+    static void runMedium() {
+        HotWiring app;
+        std::vector<int> sfx;
+        int result = -1;
+        bool engine = false;
+        app.playSfx = [&](int sample, int) { sfx.push_back(sample); };
+        app.engineStarted = [&] { engine = true; };
+        app.done_ = [&](bool success, bool quit) { result = success && !quit ? 1 : 0; };
+        app.mode_ = 2;
+        app.ortho_ = 1;
+        check(app.startMedium({}), "medium mode starts");
+        app.active_ = true;
+        app.pdaState_ = 2;
+        check(app.mediumState_ == 0 && app.exitX_ == 0x193 && app.exitY_ == 0x2D6 && app.timerLimit_ == 450 &&
+                  app.timerLayer_ == 2 && app.wotsits_[4].sprite.index == 0x13 && app.wotsits_[3].y == 0x27E << 12 &&
+                  !app.wires_[0][2].shown && app.transition_.cur[0] == -0x200,
+              "the panel, its four screws, the wires, the exit button and a 450-frame timer; the app comes from the left");
+        // the slide in (cPdaApp state 1) ends before the player can touch the app: the twist's stroke region is at the
+        // arrow's drawn place, which carries the container's offset
+        for (int i = 0; i < 100 && !app.intro().step(); ++i) {}
+        check(app.transition_.cur[0] == 0 && app.transition_.cur[1] == 0, "the app has slid into place");
+        auto frame = [&](bool down, float x, float y) {
+            app.touchDown_ = down; app.touchX_ = x; app.touchY_ = y; app.process(0, 12.f);
+        };
+        auto count = [&](int sample) { return (int)std::count(sfx.begin(), sfx.end(), sample); };
+        // a turn about (cx, cy), 50 out, by `step` radians a frame until `until` holds
+        auto turn = [&](float cx, float cy, float step, auto until) {
+            float a = 0;
+            frame(true, cx + 50.f, cy);
+            for (int n = 0; !until() && n < 400; ++n) {
+                a += step;
+                frame(true, cx + 50.f * std::cos(a), cy + 50.f * std::sin(a));
+            }
+        };
+        int n = 0;
+        while (app.mediumState_ == 0 && n < 30) { frame(false, 0, 0); ++n; }
+        check(app.mediumState_ == 2 && n >= 15 && n <= 16 && app.screwArrow_.shown && app.screwArrow_.x == 0x59,
+              "the zoom's 15 frames, then the first screw with its arrow");
+        for (int i = 0; i < 4; ++i) {
+            n = 0;
+            while (app.mediumState_ == 1 && n < 30) { frame(false, 0, 0); ++n; }
+            check(app.mediumState_ == 2 && app.screw_ == i, "each screw in turn");
+            const float cx = (float)(app.wotsits_[i].x >> 12), cy = (float)(app.wotsits_[i].y >> 12);
+            sfx.clear();
+            n = 0;
+            turn(cx, cy, 0.2f, [&] { return n++ > 8; });   // clockwise: the one-way prompt does not take it
+            check(app.screwTurn_.value == 0.f && app.wotsits_[i].state == 0, "turned the wrong way, the screw stays");
+            frame(false, 0, 0);
+            turn(cx, cy, -0.2f, [&] { return app.mediumState_ != 2; });
+            check(app.wotsits_[i].state == 2 && app.screw_ == i + 1 && count(0x153) == 5 && count(0x282) == 1 &&
+                      !app.screwArrow_.shown,
+                  "three turns anticlockwise (a ratchet click each 4 radians): the screw drops out with its sound");
+            frame(false, 0, 0);
+        }
+        check(app.mediumState_ == 3 && app.wotsits_[4].state == 1, "after the fourth screw the panel is let go");
+        n = 0;
+        while (app.mediumState_ != 5 && n < 200) { frame(false, 0, 0); ++n; }
+        bool gone = true;
+        for (const auto& w : app.wotsits_) gone = gone && w.state == 3;
+        check(app.mediumState_ == 5 && gone && count(0x282) == 2 && app.wires_[0][2].shown,
+              "the screws and the panel fall off the screen; the first wire comes up");
+        // the first wire: its nub at (114, 565), dragged to x 159
+        frame(true, 124.f, 575.f);
+        check(app.nubGrabbed_ && app.wireGlow_[0].shown, "a touch on the wire's end takes it; its place glows");
+        frame(true, 124.f + 45.f, 575.f);
+        check(app.mediumState_ == 6 && app.wires_[0][0].x == 0x9F && !app.wires_[0][2].shown && !app.wireGlow_[0].shown &&
+                  app.wires_[1][2].shown && !engine,
+              "dragged to its place the first wire stays; the second comes up");
+        frame(false, 0, 0);
+        sfx.clear();
+        frame(true, 105.f, 575.f);
+        frame(true, 105.f + 64.f, 575.f);
+        check(app.mediumState_ == 7 && engine && sfx.size() == 2 && sfx[0] == 0x30E && sfx[1] == 0x191 &&
+                  app.sparks_[0].shown,
+              "the second wire in place: sparks, the starter and the engine on");
+        n = 0;
+        while (app.mediumState_ == 7 && n < 30) { frame(false, 0, 0); ++n; }
+        check(app.mediumState_ == 8 && app.twistArrow_.shown && app.prompt_.mode == 0, "then the twist");
+        sfx.clear();
+        turn(167.f, 565.f, 0.2f, [&] { return app.twists_ == 1; });
+        check(app.twisted_[0].shown && !app.twisted_[1].shown && !app.wires_[0][1].shown && app.mediumState_ == 8 &&
+                  count(0x345) >= 1,
+              "a full turn clockwise twists the wires once");
+        turn(167.f, 565.f, 0.2f, [&] { return app.mediumState_ != 8; });
+        check(app.mediumState_ == 10 && app.epilogue_ && app.twisted_[3].shown && !app.twisted_[2].shown &&
+                  !app.twistArrow_.shown && !app.sparkOn_ && !app.sparks_[0].shown && !app.sparks_[1].shown &&
+                  !app.sparks_[2].shown,
+              "after the fourth the wires are joined and the sparks are over");
+        frame(false, 0, 0);
+        check(result == 1, "and the app finishes hotwired");
+    }
 };
 
 struct InteriorTestAccess {
@@ -4094,6 +4187,7 @@ int main() {
     check(!Audio_SfxPlaying(voice), "resumed sound effect finishes normally");
     hotwireIntro();
     HotWiringTestAccess::run();
+    HotWiringTestAccess::runMedium();
     kenA01Escape();
     kenA01CarToSteal();
     kenA01PortIntroEnd();

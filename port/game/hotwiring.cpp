@@ -10,6 +10,7 @@
 #include "random.h"
 #include <glad/gl.h>
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstring>
 
@@ -24,27 +25,35 @@ uint16_t tableEntry(const std::vector<uint8_t>& t, int i) {
     return v;
 }
 
-// cPdaApp::OrthoCorrectionBeforeRender, mode 2: x from -(width - 1024) to 1024, y 0 to 768 (the int maths kept)
-float appLeft(int W, int H) {
+// cPdaApp::OrthoCorrectionBeforeRender (no notch): mode 2 (bit 1) x from -(width - 1024) to 1024, mode 1 (bit 0) x
+// from 0 to 1024 + (width - 1024); y 0 to 768 (the int maths kept)
+void appSpan(int mode, int W, int H, float& left, float& right) {
     const int vw = (int)((unsigned)(W * 3 * 256) / (unsigned)(H ? H : 1));
     int t = vw - 0x400;
     if (t < 0) t = vw - 0x3FF;
-    return (float)(-(t >> 1) * 2);
+    if (mode == 1) {
+        left = 0.f;
+        right = (float)(t >> 1) * 2.f + 1024.f;
+        return;
+    }
+    left = (float)(-(t >> 1)) * 2.f;
+    right = 1024.f;
 }
 }
 
 bool HotWiring::start(const std::string& dataDir, int hotwireClass, bool showTimer, std::function<void(bool, bool)> done) {
     stop();
-    if (hotwireClass != 1 && hotwireClass != 3) return false;   // (medium mode is not ported)
+    if (hotwireClass < 1 || hotwireClass > 3) return false;
     std::vector<uint8_t> directory, slots, backgrounds, defs, always;
     GameFs fs;
     if (!Assets_Pak().read(0, directory) || directory.size() < 27 * 2) return false;
     if (!Assets_Pak().read(tableEntry(directory, 23), slots) || !Assets_Pak().read(tableEntry(directory, 26), backgrounds))
         return false;
-    // cHotWiringApp::Init: the sprites of the class (SS_HotWire_Easy.bin or SS_HotWire_Hard.bin)
-    const bool hard = hotwireClass == 3;
-    if (!fs.open(dataDir) || !fs.read(hard ? "SS_HotWire_Hard.bin" : "SS_HotWire_Easy.bin", defs) || !sprites_.parse(defs) ||
-        sprites_.sprites().size() < (hard ? 31u : 11u))
+    // cHotWiringApp::Init: the sprites of the class (SS_HotWire_Easy.bin, SS_HotWire_Med.bin or SS_HotWire_Hard.bin)
+    const bool hard = hotwireClass == 3, medium = hotwireClass == 2;
+    const char* set = hard ? "SS_HotWire_Hard.bin" : medium ? "SS_HotWire_Med.bin" : "SS_HotWire_Easy.bin";
+    if (!fs.open(dataDir) || !fs.read(set, defs) || !sprites_.parse(defs) ||
+        sprites_.sprites().size() < (hard ? 31u : medium ? 28u : 11u))
         return false;
     if (!fs.read("SS_AlwaysLoaded.bin", always) || !always_.parse(always) || always_.sprites().size() < 94) return false;
     const int sheet = tableEntry(slots, sprites_.sprites()[0].sheetSlot + 1);
@@ -62,11 +71,22 @@ bool HotWiring::start(const std::string& dataDir, int hotwireClass, bool showTim
     };
     textureOf(sprites_.sprites()[1], timerFrame_);
     textureOf(sprites_.sprites()[0], timerBar_);
-    // the help text: e_hwire.gxt (InitAppText("HWIRE")), string 0x533 - 0x52F (hard mode: 0x537 - 0x52F)
+    // the help text: e_hwire.gxt (InitAppText("HWIRE")), string 0x533 - 0x52F (medium 0x535, hard 0x537)
     GxtFile hwire;
-    if (!hwire.load(dataDir + "/e_hwire.gxt") || hwire.count() <= (hard ? 8u : 4u)) return false;
-    std::u16string helpText = hwire.get(hard ? 8 : 4);
+    const unsigned helpId = hard ? 8u : medium ? 6u : 4u;
+    if (!hwire.load(dataDir + "/e_hwire.gxt") || hwire.count() <= helpId) return false;
+    std::u16string helpText = hwire.get(helpId);
     mode_ = hotwireClass;
+    ortho_ = medium ? 1 : 2;   // (+0x128, as +0x75C, DisplayHelp's horizontal justification: unused by the port's HUD)
+    if (medium) {
+        done_ = std::move(done);
+        timer_ = showTimer && sprites_.sprites().size() >= 2;
+        startMedium(backgrounds);
+        help_ = helpText;
+        helpShown_ = false;
+        active_ = true;
+        return true;
+    }
     if (hard) {
         done_ = std::move(done);
         timer_ = showTimer && sprites_.sprites().size() >= 2;
@@ -164,8 +184,9 @@ void HotWiring::stop() {
 }
 
 void HotWiring::toApp(int x, int y, int W, int H, float& ax, float& ay) const {
-    const float left = appLeft(W, H);
-    ax = left + x * (1024.f - left) / W;
+    float left, right;
+    appSpan(ortho_, W, H, left, right);
+    ax = left + x * (right - left) / W;
     ay = y * 768.f / H;
 }
 
@@ -223,6 +244,10 @@ void HotWiring::process(uint32_t frame, float timeOfDay) {
     }
     if (mode_ == 3) {   // cHotWiringApp::Process: Process_HardMode for the class
         processHard();
+        return;
+    }
+    if (mode_ == 2) {   // Process_MediumMode
+        processMedium();
         return;
     }
     switch (state_) {
@@ -404,10 +429,10 @@ void HotWiring::nubSignal(int signal) {   // CableNub::ReceiveSignal
     else { nubGlow_.t = 1.f; nubGlow_.flag = true; nubGrabbed_ = false; }
 }
 
-bool HotWiring::nubOver(float px, float py) const {   // CableNub::IsOver: its 60 x 60 rectangle at its position
+bool HotWiring::nubOver(float px, float py) const {   // CableNub::IsOver: its rectangle (+0x28) at its position
     const int ix = (int)nubPos_.x, iy = (int)nubPos_.y;
-    const int left = (int)(0.f + (float)ix), right = left + (int)(60.f - 0.f);
-    const int top = (int)(0.f + (float)iy), bottom = top + (int)(60.f - 0.f);
+    const int left = (int)(nubRect_[0] + (float)ix), right = left + (int)(nubRect_[2] - nubRect_[0]);
+    const int top = (int)(nubRect_[1] + (float)iy), bottom = top + (int)(nubRect_[3] - nubRect_[1]);
     const int x = (int)px, y = (int)py;
     return left <= x && right > x && top <= y && bottom > y;
 }
@@ -631,6 +656,390 @@ void HotWiring::processHard() {
     }
 }
 
+// ---- medium mode ----------------------------------------------------------------------------------------------
+
+namespace {
+// g_NoZoom (a (96, 676), b (96, 676), scale 1), which sub_80B534 copies to g_ZoomAfterPanelRemoval and
+// g_ZoomTwistingWires: a point p is shown at (p - a) x scale + b
+constexpr float kZoomA[2] = {96.f, 676.f}, kZoomB[2] = {96.f, 676.f}, kZoomScale = 1.f;
+constexpr float kZoomStep = 0.0666666701f;            // qword_47FF28: t 0, step 1/15
+constexpr float kSixPi = 18.849556f;                  // 0x4196CBE4: three turns
+constexpr int32_t kGravity = 0x2000;                  // UpdateFallingWotsits, while byte_105CB74 is set
+constexpr int kScrews[4][2] = {{0x59, 0x215}, {0xC8, 0x216}, {0x57, 0x285}, {0xC7, 0x27E}};   // xmmword_4690C0 ...
+// the wires' parts (cMultiSprite::AddElement): the wire, its end, its glow, at these offsets
+constexpr int kWireParts[2][3][3] = {{{0x19, 0, 0}, {0xE, 1, -20}, {0x11, -8, -15}},      // +0x3C0
+                                     {{0x1A, 0, 0}, {0xF, 0, -20}, {0x1B, -17, -15}}};    // +0x3A8
+
+// CalculateSpriteRotation (and the arrows' turn, Process_MediumMode's own copy): v / 0xC0C90FD0 (-6.28318024) with 16
+// fraction bits, the low 16 (0xFFFF)
+uint16_t rotationOf(float v) {
+    return (uint16_t)(int32_t)(v / -6.28318024f * 65536.f);
+}
+
+float clampZero(const StrokeValue& v) {   // ActualVariable::SetValue(0) in the old range, before the new one is set
+    if (v.min > 0.f) return v.min;
+    return v.max < 0.f ? v.max : 0.f;
+}
+}
+
+void HotWiring::Pulser::update() {   // cGlowPulser::Update
+    angle = (int16_t)(uint16_t)((uint16_t)angle + (uint16_t)delta);
+    const float s = std::sin((float)angle * 6.28318024f * 1.52587891e-05f);   // (0x40C90FD0, 0x37800000)
+    const float s2 = s * s;
+    alpha = std::fma((max - min) * s2, s2, min);
+}
+
+void HotWiring::arrowFadeStep() {   // +0x800 (the flag's last value) is not read
+    arrowFade_ = arrowIn_ ? std::min(arrowFade_ + arrowStep_, 1.f) : std::max(arrowFade_ - arrowStep_, 0.f);
+}
+
+float HotWiring::arrowAlpha() const { return std::fma(arrowMax_ - arrowMin_, arrowFade_, arrowMin_); }
+
+void HotWiring::ratchetSfx(float v) {   // RatchetSfx::TriggerRatchetSfx
+    const int n = (int)std::floor(v / ratchet_.step);
+    if (n == ratchet_.last) return;
+    if (ratchet_.sfx != -1 && playSfx) playSfx(ratchet_.sfx, ratchet_.volume);
+    ratchet_.last = n;
+}
+
+bool HotWiring::zoomStep() {
+    zoomT_ = zoomStep_ + zoomT_ > 1.f ? 1.f : zoomStep_ + zoomT_;
+    return zoomT_ == 1.f;
+}
+
+void HotWiring::placeWire(int wire, int x, int y) {
+    for (int k = 0; k < 3; ++k) {
+        wires_[wire][k].x = (float)(x + kWireParts[wire][k][1]);
+        wires_[wire][k].y = (float)(y + kWireParts[wire][k][2]);
+    }
+}
+
+// cLinearSlider::Initialise from (x, y) to (159, y) (0x431F0000), each through g_ZoomAfterPanelRemoval; cSlider::BindNub
+// (the nub is CableNub +0x428) and cSlider::Reset
+void HotWiring::initWireSlider(float x, float y) {
+    const StrokeVec a{(x - kZoomA[0]) * kZoomScale + kZoomB[0], (y - kZoomA[1]) * kZoomScale + kZoomB[1]};
+    const StrokeVec b{(159.f - kZoomA[0]) * kZoomScale + kZoomB[0], a.y};
+    const float dx = b.x - a.x, dy = b.y - a.y;
+    const float inv = 1.f / std::sqrt(std::fma(dx, dx, dy * dy));
+    sliderStart_ = a;
+    sliderDir_ = {dx * inv, dy * inv};
+    sliderLength_ = std::sqrt(std::fma(b.x - a.x, b.x - a.x, (b.y - a.y) * (b.y - a.y)));
+    sliderState_ = 0;
+    nubSignal(0);
+    lamda_ = 0;
+    nubPos_ = sliderPoint(0);
+}
+
+// cHotWiringApp::BeginUnscrewing: the turn about the screw (10 to 100 out, 0x42C80000), its arrow, the ratchet
+void HotWiring::beginUnscrewing(Wotsit& w) {
+    wind_.reset();
+    wind_.unbindAll();
+    wind_.initialise({(float)(w.x >> 12), (float)(w.y >> 12)}, 10.f, 100.f);
+    screwTurn_.value = clampZero(screwTurn_);
+    screwTurn_.min = -kSixPi;   // (0xC196CBE4: -6 pi)
+    screwTurn_.max = 0.f;
+    wind_.bind(&screwVar_);
+    arrowFade_ = 1.f;
+    arrowIn_ = true;
+    turn_.value = clampZero(turn_);
+    turn_.min = -FLT_MAX;   // (0xFF7FFFFF)
+    turn_.max = 0.f;
+    prompt_.mode = 2;
+    wind_.bind(&prompt_);
+    screwArrow_.x = (float)(w.x >> 12);
+    screwArrow_.y = (float)(w.y >> 12);
+    screwArrow_.alpha = arrowAlpha();
+    screwArrow_.shown = true;
+    ratchet_ = {0x153, 0x50, 4.f, 0};   // RatchetSfx::SetRatchetSfx(0x153, 0x50, 2, 4): the last step back to 0
+}
+
+// cHotWiringApp::UpdateFallingWotsits: a let-go wotsit's delay runs out (its sound), then it falls (gravity 0x2000, half
+// a pixel a frame) until it is below the screen (0x300) by its height
+bool HotWiring::updateFallingWotsits() {
+    bool done = true;
+    for (Wotsit& w : wotsits_) {
+        if (w.state == 2) {
+            w.x = (int32_t)((uint32_t)w.x + (uint32_t)w.vx);
+            w.y = (int32_t)((uint32_t)w.y + (uint32_t)w.vy);
+            w.vy = (int32_t)((uint32_t)w.vy + (uint32_t)kGravity);
+            w.sprite.x = (float)(w.x >> 12);
+            w.sprite.y = (float)(w.y >> 12);
+            const int idx = w.sprite.index;
+            const int h = idx >= 0 && idx < (int)sprites_.sprites().size() ? sprites_.sprites()[idx].h : 0;   // cSprite +0x24
+            if ((w.y >> 12) > h + 0x300) w.state = 3;
+            else done = false;
+        } else if (w.state == 1) {
+            if (--w.delay < 0) {
+                if (w.sfx != -1 && playSfx) playSfx(w.sfx, w.volume);
+                w.state = 2;
+            }
+            done = false;
+        }
+    }
+    return done;
+}
+
+// cHotWiringApp::Init_MediumMode. The minigame camera (cMinigameCam, scale -10, cCamera::SwitchToCam) is
+// Game::updateHotwire's; the PDA's zoom (+0x17A8 set, +0x17AC from g_NoZoom) is the rectangle processMedium describes;
+// the sprite windows are the members, each by its sprite (the set's +0x10 entries), 1024 x 768, in layers 4 to 6.
+// Not ported: the depth mask of layers 2 to 6 (+0x179C, +0x179D 0x7C: the app's RenderBGMaskForLayer and
+// RenderSpriteMask clip them to the panel's outline; the port's 2D pass has no depth test), cPdaApp +0x188 (0x300 less
+// the frame's height) and the glow windows' screen restriction 3 (the port's sprite windows have none).
+bool HotWiring::startMedium(const std::vector<uint8_t>& backgrounds) {
+    mediumBg_ = tableEntry(backgrounds, 0x52);
+    mediumFrame_ = tableEntry(backgrounds, 0x53);
+    under_[0] = {0x12, 0x4E, 0x1F9, true, 1, 0, 6};
+    for (int i = 0; i < 2; ++i) {
+        for (int k = 0; k < 3; ++k) wires_[i][k] = {kWireParts[i][k][0], 0, 0, k != 2, 1, 0, 6};
+        placeWire(i, i == 0 ? 0x72 : 0x5F, 0x235);
+    }
+    wireGlow_[1] = {0x1B, 0x8E, 0x22B, false, 1, 0, 6};
+    wireGlow_[0] = {0x11, 0x97, 0x22B, false, 1, 0, 6};
+    under_[1] = {9, 0x51, 0x208, true, 1, 0, 6};
+    for (int k = 0; k < 4; ++k) twisted_[k] = {0xA + k, 0x9F, 0x221, false, 1, 0, 6};
+    // the panel (xmmword_467B00, xmmword_467EB0) and the screws (xmmword_4690C0, 4674A0, 468E70, 466A20; their sound
+    // qword_47B780, xmmword_469D80, xmmword_467EB0: 0x282 at 127)
+    Wotsit& panel = wotsits_[4];
+    panel = Wotsit{};
+    panel.sprite = {0x13, 0x3B, 0x1F9, true, 1, 0, 5};
+    panel.x = 0x3B << 12;
+    panel.y = 0x1F9 << 12;
+    panel.sfx = 0x282;
+    panel.volume = 0x7F;
+    screwArrow_ = {7, 0x59, 0x215, false, 1, 0, 5, 4};   // (its cSprite +0x50: xmmword_467440)
+    twistArrow_ = {6, 0xA7, 0x235, false, 1, 0, 4, 4};
+    for (int i = 0; i < 4; ++i) {
+        Wotsit& w = wotsits_[i];
+        w = Wotsit{};
+        w.sprite = {0x14, (float)kScrews[i][0], (float)kScrews[i][1], true, 1, 0, 5};
+        w.x = kScrews[i][0] << 12;
+        w.y = kScrews[i][1] << 12;
+        w.sfx = 0x282;
+        w.volume = 0x7F;
+    }
+    // the starter's sparks: three frames at (0xAB, 0x235), a step of 1 in 3
+    for (int k = 0; k < 3; ++k) sparks_[k] = {0x15 + k, 0xAB, 0x235, false, 1, 0, 5};
+    sparkAcc_ = 0;
+    sparkStep_ = 1;
+    sparkPeriod_ = 3;
+    sparkIdx_ = 0;
+    sparkLoops_ = 0;
+    sparkOn_ = false;
+    // the constructor's: the nub (cHotWiringApp::cHotWiringApp: 0.5 to 1 by 0.1), the pulser, the arrows' glow, the
+    // variables' ranges
+    nubGlow_ = Glow{};
+    pulser_ = Pulser{};
+    arrowMin_ = 0.5f; arrowMax_ = 1.f; arrowStep_ = 0.1f; arrowFade_ = 1.f; arrowIn_ = true;   // (qword_47AF58)
+    screwTurn_ = {0.f, -FLT_MAX, FLT_MAX};
+    turn_ = {0.f, -FLT_MAX, FLT_MAX};
+    twists_ = 0;
+    // the zoom towards the first screw (scale 2): only its t is kept (see processMedium)
+    zoomT_ = 0.f;
+    zoomStep_ = kZoomStep;
+    mediumState_ = 0;
+    screw_ = 0;
+    // the timer bar, when shown (MiniGameTimerBar_LeftToRight, +0x20 0x1C20000: 0 of 450 frames): at (0, 720), the bar
+    // 14, 13 in (qword_47BBD8); layer 2
+    timerLayer_ = 2;
+    timerUp_ = false;
+    timerFrames_ = 0; timerLimit_ = 0x1C2;
+    timerX_ = 0; timerY_ = 0x2D0; timerOffX_ = 0xE; timerOffY_ = 0xD;
+    // AddMinigameExitButton(g_MediumBGFrameDimensions 0x16D + 0x26, 0x2D6)
+    exitX_ = 0x16D + 0x26;
+    exitY_ = 0x2D6;
+    exit_ = {93, exitX_, exitY_, true, 0, 0, 0};
+    exitAlpha_ = 0;
+    epilogue_ = false;
+    state_ = 0;
+    finished_ = false;
+    touchDown_ = false;
+    pdaState_ = 1;
+    transition_.set(-0x200, 0, 0, 0);   // SetTransitionOffset(0xFE00, 0)
+    return true;
+}
+
+// states 5 and 6 (cSlider::UpdateSlider at +0x3E0): a wire dragged along its slider (the nub's glow, the wire at the nub through
+// g_ZoomAfterPanelRemoval, its target's glow pulsing while it is held); at the end the next wire, or the starter.
+// Not ported: the pad's +0xC 0x300 (cPlayer::GetPad: both bits put the wire in place; the port's input has no such bits).
+void HotWiring::wireDrag(int wire) {
+    updateSlider();
+    nubGlow_.update();
+    const float inv = 1.f / kZoomScale;
+    placeWire(wire, (int)(inv * (nubPos_.x - kZoomB[0]) + kZoomA[0]), (int)(inv * (nubPos_.y - kZoomB[1]) + kZoomA[1]));
+    wires_[wire][2].alpha = nubGlow_.alpha();
+    pulser_.update();
+    wireGlow_[wire].shown = nubGrabbed_;
+    wireGlow_[wire].alpha = pulser_.alpha;
+    if (!(std::fabs(lamda_ - sliderLength_) < 3.f)) return;
+    placeWire(wire, 0x9F, 0x235);
+    wires_[wire][2].shown = false;
+    wireGlow_[wire].shown = false;
+    if (wire == 0) {   // the second wire, from (95, 565) (qword_47E540)
+        initWireSlider(95.f, 565.f);
+        wires_[1][2].shown = true;
+        wires_[1][2].alpha = nubGlow_.alpha();
+        mediumState_ = 6;
+        return;
+    }
+    // in place: the sparks run, the spark sound and the starter, the engine on; then the wires' twist
+    sparkIdx_ = 0;
+    sparkLoops_ = 0;
+    sparkAcc_ = 0;
+    sparks_[0].shown = true;
+    sparkOn_ = true;
+    // Not ported: cAudioManager::PlaySfx's third argument (2, then 0), the starter's handle (+0x740) and the audio
+    // manager's +0x2D00 (0x46). The vehicle (cPed::Vehicle) turns its engine on through engineStarted.
+    if (playSfx) playSfx(0x30E, 0x7F);
+    if (playSfx) playSfx(0x191, 0x7F);
+    if (engineStarted) engineStarted();
+    zoomT_ = 0.f;   // towards g_ZoomTwistingWires
+    zoomStep_ = kZoomStep;
+    mediumState_ = 7;
+}
+
+void HotWiring::sparkStep() {
+    sparkAcc_ += sparkStep_;
+    while (sparkAcc_ >= sparkPeriod_) {
+        sparkAcc_ -= sparkPeriod_;
+        sparks_[sparkIdx_].shown = false;
+        if (++sparkIdx_ == kSparkCount) {
+            sparkIdx_ = 0;
+            ++sparkLoops_;
+        }
+        if (sparkOn_) sparks_[sparkIdx_].shown = true;
+    }
+}
+
+// loc_809914: the sparks (six rounds), the twist about (0xA7, 0x235) one way only (cStrokeRegion::Update): each new full turn shows the next
+// twisted frame; after the fourth the epilogue
+void HotWiring::twisting() {
+    sparkStep();
+    if (sparkLoops_ == 6) {
+        for (Sprite& s : sparks_) s.shown = false;
+        sparkOn_ = false;
+    }
+    wind_.update(touchDown_, !touchDown_, touchX_, touchY_);
+    arrowFadeStep();
+    twistArrow_.rotation = rotationOf(turn_.value);
+    twistArrow_.alpha = arrowAlpha();
+    const double q = std::floor((double)turn_.value / 6.283185307179586);   // (qword_47A6D0)
+    const uint32_t turns = !(q > 0.0) ? 0u : q >= 4294967295.0 ? 0xFFFFFFFFu : (uint32_t)q;   // FCVTMU: 0 below 0
+    ratchetSfx(turn_.value);
+    if (turns <= twists_) return;
+    twists_ = turns;
+    wires_[1][1].shown = false;
+    wires_[0][1].shown = false;
+    const uint32_t k = turns - 1;
+    for (uint32_t j = 0; j < 4; ++j) twisted_[j].shown = k == j;
+    if (k != 3) return;
+    twistArrow_.shown = false;
+    epilogue_ = true;   // (+0x738)
+    mediumState_ = 10;
+}
+
+// cHotWiringApp::Process_MediumMode. Each frame the app's ZOOM (a, b, scale) moves from its start towards its target by
+// t (1/15 a frame) and the rectangle ((0, 0, 1024, 768) - (b - a x scale)) / scale goes to the PDA's +0x17AC; the
+// PDA's Render zooms only the layers set in its +0x179F (its SetZoomFlags), which this app leaves clear (its DeInit
+// sets 0), so the original draws nothing zoomed: the port keeps the zoom's t, which times the states, and not the
+// rectangle. byte_105CB74 (the wotsits' gravity) is set each frame, as sub_80B534 sets it; nothing clears it.
+void HotWiring::processMedium() {
+    switch (mediumState_) {
+    case 0:   // towards the first screw (the wotsits are not updated)
+        if (zoomStep()) {
+            beginUnscrewing(wotsits_[screw_]);
+            mediumState_ = 2;
+        }
+        return;
+    case 1:   // towards the next screw
+        if (zoomStep()) {
+            beginUnscrewing(wotsits_[screw_]);
+            mediumState_ = 2;
+        }
+        updateFallingWotsits();
+        return;
+    case 2: {   // a screw: three turns anticlockwise
+        wind_.update(touchDown_, !touchDown_, touchX_, touchY_);
+        arrowFadeStep();
+        screwArrow_.rotation = rotationOf(turn_.value);
+        screwArrow_.alpha = arrowAlpha();
+        Wotsit& w = wotsits_[screw_];
+        w.sprite.rotation = rotationOf(screwTurn_.value);   // CalculateSpriteRotation
+        if (!(std::fabs(screwTurn_.value + kSixPi) < 1e-4f)) {   // (0x4196CBE4, 0x38D1B717)
+            ratchetSfx(screwTurn_.value);
+            updateFallingWotsits();
+            return;
+        }
+        // out: it falls away (SetWotsitFalling with no delay)
+        screwArrow_.shown = false;
+        w.state = 1;
+        w.vy = 0;
+        w.delay = 0;
+        w.vx = 0;
+        if (++screw_ != 4) {   // GetScrewZoom: towards the next screw, scale 2
+            zoomT_ = 0.f;
+            zoomStep_ = kZoomStep;
+            mediumState_ = 1;
+        } else {   // the panel falls after 7 frames (qword_47AB48); the zoom towards g_ZoomAfterPanelRemoval
+            Wotsit& p = wotsits_[4];
+            p.state = 1;
+            p.vx = 0;
+            p.vy = 0;
+            p.delay = 7;
+            zoomT_ = 0.f;
+            zoomStep_ = kZoomStep;
+            mediumState_ = 3;
+        }
+        updateFallingWotsits();
+        return;
+    }
+    case 3:
+        if (zoomStep()) mediumState_ = 4;
+        updateFallingWotsits();
+        return;
+    case 4:   // all fallen: the first wire, from (114, 565) (qword_4787D8)
+        if (!updateFallingWotsits()) return;
+        initWireSlider(114.f, 565.f);
+        wires_[0][2].shown = true;
+        wires_[0][2].alpha = nubGlow_.alpha();
+        mediumState_ = 5;
+        return;
+    case 5:
+        wireDrag(0);
+        return;
+    case 6:
+        wireDrag(1);
+        return;
+    case 7:   // the sparks step (twice this state: here and in loc_809914) and the zoom towards g_ZoomTwistingWires
+        sparkStep();
+        if (zoomStep()) {   // the twist about the arrow's place, one way (mode 0), from 0
+            twists_ = 0;
+            wind_.reset();
+            wind_.unbindAll();
+            const auto at = drawnPosition(twistArrow_.x, twistArrow_.y);   // its cSprite +0x28, +0x2A
+            wind_.initialise({(float)(int16_t)at.first, (float)(int16_t)at.second}, 10.f, 100.f);
+            arrowFade_ = 1.f;
+            arrowIn_ = true;
+            turn_.value = clampZero(turn_);
+            turn_.min = 0.f;
+            turn_.max = FLT_MAX;   // (0x7F7F..., the min 0: 0xFFFF00000000 in one store)
+            prompt_.mode = 0;
+            wind_.bind(&prompt_);
+            twistArrow_.alpha = arrowAlpha();
+            twistArrow_.shown = true;
+            ratchet_ = {0x345, 0x7F, 4.f, 0};   // RatchetSfx::SetRatchetSfx(0x345, 0x7F, 2, 4)
+            mediumState_ = 8;
+        }
+        twisting();
+        return;
+    case 8:
+        twisting();
+        return;
+    case 10:   // +0x750 = 0x101: done and started (the next Process)
+        finish(true, false);
+        return;
+    }
+}
+
 void HotWiring::drawBackground(int texture, float x, float y, int W, int H) const {   // cBg::Render
     const auto at = drawnPosition(x, y);   // the window tree moves with the container's offset
     x = at.first;
@@ -638,7 +1047,9 @@ void HotWiring::drawBackground(int texture, float x, float y, int W, int H) cons
     int tw = 1, th = 1;
     const unsigned gl = texture ? Assets_Texture(texture) : 0;
     if (!gl || !Assets_TextureSize(texture, &tw, &th)) return;
-    const float left = appLeft(W, H), kx = W / (1024.f - left), ky = H / 768.f;
+    float left, right;
+    appSpan(ortho_, W, H, left, right);
+    const float kx = W / (right - left), ky = H / 768.f;
     glEnable(GL_TEXTURE_2D);
     glBindTexture(GL_TEXTURE_2D, gl);
     glColor4f(1, 1, 1, 1);
@@ -654,13 +1065,16 @@ void HotWiring::drawBackground(int texture, float x, float y, int W, int H) cons
 void HotWiring::drawSprite(const SpriteSet& set, unsigned tex, int tw, int th, const Sprite& s, int W, int H) const {
     if (!s.shown || s.index < 0 || s.index >= (int)set.sprites().size() || s.alpha <= 0) return;
     const SpriteDef& d = set.sprites()[s.index];
-    const float left = appLeft(W, H), kx = W / (1024.f - left), ky = H / 768.f;
+    float left, right;
+    appSpan(ortho_, W, H, left, right);
+    const float kx = W / (right - left), ky = H / 768.f;
     const float w = d.w + 1.f, h = d.h + 1.f;
     const float a = s.rotation * 6.2831853f / 65536.f, c = std::cos(a), sn = std::sin(a);
     const float vx[4] = {-(float)d.offX, w - d.offX, w - d.offX, -(float)d.offX};
     const float vy[4] = {-(float)d.offY, -(float)d.offY, h - d.offY, h - d.offY};
-    const float u[4] = {(float)d.x, d.x + w, d.x + w, (float)d.x};
-    const float v[4] = {(float)d.y, (float)d.y, d.y + h, d.y + h};
+    const float i0 = (float)s.inset, u0 = d.x + i0, u1 = d.x + w - i0, v0 = d.y + i0, v1 = d.y + h - i0;
+    const float u[4] = {u0, u1, u1, u0};
+    const float v[4] = {v0, v0, v1, v1};
     glEnable(GL_TEXTURE_2D);
     glBindTexture(GL_TEXTURE_2D, tex);
     glColor4f(1, 1, 1, s.alpha);
@@ -686,7 +1100,9 @@ void HotWiring::drawTimer(int ox, int oy, int W, int H) const {
     struct Vtx { uint16_t x, y, u, v; };
     const SpriteDef& frame = sprites_.sprites()[1];
     const SpriteDef& bar = sprites_.sprites()[0];
-    const float left = appLeft(W, H), kx = W / (1024.f - left), ky = H / 768.f;
+    float left, right;
+    appSpan(ortho_, W, H, left, right);
+    const float kx = W / (right - left), ky = H / 768.f;
     // MiniGameTimerBar::SendVertices: the four vertices of a strip, the offset added, the texture coordinates scaled
     auto send = [&](const Vtx (&v)[4], const Tex& tex) {
         const int su = 0x800 / std::max(1, tex.w), sv = 0x800 / std::max(1, tex.h);
@@ -749,6 +1165,29 @@ void HotWiring::render(int W, int H) const {
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     // cPda::Render, layers 6 down to 0: each layer's background, then its sprites
+    if (mode_ == 2) {   // medium mode's windows (as they were added): the dashboard (0x52, layer 5), its frame (0x53, 1)
+        std::vector<const Sprite*> all{&under_[0], &wireGlow_[1]};
+        for (const Sprite& s : wires_[1]) all.push_back(&s);
+        all.push_back(&wireGlow_[0]);
+        for (const Sprite& s : wires_[0]) all.push_back(&s);
+        all.push_back(&under_[1]);
+        for (const Sprite& s : twisted_) all.push_back(&s);
+        all.push_back(&wotsits_[4].sprite);
+        all.push_back(&screwArrow_);
+        all.push_back(&twistArrow_);
+        for (int i = 0; i < 4; ++i) all.push_back(&wotsits_[i].sprite);
+        for (const Sprite& s : sparks_) all.push_back(&s);
+        for (int layer = 6; layer >= 0; --layer) {
+            if (layer == 5) drawBackground(mediumBg_, 0x16D - 0x1A4, 0x150, W, H);   // (g_MediumBGFrame_TopRight, g_MediumBGDimensions)
+            if (layer == 1) drawBackground(mediumFrame_, 0, 0x300 - 0x183, W, H);   // (g_MediumBGFrameDimensions)
+            if (layer == timerLayer_) drawTimer(transition_.cur[0], transition_.cur[1], W, H);
+            for (const Sprite* s : all)
+                if (s->priority == layer) drawSprite(sprites_, sheet_, sheetW_, sheetH_, *s, W, H);
+            if (layer == 0) drawSprite(always_, alwaysSheet_, alwaysW_, alwaysH_, exit_, W, H);
+        }
+        Hud_End();
+        return;
+    }
     if (mode_ == 3) {   // hard mode's windows: the panel (0x50, layer 6) and its frame (0x51, layer 1)
         std::vector<const Sprite*> all;
         for (const DigitButton& b : buttons_) { all.push_back(&b.digit); all.push_back(&b.ring); }
