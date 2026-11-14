@@ -367,8 +367,8 @@ bool Player::knockedOff(const int32_t direction[3]) {
 bool Player::applyDamageResponse(int effect, const int32_t direction[3], bool force) {
     // cAnimation::cAnimation turns the eEffect into a state through the table at qword_481F40 (1: 6, 2: 7, 3: 14,
     // 4: 2, 5: 15, 6: 16, 7: 23, 8: 24, 9: 29, 10: 28, 11: 30, otherwise 6).
-    // Not ported: the states 15, 16, 23, 24, 28, 29 and 30 (the port has no sprites or physics for them) and effect 4,
-    // which setHealth(0) starts itself.
+    // Not ported: the states 15, 16, 23 and 24 (the port has no sprites or physics for them), effect 4, which setHealth(0)
+    // starts itself, and the effects 9, 10 and 11 here (createAnimation has their states 29, 28 and 30, for cDazed).
     if (effect < 1 || effect > 3) return false;
     if (!force && reacting()) return false;   // FindTask(cAnimation) refuses a second one
     reactionAge_ = 0;
@@ -413,11 +413,12 @@ void Player::reactionPose(int state) {
     playOneShot(upper, upper + 1, false);
 }
 
-bool Player::actReaction(const PedSprites* sprites, bool vehicleAbove) {
+bool Player::actReaction(const PedSprites* sprites, bool vehicleAbove, bool onFire, const int32_t* camera) {
     if (!reacting()) return false;
     ++reactionTicks_;
     if (reactionAge_ < UINT32_MAX) ++reactionAge_;
     if ((reaction_ == 5 || reaction_ == 1) && recoveryAge_ < UINT32_MAX) ++recoveryAge_;
+    if (reaction_ >= 27) return actDaze(sprites, onFire, camera);
     const bool done = stepOneShot(sprites);
     // cAnimation::HandleFrameResets, state 7: while the thrown ped is in the air its sprite does not get past frame
     // 7 (thrown forwards, 0x2C: back four frames) or 5 (backwards, 0x2E: held there); once it is down again the
@@ -434,6 +435,11 @@ bool Player::actReaction(const PedSprites* sprites, bool vehicleAbove) {
     else if (reaction_ == 2 && reactionTicks_ >= 30 && !dead && onGround_ && vel[2] <= 0 && !vehicleAbove) reactionPose(5);
     else if (reaction_ == 5 && done) reactionPose(dead ? 2 : 1);
     else if (reaction_ == 1 && done) { if (dead) reactionPose(2); else { resetReaction(); return landed; } }
+    dragReaction();
+    return landed;
+}
+
+void Player::dragReaction() {
     // cAnimation::ApplyPhysics: low fallen sprites use flat drag. Airborne
     // impacts use quadratic drag (4 in the air, 40 on the ground).
     const int64_t v2 = (int64_t)vel[0]*vel[0] + (int64_t)vel[1]*vel[1];
@@ -446,12 +452,171 @@ bool Player::actReaction(const PedSprites* sprites, bool vehicleAbove) {
         const int64_t k = std::clamp((((s * 17) >> 9) * (onGround_ ? 40 : 4)) >> 12, (int64_t)0x28, (int64_t)0xFAE);
         for (int i = 0; i < 2; ++i) vel[i] = mulq(vel[i], 4096 - k);
     }
-    return landed;
 }
 
 void Player::resetReaction() {
     reaction_ = -1; reactionTicks_ = 0; reactionAge_ = recoveryAge_ = 0; oneShotTicks_ = 0;
     animUpper_ = animLegs_ = -1; level_ = counter_ = 0;
+    animTurn_ = 0; animFlip_ = false; poseFrom_ = poseTo_ = 0; setupPending_ = false;
+}
+
+// cAnimation::cAnimation (the eEffect, direction and strength one) for cDazed's eEffects: the state from qword_481F40
+// (9: 29, 10: 28, 11: 30), +0x1E the heading of the direction, +0x21 the strength; the flip (+0x2C), the hold (+0x20) and
+// the poses (+0x24) clear, +0x26 1. Its state is set up when the task first runs (cAnimation::Process).
+void Player::createAnimation(int effect, const int32_t direction[3], uint8_t strength) {
+    static const int kState[3] = {29, 28, 30};
+    if (effect < 9 || effect > 11) return;
+    reaction_ = kState[effect - 9];
+    reactionTicks_ = 0;
+    reactionAge_ = 0;
+    animHeading_ = (int16_t)-atan2q(-direction[0], direction[1]);
+    animStrength_ = strength;
+    animTurn_ = 1;
+    animFlip_ = false;
+    poseFrom_ = poseTo_ = 0;
+    setupPending_ = true;
+}
+
+// cAnimation::SetupForState for the states of cDazed's animations: ApplyPhysicalEffect(0) first, then the state's one-shot
+// pair, turn mode (+0x26) and poses (+0x24 from, +0x25 to). 28 and 29 pick their pair by Rand16Critical(2) and
+// cPed::IsOnFire (vtable +0x1E0); 29 also flips its one-shots when Rand16Critical(0), the generator's whole word, is odd.
+// The side and quadrant SetupForState's DetermineQuadrants gives are read by none of these states.
+void Player::dazePose(int state, bool onFire) {
+    // cAnimation::ApplyPhysicalEffect(0): +0x21 units a second along +0x1E, times cPed::PhysicalReactionPercentage
+    // ((+0x35E & 7) x 20: cPed::Reset's 5, so 100%; nothing in the port calls Ped::SetPhysicalReactionPercentage), z 0.
+    // Its cPed::IsZImpulseEnabled test sets z to 0 again.
+    const int64_t percent = 5 * 20;
+    const int32_t scale = (int32_t)((uint64_t)((percent << 32) / 100) >> 20);
+    const int64_t strength = (int64_t)animStrength_ << 12;
+    const int32_t along[2] = {fastsin(animHeading_), fastsin(animHeading_ + 0x4000)};
+    for (int i = 0; i < 2; ++i) vel[i] = (int32_t)(((int64_t)(int32_t)((strength * along[i]) >> 12) * scale) >> 12);
+    vel[2] = 0;
+    int upper = 0x38, legs = 0x39;   // 30: from pose 0 to pose 4 (+0x24 = 0x400)
+    poseFrom_ = 0;
+    poseTo_ = 4;
+    animTurn_ = 1;
+    if (state == 27) {   // +0x24 = 0x404
+        upper = 0xB2;
+        legs = 0xB3;
+        poseFrom_ = 4;
+    } else if (state == 28) {
+        const uint32_t pick = Rand16Critical(2) & 0xFFFF;
+        upper = pick == 1 ? (onFire ? 0x108 : 0x106) : (onFire ? 0x109 : 0x107);
+        legs = 3;
+        poseTo_ = 0;
+    } else if (state == 29) {
+        animTurn_ = 2;
+        const uint32_t pick = Rand16Critical(2) & 0xFFFF;
+        upper = pick == 1 ? (onFire ? 0xB8 : 0xAE) : (onFire ? 0xBA : 0xB4);
+        legs = pick == 1 ? (onFire ? 0xB9 : 0xAF) : (onFire ? 0xBB : 0xB5);
+        poseTo_ = 0;
+        if (Rand16Critical(0) & 1) animFlip_ = true;
+    }
+    reaction_ = state;
+    reactionTicks_ = 0;
+    // cAnimation::Process: the state's cOneShotAnimationTask (not held: +0x20 is 0), flipped (SetAnimFlipped) by +0x2C
+    playOneShot(upper, legs, animFlip_);
+}
+
+// cAnimation::Process for the states 27 to 30. The one-shot steps (ProcessSubTask); a finished one calls
+// cAnimation::NextState: 29 ends the task, 28 ends it for a living ped (+0x77 bit 2) and becomes 2 for a dead one, 30
+// becomes 27 and 27 begins again (2 when dead); a new state is set up and its one-shot stepped in the same frame. Then
+// cAnimation::ApplyPhysics, and cPed::Act on the yoke the task leaves: a living ped faces +0x1E (turn mode 1) or
+// +0x1E + 0x7FFF (2) at once (+0xAF with +0x84: cEntity::TurnTo(short) through UpdateForSimpleMovement), its velocity
+// left to the task (+0x85), its walk rate 0 (ConstrainWalkSpeed(0, 0)). The end of the task shows as reacting() false.
+// cAnimation::HandleFrameResets acts on the states 0, 2 and 7 only.
+// Not ported: the yoke's +0x81..+0x83, +0x87, +0x98 (+0x2D), +0xB0 / +0x22 and +0xC1 / +0xC2 (the port's Player::Input
+// has none of them).
+bool Player::actDaze(const PedSprites* sprites, bool onFire, const int32_t* camera) {
+    if (setupPending_) {
+        setupPending_ = false;
+        dazePose(reaction_, onFire);
+    }
+    bool ended = false;
+    while (stepOneShot(sprites)) {
+        if (reaction_ == 29 || (reaction_ == 28 && !dead)) {   // NextState returns 0
+            ended = true;
+            break;
+        }
+        if (dead) {   // the port's state 2 from here (its ApplyPhysics is dragReaction's)
+            // SetupForState(2), DetermineQuadrants: the front variant when +0x1E points along the facing
+            reactionForward_ = fastsin(animHeading_) * fwd[0] + fastsin(animHeading_ + 0x4000) * fwd[1] > 0;
+            reactionPose(2);
+            stepOneShot(sprites);
+            dragReaction();
+            return false;
+        }
+        dazePose(27, onFire);
+        // (without sprite data the port's one-shot ends at once each time: one new state a frame)
+        if (!sprites || !sprites->ok()) break;
+    }
+    dazePhysics(sprites, camera);
+    if (!dead) setHeading(animTurn_ == 2 ? (int16_t)(animHeading_ + 0x7FFF) : animHeading_);
+    if (ended) resetReaction();
+    return false;
+}
+
+// cAnimation::ApplyPhysics for the states 27 to 30: a push along the facing each frame ((f x 5) << 7 >> 16 for 27, 28
+// and 30, f x 0xCC0 >> 16 for 29), then the drag: none below 0x400 squared (Q12), the velocity is stopped; flat (at
+// most 0xAA0, against the motion) while half the upper sprite's top (cPedSprite::Z, at most 0x1000) is 0x3FF or less;
+// quadratic (17 v^2 / 512 x 4 in the air, x 40 on the ground, 0x28 to 0xFAE of 0x1000) above that. z keeps the push.
+void Player::dazePhysics(const PedSprites* sprites, const int32_t* camera) {
+    int32_t v[3] = {vel[0], vel[1], vel[2]};
+    for (int i = 0; i < 3; ++i) v[i] += reaction_ == 29 ? (fwd[i] * 0xCC0) >> 16 : (fwd[i] * 5 * 128) >> 16;
+    int32_t half = dazeZ(0, sprites, camera) >> 1;
+    if (half >= 0x1000) half = 0x1000;
+    if (half < 0) half = 0;
+    const int64_t v2 = (int64_t)v[0] * v[0] + (int64_t)v[1] * v[1];
+    int32_t out[2] = {0, 0};
+    if (v2 < 0x400000) {
+    } else if (half <= 0x3FF) {
+        const uint32_t speed = (uint32_t)std::sqrt((double)(uint64_t)v2);
+        const int32_t drag = (int32_t)speed < 0xAA0 ? (int32_t)speed : 0xAA0;
+        for (int i = 0; i < 2; ++i) {
+            const int32_t against = (int32_t)((int64_t)((uint64_t)(0u - (uint32_t)v[i]) << 32) / (int32_t)speed >> 20);
+            out[i] = (int32_t)((uint32_t)v[i] + (uint32_t)(((int64_t)against * drag) >> 12));
+        }
+    } else {
+        const int64_t s = (int32_t)(v2 >> 12);
+        const int32_t square = (int32_t)((s * 17) >> 9);
+        int32_t k = (int32_t)(((int64_t)(onGround_ ? 40 : 4) * square) >> 12);
+        if (k >= 0xFAE) k = 0xFAE;
+        if (k <= 0x28) k = 0x28;
+        for (int i = 0; i < 2; ++i) out[i] = (int32_t)(((int64_t)v[i] * (0x1000 - k)) >> 12);
+    }
+    vel[0] = out[0];
+    vel[1] = out[1];
+    vel[2] = v[2];
+}
+
+// cPedSprite::Z(eZ, position) for the pose the cAnimation set (cPedSprite's mZPositions: per pose the upper body's top
+// and bottom, then the legs'). One pose: its height, divided by 1..2 (2 - clamp((6400 - d^2) / 2800, 0, 1)) for a ped more
+// than 60 units from the active camera. Two poses: from one to the other by the upper sprite's progress through its
+// frames (Q12, to a multiple of 16).
+int32_t Player::dazeZ(int eZ, const PedSprites* sprites, const int32_t* camera) const {
+    static const int32_t kZ[24] = {0x2000, 0x1800, 0x1000, 0x800, 0x1000, 0xC00, 0x800, 0x4CC, 0x1000, 0x800, 0x199, 0xCC,
+                                   0x733, 0x733, 0x733, 0x733, 0x999, 0x4CC, 0x999, 0x4CC, 0x1B33, 0x1800, 0x1800, 0x1800};
+    const int32_t from = kZ[poseFrom_ * 4 + eZ], to = kZ[poseTo_ * 4 + eZ];
+    if (poseFrom_ == poseTo_) {
+        if (!camera) return from;
+        int64_t d2 = 0;
+        for (int k = 0; k < 3; ++k) {
+            const int64_t d = (int32_t)((uint32_t)camera[k] - (uint32_t)pos[k]);
+            d2 += d * d;
+        }
+        const int32_t squared = (int32_t)(uint32_t)((uint64_t)d2 >> 12);
+        if (squared <= 0xE10000) return from;
+        const float f = ((float)squared * -0.000244140625f + 6400.f) / 2800.f;
+        const float clamped = f < 0.f ? 0.f : (f > 1.f ? 1.f : f);
+        const int32_t divisor = (int32_t)((1.0 - (double)clamped + 1.0) * 4096.0);
+        return (int32_t)(uint32_t)((uint64_t)(((int64_t)from << 32) / divisor) >> 20);
+    }
+    // (without sprite data the port has no frame count: the first pose)
+    const int frames = sprites && sprites->ok() ? sprites->numFrames(animUpper_) : 0;
+    int32_t t = 0;
+    if (frames > 0)
+        t = ((int32_t)(uint32_t)((uint64_t)((int64_t)((uint64_t)(uint16_t)frameUpper_ << 48) / (int32_t)(frames << 12)) >> 20) >> 12) & ~0xF;
+    return (int32_t)(uint32_t)((uint64_t)((int64_t)to * t + (int64_t)from * (0x1000 - t)) >> 12);
 }
 
 void Player::integrate(Collision* col) {
@@ -928,7 +1093,7 @@ void Player::render(const PedSprites* sprites, const PedLight* light) const {
     const bool lowUpper = fallen || reaction_ == 1;
     const bool lowLegs = fallen || reaction_ == 7 || reaction_ == 14;
     const float low = 0x733 / 4096.f;
-    if (inWater && !reacting()) {   // AnimateSwimCycle's SetPose(5, 5): cPedSprite::mZPositions pose 5
+    if (inWater && !reacting()) {   // AnimateSwimCycle's SetPose(5, 5): cPedSprite's mZPositions pose 5
         sprites->draw(p, h, animLegs_, frameLegs_, palUpper, palLegs, 0x1800 / 4096.f, 0x1800 / 4096.f, light, flip_);
         sprites->draw(p, h, animUpper_, frameUpper_, palUpper, palUpper, 0x1B33 / 4096.f, 0x1800 / 4096.f, light, flip_);
         glDisable(GL_ALPHA_TEST);
@@ -936,9 +1101,13 @@ void Player::render(const PedSprites* sprites, const PedLight* light) const {
         glDisable(GL_TEXTURE_2D);
         return;
     }
-    sprites->draw(p, h, animLegs_, frameLegs_, palUpper, palLegs, lowLegs ? low : 1.0f, lowLegs ? low : 0.5f, light, flip_);
+    float z[4] = {lowUpper ? low : 2.0f, lowUpper ? low : 1.5f, lowLegs ? low : 1.0f, lowLegs ? low : 0.5f};
+    // the states 27 to 30: the cAnimation's poses (Not ported: cPedSprite::Z's camera distance, as for every pose here)
+    if (reaction_ >= 27)
+        for (int i = 0; i < 4; ++i) z[i] = dazeZ(i, sprites, nullptr) / 4096.f;
+    sprites->draw(p, h, animLegs_, frameLegs_, palUpper, palLegs, z[2], z[3], light, flip_);
     const float hu = upperAim && !lowUpper ? atan2f((float)-fireDir[0], (float)fireDir[1]) : h;
-    sprites->draw(p, hu, animUpper_, frameUpper_, palUpper, palUpper, lowUpper ? low : 2.0f, lowUpper ? low : 1.5f, light, flip_);
+    sprites->draw(p, hu, animUpper_, frameUpper_, palUpper, palUpper, z[0], z[1], light, flip_);
     glDisable(GL_ALPHA_TEST);
     glDisable(GL_BLEND);
     glDisable(GL_TEXTURE_2D);

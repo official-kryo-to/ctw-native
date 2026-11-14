@@ -309,6 +309,40 @@ static void flashBang() {
     check(!grenade.screenFade.fading(), "other explosions do not daze");
 }
 
+// cAnimation states 27 to 30 (cDazed's animations) on a body without sprite data, where each one-shot ends at once
+static void dazeAnimations() {
+    const int32_t ahead[3] = {0, 4096, 0}, behind[3] = {0, -4096, 0};
+    Player stagger;   // effect 11: state 30 (0x38 / 0x39) ends at once and becomes 27 in the same frame
+    stagger.createAnimation(11, ahead, 1);
+    check(PlayerTestAccess::reaction(stagger) == 30 && stagger.vel[1] == 0, "the cAnimation is set up when it first runs");
+    stagger.actReaction(nullptr);
+    // physical effect 0: 1 unit/s along +0x1E; state 27's push 4096 x 5 x 128 >> 16 = 40; pose 4's half height 0x4CC
+    // is above 0x3FF: quadratic drag, 17 x (4136^2 >> 12) >> 9 = 138, x 40 >> 12 = 1, raised to 0x28
+    check(PlayerTestAccess::reaction(stagger) == 27 && stagger.vel[0] == 0 && stagger.vel[1] == 4095 &&
+          stagger.fwd[1] == 4096, "state 30 becomes 27: one unit a second along the heading, quadratic drag");
+    stagger.actReaction(nullptr);
+    check(PlayerTestAccess::reaction(stagger) == 27, "state 27 begins again while the ped lives");
+    stagger.dead = true;
+    stagger.actReaction(nullptr);
+    check(PlayerTestAccess::reaction(stagger) == 2, "a dead ped's state 27 becomes the fall (2)");
+
+    Player far;   // the same 100 units from the camera: pose 4's height halves, 0x266 <= 0x3FF: flat drag of 0xAA0
+    far.createAnimation(11, ahead, 1);
+    const int32_t camera[3] = {far.pos[0] + 100 * 4096, far.pos[1], far.pos[2]};
+    far.actReaction(nullptr, false, false, camera);
+    check(far.vel[1] == 4136 - 0xAA0, "beyond 60 units of the camera state 27 uses the flat drag");
+
+    Player back;   // effect 9: state 29 along -fwd, turn mode 2 (+0x1E + 0x7FFF), push 4096 x 0xCC0 >> 16 = 204
+    back.createAnimation(9, behind, 1);
+    back.actReaction(nullptr);
+    check(!back.reacting() && back.vel[0] >= -1 && back.vel[0] <= 0 && back.vel[1] < -3800 && back.vel[1] > -3900 && back.fwd[1] >= 4095,
+          "state 29 staggers backwards, keeps facing ahead and ends with its one-shot");
+    Player once;
+    once.createAnimation(10, ahead, 1);
+    once.actReaction(nullptr);
+    check(!once.reacting(), "state 28 ends for a living ped");
+}
+
 static void duplicateSuppression() {
     Game ordinary; ordinary.addPropExplosion(origin); ordinary.addPropExplosion(origin);
     check(GameTestAccess::count(ordinary)==2,"native Reset leaves radius suppression off by default");
@@ -375,7 +409,7 @@ int main() {
         f.write((const char*)table.defaultAmmo,sizeof table.defaultAmmo); f.write((const char*)table.traceLife,sizeof table.traceLife);
     }
     check(Weapons_Init(dir.string()),"synthetic blast weapon table loads");
-    RandInit(0); arithmetic(); pedestrians(); vehicles(); queues(); propHealth(); flashBang(); duplicateSuppression();
+    RandInit(0); arithmetic(); pedestrians(); vehicles(); queues(); propHealth(); flashBang(); dazeAnimations(); duplicateSuppression();
     fs::remove_all(dir);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

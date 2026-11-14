@@ -104,9 +104,16 @@ public:
     // units a second along direction (one time in eight with a hop of up to 14 units a second). True when it started.
     bool knockedOff(const int32_t direction[3]);
     bool reacting() const { return reaction_ >= 0; }
+    // cAnimation::cAnimation(ped, eEffect, direction, strength) for the eEffects 9, 10 and 11 (states 29, 28 and 30), the
+    // sub-task cDazed gives a ped: +0x1E the heading of the direction (-ATan2(-x, y)), +0x21 the strength, +0x2C (flip)
+    // clear. Its SetupForState is the first actReaction's (cAnimation::Process sets the state up when it first runs).
+    void createAnimation(int effect, const int32_t direction[3], uint8_t strength);
+    void setAnimationFlipped() { animFlip_ = true; }   // cAnimation +0x2C: the one-shots are drawn mirrored
     // true while a thrown ped (state 7) is on the ground past its held frame: cAnimation::HandleFrameResets calls
-    // cAudioManager::PedThrownBackSfx then
-    bool actReaction(const PedSprites* sprites, bool vehicleAbove = false);
+    // cAudioManager::PedThrownBackSfx then. onFire (cPed::IsOnFire) and camera (cBaseCam's msActiveCamera's position,
+    // nullptr: none) are read by the states 27 to 30 only.
+    bool actReaction(const PedSprites* sprites, bool vehicleAbove = false, bool onFire = false,
+                     const int32_t* camera = nullptr);
     void resetReaction();
     int health = 127, armour = 0; // cPed::Reset / cPlayer::Reset; each bar has a maximum of 127
     // the current weapon as cPed::AnimateWalkRunCycleWeapons sees it (cWeapon Type / +0xC state / +0x10 flags)
@@ -166,6 +173,11 @@ private:
     void animate(const PedSprites* sprites);
     bool fightIdle(int& upper, int& legs);
     void reactionPose(int state);
+    void dragReaction();                                   // the port's ApplyPhysics of the other states
+    void dazePose(int state, bool onFire);                 // cAnimation::SetupForState, states 27 to 30
+    bool actDaze(const PedSprites* sprites, bool onFire, const int32_t* camera);
+    void dazePhysics(const PedSprites* sprites, const int32_t* camera);
+    int32_t dazeZ(int eZ, const PedSprites* sprites, const int32_t* camera) const;   // cPedSprite::Z
 
     uint8_t level_ = 0, counter_ = 0, exhaustion_ = 0;   // cPed +0x357, +0x35A, +0x365
     bool swims_ = false;                                  // advance without avoidWater: may enter the water
@@ -187,6 +199,12 @@ private:
     uint32_t reactionAge_ = 0;
     uint32_t recoveryAge_ = 0;
     bool reactionForward_ = false;
+    int16_t animHeading_ = 0;             // cAnimation +0x1E
+    uint8_t animStrength_ = 0;            // +0x21
+    uint8_t animTurn_ = 0;                // +0x26: 1 the ped faces +0x1E, 2 it faces +0x1E + 0x7FFF
+    bool animFlip_ = false;               // +0x2C
+    uint8_t poseFrom_ = 0, poseTo_ = 0;   // +0x24 / +0x25: cPedSprite::SetPose of both halves
+    bool setupPending_ = false;           // created, not processed yet
     uint8_t damagePercentScale_ = 100;
     bool doubleArmour_ = false, armourHalfTick_ = false;
     friend struct PlayerTestAccess;
