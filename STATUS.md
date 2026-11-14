@@ -20,8 +20,8 @@ compatibility with the original.
   and its tour, with the mission's objectives and radar blips, and the plane over the sea and landing with its
   shadow, and the clouds, contrails and wingtip vapour of the prologue's sky. the ambush at the port (the escort, the ambushers' cars and the shooting) and the talk in the car over the intro movie, and the police chase past Huang on the way to Kenny's. The GPS routes on the radar to
   the restaurant and the apartment (cGPS: the A* route over the road network, following the player and planning
-  again when he leaves it, drawn as the original's strip). Not yet: the sinking car and its minigame, swimming to
-  the jetty and hotwiring.
+  again when he leaves it, drawn as the original's strip). The sinking car and its minigame (Gui::cSinkingCar),
+  swimming to the shore and the car to steal with its alarm are in.
 - **The city:** streets and buildings with their textures, water, animated signs, weather, day and night,
   street furniture, street lights, steam vents and fountains.
 - **On foot:** the player character with movement, sprinting and collision. The follow camera counts consecutive
@@ -37,6 +37,14 @@ compatibility with the original.
   now agree; a failed font replacement preserves the loaded font.
 - **Vehicles:** cars and bikes with the game's handling, getting in and out, damage, lights, skidmarks and sounds.
   Bikes are mounted from the nearer side, as the seat plans' ops 9 and 10 do.
+  Hotwiring (Gui::cHotWiringApp) has all three of the original's minigames: easy, hard (drag the cable, a scanner
+  reveals a four-digit code, tap each spinning digit as it holds) and medium (unscrew four screws, the panel
+  falls, drag two wires into place, the engine starts, twist them four times). A generated car's alarm
+  (cCar::UpdateAlarm) counts down from 255: class 1 honks and turns the hazards on every 16 frames, class 2
+  flashes the head lights, class 3 honks every frame and flashes them. The head lights are the original's state
+  (UpdateHeadLights: on at night with a driver and the engine running, read one frame in 128), not the clock
+  at render time. Bullets and melee hits on a car throw a spark and a shrapnel flake towards the shooter, in
+  the vehicle's own shrapnel colour or its palette's (cVehicle::Damage, cParticleEmitterShrapnel).
   Skid marks follow cWheeledVehicle / cBike::AddSkidmarks: both back wheels of a car (one track for a bike),
   front marks only while those wheels spin, traffic marking on alternate frames, tyre smoke
   (cParticleEmitterSkidSmoke) and sparks from a burst tyre's rim above 10 units a second. Burnouts work as in the
@@ -209,7 +217,7 @@ compatibility with the original.
 - Boats, the jet ski, helicopters and the tank.
 - The SDK covers what is ported (v10 adds giving the player weapons, v11 switching them, v13 multiplayer); wanted
   levels, money, missions, saves and custom audio remain unavailable to mods.
-- Weapons: the weapon table, cWeaponManager (slots, switching, ammo and clips, reloads), the weapon wheel and HUD button, and firing for the pistols, SMGs, shotguns, rifles and the minigun (accuracy spread, wall hits, peds and vehicles hit, damage and deaths, bullet traces, fire sounds); fists, nightstick, bat and chainsaw hits; the original auto-aim (cPlayerSensorCone: target priorities and distance bands, the 45-degree fire cone, the turning fire direction and the target marker); the RPG, grenades, molotovs, flash bangs and proximity mines (cBaseProjectile physics, bounces, fuses, the throw power and its arc, explosion types 0 to 3); the sword's delayed swing hit; cMuzzleFlashes (per-weapon flash type, size and jitter, drawn additively); wall ricochet sounds (AddRicochet); armour absorption and the radar's armour arc; blood drops (cParticleEmitterBlood) for bullet, minigun, melee and run-over damage; the flamethrower (its pilot light, flame particles, smoke and setting people and vehicles on fire); burning (cFire: burning people take damage until they die, vehicle fires, molotov ground fires and petrol flames that ignite whoever walks into them, sliding fires that stop at walls, and the looping fire sound); the taser (its dart, wire, electric arc, sparks and steam, shocks that end with the victim on fire, and its charge); the sniper rifle's scope (the top-down scope camera and model, zoom, and shots that hit whoever is under the crosshair). Not yet: the sword's prop hits, the chainsaw's blood spray, the flash bang's daze, water splashes, the gamepad lock-on and target cycling, hit reactions and AI peds using their guns. Muzzle flashes stay up for one simulation tick (the original clears them after one 30 Hz draw).
+- Weapons: the weapon table, cWeaponManager (slots, switching, ammo and clips, reloads), the weapon wheel and HUD button, and firing for the pistols, SMGs, shotguns, rifles and the minigun (accuracy spread, wall hits, peds and vehicles hit, damage and deaths, bullet traces, fire sounds); fists, nightstick, bat and chainsaw hits; the original auto-aim (cPlayerSensorCone: target priorities and distance bands, the 45-degree fire cone, the turning fire direction and the target marker); the RPG, grenades, molotovs, flash bangs and proximity mines (cBaseProjectile physics, bounces, fuses, the throw power and its arc, explosion types 0 to 3); the sword's delayed swing hit; cMuzzleFlashes (per-weapon flash type, size and jitter, drawn additively); wall ricochet sounds (AddRicochet); armour absorption and the radar's armour arc; blood drops (cParticleEmitterBlood) for bullet, minigun, melee and run-over damage; the flamethrower (its pilot light, flame particles, smoke and setting people and vehicles on fire); burning (cFire: burning people take damage until they die, vehicle fires, molotov ground fires and petrol flames that ignite whoever walks into them, sliding fires that stop at walls, and the looping fire sound); the taser (its dart, wire, electric arc, sparks and steam, shocks that end with the victim on fire, and its charge); the sniper rifle's scope (the top-down scope camera and model, zoom, and shots that hit whoever is under the crosshair). Not yet: the sword's prop hits, the chainsaw's blood spray, the flash bang's daze, the other weapons' water splashes, the gamepad lock-on and target cycling, hit reactions and AI peds using their guns. Grenades and molotovs splash when they land in water, and a grenade that goes off in water makes the water explosion (a push with no damage, a ring, droplets, plumes and black smoke). Muzzle flashes stay up for one simulation tick (the original clears them after one 30 Hz draw).
   Character model overrides work for mobile DFF/ANPK/PVR assets; general model/material/shader interfaces and
   rigid object spawning are still missing.
 - The DS/PSP multiplayer modes (Single and Season Race, Stash Dash, Defend the Base, Liberty City Survivor, Gang
