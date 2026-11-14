@@ -263,8 +263,9 @@ void Projectiles::destroy(Game& g, Projectile& p) {   // the Destroy of each cla
     if (p.dead) return;
     p.dead = true;
     switch (p.kind) {
-        case Grenade:   // cGrenade::Destroy (water: type 10, not ported)
+        case Grenade:   // cGrenade::Destroy: in water (+0x64 bit 1) AddExplosion(this, pos, 10, 0x1000, no velocity)
             if (!p.inWater) g.addWeaponExplosion(p.pos, 0, 4096);
+            else g.addWaterExplosion(p.pos);
             break;
         case Molotov:   // cMolotov::Destroy
             if (p.inWater) break;

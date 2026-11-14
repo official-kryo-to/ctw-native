@@ -313,6 +313,7 @@ void Game::updateWorldObjects() {   // once per game frame, after the vehicles m
     for (auto& kv : fountains)
         for (auto& f : kv.second) f->process(*this);
     propDynamics.update(*this);
+    processSmokes();
     for (auto& d : doors) d->process();   // script-door animation; generic prop lifecycle: see doors-port.md
     garages.process(*this);
 }
@@ -1057,9 +1058,10 @@ void Game::processVehicleDeaths() {
     const size_t count = explosions_.size();
     for (size_t i = 0; i < count; ++i) {
         const int kind = explosions_[i].type;
-        if ((kind == 6 || kind == 7 || kind == 8 || kind == 9 || kind == 11) && !explosions_[i].fired) {
+        if ((kind == 6 || kind == 7 || kind == 8 || kind == 9 || kind == 10 || kind == 11) && !explosions_[i].fired) {
             Explosion special = explosions_[i];   // its blast may queue more explosions
             if (special.type == 11) processHotDogExplosion(special);
+            else if (special.type == 10) processWaterExplosion(special);
             else if (special.type == 8 || special.type == 9) processSplashExplosion(special);
             else processBigExplosion(special);
             explosions_[i] = special;
@@ -1189,6 +1191,85 @@ void Game::processSplashExplosion(Explosion& e) {   // cExplosionWaterSplashPed:
     }
     ++e.state;
     e.counter = 0;
+}
+
+void Game::addWaterExplosion(const int32_t at[3]) {
+    // AddExplosion's type 10: a plain cBaseExplosion with cExplosionWaterExplosion's vtable (no ground test, which
+    // is types 8 and 9's), counted by cStatsManager::IncExplosions in queueExplosion
+    queueExplosion(Explosion{{at[0], at[1], at[2]}, 0, 10, false, 0x1000});
+}
+
+// cExplosionWaterExplosion::Process. The counter (+0xA0) gains 2 each call; the state is +0xA4.
+// 0: to 1. 1: the blast's sight of it (+0x77 bit 1): ShakePlayersCameras(false), PlayScriptSfx(0x1D5, 0x7F, pos,
+// 0x2BC), a ring (type 0, scale 0x4000, no emit) and cSmoke::CreateSmoke(Owner, pos, 0x32, 3); to 2 either way.
+// 2: after 0x15, AffectEntities(0, 0x7000, 0x140000, 0, 0, 0): a 7-unit push with no damage; in sight
+// PlayScriptSfx(0x1D6, ...) and droplets and plumes (types 1 and 2, emitting, scale 0x1800, 0x666 up) at the sea's
+// height (z -0x7800); to 3. 3: after 0x15, Destroy (vtable +0x48).
+// Not ported: +0x77 bit 1 (the explosion in the camera's view, which the port does not keep for explosions): the
+// port takes it as in view, as processSplashExplosion does.
+void Game::processWaterExplosion(Explosion& e) {
+    e.counter += 2;
+    const int16_t none[3] = {0, 0, 0}, up[3] = {0, 0, 0x666};
+    switch (e.state) {
+    case 0:
+        break;
+    case 1:
+        shakeNearExplosion(e.pos);   // cBaseExplosion::ShakePlayersCameras (its bool is not read)
+        TheSound().scriptSfx(e.pos, 0x1D5, 0x7F, 0x2BC);
+        TheParticles().add<WaterSplashEmitter>(e.pos, none, (int16_t)0x4000, 0, false, (uint16_t)0x7F39);
+        createSmoke(e.pos, 0x32, 3);
+        break;
+    case 2: {
+        if ((uint32_t)e.counter < 0x15) return;
+        affectBlast(ExplosionBlast(e.pos, e.type, 0, 0x7000, 0, 0));
+        TheSound().scriptSfx(e.pos, 0x1D6, 0x7F, 0x2BC);
+        const int32_t sea[3] = {e.pos[0], e.pos[1], (int32_t)0xFFFF8800};
+        TheParticles().add<WaterSplashEmitter>(sea, up, (int16_t)0x1800, 1, true, (uint16_t)0x7F39);
+        TheParticles().add<WaterSplashEmitter>(sea, up, (int16_t)0x1800, 2, true, (uint16_t)0x7F39);
+        break;
+    }
+    case 3:
+        if ((uint32_t)e.counter >= 0x15) { e.fired = true; e.delay = 11; }   // Destroy
+        return;
+    default:
+        return;
+    }
+    e.counter = 0;
+    ++e.state;
+}
+
+// cSmoke::cSmoke: +0xA0 the life, +0xA2 the colour, its velocity (+0xA4) zero, at pos with a 10-puff
+// cParticleEmitterSmoke. Not ported: the owner's +0x74 for the smoke's vtable +0xE8 (the port's emitters keep no
+// world-sector list) and the pool's limit (cGamePoolManager: "Cannot add any more Smoke").
+void Game::createSmoke(const int32_t at[3], int16_t life, int8_t colour) {
+    Smoke s;
+    std::copy(at, at + 3, s.pos);
+    s.life = life;
+    s.colour = colour;
+    s.emitter = TheParticles().add<SmokeEmitter>(at, 10);
+    smokes_.push_back(s);
+}
+
+// cSmoke::Process: a life of 0 or more loses 2 a frame (unsigned 16-bit); at 2 or below it ends (Destroy, as
+// +0x77 bit 0 is clear: life 0) but still puffs this frame. A puff every 8 frames (gGameFrameCounter's low byte
+// & 7) with its velocity and colour unless the colour is -1; the emitter is kept at the smoke's place.
+void Game::processSmokes() {
+    for (Smoke& s : smokes_) {
+        if (s.dead) continue;
+        if (s.life >= 0) {
+            const uint16_t before = (uint16_t)s.life;
+            s.life = (int16_t)(before - 2);
+            if (before <= 2) { s.life = 0; s.dead = true; }
+        }
+        if (!s.emitter) continue;
+        if ((frame & 7) == 0 && s.colour != -1) {
+            const int32_t still[3] = {0, 0, 0};
+            s.emitter->addParticle(still, s.colour);
+        }
+        s.emitter->setPos(s.pos);
+        if (s.dead) { TheParticles().remove(s.emitter); s.emitter = nullptr; }
+    }
+    smokes_.erase(std::remove_if(smokes_.begin(), smokes_.end(), [](const Smoke& s) { return s.dead; }), smokes_.end());
 }
 
 void Game::addHotDogExplosion(const int32_t at[3], const int32_t velocity[3]) {

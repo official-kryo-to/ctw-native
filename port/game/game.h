@@ -239,6 +239,10 @@ public:
     // projectileOwner: the splash's entity is a projectile (ClassId 0x13..0x21: a grenade 0x1B, a molotov 0x1C)
     void addWaterSplash(const int32_t pos[3], int type, const int32_t velocity[3], int32_t sourceMass,
                         bool projectileOwner = false);
+    // Explosion::AddExplosion(source, pos, 10, ...): a cExplosionWaterExplosion (a grenade going off in water)
+    void addWaterExplosion(const int32_t pos[3]);
+    // cSmoke::CreateSmoke(owner, pos, life, colour): a cSmoke of its own (not a vehicle's) at pos
+    void createSmoke(const int32_t pos[3], int16_t life, int8_t colour);
     void enableExplosionRadiusCheck(bool enable) { explosionRadiusCheck_ = enable; } // native script switch; off at Reset
     struct FreeCamera { bool on = false; WorldCamera cam; } freeCam;   // mods: replaces the game camera
     // cutscenes (cutscene.cpp): the playing sequence (cSequenceManager), its camera and the comic overlay
@@ -435,6 +439,16 @@ public:
     void vehicleReaction(Vehicle& car, int type, int damage, uint32_t sourceCar, const int32_t at[3]);
 private:
     void processSplashExplosion(Explosion& explosion);      // cExplosionWaterSplashPed::Process
+    void processWaterExplosion(Explosion& explosion);       // cExplosionWaterExplosion::Process
+    struct Smoke {                       // a cSmoke made by CreateSmoke (vehicles keep their own)
+        SmokeEmitter* emitter = nullptr; // +0x98
+        int32_t pos[3];
+        int16_t life;                    // +0xA0 (negative: for ever)
+        int8_t colour;                   // +0xA2 (-1: no puffs)
+        bool dead = false;
+    };
+    std::vector<Smoke> smokes_;
+    void processSmokes();                // cSmoke::Process for each
     unsigned explosionParticleCount(const int32_t pos[3]) const;
     void finishShortFrame();             // the effects, sound and plugin updates of a frame that ends early
     void processTimeCycle();

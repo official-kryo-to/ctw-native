@@ -37,10 +37,14 @@ struct ProjectilesTestAccess {
         const int32_t normal[3] = {0, 0, 0x1000};
         g.projectiles.onCollision(g, p, normal, -1, true);
     }
+    static void destroy(Game& g, Projectiles::Projectile& p) { g.projectiles.destroy(g, p); }
 };
 
 struct GameTestAccess {
     static std::vector<Game::Explosion>& explosions(Game& g) { return g.explosions_; }
+    static void waterExplosion(Game& g, Game::Explosion& e) { g.processWaterExplosion(e); }
+    static std::vector<Game::Smoke>& smokes(Game& g) { return g.smokes_; }
+    static void processSmokes(Game& g) { g.processSmokes(); }
 };
 
 struct VehicleTestAccess {
@@ -232,6 +236,38 @@ int main() {
         molotov.lifetime = 7;
         ProjectilesTestAccess::water(g, molotov);
         check(ex.size() == 2 && molotov.lifetime == 7, "a molotov in water already keeps its timer");
+        ex.clear();
+
+        // cGrenade::Destroy in water: AddExplosion type 10, a cExplosionWaterExplosion
+        reset(g, true);
+        addCar(g, 31);
+        g.cars[0].pos[0] = 3 * 4096;   // three units from the blast: inside its 7-unit push
+        const int health = g.cars[0].health();
+        grenade.dead = false;
+        grenade.pos[0] = grenade.pos[1] = 0; grenade.pos[2] = -0x800;
+        ProjectilesTestAccess::destroy(g, grenade);
+        check(ex.size() == 1 && ex[0].type == 10 && ex[0].pos[2] == -0x800 && !ex[0].fired,
+              "a grenade going off in water queues a water explosion, not a blast");
+        auto w = ex[0];
+        const int splashes = WaterSplashEmitter::aliveCount();
+        GameTestAccess::waterExplosion(g, w);   // state 0: on to 1
+        check(w.state == 1 && w.counter == 0 && WaterSplashEmitter::aliveCount() == splashes, "the first call only starts it");
+        GameTestAccess::waterExplosion(g, w);   // state 1: the ring, the sound, the smoke
+        auto& smokes = GameTestAccess::smokes(g);
+        check(w.state == 2 && WaterSplashEmitter::aliveCount() == splashes + 1 && smokes.size() == 1 &&
+                  smokes[0].life == 0x32 && smokes[0].colour == 3 && smokes[0].pos[2] == -0x800,
+              "then a ring on the water and black smoke for 0x32");
+        int calls = 0;
+        while (w.state == 2 && calls < 40) { GameTestAccess::waterExplosion(g, w); ++calls; }
+        check(calls == 11 && w.state == 3 && WaterSplashEmitter::aliveCount() == splashes + 3,
+              "0x15 later the push, the droplets and the plumes");
+        check(g.cars[0].health() == health, "the push does no damage");
+        calls = 0;
+        while (!w.fired && calls < 40) { GameTestAccess::waterExplosion(g, w); ++calls; }
+        check(calls == 11 && w.fired, "and 0x15 after that it is gone");
+        int frames = 0;
+        while (!smokes.empty() && frames < 100) { ++g.frame; GameTestAccess::processSmokes(g); ++frames; }
+        check(frames == 25, "the smoke lasts 25 frames (2 a frame from 0x32)");
         ex.clear();
     }
 
