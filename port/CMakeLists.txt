@@ -105,6 +105,7 @@ target_sources(ctw_gameplay PRIVATE game/vehicledebris.cpp game/vehicleskids.cpp
 target_sources(ctw_gameplay PRIVATE game/explosions.cpp)
 target_sources(ctw_gameplay PRIVATE game/pausescreen.cpp game/driving.cpp game/trafficavoidance.cpp)
 target_sources(ctw_gameplay PRIVATE game/loadingscreen.cpp)
+target_sources(ctw_gameplay PRIVATE game/lightning.cpp)
 target_link_libraries(ctw_gameplay PUBLIC ctw_engine)
 add_executable(ctw_game game/main.cpp ${CTW_RES})
 set_target_properties(ctw_game PROPERTIES OUTPUT_NAME GTACTW)

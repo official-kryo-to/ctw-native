@@ -3,6 +3,7 @@
 // See LICENSE in the repository root.
 #include "particles.h"
 #include "trails.h"
+#include "lightning.h"
 #include <array>
 #include "random.h"
 #include "gfx/assets.h"
@@ -847,6 +848,7 @@ void Particles::update(uint32_t frame, uint32_t hours, const int32_t* playerPos)
     emitters_.erase(std::remove_if(emitters_.begin(), emitters_.end(), [](const std::unique_ptr<Emitter>& e) { return e->finished(); }),
                     emitters_.end());
     TheTrails().process();   // cTrailManager::Process
+    TheLightning().process();   // cGame::Process: gLightningMngr after the trails
 }
 
 void RainEmitter::addDrops(unsigned n, uint16_t cameraYaw) {   // cParticleEmitterRain::AddParticle(uint)

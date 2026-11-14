@@ -38,6 +38,7 @@ public:
     // a luck lion collected (the lion's ManagedRender): +0x1DE4 = 1 and +0x1E09 = 1, a strike from the start
     void lionStrike() { state_ = 1; flashing_ = true; }
     int lightningState() const { return state_; }   // +0x1DE4
+    bool flashing() const { return flashing_; }     // +0x1E09: a flash is on this frame
     bool ok() const { return ok_; }
     RainEmitter* rain = nullptr;
 private:

@@ -6,6 +6,7 @@
 #include "game.h"
 #include "random.h"
 #include "trails.h"
+#include "lightning.h"
 #include "particles.h"
 #include <SDL.h>
 #include <cstdio>
@@ -284,6 +285,71 @@ int main() {
         code[0xC1] = code[0xC2] = 0;
         g.weather.forced = 8;
         TheTrails().reset();
+    }
+    {   // cLightningMngr: the statue lion struck during a flash takes a bolt; the bolt's random draws and its life
+        Game& g = TheGame();
+        g.pickups.reset();
+        TheTrails().reset();
+        TheLightning().reset();
+        g.player.pos[0] = g.player.pos[1] = g.player.pos[2] = 0;
+        uint8_t* code = g.saveGame.codeSection();
+        code[0xC1] = 5;
+        code[0xC2] = 12;
+        const int32_t at[3] = {0, 0, 0};
+        check(PickupsTestAccess::lion(g, at, 12) != nullptr, "the statue lion is placed");
+        const int32_t eye[3] = {0, -10 * 4096, 2 * 4096};
+        g.view.set(eye, 0, 0, 640, 480);
+        g.weather.reset(g, 0);
+        g.frame = 4;   // (frame & 7 set: no glow particle)
+        g.pickups.lionFrame(g);
+        check(!g.weather.flashing() && TheLightning().bolt(0).life == 0, "without a flash the lion takes no bolt");
+        g.weather.lionStrike();   // a flash on
+        RandInit(0x1234);
+        g.pickups.lionFrame(g);
+        const uint32_t next = Rand32NonCritical(0);
+        const Lightning::Bolt& b = TheLightning().bolt(0);
+        check(b.life == 0x1E && b.id == (uint32_t)(uintptr_t)&g.pickups.list()[0] && b.from[0] == 0 && b.from[1] == 0 &&
+              b.from[2] == 0x1E000, "during a flash, on a frame with bit 1 clear, a bolt from 30 units above the lion");
+        RandInit(0x1234);
+        bool points = true;
+        for (uint32_t i = 0; i < 16; ++i) {   // length 30 units: seg 0xF00, the bound 0x1E00
+            const uint32_t rx = Rand32NonCritical(0x1E00), ry = Rand32NonCritical(0x1E00), rz = Rand32NonCritical(0x1E00);
+            points = points && b.points[i][0] == (uint16_t)((rx - 0xF00) >> 4) &&
+                     b.points[i][1] == (uint16_t)((ry - 0xF00) >> 4) &&
+                     b.points[i][2] == (uint16_t)((rz - 0xF00 + 0x0FFFE200u * i) >> 4);
+        }
+        check(points, "each point: a jolt of up to length / 32 either way and i sixteenths of the way down, in sixteenths");
+        check((int16_t)b.points[15][2] >= -7200 - 0xF0 && (int16_t)b.points[15][2] < -7200 + 0xF0,
+              "the last point is fifteen sixteenths of the way down");
+        check(Rand32NonCritical(0) == next, "a bolt takes 48 values from the non-critical random stream");
+        g.frame = 6;
+        g.pickups.lionFrame(g);
+        check(TheLightning().bolt(1).life == 0, "on a frame with bit 1 set the lion takes no bolt");
+        for (uint32_t f = 12; f <= 28; f += 8) {
+            g.frame = f;
+            g.pickups.lionFrame(g);
+        }
+        check(TheLightning().bolt(1).life == 0x1E && TheLightning().bolt(2).life == 0x1E &&
+              TheLightning().bolt(3).life == 0x1E, "the next bolts take the next free slots");
+        RandInit(77);
+        g.frame = 36;
+        g.pickups.lionFrame(g);
+        const uint32_t after = Rand32NonCritical(0);
+        RandInit(77);
+        check(after == Rand32NonCritical(0), "with four bolts alive no fifth is made and nothing is drawn");
+        TheParticles().update(g.frame, 0, nullptr);   // the frame's process (after the trails)
+        check(b.life == 28 && TheLightning().bolt(3).life == 28, "each frame takes 2 from a bolt's life");
+        for (int i = 0; i < 12; ++i) TheLightning().process();
+        check(b.life == 4 && b.id != 0, "at 4 the bolt still lives");
+        TheLightning().process();
+        check(b.life == 0 && b.id == 0 && b.points[15][2] == 0 && b.from[2] == 0x1E000 && TheLightning().bolt(3).id == 0,
+              "at 2 the bolt is freed, its points cleared and its start kept");
+        g.weather.reset(g, 0);
+        g.pickups.reset();
+        code[0xC1] = code[0xC2] = 0;
+        g.weather.forced = 8;
+        TheTrails().reset();
+        TheLightning().reset();
     }
     {   // cParticleEmitterEnergy: range 10 (1 / range = 409), eight particles
         const int32_t at[3] = {0, 0, 0};

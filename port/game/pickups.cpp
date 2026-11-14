@@ -5,6 +5,7 @@
 #include "game.h"
 #include "sound.h"
 #include "trails.h"
+#include "lightning.h"
 #include "particles.h"
 #include "gfx/assets.h"
 #include "world/worldrenderer.h"
@@ -460,8 +461,8 @@ void Pickups::update(Game& g) {
 // unsigned 64-bit sum, cut to 32 bits and compared signed, as the original's FCVTZU / B.GE) forces the storm as the next
 // weather, ForceWeather(5, false), after gLionEmitter's AddParticle(false) every eighth frame (frame & 7 clear) while
 // the lion is not gone (+0xC0 != 4) and the emitter is there; further away cTimeCycle +0x1DD8 = 8. +0xD2 is set.
-// Not ported: cLightningMngr::CreateLightning(the lion, from its position z + 0x1E000 down to it) when a flash is on
-// (cTimeCycle +0x1E09 == 1) and frame bit 1 is clear: the port has no cLightningMngr bolts.
+// Then, while a flash is on (cTimeCycle +0x1E09 == 1) and frame bit 1 is clear, cLightningMngr::CreateLightning(the
+// lion's address cut to 32 bits, from its position with z + 0x1E000 down to it).
 // Then every lion past the early outs runs the collecting (collectingFrame).
 void Pickups::lionFrame(Game& g) {
     const uint8_t* code = g.saveGame.codeSection();
@@ -492,6 +493,10 @@ void Pickups::lionFrame(Game& g) {
             } else {
                 if (p.state != 4 && !(g.frame & 7))
                     if (EnergyEmitter* e = lionEmitter()) e->addParticle(false);
+                if (g.weather.flashing() && !(g.frame & 2)) {
+                    const int32_t from[3] = {p.pos[0], p.pos[1], (int32_t)((uint32_t)p.pos[2] + 0x1E000u)};
+                    TheLightning().create((uint32_t)(uintptr_t)&p, from, p.pos);
+                }
                 g.weather.forced = 5;   // ForceWeather(5, false): the next weather only
             }
             p.lionSwirling = true;

@@ -12,6 +12,7 @@
 #include "fixedmath.h"
 #include "sound.h"
 #include "skidmarks.h"
+#include "lightning.h"
 #include "plugins.h"
 #include "os/os.h"
 #include "audio/audio.h"
@@ -2261,4 +2262,4 @@ bool Game::pauseKey(int k) {
 
 void Game::renderPause(int W, int H) { pauseScreen.render(*this, W, H); }
 
-void Game::shutdown() { deathScreen.shutdown(); pauseScreen.shutdown(); WeaponHud_Shutdown(); gameplayHud.shutdown(); radio.shutdown(); Plugins_Shutdown(); }
+void Game::shutdown() { TheLightning().reset(); deathScreen.shutdown(); pauseScreen.shutdown(); WeaponHud_Shutdown(); gameplayHud.shutdown(); radio.shutdown(); Plugins_Shutdown(); }
