@@ -261,8 +261,12 @@ static void propHealth() {
     PropDynamicsTestAccess::damage(gates,0,6);
     check(PropDynamicsTestAccess::health(gates)==40,"zero blast damage does not destroy a living prop");
     PropDynamicsTestAccess::damage(gates,0,4);
-    check(PropDynamicsTestAccess::health(gates)==0 && GameTestAccess::count(gates)==1,
-          "kind-4 damage consumes all remaining health even with zero raw amount");
+    // cDynamicProp::Damage: for type 4 the amount is 0 (CSEL on type 4) and the health byte is stored minus 0
+    check(PropDynamicsTestAccess::health(gates)==40 && GameTestAccess::count(gates)==0,
+          "kind-4 damage takes no health and smashes nothing");
+    PropDynamicsTestAccess::damage(gates,100,4);
+    check(PropDynamicsTestAccess::health(gates)==40 && GameTestAccess::count(gates)==0,
+          "kind-4 damage takes no health whatever its amount");
 
     Game rejected; PropTestAccess::anchored(rejected,30,17); CollisionTestAccess::props(rejected,1);
     PropDynamicsTestAccess::damage(rejected,30,6); PropDynamicsTestAccess::damage(rejected,30,6);

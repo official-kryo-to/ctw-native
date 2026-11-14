@@ -252,19 +252,21 @@ void PropDynamics::damage(Game& g, Loose& l, int amount, int damageKind, const i
     const bool bullet = damageKind == 1 || damageKind == 2;
     const bool melee = damageKind == 0 || damageKind == 11 || damageKind == 12;
     if ((bullet && !kind->bulletDamage) || (melee && !kind->meleeDamage)) return;
-    // Kind 4 destroys the remaining health outright; other kinds subtract their full damage, including kind 2.
-    if (damageKind != 4 && amount <= 0) return;
+    // Damage type 4 counts as no damage (cDynamicProp::Damage zeroes its amount and its force): the health minus 0
+    // stays, so it never smashes. The other kinds subtract their full damage, including kind 2.
+    // Not ported: cSimpleMover::UpdateWeaponKills (the blasts that call this carry no source entity in the port)
+    if (damageKind == 4 || amount <= 0) return;
     const int before = health(g,l);
-    const int remaining = damageKind == 4 ? 0 : std::max(0,before-amount);
+    const int remaining = std::max(0,before-amount);
     auto& state = damaged_[{l.cx*100+l.cy,l.index}];
     state.health = (int8_t)remaining; std::copy(l.body.pos,l.body.pos+3,state.pos);
     if (remaining) return;
     int32_t force[3] = {direction[0],direction[1],direction[2]}; Normalise3(force);
-    const int strength = damageKind == 4 ? 0 : bullet && damageKind == 2 ? amount/3 : amount;
+    const int strength = bullet && damageKind == 2 ? amount/3 : amount;
     for (int k=0;k<3;++k) force[k] *= strength;
     const int32_t source[3] = {}; // generic explosions currently have no source-entity ownership
-    // Smash's strength: the damage beyond the remaining health (none for kind 4)
-    const uint32_t beyond = damageKind == 4 || amount <= before ? 0u : (uint32_t)(amount - before);
+    // Smash's strength: the damage beyond the remaining health
+    const uint32_t beyond = amount <= before ? 0u : (uint32_t)(amount - before);
     smash(g,l,source,force,nullptr,nullptr,false,beyond);
 }
 
