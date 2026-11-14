@@ -58,7 +58,8 @@ public:
     void init(const VehicleInfo& info, int infoId, const int32_t pos[3], int16_t heading, int palette);
     void act(const Controls& c, bool playerDriving, Collision* col);   // cVehicle::Process / cWheeledVehicle::Act
     void integrate(Collision* col);                                      // cPhysicalIntegrator::Process (this car)
-    void processAlways(bool remote = false); // remote doors follow snapshots rather than autonomous animations
+    // frame: gGameFrameCounter, time: gTimeCycle's clock (+0x1DBC, 20.12 hours) for the head lights
+    void processAlways(uint32_t frame, uint32_t time, bool remote = false); // remote doors follow snapshots rather than autonomous animations
     void render(const Model* model) const;
     // cPhysicalIntegrator::PhysicalToPhysicalProcess for the cars (before their integrate): moving cars against
     // every other car (sphere pairs -> ResolvePhysicalCollision -> CalcImpactCar). Wakes up parked cars it hits.
@@ -122,7 +123,14 @@ public:
     // driver's gas input, the last acceleration)
     struct SoundState { bool rearSpin, frontSpin, frontGround, rearGround, burst; int32_t rpm, maxRpm; bool gas, reverseGear; int32_t accel[3]; };
     SoundState soundState() const;
+    // Not ported: cWheeledVehicle::TurnEngine's HeadLightsOn(on, and the clock outside 07:00 .. 20:00) when it is
+    // called with the engine off (the port's callers set engineOn directly); updateHeadLights catches up at its next
+    // check, one frame in 128
     bool engineOn = false;                        // cWheeledVehicle::TurnEngine
+    // the head lights: +0x94C bit 6, which the render reads (cCar::RenderHeadlights)
+    bool headLights() const { return headLights_; }
+    void setHeadLights(bool on);                              // HeadLightsOn (vtable +0x448)
+    void updateHeadLights(uint32_t frame, uint32_t time);     // UpdateHeadLights (vtable +0x468)
     // lights (cCar::RenderHeadlights, cWheeledVehicle::RenderBrakeLights / RenderIndicators)
     bool railBraking = false;                     // a traffic car slowing down (its yoke brake)
     uint8_t indicators = 0;                       // +0x948 bits 7 / 8: 1 left, 2 right
@@ -133,7 +141,7 @@ public:
         indicators = (uint8_t)((left ? 1 : 0) | (right ? 2 : 0));
         if (hazards) indicators = 3;
     }
-    void renderLights(const struct WorldCamera& cam, uint32_t frame, bool night, Collision* col) const;                        // the car is being removed: let its smoke fade out                        // set on the frame it blew up (the game ejects / kills occupants)
+    void renderLights(const struct WorldCamera& cam, uint32_t frame, Collision* col) const;                       // the car is being removed: let its smoke fade out                        // set on the frame it blew up (the game ejects / kills occupants)
     int seatUser[4] = {-1, -1, -1, -1};
     bool generated = false;   // cVehicle::SetIsGeneratedCar
     // hotwiring (cVehicle +0x944): the class (bits 12-13, eHotWireClass, from the info +0x8E bits 3-4 or
@@ -149,6 +157,10 @@ public:
     CallBackList alarmCallbacks;
     void whenAlarmTriggers(const CallBack& cb) { alarmCallbacks.add(cb); }   // cVehicle::WhenAlarmTriggers
     void tryToTriggerAlarm(bool fromHotwire);   // cVehicle::TryToTriggerAlarm
+    // cCar::UpdateAlarm (vtable +0x470, after UpdateHeadLights in ProcessAlways): the horn event this frame for the
+    // caller to sound (0x46 or 0x50; 0 for none)
+    int updateAlarm();
+    void stopAlarm();                           // StopAlarm (vtable +0x438): cCar's, or cVehicle's for a bike
     uint8_t screenTimer = 0xFF;   // +0x99C: 255 while on screen, counting down off screen (cVehicle::ProcessAlways)
     uint32_t uid = 0;         // stable id (the game's entity id byte +0x63 = uid & 0xFF)
     int radioStation = -1;    // station selection stays with the vehicle
@@ -354,6 +366,8 @@ private:
     int32_t doorOff_[4][2] = {};                   // info +0x98 (local x, y)
     int32_t seatOff_[4][3] = {};                   // info +0xDC
     uint16_t infoFlags8e_ = 0;                     // info +0x8E
+    bool headLights_ = false;                      // +0x94C bit 6
+    uint32_t lampResource_ = 0xFFFF;               // +0x608: the head lamp model's resource
     int32_t info_[6] = {};                         // info +0xC4 (rear lamps x, y, z), +0xD0 (headlamps x, y, z)
     int32_t roof_[3] = {};                         // info +0xB8: the roof light
     void renderRoofLights(const struct WorldCamera& cam, uint32_t frame) const;

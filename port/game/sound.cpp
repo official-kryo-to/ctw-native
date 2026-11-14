@@ -611,6 +611,15 @@ void Sound::startBurnout(const Vehicle& v) {   // cAudioManager::StartBurnout
     if (ok()) addEvent(ents_[v.uid], 0x93, 0x50, 0x12C, -1);
 }
 
+// cAudioManager::GetHornSfx: gGears[cSoundEvents::GetCarType(id)] (info +0x8C) +2
+void Sound::alarmHorn(Game& g, const Vehicle& v, int event) {
+    if (!ok() || v.infoId < 0 || v.infoId >= (int)g.vehicleInfos.size()) return;
+    const GearSound& gs = tables_.gears[std::min<int>(g.vehicleInfos[v.infoId].raw[0x8C], 19)];
+    Entity& e = ents_[v.uid];
+    for (int k = 0; k < 3; ++k) e.pos[k] = v.pos[k];
+    addEvent(e, event, 0x7F, 0x12C, gs.horn2);
+}
+
 void Sound::processHorns(Game& g) {   // cHorn::Process
     for (HornChannel& h : horns_) {
         if (h.step == -1) continue;

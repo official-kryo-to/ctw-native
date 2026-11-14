@@ -67,6 +67,8 @@ public:
     // the same one twice running, at most once every 0.5 to 1.5 s unless forced; loud: full volume, else 30..109
     void fightGrunt(uint32_t uid, const int32_t pos[3], bool male, bool force, bool loud);
     void startBurnout(const Vehicle& v);   // cAudioManager::StartBurnout: event 0x93 as the burnout launches
+    // cCar::UpdateAlarm's AddSoundEvent(event, 0x7F, uid, 0x12C, GetHornSfx(VehicleID), 1, no offset, false)
+    void alarmHorn(Game& g, const Vehicle& v, int event);
     bool ok() const { return !res_.data.empty(); }
     // SoundImpl::PlaySimpleSFX on a bank SoundImpl::LoadBankNow put in RAM bank 1 (cAudioManager::PlayScriptSimpleSfx
     // -> cAudioBaseOAL::PlaySfx): no position, volume 0..127, pan 0..127; the voice, or -1. PanSimpleSFX moves its

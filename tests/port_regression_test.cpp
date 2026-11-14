@@ -228,6 +228,75 @@ struct VehicleTestAccess {
         RandInit(0);
         hit.explosionHit(blast, false); frame();
         check(rang == "e" && hit.alarmTimer == 0xFF, "an explosion that pushes a parked generated car sets its alarm off");
+
+        // cCar::UpdateAlarm over the 255 frames of the countdown, by hotwire class
+        VehicleInfo lamps{};
+        lamps.raw[0x8F] = 1;   // info +0x8E bit 8: the vehicle has head lights
+        auto run = [&](int cls, int& horns, int& hornEvent, int& lit) {
+            Vehicle car; car.init(lamps, 0, at, 0, 0);
+            car.setHotWireMode(cls);
+            car.tryToTriggerAlarm(true);
+            horns = 0; hornEvent = 0; lit = 0;
+            bool hazardsSeen = false;
+            for (int i = 0; i < 300 && car.alarmTimer; ++i) {
+                const int h = car.updateAlarm();
+                if (h) { ++horns; hornEvent = h; }
+                lit += car.headLights();
+                hazardsSeen |= car.hazards;
+            }
+            check(car.alarmTimer == 0 && !car.headLights() && !car.hazards && !(car.indicators & 1),
+                  "the countdown ends with StopAlarm: no alarm, lights off, no hazards, no left indicator");
+            return hazardsSeen;
+        };
+        int horns, event, lit;
+        const bool hazards1 = run(1, horns, event, lit);
+        check(horns == 16 && event == 0x46 && hazards1 && lit == 0,
+              "class 1: the horn (0x46) and the hazards each time the count is a multiple of 16");
+        const bool hazards2 = run(2, horns, event, lit);
+        check(horns == 0 && !hazards2 && lit == 127,
+              "class 2: the lights flash with the count's bit 2 (its horn needs bit 2 clear: never)");
+        run(3, horns, event, lit);
+        check(horns == 255 && event == 0x50 && lit == 127, "class 3: the horn (0x50) every frame, the lights with bit 1");
+        Vehicle wreck; wreck.init(lamps, 0, at, 0, 0);
+        wreck.setHotWireMode(3);
+        wreck.alarmTimer = 0x80;
+        wreck.dead_ = true;
+        check(wreck.updateAlarm() == 0 && wreck.alarmTimer == 0, "a wreck's alarm stops at once, silent");
+
+        // cWheeledVehicle::UpdateHeadLights: one frame in 4 for the engine, one in 128 for the clock
+        Vehicle lit2; lit2.init(lamps, 0, at, 0, 0);
+        lit2.uid = 0x105;   // (its +0x63 byte: 5)
+        lit2.lampResource_ = 0x1234;
+        lit2.engineOn = true;
+        lit2.seatUser[0] = 7;
+        const uint32_t night = 22u << 12, noon = 12u << 12;
+        lit2.updateHeadLights(0x80 - 5 + 1, night);
+        check(!lit2.headLights(), "off the 4-frame beat nothing changes");
+        lit2.updateHeadLights(0x80 - 5 + 4, night);
+        check(!lit2.headLights(), "on the 4-frame beat but not the 128-frame one the clock is not read");
+        lit2.updateHeadLights(0x80 - 5, night);
+        check(lit2.headLights(), "a driven car with its engine on lights up at 22:00");
+        lit2.updateHeadLights(0x100 - 5, noon);
+        check(!lit2.headLights(), "and puts them out at noon");
+        lit2.updateHeadLights(0x100 - 5, 6u << 12);
+        check(lit2.headLights(), "06:00 is still night (07:00 .. 20:00 is day)");
+        lit2.seatUser[0] = -1;
+        lit2.updateHeadLights(0x180 - 5, noon);
+        check(lit2.headLights(), "with no driver and the engine running the lights stay as they were");
+        lit2.alarmTimer = 3;
+        lit2.engineOn = false;
+        lit2.updateHeadLights(0x180 - 5, noon);
+        check(lit2.headLights(), "nothing changes while the alarm runs");
+        lit2.alarmTimer = 0;
+        lit2.updateHeadLights(0x180 - 5 + 4, noon);
+        check(!lit2.headLights(), "an engine that stops puts them out on the next beat");
+        lit2.lampResource_ = 0xFFFF;
+        lit2.engineOn = true; lit2.seatUser[0] = 7;
+        lit2.updateHeadLights(0x80 - 5, night);
+        check(!lit2.headLights(), "a vehicle with no lamp model never lights");
+        Vehicle dark; dark.init(info, 0, at, 0, 0);   // no info +0x8E bit 8
+        dark.setHeadLights(true);
+        check(!dark.headLights(), "a vehicle without head lights in its info cannot turn them on");
     }
     static void lockedDoors() {
         // cVehicle::DamageDoors: a locked car keeps its four doors on, while the hatch can still come off

@@ -1694,7 +1694,9 @@ void Game::tick() {
         for (int i = 0; i < (int)cars.size(); ++i) {
             Vehicle& c = cars[i];
             if (multiplayerWorld.simulatesVehicle(*this, i)) c.integrate(&collision);
-            c.processAlways(!multiplayerWorld.simulatesVehicle(*this,i) && task.car != i); Vehicles_AddSkidmarks(*this, c); c.processDebris(carModel(c.infoId));
+            c.processAlways(frame, world.timeCycle().time(), !multiplayerWorld.simulatesVehicle(*this,i) && task.car != i);
+            if (const int horn = c.updateAlarm()) TheSound().alarmHorn(*this, c, horn);
+            Vehicles_AddSkidmarks(*this, c); c.processDebris(carModel(c.infoId));
             c.processDamage(frame, !multiplayerWorld.client());
             if (!multiplayerWorld.client()) c.checkForDriverFallingOut();
         }
@@ -1828,7 +1830,9 @@ void Game::tick() {
     for (int i = 0; i < (int)cars.size(); ++i) {
         Vehicle& c = cars[i];
         if (multiplayerWorld.simulatesVehicle(*this, i)) c.integrate(&collision);
-        c.processAlways(!multiplayerWorld.simulatesVehicle(*this,i) && task.car != i); Vehicles_AddSkidmarks(*this, c); c.processDebris(carModel(c.infoId));
+        c.processAlways(frame, world.timeCycle().time(), !multiplayerWorld.simulatesVehicle(*this,i) && task.car != i);
+        if (const int horn = c.updateAlarm()) TheSound().alarmHorn(*this, c, horn);
+        Vehicles_AddSkidmarks(*this, c); c.processDebris(carModel(c.infoId));
         c.processDamage(frame, !multiplayerWorld.client());
         if (!multiplayerWorld.client()) c.checkForDriverFallingOut();
     }
@@ -1904,14 +1908,13 @@ void Game::render(int W, int H) {
     for (const Vehicle& c : cars) c.render(carModel(c.infoId));   // (lit by the world renderer's lights)
     renderScriptProps();
     projectiles.render(*this);
-    {   // cCar::UpdateHeadLights: headlights on outside 07:00 .. 20:00
-        bool night = t - 0x7000u >= 0xD000u;
-        for (const Vehicle& c : cars) c.renderLights(cam, frame, night, &collision);
-        if (renderStyle.headlightPools > 0.f && night) {   // PC render style: the road lit ahead of the car
+    {   // the head lights as UpdateHeadLights and the alarm left them (Vehicle::headLights)
+        for (const Vehicle& c : cars) c.renderLights(cam, frame, &collision);
+        if (renderStyle.headlightPools > 0.f) {   // PC render style: the road lit ahead of a car with its lights on
             std::vector<WorldRenderer::GroundGlow> glows;
             const uint32_t alpha = (uint32_t)std::min(255.f, 75.f * renderStyle.headlightPools);
             for (const Vehicle& c : cars) {
-                if (c.dead() || !c.engineOn || !c.hasHeadlights()) continue;
+                if (c.dead() || !c.headLights()) continue;
                 const float f[2] = {c.fwd[0] / 4096.f, c.fwd[1] / 4096.f}, len = std::sqrt(f[0] * f[0] + f[1] * f[1]);
                 if (len < 0.5f) continue;
                 const float ax[2] = {f[0] / len, f[1] / len}, reach = c.hy / 4096.f + (c.isBike() ? 4.f : 6.5f);

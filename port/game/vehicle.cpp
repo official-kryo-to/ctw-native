@@ -69,6 +69,24 @@ static int32_t speedUnits(int32_t speed) {
     return (int32_t)(((u >> 7) - (u >> 63)) >> 20);
 }
 
+// The head lamp model of a vehicle (+0x608): the asset manager's LoadAssets puts the 8 bytes of resource gGameDir[21]
+// at gGlobalAssetMgr +0x252; the cCar constructor takes +0x254, the cBike one +0x256. (The port's resources are not
+// reference counted: the constructors' AddRef and Release have nothing to count.) Without the game data both stay
+// 0xFFFF, and UpdateHeadLights does nothing.
+static uint32_t LampResource(bool bike) {
+    static uint32_t ids[2] = {0xFFFF, 0xFFFF};
+    static bool loaded = false;
+    if (!loaded) {
+        std::vector<uint8_t> dir, d;
+        if (Assets_Pak().read(0, dir) && dir.size() >= 44 && Assets_Pak().read(dir[42] | dir[43] << 8, d) && d.size() >= 8) {
+            ids[0] = (uint32_t)(d[2] | d[3] << 8);
+            ids[1] = (uint32_t)(d[4] | d[5] << 8);
+            loaded = true;
+        }
+    }
+    return ids[bike ? 1 : 0];
+}
+
 // ============================================================================================== setup
 void Vehicle::init(const VehicleInfo& info, int id, const int32_t p[3], int16_t h, int pal) {
     infoId = id;
@@ -129,6 +147,8 @@ void Vehicle::init(const VehicleInfo& info, int id, const int32_t p[3], int16_t 
     }
     doorNode_[4] = (int8_t)info.raw[0x110];
     infoFlags8e_ = (uint16_t)info.s16(0x8E);
+    headLights_ = false;
+    lampResource_ = LampResource(bike_);   // (the cVehicle constructor's 0xFFFF, then the cCar or cBike one's)
     numSeats_ = info.s32(0x10C);
     siren = false;
     pursuing = false;
@@ -1484,7 +1504,11 @@ void Vehicle::localToWorld(const int32_t l[3], int32_t o[3]) const {
 }
 
 // ============================================================================================== body sway
-void Vehicle::processAlways(bool remote) { updateSuspension(); updateDoors(remote ? localDoors_ : 31); }   // (Vehicles_AddSkidmarks follows)
+void Vehicle::processAlways(uint32_t frame, uint32_t time, bool remote) {
+    updateSuspension();
+    updateDoors(remote ? localDoors_ : 31);
+    updateHeadLights(frame, time);   // UpdateHeadLights (vtable +0x468); UpdateAlarm (+0x470) follows in the caller
+}   // (Vehicles_AddSkidmarks follows)
 
 void Vehicle::updateSuspension() {   // cWheeledVehicle::UpdateSuspension (every frame)
     int32_t inRoll = swayRollV_, inPitch = swayPitchV_;
@@ -1769,7 +1793,7 @@ void Vehicle::processDamage(uint32_t frame, bool authoritative) {   // the damag
 }
 
 // ============================================================================================== lights
-void Vehicle::renderLights(const WorldCamera& cam, uint32_t frame, bool night, Collision* col) const {
+void Vehicle::renderLights(const WorldCamera& cam, uint32_t frame, Collision* col) const {
     frame = visualFrame(frame);
     if (dead_) return;
     bool driver = engineOn;
@@ -1814,9 +1838,9 @@ void Vehicle::renderLights(const WorldCamera& cam, uint32_t frame, bool night, C
             }
         }
     }
-    // headlights at night (UpdateHeadLights / HeadLightsOn: info +0x8E bit 8): a pool of light where a ray from each
-    // lamp, 3 units ahead and 1.2 (1.0) down, meets the ground
-    if (driver && night && (infoFlags8e_ >> 8 & 1) && col) {
+    // the head lights (+0x94C bit 6, HeadLightsOn): a pool of light where a ray from each lamp, 3 units ahead and 1.2
+    // (1.0) down, meets the ground
+    if (headLights_ && col) {
         for (int side = 0; side < (bike_ ? 1 : 2); ++side) {   // (cBike::RenderHeadlights: the one lamp)
             int32_t l[3] = {info_[3] + side * 0x2000, info_[4], info_[5]}, a[3];
             localToWorld(l, a);
@@ -1949,8 +1973,85 @@ void Vehicle::render(const Model* m) const {
 // engine, a car with no hotwire class (+0x944 bits 12-13), one that is not a generated car (bit 11) and a dead one
 // (+0x77 bit 2 clear) have no alarm to trigger. Otherwise the countdown is 255 and the listener's alarm list is
 // queued: the callbacks run in the next cEventManager::Process.
-// Not ported: cCar::UpdateAlarm, which counts +0x96C down, sounds the horn and flashes the lights (cAudioManager
-// events and the head lights are not ported), so the countdown keeps its value.
+// cWheeledVehicle::HeadLightsOn(on): on only with info +0x8E bit 8 and not both lamps broken (+0xB64 bits 3 and 4,
+// which nothing in the port breaks), then cVehicle::HeadLightsOn: +0x94C bit 6, which the render reads. (Its lamp
+// model instance +0x5F0 joins or leaves the render list, 0x240 for ClassId 0x2C else 0x150, only on a change and,
+// going on, when the vehicle is in view, +0x77 bit 1: the port draws the lamps from the bit.)
+void Vehicle::setHeadLights(bool on) {
+    const bool lit = on && (infoFlags8e_ >> 8 & 1) && (b64_ & 0x18) != 0x18;
+    if (lit == headLights_) return;
+    headLights_ = lit;
+}
+
+// cWheeledVehicle::UpdateHeadLights: on frames where (gGameFrameCounter + the entity's +0x63 byte) & 3 is 0, for a
+// vehicle with a lamp model (+0x608 != 0xFFFF) and no alarm running (+0x96C): with a driver (+0x8E0 & 0x110) and the
+// engine running (IsEngineRunning, vtable +0x420) an alive vehicle checks the clock when the sum & 0x7C is 0 too
+// (one frame in 128): on outside 07:00 .. 20:00 ((time - 0x14000) unsigned below -0xD000); a dead one goes off. A
+// stopped engine goes off; with no driver a running engine leaves an alive vehicle's lights as they are.
+void Vehicle::updateHeadLights(uint32_t frame, uint32_t time) {
+    const uint32_t f = frame + (uid & 0xFF);
+    if (f & 3) return;
+    if (lampResource_ == 0xFFFF || alarmTimer != 0) return;
+    const bool driver = seatUser[0] != -1 || playerDriving_;
+    if (!engineOn) { setHeadLights(false); return; }
+    if (driver) {
+        if (dead_) { setHeadLights(false); return; }
+        if (f & 0x7C) return;
+        setHeadLights(time - 0x14000u < 0xFFFF3000u);
+        return;
+    }
+    if (!dead_) return;
+    setHeadLights(false);
+}
+
+// cCar::StopAlarm: cVehicle::StopAlarm (+0x96C = 0), HeadLightsOn(false) and +0x948 bits 7 and 9 cleared
+// (0xFFFFFD7F: the left indicator and the hazards). A bike's is cVehicle::StopAlarm alone.
+void Vehicle::stopAlarm() {
+    alarmTimer = 0;
+    if (bike_) return;
+    setHeadLights(false);
+    indicators &= 2;
+    hazards = false;
+}
+
+// cCar::UpdateAlarm with the countdown t (+0x96C) running. Dead (+0x77 bit 2 clear): t to 0, then StopAlarm. Alive:
+// t - 1, then by the hotwire class (+0x944 & 0x3000): 1, the horn (event 0x46) and the hazards (+0x948 | 0x200)
+// when t & 0xF is 0; 2, the lights on while t bit 2 is set (the horn too when t & 7 is 0), off otherwise; 3, the
+// horn (event 0x50) every frame and the lights with t bit 1; 0, StopAlarm. StopAlarm again once t is 0.
+// Not ported: cAudioManager::StartDeadEffects(uid, false, t) for a dead class-3 car (it sets the audio entity's
+// +0xAC dead-effect state, which the port's sound does not keep).
+int Vehicle::updateAlarm() {
+    if (alarmTimer == 0) return 0;
+    if (dead_) {
+        alarmTimer = 0;
+        stopAlarm();
+        return 0;
+    }
+    const uint8_t t = (uint8_t)(alarmTimer - 1);
+    alarmTimer = t;
+    int horn = 0;
+    switch (hotwireClass) {
+    case 1:
+        if ((t & 0xF) == 0) { horn = 0x46; hazards = true; }
+        break;
+    case 2:
+        if (t & 4) {
+            setHeadLights(true);
+            if ((t & 7) == 0) horn = 0x46;
+        } else setHeadLights(false);
+        break;
+    case 3:
+        horn = 0x50;
+        setHeadLights((t & 2) != 0);
+        break;
+    default:
+        stopAlarm();
+        break;
+    }
+    if (alarmTimer == 0) stopAlarm();
+    return horn;
+}
+
 void Vehicle::tryToTriggerAlarm(bool fromHotwire) {
     if (!fromHotwire && alarmOnlyFromHotwire) return;
     if (engineOn) return;   // IsEngineRunning (vtable +0x420)
