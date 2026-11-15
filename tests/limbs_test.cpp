@@ -8,6 +8,7 @@
 #include "game.h"
 #include "random.h"
 #include <SDL.h>
+#include <cmath>
 #include <cstdio>
 
 struct PlayerTestAccess {
@@ -252,6 +253,28 @@ int main() {
         Limbs::spriteFrame(l, right, up, size);
         check(right[0] == 2896 && right[1] == -2896 && up[0] == 2896 && up[1] == 2896, "side 1 at 0x2000");
         check(size[0] == 0x999 && size[1] == -0x999, "side 1 flips the sprite (height -0x999)");
+    }
+
+    {   // RenderWorldScaleCamAligned's strip with Limbs::render's arguments: the arm sheet rect's (left, top) corner lies
+        // at pos + width x right - height x up, (right, top) at pos - width x right - height x up
+        Limbs::Limb l;
+        l.pos[0] = 0x1000; l.pos[1] = 0x2000; l.pos[2] = 0x3000;
+        l.vel[1] = 0x800;
+        int32_t right[3], up[3], size[2];
+        Limbs::spriteFrame(l, right, up, size);
+        const float p[3] = {l.pos[0] / 4096.f, l.pos[1] / 4096.f, l.pos[2] / 4096.f};
+        const float ax[3] = {right[0] / 4096.f, right[1] / 4096.f, right[2] / 4096.f};
+        const float ay[3] = {up[0] / 4096.f, up[1] / 4096.f, up[2] / 4096.f};
+        float q[4][3];
+        SheetSpriteCorners(p, ax, ay, size[0] / 4096.f, size[1] / 4096.f, q);
+        const float w = 0x999 / 4096.f, r = 2896 / 4096.f;
+        auto near = [](float a, float b) { return std::fabs(a - b) < 1e-4f; };
+        check(near(q[0][0], 1 + w * r + w * r) && near(q[0][1], 2 + w * r - w * r) && near(q[0][2], 3),
+              "the limb's rect (left, top) at pos + width x right - height x up");
+        check(near(q[2][0], 1 - w * r + w * r) && near(q[2][1], 2 - w * r - w * r),
+              "the limb's rect (right, top) at pos - width x right - height x up");
+        check(near(q[3][0], 1 - w * r - w * r) && near(q[3][1], 2 - w * r + w * r) && near(q[1][0], 1 + w * r - w * r),
+              "the bottom corners at + height x up");
     }
 
     reset(g);

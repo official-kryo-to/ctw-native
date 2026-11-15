@@ -139,6 +139,20 @@ int main() {
     MuzzleFlashes::Quad flash{};
     check(game.muzzleFlashes.quad(0, flash) && flash.centre[1] < 10 && flash.centre[2] == 2,
           "muzzle flash originates from the NPC two units above its feet");
+    {   // cMuzzleFlashes::RenderFlash's quad through RenderWorldScaleCamAligned: at angle 0 (right +x, forward +y) the
+        // flash sheet rect's (left, top) corner is at centre + width along +x - length along +y
+        MuzzleFlashes flashes;
+        const int32_t at[3] = {0x4000, 0x8000, 0x2000};
+        flashes.add(at, 0, 0, 0x1000);
+        MuzzleFlashes::Quad q{};
+        float corners[4][3];
+        const bool ok = flashes.quad(0, q);
+        SheetSpriteCorners(q.centre, q.right, q.forward, q.halfWidth, q.halfLength, corners);
+        check(ok && q.right[0] == 1.f && q.forward[1] == 1.f && corners[0][0] == q.centre[0] + q.halfWidth &&
+                  corners[0][1] == q.centre[1] - q.halfLength && corners[2][0] == q.centre[0] - q.halfWidth &&
+                  corners[3][1] == q.centre[1] + q.halfLength,
+              "the muzzle flash rect's left edge on +right, its top on -forward");
+    }
     Weapons_NpcFrame(game, cop, gun, true, 41);
     check(game.player.health == 120 && gun.ammo == 3, "fire held during native fire delay cannot shoot every tick");
     for (int i = 0; i < 2; ++i) Weapons_NpcFrame(game, cop, gun, true, 41);

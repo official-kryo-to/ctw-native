@@ -130,9 +130,7 @@ void Limbs::spriteFrame(const Limb& l, int32_t right[3], int32_t up[3], int32_t 
 // cSegregatedLimb::ManagedRender, through cLimbEffectRenderable::ManagedRender (the limb's vtable +0x270 while it
 // exists), in cEffectManager::Render's alpha-blended pass (cEffectRenderable::cEffectRenderable(false) leaves +0x11 clear:
 // blend 0x302 / 0x303, depth test on, no depth write, no culling): immsprite3d::RenderWorldScaleCamAligned(the sprite,
-// 0xFFFFFFFF, the frame, the limb's position, the half width and height, false: the effect sheet). Its first corner,
-// the sheet rect's top left, is at pos + width x right - height x up, which DrawSheetSprite puts at pos - sx x ax - sy x
-// ay: the width goes in negated.
+// 0xFFFFFFFF, the frame, the limb's position, the half width and height, false: the effect sheet).
 void Limbs::render() const {
     for (const Limb& l : limbs) {
         int32_t right[3], up[3], size[2];
@@ -140,6 +138,6 @@ void Limbs::render() const {
         const float p[3] = {l.pos[0] / 4096.f, l.pos[1] / 4096.f, l.pos[2] / 4096.f};
         const float ax[3] = {right[0] / 4096.f, right[1] / 4096.f, right[2] / 4096.f};
         const float ay[3] = {up[0] / 4096.f, up[1] / 4096.f, up[2] / 4096.f};
-        DrawSheetSprite(l.sprite, 0xFFFFFFFFu, p, ax, ay, -size[0] / 4096.f, size[1] / 4096.f, false);
+        DrawSheetSprite(l.sprite, 0xFFFFFFFFu, p, ax, ay, size[0] / 4096.f, size[1] / 4096.f, false);
     }
 }

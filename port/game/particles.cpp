@@ -1105,6 +1105,18 @@ void BloodEmitter::addParticle(const int32_t victim[3]) {   // cParticleEmitterB
     addFromData(tmpl_);
 }
 
+// RenderWorldScaleCamAligned's strip: R = -width x row 0 and U = height x row 1; the first vertex pos - U - R carries
+// the rect's (left, top), then pos + U - R (left, bottom), pos - U + R (right, top), pos + U + R (right, bottom)
+void SheetSpriteCorners(const float p[3], const float ax[3], const float ay[3], float sx, float sy, float out[4][3]) {
+    for (int k = 0; k < 3; ++k) {
+        const float r = -ax[k] * sx, u = ay[k] * sy;
+        out[0][k] = p[k] - u - r;
+        out[1][k] = p[k] + u - r;
+        out[2][k] = p[k] - u + r;
+        out[3][k] = p[k] + u + r;
+    }
+}
+
 void DrawSheetSprite(int sprite, uint32_t c, const float p[3], const float ax[3], const float ay[3], float sx, float sy,
                      bool additive) {
     int texture; uint16_t r[4];
@@ -1120,11 +1132,11 @@ void DrawSheetSprite(int sprite, uint32_t c, const float p[3], const float ax[3]
     glDisable(GL_LIGHTING);
     glDisable(GL_CULL_FACE);
     glColor4ub((GLubyte)(c & 0xFF), (GLubyte)(c >> 8 & 0xFF), (GLubyte)(c >> 16 & 0xFF), (GLubyte)(c >> 24));
-    glBegin(GL_QUADS);
-    glTexCoord2f(u0, v0); glVertex3f(p[0] - ax[0] * sx - ay[0] * sy, p[1] - ax[1] * sx - ay[1] * sy, p[2] - ax[2] * sx - ay[2] * sy);
-    glTexCoord2f(u1, v0); glVertex3f(p[0] + ax[0] * sx - ay[0] * sy, p[1] + ax[1] * sx - ay[1] * sy, p[2] + ax[2] * sx - ay[2] * sy);
-    glTexCoord2f(u1, v1); glVertex3f(p[0] + ax[0] * sx + ay[0] * sy, p[1] + ax[1] * sx + ay[1] * sy, p[2] + ax[2] * sx + ay[2] * sy);
-    glTexCoord2f(u0, v1); glVertex3f(p[0] - ax[0] * sx + ay[0] * sy, p[1] - ax[1] * sx + ay[1] * sy, p[2] - ax[2] * sx + ay[2] * sy);
+    float q[4][3];
+    SheetSpriteCorners(p, ax, ay, sx, sy, q);
+    const float uv[4][2] = {{u0, v0}, {u0, v1}, {u1, v0}, {u1, v1}};
+    glBegin(GL_TRIANGLE_STRIP);   // (AllocateVerts' primitive 5)
+    for (int i = 0; i < 4; ++i) { glTexCoord2f(uv[i][0], uv[i][1]); glVertex3f(q[i][0], q[i][1], q[i][2]); }
     glEnd();
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);

@@ -391,9 +391,7 @@ void MuzzleFlashes::render() {
     for (int i = 0; i < used_; ++i) {
         Quad q;
         if (!quad(i, q)) continue;
-        // RenderWorldScaleCamAligned puts the sprite rect's left edge on +right; DrawSheetSprite puts it on -ax
-        const float left[3] = {-q.right[0], -q.right[1], -q.right[2]};
-        DrawSheetSprite(3, 0xFFFFFFFFu, q.centre, left, q.forward, q.halfWidth, q.halfLength, true);
+        DrawSheetSprite(3, 0xFFFFFFFFu, q.centre, q.right, q.forward, q.halfWidth, q.halfLength, true);
     }
 }
 

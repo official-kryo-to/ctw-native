@@ -398,9 +398,14 @@ private:
 Particles& TheParticles();
 
 // immsprite3d::RenderWorldScale*: one rect of the sprite sheet as a quad centred on pos, spanning +-sx along ax and
-// +-sy along ay, colour 0xAABBGGRR (alpha blended, or GL_SRC_ALPHA/GL_ONE when additive; no depth write)
+// +-sy along ay, colour 0xAABBGGRR (alpha blended, or GL_SRC_ALPHA/GL_ONE when additive; no depth write). ax and ay
+// are the matrix rows 0 and 1, sx and sy the width and height the original passes: the rect's left edge lies on +ax,
+// its top on -ay (RenderWorldScaleCamAligned negates the width).
 void DrawSheetSprite(int sprite, uint32_t abgr, const float pos[3], const float ax[3], const float ay[3], float sx, float sy,
                      bool additive = false);
+// DrawSheetSprite's triangle strip: the corners carrying the rect's (left, top), (left, bottom), (right, top) and
+// (right, bottom), in that order
+void SheetSpriteCorners(const float pos[3], const float ax[3], const float ay[3], float sx, float sy, float out[4][3]);
 
 // cParticleEmitterBloodSpray: five drops (range 4, effect sprite 15) a chainsaw throws from its victim, removed once
 // the last is gone (+0x104 bit 5). AddParticle(dir) throws one dark red drop (colour 0x40D, size 0x333 growing 0x147,
