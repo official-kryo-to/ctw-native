@@ -364,14 +364,17 @@ private:
     bool init_ = false;
 };
 
-// cContrail (FXImpl::CreateContrail): a blue-white glow 6 x 1 drawn additively at the engine, and a wake
-// emitter fed every fourth frame with half a unit a frame along the contrail's direction
+// cContrail (FXImpl::CreateContrail): a blue-white glow drawn additively at the engine, lying flat (world x and y),
+// 1 wide and 6 long along world y, and a wake emitter fed every fourth frame with half a unit a frame along the
+// contrail's direction
 class Contrail {
 public:
     Contrail(const int32_t pos[3], const int32_t dir[3]);
     ~Contrail();
     void process(uint32_t frame);   // cContrail::Process
     void render(const WorldCamera& cam) const;   // cContrail::ManagedRender
+    // the glow's RenderWorldScaleCamAligned arguments: position, matrix rows 0 and 1, width and height
+    void spriteFrame(float pos[3], float row0[3], float row1[3], float size[2]) const;
 private:
     int32_t pos_[3];
     int16_t heading_;

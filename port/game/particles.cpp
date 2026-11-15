@@ -1232,9 +1232,24 @@ void Contrail::process(uint32_t frame) {
     wake_->addParticle(v);
 }
 
-void Contrail::render(const WorldCamera& cam) const {
-    const float p[3] = {pos_[0] / 4096.f, pos_[1] / 4096.f, pos_[2] / 4096.f};
-    DrawSheetSprite(0xE, 0xFFF8C8C8u, p, cam.right, cam.up, 6.f, 1.f, true);
+// cContrail::ManagedRender: blend 0x302 / 1 (additive), then immsprite3d::RenderWorldScaleCamAligned(0xE, 0xFFF8C8C8,
+// CMatrix43::MakeIdentity's matrix widened to tmtx4 (rows 0 and 1 world x and y: the glow lies flat), +0x50 (the
+// position), width 1.0, height 6.0 (long along world y), false: the effect sheet); then blend 0x302 / 0x303 again.
+// The camera plays no part (immsprite3d::gUseGlobal is set only inside cLightManager::Render).
+void Contrail::spriteFrame(float pos[3], float row0[3], float row1[3], float size[2]) const {
+    for (int k = 0; k < 3; ++k) {
+        pos[k] = pos_[k] / 4096.f;
+        row0[k] = k == 0 ? 1.f : 0.f;
+        row1[k] = k == 1 ? 1.f : 0.f;
+    }
+    size[0] = 0x1000 / 4096.f;
+    size[1] = 0x6000 / 4096.f;
+}
+
+void Contrail::render(const WorldCamera&) const {
+    float p[3], ax[3], ay[3], size[2];
+    spriteFrame(p, ax, ay, size);
+    DrawSheetSprite(0xE, 0xFFF8C8C8u, p, ax, ay, size[0], size[1], true);
 }
 
 // ============================================================================================== blood spray
