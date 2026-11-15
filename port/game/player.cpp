@@ -1111,14 +1111,11 @@ void Player::render(const PedSprites* sprites, const PedLight* light, const int3
     // cPed::Render hands a dead ped (+0x77 bit 2 clear) to cPed::RenderDead: the upper sprite, then the legs, both at
     // the ped's position along its facing (the sprite's rotation applied as for any sprite), each with the fade the
     // timer gives (Pedestrians::spriteFades). Not ported: the heights of a dead body in a cAnimation state whose poses
-    // the port does not keep (it draws those as a living ped); +0x391, which RenderDead sets for a body lying still
-    // (speed squared under 0x3FE66 on the ground or with +0x31B, palette +0x2AA not 0xF, the upper anim base x 0x113 +
-    // 24, 26, 134, 136 or 0xB0) for cPed::ManagedRender's immsprite3d 0xFF080068, which the port does not draw, and its
-    // clearing of +0x338 bit 10 at speed 0 (the port never sets it).
-    // Not ported: the cut, with its SetVelocity(0) (+0x338 bits 22 and 23, after nLimbs::CreateLimbs, not ported) and
-    // the legs hidden (bit 23): bit 21, which the port's cPed::CutPedInHalf does not set, draws the halves apart at
-    // angles from the ped's slot in gGamePoolManager's ped pool, (slot & 31) << 9 and << 11; the port's peds are a
-    // vector whose order is not the pool's.
+    // the port does not keep (it draws those as a living ped). (Its state, the still body's bleeding and the cut's legs
+    // and velocity, is Player::deadBodyStill's and Pedestrians::spriteFades'.)
+    // Not ported: the cut's drawing: bit 21 draws the halves apart at angles from the ped's slot in gGamePoolManager's
+    // ped pool, (slot & 31) << 9 and << 11 (the port's peds are a vector whose order is not the pool's), and no legs
+    // once they are off (bit 23).
     if (dead && poseHeights(sprites, camera, posed)) {
         sprites->draw(p, h, animUpper_, frameUpper_, palUpper, palUpper, posed[0] / 4096.f, posed[1] / 4096.f, light, flip_);
         sprites->draw(p, h, animLegs_, frameLegs_, palUpper, palLegs, posed[2] / 4096.f, posed[3] / 4096.f, light, flip_);
@@ -1151,6 +1148,24 @@ void Player::stepSpriteFade(int sprite, bool fading) {   // the sprite render's 
     uint8_t& a = spriteFade[sprite];
     if (fading) { if (a >= 2) a = a - 2 > 1 ? (uint8_t)(a - 2) : 1; }   // SUBS / B.CC, CSINC ..., HI
     else if (a <= 0x1E) a = (uint8_t)((a < 0x1D ? a : 0x1D) + 2);
+}
+
+// cPed::RenderDead, before it draws: a body out of the water (cEntity +0x64 bit 1) on the ground (+0x338 bit 9), its
+// speed squared >> 12 under 0x3FE66, its upper palette (+0x2AA) not 0xF and its upper sprite's animation (+0x38, the one
+// cPedSprite::Animate and SetFrame step: animUpper_) one of
+// the body set's (+0x220 x 0x113) + 24, 26, 134, 136 or 0xB0, lies still; at speed 0 (that shifted square 0 or less) it
+// stops bleeding (+0x338 bit 10 cleared).
+// Not ported: +0x391, which it sets for such a body, for cPed::ManagedRender's immsprite3d 0xFF080068 (the port does not
+// draw it); +0x31B, which lets a body off the ground pass the test too (the port has no field for it).
+void Player::deadBodyStill() {
+    if (inWater || !onGround_) return;
+    const int64_t square = (int64_t)vel[0] * vel[0] + (int64_t)vel[1] * vel[1] + (int64_t)vel[2] * vel[2];
+    const int32_t speed = (int32_t)((uint64_t)square >> 12);
+    if (speed >= 0x3FE66 || palUpper == 0xF) return;
+    const int base = bodySet * 0x113;
+    const int anim = animUpper_ & 0xFFFF;
+    if (anim != base + 24 && anim != base + 26 && anim != base + 134 && anim != base + 136 && anim != base + 0xB0) return;
+    if (speed <= 0) bleeding = false;
 }
 
 CtwCharacterPose Player::renderPose(const PedSprites* sprites, uint32_t id, int type, uint32_t flags, float alpha) const {

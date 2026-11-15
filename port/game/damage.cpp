@@ -142,11 +142,11 @@ struct Victim {
 // cPed::CutPedInHalf, for a kill whose +0x20 (the fatal eEffect) is set. Its ApplyDamageResponse is forced, and
 // cSimpleMover::AddOrder's thread 2 order replaces (cAITaskThread::AddPending's replace) the fall cPed::SetDead ordered:
 // the port's responses start at once, so the forced one takes over from the fall setHealth(0) began.
-// Not ported: the cut itself, +0x338 bit 21 (0x200000), which only cPed::RenderDead reads, to draw the two halves apart
-// at angles from the ped's slot in gGamePoolManager's ped pool (the port keeps no pool slots and has no RenderDead).
-// Not ported: nLimbs::CreateLimbs (cSegregatedLimb entities: limbs with their own physics and sprites, not in the port),
-// with the +0x338 bits it sets on success (0x400000 for the arms, 0xC00000 for all four) and the 0x500000 test that
-// follows (+0x338 |= 0x400, the upper sprite's +0x3A set).
+// The cut sets +0x338 bit 21 (Player::cut), which cPed::RenderDead reads (Pedestrians::spriteFades: the legs hidden
+// and the body stopped once the limbs are off). Then the limbs (nLimbs::CreateLimbs, Limbs::create): the direction is
+// sDamageInfo +0xC normalised, or the facing (+0x42) when it is zero, cut to cFixed<4,12>. On success the arms set
+// +0x338 bit 22 (0x400000), all four bits 22 and 23 (0xC00000). With bits 20 and 22 both set (0x500000) after it, the
+// ped bleeds (+0x338 |= 0x400) and the upper cPedSprite's +0x3A is 1.
 // Not ported: sDamageInfo +0x29's branch (+0x338 |= 0x400, +0x348 bit 7, the upper cPedSprite's +0x3A cleared): the
 // port's DamageInfo has no +0x29, which only cBaseExplosion +0xA5 sets (explosions.cpp).
 void cutPedInHalf(Game& g, const Victim& v, const DamageInfo& info) {
@@ -160,17 +160,29 @@ void cutPedInHalf(Game& g, const Victim& v, const DamageInfo& info) {
     if (blast) {
         if (!(Rand16Critical(0) & 1)) return;   // one blast kill in two cuts
     } else if (type != 2 && type != 12) return;  // the minigun and the chainsaw always cut
-    // (the limbs' direction, sDamageInfo +0xC normalised or the facing when it is zero, goes to CreateLimbs only)
-    if (blast) {
+    body.cut = true;
+    int32_t way[3] = {info.dir[0], info.dir[1], info.dir[2]};
+    if (way[0] || way[1] || way[2]) Normalise3(way);
+    else for (int k = 0; k < 3; ++k) way[k] = body.fwd[k];
+    const int16_t limbDir[3] = {(int16_t)way[0], (int16_t)way[1], (int16_t)way[2]};
+    if (blast) {   // (type 15 would come here too; the gate above lets no type 15 through)
         // CCollision::GetGround under the ped: off the water (surface 2) the limbs' roll ("gibs randomScope", Printf),
-        // Rand16Critical of max(0, 5 - (damage >> 6)) (5 for type 4, which does not come here), & 0xFFFF == 3
+        // Rand16Critical of max(0, 5 - (damage >> 6)) (5 for type 4, which does not come here): 3 throws all four
         const Collision::Ground ground = g.collision.ground(body.pos[0] / 4096.f, body.pos[1] / 4096.f, body.pos[2] / 4096.f);
         if (ground.surface != 2) {
             const int32_t scope = 5 - ((int32_t)info.damage >> 6);
-            Rand16Critical((uint32_t)std::max(scope, 0));
+            if ((Rand16Critical((uint32_t)std::max(scope, 0)) & 0xFFFF) == 3 &&
+                g.peds.limbs.create(body, v.ped->uid, 3, body.pos, limbDir)) {
+                body.armsOff = body.legsOff = true;
+            }
         }
     } else if (type == 12) {
-        Rand16Critical(0x1E);   // & 3 == 0: the arms (CreateLimbs(ped, 1, ...))
+        if (!(Rand16Critical(0x1E) & 3) && g.peds.limbs.create(body, v.ped->uid, 1, body.pos, limbDir))
+            body.armsOff = true;   // the arms
+    }
+    if (body.cuttable && body.armsOff) {   // (~+0x338 & 0x500000) == 0
+        body.bleeding = true;
+        body.upperParts = 1;
     }
 }
 

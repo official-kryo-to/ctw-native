@@ -147,6 +147,12 @@ public:
     // cPed +0x338 bit 20: a kill may cut the ped in half (cPed::CutPedInHalf). cPed::cPed sets it; Ped::SetAllowCutInHalf
     // clears it, called by cAmbDealer::Create and hesa04's cLeader::MakeLeader only, which the port does not have.
     bool cuttable = true;
+    // cPed::CutPedInHalf's +0x338 bits: 21 the cut (only cPed::RenderDead reads it), 22 the arms thrown off and 23 the
+    // legs too (nLimbs::CreateLimbs), 10 bleeding (a drop a frame in cPed::Process)
+    bool cut = false, armsOff = false, legsOff = false, bleeding = false;
+    // the upper cPedSprite's +0x3A: 0xFF from cPedSprite::cPedSprite; CutPedInHalf sets 1 once the arms are off
+    uint8_t upperParts = 0xFF;
+    void deadBodyStill();   // cPed::RenderDead's test of a body lying still: it stops bleeding at speed 0
     class BloodSprayEmitter* bloodSpray = nullptr;   // cPed +0x388: its cParticleEmitterBloodSpray (a weak pointer)
     bool dead = false;
     bool invulnerable = false;   // PC: a mod's puppet (another player's character) ignores damage and knockdowns here

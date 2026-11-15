@@ -49,6 +49,7 @@
 // fallback, the roll's facing quadrants, target-blocked/contact detours and combat. Being run over knocks a ped
 // down; central impacts above 25 units/s kill an NPC, while slower damaging hits allow recovery.
 #pragma once
+#include "limbs.h"
 #include "player.h"
 #include "traffic.h"
 #include "weapons.h"
@@ -232,6 +233,7 @@ public:
         } enforcer;
     };
     std::vector<Ped> peds;
+    Limbs limbs;                     // cSegregatedLimb: the arms and legs cPed::CutPedInHalf throws off
     int maxPeds = 0;
     float densityScale = 1.f;        // PC mod API: scales the target population; 1 = the original
 
