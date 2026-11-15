@@ -162,12 +162,14 @@ void SinkingCar::hitScreen(int x, int y) {
     if (playSfx) playSfx(sfx, 0x7F);
 }
 
-void SinkingCar::press(float x, float y, int W, int H) {   // cSinkingCarApp::OnPress (the app's 1024 x 768)
-    if (!active_ || state_ != 2 || W <= 0 || H <= 0) return;
-    hitScreen((int)(x * 1024.f / W), (int)(y * 768.f / H));
-    if (hits_ >= needed_) {
-        if (fade) fade(true, 2);
-        ++state_;
+// cSinkingCarApp::OnPress: a touch coming down on the app, in its 1024 x 768 (the tank, style 5, is not ported)
+void SinkingCar::AppWindow::onPress(const Gui::OnClickParams& p) {
+    Gui::ContainerWnd::onPress(p);
+    if (car.state_ != 2) return;
+    car.hitScreen(p.x, p.y);
+    if (car.hits_ >= car.needed_) {
+        if (car.fade) car.fade(true, 2);   // the player's cScreenFade::FadeOut(2, true, false)
+        ++car.state_;
     }
 }
 

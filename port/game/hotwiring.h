@@ -63,6 +63,7 @@ public:
     void click(int x, int y, int W, int H);           // a tap (the exit button)
     void quit() { if (active_ && !finished_) finish(false, true); }   // OnExitButtonPress
     int state() const { return state_; }
+    int orthoMode() const { return ortho_; }   // cPdaApp +0x128
     std::function<void(int sample, int volume)> playSfx;
     // the timer ran out (cHotWiringApp::Process: TryToTriggerAlarm, the engine off); it then finishes as hotwired
     std::function<void()> timedOut;

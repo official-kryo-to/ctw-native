@@ -41,6 +41,7 @@
 #include "sequence.h"
 #include "comicscreen.h"
 #include "sinkingcar.h"
+#include "guitouch.h"
 #include "devmenu.h"
 #include "hotwiring.h"
 #include "doors.h"
@@ -305,6 +306,8 @@ public:
     // HUDText::DisplayWinLose ("MISSION PASSED" / "MISSION FAILED") as the mission's end shows it
     void showWinLose(const std::u16string& text, int frames);
     SinkingCar sinkingCar;               // the sinking-car minigame (cSinkingCarApp), over everything while it runs
+    TouchScreen touchScreen;             // gTouchScreen: the left mouse button is its pointer 1
+    bool touchPointerDown = false;       // (the pointer's button as UpdateTouch saw it last frame)
     // cGenericPlayerMiniGameTask for the sinking car: the app with the game's sound, fade and splash; drowned, the
     // player dies (cSinkingCarApp::Process state 5). done(escaped) runs after SetFinished.
     bool startSinkingCar(int style, std::function<void(bool escaped)> done = nullptr);

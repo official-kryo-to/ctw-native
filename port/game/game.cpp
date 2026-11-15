@@ -1566,6 +1566,24 @@ void Game::tick() {
     }
     // RefreshSprite's typing: in a cutscene at cutSceneScale (2 on a screen 1501 or more wide), else 1.5
     HudText::UpdatePrinting(cutscene ? (OS_ScreenGetWidth() >= 0x5DD ? 2.f : 1.5f) : 1.5f);
+    {   // UpdateTouch: the left mouse button as pointer 1 (2 down this frame, or a click the host saw; 3 held; 0 up
+        // this frame; 1 up), at its place in the running app's space (TransformTouches); then cGame::Process's
+        // gFrontendFrameCounter and cTouchScreen::Update, and the PDA's touch step for the app on the window layer.
+        // Not ported: the skip of the update while cGame +0x10 is 2 (a game state the port has not)
+        // Not ported: the time demo's touch screen (gTimeDemoTouch) and cGestureManager::Update (no gestures here)
+        // Not ported: UseKeyboard's skip of the pointers (the mouse is always the touch here)
+        int mx, my;
+        Host_GetMouse(&mx, &my);
+        const bool down = Host_MouseDown(0) || Plugins_HostApi().mouse_clicked(0) != 0;
+        const int state = down ? (touchPointerDown ? 3 : 2) : (touchPointerDown ? 0 : 1);
+        touchPointerDown = down;
+        const int ortho = sinkingCar.active() ? 4 : hotwiring.active() ? hotwiring.orthoMode() : -1;   // cPdaApp +0x128
+        if (TransformTouch(ortho, (int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight(), mx, my))
+            touchScreen.pointer(1, state, mx, my);
+        ++touchScreen.frontendFrame;
+        touchScreen.update();
+        Gui::PdaProcessInput(touchScreen, sinkingCar.window());
+    }
     sinkingCar.process(frame);
     updateHotwire();
     hotwiring.process(frame, world.timeCycle().time() / 4096.f);
@@ -2043,12 +2061,7 @@ void Game::render(int W, int H) {
             if (Plugins_HostApi().mouse_clicked(0)) hotwiring.click(mx, my, W, H);
         }
     }
-    if (sinkingCar.active()) {   // the minigame's panel over the world; a tap is its OnPress
-        sinkingCar.render(W, H);
-        int mx, my;
-        Host_GetMouse(&mx, &my);
-        if (!pauseOpen && Plugins_HostApi().mouse_clicked(0)) sinkingCar.press((float)mx, (float)my, W, H);
-    }
+    if (sinkingCar.active()) sinkingCar.render(W, H);   // the minigame's panel over the world
     renderMissionHud(W, H);     // the screen fade and the objective line
 
     Hud_Begin(W, H);

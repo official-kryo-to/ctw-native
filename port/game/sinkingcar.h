@@ -27,6 +27,7 @@
 // transition (cPdaApp::ProcessMinigameIntro slides the app's window in from SetTransitionOffset's (-1800, -1800)).
 #pragma once
 #include "gfx/spriteset.h"
+#include "guiwnd.h"
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -34,6 +35,9 @@
 
 class SinkingCar {
 public:
+    SinkingCar() = default;
+    SinkingCar(const SinkingCar&) = delete;   // (its window points back at it)
+    SinkingCar& operator=(const SinkingCar&) = delete;
     // cSinkingCarApp::Init for an eSinkingVehicleStyle (0..3: the player's vehicle info +0x8E >> 13, 0 on foot; 5, the
     // tank, is not ported). done(true) when the player is out (SetFinished after a smashed window), done(false) when
     // they drowned.
@@ -42,7 +46,9 @@ public:
     bool active() const { return active_; }
     int hudBottom() const { return 0x1AC; } // Init stores this app HUD boundary at +0x188 before displaying help.
     void process(uint32_t frame);                 // cSinkingCarApp::Process, once per 30 Hz frame
-    void press(float x, float y, int W, int H);   // OnPress: a tap at window pixels
+    // the app's window (cPdaApp: a container at (0, 0), 1024 x 768, 0x40 children) while it runs: the touches reach
+    // its OnPress through Gui::PdaProcessInput
+    Gui::ContainerWnd* window() { return active_ ? &window_ : nullptr; }
     void shoulder(int which);                     // ProcessController: L (0) and R (1) pressed in turn
     void render(int W, int H) const;
     int state() const { return state_; }          // +0x19C: 2 playing, 3/4 escaping, 5 drowning
@@ -54,6 +60,15 @@ public:
     std::function<void()> splash;                          // Explosion::AddExplosion(type 8) at the player's car
 
 private:
+    friend struct SinkingCarTestAccess;
+    struct AppWindow : Gui::ContainerWnd {
+        explicit AppWindow(SinkingCar& car) : Gui::ContainerWnd(nullptr, 0, 0, 0x400, 0x300, 0x40), car(car) {}
+        void onPress(const Gui::OnClickParams& p) override;   // cSinkingCarApp::OnPress
+        // Not ported: cSinkingCarApp::OnDragStart, OnDrag and OnDragEnd past cWnd's (the tank's turret, style 5, +0x1A0
+        // and +0x1C8: the port has no sinking tank; for a car they do no more than cWnd's)
+        SinkingCar& car;
+    };
+    AppWindow window_{*this};
     struct Bubble {   // Gui::cSinkingCarBubble, in 20.12 like the original
         bool on = false;
         int32_t base[2] = {0, 0}, off[2] = {0, 0}, vel[2] = {0, 0};
