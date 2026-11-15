@@ -79,10 +79,12 @@ bool Limbs::create(const Player& ped, uint32_t uid, int parts, const int32_t pos
 // +0x77 bit 2 clear, prints "Limb due to be deleted!": the port erases it at once.)
 // (Its +0xA0 cParticleEmitterBloodSpray, ClassId 0x3E, sprayed back along the flight on even frames, is never set:
 // only cPed::Damage makes a cParticleEmitterBloodSpray, for the ped's +0x388.)
-// Not ported: the landing's splat (cParticleEmitterSplat::cParticleEmitterSplat at the limb, 0x199 up and back along
-// its flight, normalised beyond 0x28000 squared, sprite 0x40D size 0x800, 0x118 bytes of gGamePoolManager's particle
-// pool), an emitter the port does not have (port/game/particles, outside this change). (Its Printf, "Blooooood!", is
-// the original's debug output.)
+// (On landing the original makes a cParticleEmitterSplat bound to the limb, 0x199 up and back along its flight
+// (normalised beyond 0x28000 squared), colour 0x40D, size 0x800, in 0x118 bytes of gGamePoolManager's pool 6, and
+// prints "Blooooood!" (debug output). Nothing draws that emitter: its ManagedRender, the vtable +0x280 slot the
+// particle renderable calls, is a lone RET, and its Render (+0x40) branches to the base emitter's Render, another lone
+// RET. Its one effect is the pool slot it holds until its particle dies, and the port's Particles keep no pools: the
+// port makes no emitter here.)
 void Limbs::process(Game& g) {
     for (Limb& l : limbs) {
         if (l.pos[2] >= 0x401) {

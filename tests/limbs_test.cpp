@@ -103,8 +103,11 @@ int main() {
         check(l.pos[0] == origin[0] + fx && l.pos[1] == origin[1] + 0x733 && l.pos[2] == 0x4000 + 0xCCD,
               "and moves by the new velocity");
         int frames = 1;
+        const int emitters = TheParticles().emitterCount();
         while (l.pos[2] != 0x333 && frames < 100) { g.peds.limbs.process(g); ++frames; }
         check(frames == 13 && l.pos[2] == 0x333, "it lands at 0x333 on its 13th frame");
+        check(TheParticles().emitterCount() == emitters,
+              "the landing adds no emitter: the original's splat (pool 6) draws nothing");
         const int32_t x = l.pos[0], y = l.pos[1];
         for (int i = 0; i < 200; ++i) { ++g.frame; g.peds.limbs.process(g); }
         check(g.peds.limbs.limbs.size() == 1 && l.pos[0] == x && l.pos[1] == y && l.pos[2] == 0x333,
