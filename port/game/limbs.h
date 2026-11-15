@@ -32,6 +32,10 @@ public:
     // False when the pool has one limb or none left.
     bool create(const Player& ped, uint32_t uid, int parts, const int32_t pos[3], const int16_t dir[3]);
     void process(Game& g);   // cSegregatedLimb::Process for each limb, once a frame
+    void render() const;     // cSegregatedLimb::ManagedRender for each limb
+    // ManagedRender's sprite frame: its right and up axes (Q12, normalised as RenderWorldScaleCamAligned does) and its
+    // half width and height (Q12; the height is negative for side 1, the sprite flipped)
+    static void spriteFrame(const Limb& l, int32_t right[3], int32_t up[3], int32_t size[2]);
 
 private:
     void add(const Player& ped, uint32_t uid, int part, const int32_t pos[3], const int16_t vel[3], bool side);

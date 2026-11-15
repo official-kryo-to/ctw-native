@@ -238,6 +238,22 @@ int main() {
         check(!s.body.bleeding, "a fallen body lying still stops bleeding");
     }
 
+    {   // cSegregatedLimb::ManagedRender's frame: a limb flying north (ATan2(-0, 0x800) = 0) lies at 0x6000 on side 0,
+        // its axes (s, -c) and (c, s) at 135 degrees, normalised; side 1 a quarter back, its sprite flipped
+        Limbs::Limb l;
+        l.vel[0] = 0;
+        l.vel[1] = 0x800;
+        int32_t right[3], up[3], size[2];
+        Limbs::spriteFrame(l, right, up, size);
+        check(right[0] == 2896 && right[1] == 2896 && right[2] == 0, "side 0: right is (s, -c) of 0x6000");
+        check(up[0] == -2896 && up[1] == 2896 && up[2] == 0, "side 0: up is (c, s)");
+        check(size[0] == 0x999 && size[1] == 0x999, "half width and height 0x999");
+        l.side = true;
+        Limbs::spriteFrame(l, right, up, size);
+        check(right[0] == 2896 && right[1] == -2896 && up[0] == 2896 && up[1] == 2896, "side 1 at 0x2000");
+        check(size[0] == 0x999 && size[1] == -0x999, "side 1 flips the sprite (height -0x999)");
+    }
+
     reset(g);
     if (failures) std::fprintf(stderr, "limbs test: %d failures\n", failures);
     else std::printf("limbs: all checks passed\n");

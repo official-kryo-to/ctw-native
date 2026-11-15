@@ -1158,6 +1158,9 @@ bool Pedestrians::vehicleAbove(const Game& g, const Player& body) {
 
 void Pedestrians::render(const PedSprites* sprites, const PedLight* light, float alpha,
                          const std::vector<Vehicle>* cars, const int32_t* camera) const {
+    // the limbs (cSegregatedLimb::ManagedRender, cEffectManager::Render's alpha pass), after the port's other effects
+    // (Game::render draws TheParticles, the fires and the pickups just before) and with the depth test on
+    limbs.render();
     for (const Ped& p : peds) {
         if (p.body.hidden) continue;
         auto pose=p.body.renderPose(sprites,p.uid,p.type,p.body.dead ? CTW_CHARACTER_DEAD : 0,alpha);

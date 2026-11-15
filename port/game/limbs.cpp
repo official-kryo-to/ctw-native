@@ -2,9 +2,19 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "limbs.h"
+#include "fixedmath.h"
 #include "game.h"
+#include "particles.h"
 #include "random.h"
 #include <algorithm>
+#include <cmath>
+
+namespace {
+int fastsin(int a) { return (int)(sinf((float)a * 9.587378e-05f) * 4096.f); }
+int atan2Turn(int32_t y, int32_t x) {   // ATan2(cFixed, cFixed): atan2f x 10430 (FCVTZS), clamped to a short
+    return std::clamp((int)(atan2f((float)y, (float)x) * 10430.f), -0x8000, 0x7FFF);
+}
+}
 
 // cSegregatedLimb::cSegregatedLimb(ped, part, pos, vel, unused, side). The velocity's z is pushed down to -0x333 when
 // it is under 0x199 either way (the unsigned 16-bit compare of its magnitude). Its sprite (+0x98): 0x17 for an arm
@@ -95,4 +105,41 @@ void Limbs::process(Game& g) {
         }
     }
     limbs.erase(std::remove_if(limbs.begin(), limbs.end(), [](const Limb& l) { return l.life == 0; }), limbs.end());
+}
+
+// cSegregatedLimb::ManagedRender's frame: the angle ATan2(-vx, vy), a quarter more for side 0, and 0x2000, cut to a
+// short; its fastsin s and cosine c (fastsin of the angle + 0x4000, not cut) make the matrix's rows (s, -c, 0) and
+// (c, s, 0), each << 12, which immsprite3d::RenderWorldScaleCamAligned sign-extends from 28 bits and normalises
+// (immsprite3d::gUseGlobal, the camera's axes, is only set inside cLightManager::Render). Half width 0x999, half height
+// 0x999, or -0x999 for side 1.
+void Limbs::spriteFrame(const Limb& l, int32_t right[3], int32_t up[3], int32_t size[2]) {
+    const int a = (int16_t)(atan2Turn(-(int32_t)l.vel[0], l.vel[1]) + (l.side ? 0 : 0x4000) + 0x2000);
+    const int32_t s = fastsin(a) * 0x1000, c = fastsin(a + 0x4000) * 0x1000;
+    right[0] = s; right[1] = -c; right[2] = 0;
+    up[0] = c; up[1] = s; up[2] = 0;
+    for (int k = 0; k < 3; ++k) {   // SHL 4 / SSHR 4
+        right[k] = (int32_t)((uint32_t)right[k] << 4) >> 4;
+        up[k] = (int32_t)((uint32_t)up[k] << 4) >> 4;
+    }
+    Normalise3(right);
+    Normalise3(up);
+    size[0] = 0x999;
+    size[1] = l.side ? -0x999 : 0x999;
+}
+
+// cSegregatedLimb::ManagedRender, through cLimbEffectRenderable::ManagedRender (the limb's vtable +0x270 while it
+// exists), in cEffectManager::Render's alpha-blended pass (cEffectRenderable::cEffectRenderable(false) leaves +0x11 clear:
+// blend 0x302 / 0x303, depth test on, no depth write, no culling): immsprite3d::RenderWorldScaleCamAligned(the sprite,
+// 0xFFFFFFFF, the frame, the limb's position, the half width and height, false: the effect sheet). Its first corner,
+// the sheet rect's top left, is at pos + width x right - height x up, which DrawSheetSprite puts at pos - sx x ax - sy x
+// ay: the width goes in negated.
+void Limbs::render() const {
+    for (const Limb& l : limbs) {
+        int32_t right[3], up[3], size[2];
+        spriteFrame(l, right, up, size);
+        const float p[3] = {l.pos[0] / 4096.f, l.pos[1] / 4096.f, l.pos[2] / 4096.f};
+        const float ax[3] = {right[0] / 4096.f, right[1] / 4096.f, right[2] / 4096.f};
+        const float ay[3] = {up[0] / 4096.f, up[1] / 4096.f, up[2] / 4096.f};
+        DrawSheetSprite(l.sprite, 0xFFFFFFFFu, p, ax, ay, -size[0] / 4096.f, size[1] / 4096.f, false);
+    }
 }

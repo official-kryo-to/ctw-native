@@ -49,9 +49,10 @@ public:
     int advanceOneFrame(int anim, int frame) const; // native 0x89a468 frame step, independent of animation rate
 
     // Draws one sprite (all layers of `anim` at `frame` (24.8)) at the feet position, facing heading
-    // (radians, 0 = +y), with palettes `palA` (first layers, higher) and `palB` (the rest).
+    // (radians, 0 = +y), with palettes `palA` (first layers, higher) and `palB` (the rest). parts: the cPedSprite's
+    // +0x3A (as the cPedSprite's render reads it): 1 draws every layer with palA at zA, 0 none of the first layers, others as said.
     void draw(const float pos[3], float heading, int anim, int frame, int palA, int palB, float zA, float zB,
-              const PedLight* light = nullptr, bool flip = false) const;
+              const PedLight* light = nullptr, bool flip = false, int parts = 0xFF) const;
     // cPedSprite::AnimateHelper for one-shot animations: true once the last frame has been reached
     bool advanceOneShot(int anim, int& frame, int step) const;
 

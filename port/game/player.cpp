@@ -1039,7 +1039,7 @@ void Player::renderRiding(const PedSprites* sprites, const PedLight* light, cons
     float h = -spriteAngle * 3.14159265f / 32768.f;
     float pl[3] = {legs[0] / 4096.f, legs[1] / 4096.f, legs[2] / 4096.f}, pu[3] = {upper[0] / 4096.f, upper[1] / 4096.f, upper[2] / 4096.f};
     sprites->draw(pl, h, animLegs_, frameLegs_, palUpper, palLegs, 0.5f, 0.2998f, light, flip_);
-    sprites->draw(pu, h, animUpper_, frameUpper_, palUpper, palUpper, 1.0f, 0.75f, light, flip_);
+    sprites->draw(pu, h, animUpper_, frameUpper_, palUpper, palUpper, 1.0f, 0.75f, light, flip_, upperParts);
     glDisable(GL_ALPHA_TEST);
     glDisable(GL_BLEND);
     glDisable(GL_TEXTURE_2D);
@@ -1113,12 +1113,16 @@ void Player::render(const PedSprites* sprites, const PedLight* light, const int3
     // timer gives (Pedestrians::spriteFades). Not ported: the heights of a dead body in a cAnimation state whose poses
     // the port does not keep (it draws those as a living ped). (Its state, the still body's bleeding and the cut's legs
     // and velocity, is Player::deadBodyStill's and Pedestrians::spriteFades'.)
-    // Not ported: the cut's drawing: bit 21 draws the halves apart at angles from the ped's slot in gGamePoolManager's
-    // ped pool, (slot & 31) << 9 and << 11 (the port's peds are a vector whose order is not the pool's), and no legs
-    // once they are off (bit 23).
+    // A cut body (bit 21, out of the water: +0x64 bit 1 skips the test) draws no legs once they are off (bit 23). The
+    // upper sprite draws by its +0x3A (upperParts) wherever it is drawn (cPedSprite's render reads it).
+    // Not ported: where the cut body's halves are drawn: apart at angles from the ped's slot in gGamePoolManager's
+    // ped pool, (slot & 31) << 9 and << 11 (the port's peds are a vector whose order is not the pool's).
+    const bool noLegs = dead && !inWater && cut && legsOff;
     if (dead && poseHeights(sprites, camera, posed)) {
-        sprites->draw(p, h, animUpper_, frameUpper_, palUpper, palUpper, posed[0] / 4096.f, posed[1] / 4096.f, light, flip_);
-        sprites->draw(p, h, animLegs_, frameLegs_, palUpper, palLegs, posed[2] / 4096.f, posed[3] / 4096.f, light, flip_);
+        sprites->draw(p, h, animUpper_, frameUpper_, palUpper, palUpper, posed[0] / 4096.f, posed[1] / 4096.f, light, flip_,
+                      upperParts);
+        if (!noLegs)
+            sprites->draw(p, h, animLegs_, frameLegs_, palUpper, palLegs, posed[2] / 4096.f, posed[3] / 4096.f, light, flip_);
         glDisable(GL_ALPHA_TEST);
         glDisable(GL_BLEND);
         glDisable(GL_TEXTURE_2D);
@@ -1126,7 +1130,8 @@ void Player::render(const PedSprites* sprites, const PedLight* light, const int3
     }
     if (inWater && !reacting()) {   // AnimateSwimCycle's SetPose(5, 5): cPedSprite's mZPositions pose 5
         sprites->draw(p, h, animLegs_, frameLegs_, palUpper, palLegs, 0x1800 / 4096.f, 0x1800 / 4096.f, light, flip_);
-        sprites->draw(p, h, animUpper_, frameUpper_, palUpper, palUpper, 0x1B33 / 4096.f, 0x1800 / 4096.f, light, flip_);
+        sprites->draw(p, h, animUpper_, frameUpper_, palUpper, palUpper, 0x1B33 / 4096.f, 0x1800 / 4096.f, light, flip_,
+                      upperParts);
         glDisable(GL_ALPHA_TEST);
         glDisable(GL_BLEND);
         glDisable(GL_TEXTURE_2D);
@@ -1136,9 +1141,9 @@ void Player::render(const PedSprites* sprites, const PedLight* light, const int3
     // state 2 and the states 27 to 30: the cAnimation's poses
     if (poseHeights(sprites, camera, posed))
         for (int i = 0; i < 4; ++i) z[i] = posed[i] / 4096.f;
-    sprites->draw(p, h, animLegs_, frameLegs_, palUpper, palLegs, z[2], z[3], light, flip_);
+    if (!noLegs) sprites->draw(p, h, animLegs_, frameLegs_, palUpper, palLegs, z[2], z[3], light, flip_);
     const float hu = upperAim && !lowUpper ? atan2f((float)-fireDir[0], (float)fireDir[1]) : h;
-    sprites->draw(p, hu, animUpper_, frameUpper_, palUpper, palUpper, z[0], z[1], light, flip_);
+    sprites->draw(p, hu, animUpper_, frameUpper_, palUpper, palUpper, z[0], z[1], light, flip_, upperParts);
     glDisable(GL_ALPHA_TEST);
     glDisable(GL_BLEND);
     glDisable(GL_TEXTURE_2D);
