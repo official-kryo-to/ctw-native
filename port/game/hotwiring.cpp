@@ -123,6 +123,7 @@ bool HotWiring::start(const std::string& dataDir, int hotwireClass, bool showTim
     arrows_[1] = {2, kWinder.x, kWinder.y, false, 1, 0, 6};
     revCounter_ = {9, 0x42D - 0x19F, 0x335 - 0x172, false, 1, 0, 5};
     exit_ = {93, kExitX, kExitY, true, 0, 0, 0};
+    addExitButton();
     exitAlpha_ = 0;
     wind_ = StrokeWinding{};
     turn_ = StrokeValue{};
@@ -196,11 +197,19 @@ void HotWiring::touch(bool down, int x, int y, int W, int H) {
     touchDown_ = down;
 }
 
-void HotWiring::click(int x, int y, int W, int H) {   // the exit button's window (84 x 84 about its centre)
-    if (!active_ || finished_ || W <= 0 || H <= 0) return;
-    float ax, ay;
-    toApp(x, y, W, H, ax, ay);
-    if (ax >= exitX_ - 42 && ax < exitX_ + 42 && ay >= exitY_ - 42 && ay < exitY_ + 42) finish(false, true);   // OnExitButtonPress
+// AddMinigameExitButton's sprite window at (x - 0x2A, y - 0x2A), 0x54 x 0x54, in the app's first free slot; a tap
+// released on it (cWnd::OnClick) calls OnExitButtonPress
+void HotWiring::addExitButton() {
+    exitWnd_.x = (int)exitX_ - 0x2A;
+    exitWnd_.y = (int)exitY_ - 0x2A;
+    exitWnd_.setMessageCallback(Gui::MsgClick, [this](const Gui::MessageParams&) { onExitButtonPress(); });
+    app_.children[0] = &exitWnd_;
+}
+
+// the help goes (HUDImpl::DeleteCurrentHelp); a running app finishes, given up (+0x753); +0x750 finished
+void HotWiring::onExitButtonPress() {
+    if (hud) hud->deleteCurrentHelp();
+    if (!finished_) finish(false, true);
 }
 
 void HotWiring::finish(bool success, bool quit) {
@@ -223,7 +232,11 @@ void HotWiring::process(uint32_t frame, float timeOfDay) {
     (void)frame;
     if (!active_ || finished_) return;
     // the intro (state 1) until it is done; the 2-frame input delay after it is not ported (see the header)
-    if (pdaState_ == 1 && transition_.step()) pdaState_ = 2;
+    if (pdaState_ == 1) {
+        if (transition_.step()) pdaState_ = 2;
+        app_.x = transition_.cur[0];   // (cContainerWnd::SetPosition: the app's window moves with it)
+        app_.y = transition_.cur[1];
+    }
     // the help text, once: the original's DisplayHelp(text, 0, 0, false, true, false, true, null, 2, 3). Its
     // justifications are not used by the port's HUD, and its brief entry is not ported (see the header)
     if (!helpShown_ && !help_.empty()) {
@@ -564,6 +577,7 @@ bool HotWiring::startHard(const std::vector<uint8_t>& backgrounds) {
     exitX_ = 0x29E;
     exitY_ = 0x348 - 448;
     exit_ = {93, exitX_, exitY_, true, 0, 0, 0};
+    addExitButton();
     exitAlpha_ = 0;
     epilogue_ = false;
     state_ = 0;
@@ -848,6 +862,7 @@ bool HotWiring::startMedium(const std::vector<uint8_t>& backgrounds) {
     exitX_ = 0x16D + 0x26;
     exitY_ = 0x2D6;
     exit_ = {93, exitX_, exitY_, true, 0, 0, 0};
+    addExitButton();
     exitAlpha_ = 0;
     epilogue_ = false;
     state_ = 0;

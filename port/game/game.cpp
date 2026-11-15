@@ -1582,7 +1582,9 @@ void Game::tick() {
             touchScreen.pointer(1, state, mx, my);
         ++touchScreen.frontendFrame;
         touchScreen.update();
-        Gui::PdaProcessInput(touchScreen, sinkingCar.window());
+        Gui::ContainerWnd* app = sinkingCar.window();
+        if (!app) app = hotwiring.window();
+        Gui::PdaProcessInput(touchScreen, app);
     }
     sinkingCar.process(frame);
     updateHotwire();
@@ -2058,7 +2060,6 @@ void Game::render(int W, int H) {
         Host_GetMouse(&mx, &my);
         if (!pauseOpen) {
             hotwiring.touch(Host_MouseDown(0), mx, my, W, H);
-            if (Plugins_HostApi().mouse_clicked(0)) hotwiring.click(mx, my, W, H);
         }
     }
     if (sinkingCar.active()) sinkingCar.render(W, H);   // the minigame's panel over the world

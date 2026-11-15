@@ -45,6 +45,7 @@
 #include "stroke.h"
 #include "gfx/spriteset.h"
 #include "hudtext.h"
+#include "guiwnd.h"
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -52,6 +53,9 @@
 
 class HotWiring {
 public:
+    HotWiring() = default;
+    HotWiring(const HotWiring&) = delete;   // (its windows point at it)
+    HotWiring& operator=(const HotWiring&) = delete;
     // cHotWiringApp::Init for a hotwire class (1 to 3: false for the others). done(success, quit).
     bool start(const std::string& dataDir, int hotwireClass, bool showTimer, std::function<void(bool success, bool quit)> done);
     void stop();
@@ -60,7 +64,9 @@ public:
     void render(int W, int H) const;
     // the mouse as cTouchScreen's touch: held, released, at window pixels
     void touch(bool down, int x, int y, int W, int H);
-    void click(int x, int y, int W, int H);           // a tap (the exit button)
+    // the app's window (cPdaApp: a container at the transition's offset, 1024 x 768, 0x40 children) with the exit
+    // button's, once the intro is done (the PDA's input waits for the app's state 2, +0x138), until it finishes
+    Gui::ContainerWnd* window() { return active_ && !finished_ && pdaState_ == 2 ? &app_ : nullptr; }
     void quit() { if (active_ && !finished_) finish(false, true); }   // OnExitButtonPress
     int state() const { return state_; }
     int orthoMode() const { return ortho_; }   // cPdaApp +0x128
@@ -99,6 +105,9 @@ private:
     void winding(int sprite);                 // states 2..4: the turn and its arrow
     void ratchet();
     void finish(bool success, bool quit);
+    // AddMinigameExitButton's window: 84 x 84 about (exitX_, exitY_), its click (message 0) OnExitButtonPress
+    void addExitButton();
+    void onExitButtonPress();   // cHotWiringApp::OnExitButtonPress
     // MiniGameTimerBar::Render(ox, oy) (RenderPostBGPreSprites, layer 5 with the transition's offset)
     void drawTimer(int ox, int oy, int W, int H) const;
 
@@ -134,6 +143,8 @@ private:
     bool nubOver(float px, float py) const;              // CableNub::IsOver
     int mode_ = 1;                             // +0x748: the hotwire class
     float exitX_ = 0, exitY_ = 0;              // AddMinigameExitButton's place
+    Gui::ContainerWnd app_{nullptr, 0, 0, 0x400, 0x300, 0x40};   // the app's window (cContainerWnd)
+    Gui::Wnd exitWnd_{&app_, 0, 0, 0x54, 0x54};                  // the exit button's cSpriteWindow (cPdaApp +0x124)
     int timerLayer_ = 5;                       // +0x72C: the layer the timer bar is drawn in
     bool timerUp_ = false;                     // MiniGameTimerBar_BottomToTop instead of _LeftToRight
     int hardState_ = 0;                        // +0x4B8

@@ -2,8 +2,9 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 // The GUI's touch input on synthetic touches: cTouchScreen's frames (taps, drags, swipes), TransformTouches,
-// cContainerWnd::WindowProcessInput's messages, and the sinking car's window taken through them.
+// cContainerWnd::WindowProcessInput's messages, and the sinking car's and the hotwiring app's windows through them.
 #include "guiwnd.h"
+#include "hotwiring.h"
 #include "random.h"
 #include "sinkingcar.h"
 #include <cstdio>
@@ -36,6 +37,50 @@ struct SinkingCarTestAccess {
     static int state(const SinkingCar& c) { return c.state_; }
     static bool crackAt(const SinkingCar& c, int i, int x, int y) {
         return (int)c.crackList_.size() > i && c.crackList_[i].pos[0] == x && c.crackList_[i].pos[1] == y;
+    }
+};
+
+struct HotWiringTestAccess {   // hard mode without data: its exit button (0x29E, 392) on the layer
+    static void run() {
+        HotWiring app;
+        HudText::Hud hud;
+        int result = -1;
+        app.hud = &hud;
+        app.done_ = [&](bool success, bool quit) { result = !success && quit ? 1 : 0; };
+        app.mode_ = 3;
+        check(app.startHard({}), "hard mode starts");
+        app.active_ = true;
+        TouchScreen ts;
+        uint32_t f = 0;
+        auto step = [&](int state, int x, int y) {
+            frame(ts, state, x, y);
+            Gui::PdaProcessInput(ts, app.window());
+            app.process(f++, 0.f);
+        };
+        check(app.window() == nullptr, "no input during the intro");
+        int frames = 0;
+        while (!app.window() && frames < 60) { step(1, 0, 0); ++frames; }
+        check(app.window() && app.app_.x == 0 && app.app_.y == 0 && app.exitWnd_.x == 0x29E - 0x2A &&
+              app.exitWnd_.y == 392 - 0x2A, "after the intro the app is at rest and its exit button 84 square about it");
+        step(2, 600, 300);
+        step(0, 600, 300);
+        step(1, 0, 0);
+        step(1, 0, 0);
+        check(result == -1, "a tap off the exit button does nothing");
+        step(2, 0x29E, 392);
+        for (int i = 0; i < 0x16; ++i) step(3, 0x29E, 392);
+        step(0, 0x29E, 392);
+        step(1, 0, 0);
+        step(1, 0, 0);
+        check(result == -1 && app.active_, "a long press on it is no click");
+        for (int i = 0; i < 15; ++i) step(1, 0, 0);   // (the tap window, from that release, closes)
+        hud.displayHelp(u"help", 0, false, true);
+        step(2, 0x29E - 41, 392 + 41);
+        check(result == -1, "pressing it does not quit yet");
+        step(0, 0x29E - 41, 392 + 41);
+        check(result == 1 && !app.active_ && hud.currentHelp() == nullptr,
+              "a tap released on it: OnExitButtonPress, the help gone, the app given up");
+        check(app.window() == nullptr, "a finished app takes no touches");
     }
 };
 
@@ -160,6 +205,7 @@ int main() {
         car.stop();
         check(car.window() == nullptr, "a stopped app takes no touches");
     }
+    HotWiringTestAccess::run();
     if (failures) return 1;
     std::puts("gui input: ok");
     return 0;

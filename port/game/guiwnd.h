@@ -99,7 +99,8 @@ public:
 // The running PDA app's touch input, each frame after the touch screen's update: every touch that is on goes to the
 // app. The rest of the PDA's step:
 // Not ported: cPda::Enable's flag +0x1735 and cPda::DelayInput's count +0x1730 (the port's PDA is always on, no delay)
-// Not ported: the app's state +0x138 (2) and +0x168, and +0x1718's check (the port's apps on this layer have no intro)
+// Not ported: the app's +0x168 and +0x1718's check (no app on this layer sets them). The app's state 2 (+0x138) is
+// in each app's window(): the hotwiring app's once its intro is done, the sinking car's always (no intro here).
 // Not ported: cTaskBar::ProcessInput, cTaskBar::ProcessHomeButtonInput (the port has no task bar)
 // Not ported: the overlay app +0x15A0 and +0x2D0 (the port has no overlay apps)
 // Not ported: cPda::ProcessPadInput (the pad does not drive the PDA's windows here)
