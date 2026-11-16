@@ -382,5 +382,10 @@ private:
     friend class Fountain;   // cFountainStream::OnCollision applies its jet as a world force
 };
 
+// A head light pool's matrix rows 0 and 1 from the hit's normal (HELPERGetRayCollision, after its line collision)
+void HeadlightPoolMatrix(const int16_t normal[3], int32_t row0[3], int32_t row1[3]);
+// The pool's lift off the hit and its unit axes (rows 0 and 1 normalised) from Collision::Ground's normal
+void HeadlightPoolAxes(const float normal[3], float lift[3], float ax[3], float ay[3]);
+
 // cWheeledVehicle::AddSkidmarks / cBike::AddSkidmarks (vehicleskids.cpp)
 void Vehicles_AddSkidmarks(class Game& game, const Vehicle& car);

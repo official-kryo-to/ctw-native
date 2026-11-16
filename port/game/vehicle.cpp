@@ -11,6 +11,7 @@
 #include "sound.h"
 #include "world/worldrenderer.h"
 #include "cargens.h"
+#include "fixedmath.h"
 #include <glad/gl.h>
 #include <algorithm>
 #include <cmath>
@@ -1793,6 +1794,39 @@ void Vehicle::processDamage(uint32_t frame, bool authoritative) {   // the damag
 }
 
 // ============================================================================================== lights
+// The pool's matrix HELPERGetRayCollision builds from the hit's normal n (int16, 4.12): row 2 is n, row 0 n x
+// (0, 0, 1) = (ny, -nx, 0), or (0x1000, 0, 0) where nx^2 + ny^2 < 0x199000 (0.1 in 24.24), row 1 row 0 x row 2.
+// A normal shorter than that (|n|^2 < 0x199001) is taken as (0, 0, 0x1000), row 0 then qword_478B48 (0x1000, 0).
+// The 32-bit products and 64-bit differences and >> 12 are the listing's.
+void HeadlightPoolMatrix(const int16_t n[3], int32_t row0[3], int32_t row1[3]) {
+    int32_t nx = n[0], ny = n[1], nz = n[2], ax, ay;
+    const uint64_t n2 = (uint64_t)((int64_t)nx * nx + (int64_t)ny * ny + (int64_t)nz * nz);
+    if (n2 < 0x199001u) { nx = 0; ny = 0; nz = 0x1000; ax = 0x1000; ay = 0; }
+    else if ((uint64_t)((int64_t)nx * nx + (int64_t)ny * ny) >= 0x199000u) { ax = ny; ay = -nx; }
+    else { ax = 0x1000; ay = 0; }
+    row0[0] = ax; row0[1] = ay; row0[2] = 0;
+    row1[0] = (int32_t)(((int64_t)ay * nz) >> 12);
+    row1[1] = (int32_t)((-(int64_t)(int32_t)((uint32_t)ax * (uint32_t)nz)) >> 12);
+    row1[2] = (int32_t)(((int64_t)(int32_t)((uint32_t)ax * (uint32_t)ny) - (int64_t)nx * ay) >> 12);
+}
+
+// The pool as cCar / cBike::RenderHeadlights draw it, from the ground normal the port's hit has: the lift
+// HELPERGetRayCollision adds to the hit (n >> 2 per component, a quarter unit along the normal) and
+// RenderWorldScaleCamAligned's axes, rows 0 and 1 of HeadlightPoolMatrix normalised (Normalise, tv3d).
+void HeadlightPoolAxes(const float normal[3], float lift[3], float ax[3], float ay[3]) {
+    int16_t n[3];
+    for (int k = 0; k < 3; ++k) n[k] = (int16_t)std::lround(normal[k] * 4096.f);
+    int32_t r0[3], r1[3];
+    HeadlightPoolMatrix(n, r0, r1);
+    Normalise3(r0);
+    Normalise3(r1);
+    for (int k = 0; k < 3; ++k) {
+        lift[k] = (n[k] >> 2) / 4096.f;
+        ax[k] = r0[k] / 4096.f;
+        ay[k] = r1[k] / 4096.f;
+    }
+}
+
 void Vehicle::renderLights(const WorldCamera& cam, uint32_t frame, Collision* col) const {
     frame = visualFrame(frame);
     if (dead_) return;
@@ -1846,19 +1880,24 @@ void Vehicle::renderLights(const WorldCamera& cam, uint32_t frame, Collision* co
             localToWorld(l, a);
             int32_t drop = side == 0 ? 0x1333 : 0x1000;
             int32_t b[3] = {a[0] + fwd[0] * 3, a[1] + fwd[1] * 3, a[2] + fwd[2] * 3 - drop};
+            // Not ported: CCollision::GetLineCollision (0x40000F0D; the port has no swept-line query): the hit is the
+            // ground under the segment's end, and its normal that surface's (a mesh triangle's int16 normal, as
+            // CCollision::SweptVertVTri reports it, or 0,0,0x1000); boxes' sides, vehicles and props are not hit
             Collision::Ground gnd = col->ground(b[0] / 4096.f, b[1] / 4096.f, a[2] / 4096.f);
             float gz = gnd.z;
             float az = a[2] / 4096.f, bz = b[2] / 4096.f;
-            if (bz > gz || az <= gz) continue;   // (the game's GetLineCollision; here the ground only)
+            if (bz > gz || az <= gz) continue;
             float t = (az - gz) / (az - bz);
-            float hit[3] = {a[0] / 4096.f + (b[0] - a[0]) / 4096.f * t, a[1] / 4096.f + (b[1] - a[1]) / 4096.f * t, gz + 0.25f};   // lifted a quarter of the (flat) normal
+            float lift[3], ax[3], ay[3];
+            HeadlightPoolAxes(gnd.normal, lift, ax, ay);
+            float hit[3] = {a[0] / 4096.f + (b[0] - a[0]) / 4096.f * t + lift[0],
+                            a[1] / 4096.f + (b[1] - a[1]) / 4096.f * t + lift[1], gz + lift[2]};
             float d = std::sqrt((hit[0] - a[0] / 4096.f) * (hit[0] - a[0] / 4096.f) + (hit[1] - a[1] / 4096.f) * (hit[1] - a[1] / 4096.f) +
                                 (hit[2] - az) * (hit[2] - az));
             float u = std::min(1.f, d / 3.f);   // (dist << 32) / 6 >> 31
             float size = 1.f + u * 3.5f;   // (u * 0x3800 + 0x1000000) >> 12, half extent
             uint32_t alpha = (uint32_t)((1.f - u) * 5.f / 256.f * 4096.f);
             if (bike_) { size = 2.f + u * 2.f; alpha = (uint32_t)((1.f - u) * 120.f); }   // u x 2 + 2, (1 - u) x 0x78000
-            static const float ax[3] = {1, 0, 0}, ay[3] = {0, 1, 0};   // HELPERGetRayCollision: matrix from the ground normal
             DrawSheetSprite(0xE, alpha << 24 | 0xA9F5FFu, hit, ax, ay, size, size);
         }
     }
