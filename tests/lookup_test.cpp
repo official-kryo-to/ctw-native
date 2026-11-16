@@ -117,6 +117,30 @@ int main() {
     save(path, bytes);
     check(!vehicles.load(path.string()) && !vehicles.loaded, "vehicle table with trailing bytes rejected");
 
+    // dumpster_tables.bin: the layouts block (0x485224, 492 bytes), then the sprite block (0x485430, 636 bytes)
+    bytes.clear();
+    append(bytes, "CTWDUMP1", 8);
+    {
+        int32_t layouts[123] = {}, sprites[159] = {};
+        layouts[0] = 3; layouts[10] = 17; layouts[13] = 16; layouts[23 + 49] = 18; layouts[73 + 49] = 48;
+        sprites[5] = 42; sprites[36 + 20] = 15; sprites[72] = 18; sprites[101 + 4] = 7; sprites[130 + 28] = 44;
+        append(bytes, layouts, sizeof layouts);
+        append(bytes, sprites, sizeof sprites);
+    }
+    save(path, bytes);
+    DumpsterTables dumpsters;
+    check(dumpsters.load(path.string()) && dumpsters.loaded && dumpsters.stuffPalette[0] == 3 &&
+          dumpsters.trashSprite[0] == 17 && dumpsters.pickupX[0] == 16 && dumpsters.itemX[9][4] == 18 &&
+          dumpsters.itemY[9][4] == 48 && dumpsters.pickupSprite[5] == 42 && dumpsters.pickupPalette[20] == 15 &&
+          dumpsters.outlineSprite[0] == 18 && dumpsters.stuffType[4] == 7 && dumpsters.stuffOutline[28] == 44,
+          "dumpster layout and sprite tables decode in order");
+    bytes.push_back(0);
+    save(path, bytes);
+    check(!dumpsters.load(path.string()) && !dumpsters.loaded, "dumpster table with trailing bytes rejected");
+    bytes.resize(bytes.size() - 5);
+    save(path, bytes);
+    check(!dumpsters.load(path.string()) && !dumpsters.loaded, "short dumpster table rejected");
+
     RenderTables renderFixture;
     renderFixture.renderList[0] = 3;
     renderFixture.layerSlot[0][0] = 5;

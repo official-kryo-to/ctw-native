@@ -578,6 +578,18 @@ impl<'a> GameBinary<'a> {
         Ok(out)
     }
 
+    pub fn dumpsters(&self) -> Result<Vec<u8>, TableError> {
+        // Gui::cDumpsterWeaponStashApp: Init's palette per random-stuff type (dword_485224), LoadDumpsterContents'
+        // three trash sprites (dword_48524C), BuildDumpster's ten layouts (qword_485258 the pickup's x, qword_485280
+        // and qword_485348 the five items' x and y), then Init's sprite and palette per pickup type (qword_485430,
+        // qword_4854C0, 36 each) and the three tables indexed by sprite - 0xF (qword_485550 the outline sprite,
+        // dword_4855C4 the random-stuff type, qword_485638 its outline, 29 each). All int32.
+        let mut out = b"CTWDUMP1".to_vec();
+        out.extend(self.read(0x485224, 492)?);
+        out.extend(self.read(0x485430, 636)?);
+        Ok(out)
+    }
+
     pub fn vehicles(&self) -> Result<Vec<u8>, TableError> {
         // cVehicle::cVehicle's shrapnel colours: 54 vehicle ids (bytes) and their 54 RGB555 colours.
         let mut out = b"CTWVEH01".to_vec();
@@ -817,6 +829,7 @@ pub fn extract_tables(binary: &[u8]) -> Result<Vec<(&'static str, Vec<u8>)>, Tab
         ("gps_tables.bin", game.gps()?),
         ("vehicle_tables.bin", game.vehicles()?),
         ("chainsaw_tables.bin", game.chainsaw()?),
+        ("dumpster_tables.bin", game.dumpsters()?),
     ])
 }
 

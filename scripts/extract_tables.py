@@ -340,6 +340,14 @@ class GameBinary:
         # cAudioManager::AddGibSound's four samples (qword_468E00).
         return b'CTWSAW01' + self.read(0x468e00, 16)
 
+    def dumpsters(self):
+        # Gui::cDumpsterWeaponStashApp: Init's palette per random-stuff type (dword_485224), LoadDumpsterContents'
+        # three trash sprites (dword_48524C), BuildDumpster's ten layouts (qword_485258 the pickup's x, qword_485280
+        # and qword_485348 the five items' x and y), then Init's sprite and palette per pickup type (qword_485430,
+        # qword_4854C0, 36 each) and the three tables indexed by sprite - 0xF (qword_485550 the outline sprite,
+        # dword_4855C4 the random-stuff type, qword_485638 its outline, 29 each). All int32.
+        return b'CTWDUMP1' + self.read(0x485224, 492) + self.read(0x485430, 636)
+
     def vehicles(self):
         # cVehicle::cVehicle's shrapnel colours: 54 vehicle ids (bytes) and their 54 RGB555 colours.
         return b'CTWVEH01' + self.read(0x4870ec, 54) + self.read(0x487122, 108)
@@ -428,4 +436,5 @@ def extract_tables(binary):
             'marker_tables.bin': game.markers(), 'font_tables.bin': game.fonts(),
             'save_tables.bin': game.saves(), 'gps_tables.bin': game.gps(), 'interior_tables.bin': game.interiors(),
             'safehouse_tables.bin': game.safehouses(), 'garage_tables.bin': game.garages(),
-            'vehicle_tables.bin': game.vehicles(), 'chainsaw_tables.bin': game.chainsaw()}
+            'vehicle_tables.bin': game.vehicles(), 'chainsaw_tables.bin': game.chainsaw(),
+            'dumpster_tables.bin': game.dumpsters()}

@@ -82,6 +82,26 @@ struct ChainsawTables {
 };
 const ChainsawTables& TheChainsawTables();
 bool LoadChainsawTables(const std::string& dataDir);
+// Gui::cDumpsterWeaponStashApp's tables (dumpster_tables.bin): Init's palette per random-stuff type (dword_485224),
+// LoadDumpsterContents' trash sprites (dword_48524C), BuildDumpster's ten layouts (qword_485258, qword_485280,
+// qword_485348), Init's sprite and palette per pickup type (qword_485430, qword_4854C0) and the tables indexed by
+// sprite - 0xF (qword_485550 GetOutlineSpriteId, dword_4855C4 and qword_485638 Init's random-stuff remap).
+struct DumpsterTables {
+    int32_t stuffPalette[10]{};
+    int32_t trashSprite[3]{};
+    int32_t pickupX[10]{};
+    int32_t itemX[10][5]{};
+    int32_t itemY[10][5]{};
+    int32_t pickupSprite[36]{};
+    int32_t pickupPalette[36]{};
+    int32_t outlineSprite[29]{};
+    int32_t stuffType[29]{};
+    int32_t stuffOutline[29]{};
+    bool loaded = false;
+    bool load(const std::string& path);
+};
+const DumpsterTables& TheDumpsterTables();
+bool LoadDumpsterTables(const std::string& dataDir);
 bool LoadVehicleTables(const std::string& dataDir);
 bool LoadGameplayTables(const std::string& dataDir);
 

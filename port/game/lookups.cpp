@@ -24,6 +24,8 @@ std::istringstream openTable(const std::string& path) {
 
 // The supported host is little-endian x64. Assert the disk record layout used by setup.
 static_assert(sizeof(ZoneSetup) == 40 && sizeof(EventInfo) == 16 && sizeof(GearSound) == 48 && sizeof(SoundTables::PropSfx) == 4);
+static_assert(sizeof(DumpsterTables::stuffPalette) + sizeof(DumpsterTables::trashSprite) + sizeof(DumpsterTables::pickupX) +
+              sizeof(DumpsterTables::itemX) + sizeof(DumpsterTables::itemY) == 492);
 
 bool PopulationTables::load(const std::string& path) {
     zones.clear();
@@ -138,6 +140,27 @@ bool ChainsawTables::load(const std::string& path) {
 namespace { ChainsawTables g_chainsawTables; }
 const ChainsawTables& TheChainsawTables() { return g_chainsawTables; }
 bool LoadChainsawTables(const std::string& dataDir) { return g_chainsawTables.load(dataDir + "/chainsaw_tables.bin"); }
+
+bool DumpsterTables::load(const std::string& path) {
+    *this = DumpsterTables{};
+    std::istringstream file = openTable(path);
+    DumpsterTables next;
+    if (!magic(file, "CTWDUMP1") || !read(file, next.stuffPalette, sizeof next.stuffPalette) ||
+            !read(file, next.trashSprite, sizeof next.trashSprite) || !read(file, next.pickupX, sizeof next.pickupX) ||
+            !read(file, next.itemX, sizeof next.itemX) || !read(file, next.itemY, sizeof next.itemY) ||
+            !read(file, next.pickupSprite, sizeof next.pickupSprite) ||
+            !read(file, next.pickupPalette, sizeof next.pickupPalette) ||
+            !read(file, next.outlineSprite, sizeof next.outlineSprite) ||
+            !read(file, next.stuffType, sizeof next.stuffType) ||
+            !read(file, next.stuffOutline, sizeof next.stuffOutline) || !end(file)) return false;
+    next.loaded = true;
+    *this = next;
+    return true;
+}
+
+namespace { DumpsterTables g_dumpsterTables; }
+const DumpsterTables& TheDumpsterTables() { return g_dumpsterTables; }
+bool LoadDumpsterTables(const std::string& dataDir) { return g_dumpsterTables.load(dataDir + "/dumpster_tables.bin"); }
 
 namespace { VehicleTables g_vehicleTables; }
 const VehicleTables& TheVehicleTables() { return g_vehicleTables; }
