@@ -23,8 +23,32 @@
 
 namespace Gui {
 
+// (MsgThrown: cThrowableItem::SetFlying's callback, +0x70; MsgHoldTick: cWnd::OnHoldTick's, +0x78)
 enum WndMsg { MsgClick, MsgPress, MsgRelease, MsgDoubleClick, MsgHold, MsgDragStart, MsgDragEnd, MsgDrag, MsgSwipeLeft,
-              MsgSwipeRight, MsgCount };
+              MsgSwipeRight, MsgThrown, MsgHoldTick, MsgCount };
+
+// Gfx2d::cSprite: the fields of a 2D sprite that the windows and apps read and set (the app that owns it draws it).
+// cSprite's constructor through AddSpriteImpl: shown, render list 0, at its position, offset 0, +0x30 0x100 each,
+// +0x64 1.0, +0x6C 0.0 and +0x70 0.2, colour -1. (+0x10, a sprite's child, is none for every sprite here: AddSpriteImpl
+// is given none.)
+struct Sprite {
+    int data = -1;                 // its cSpriteData: an index in its owner's sprite set (-1: none)
+    bool shown = true;             // +0x18
+    uint8_t list = 0;              // +0x1E: its render list (SetPriority)
+    uint8_t b1F = 0;               // +0x1F (AddSpriteImpl's last argument)
+    uint16_t w = 0, h = 0;         // GetSpriteWidth (the data's +0xC), +0x24 (the data's +0xE)
+    int16_t pos[2] = {0, 0};       // +0x28
+    int16_t off[2] = {0, 0};       // +0x2C
+    float alpha = 1.f;             // +0x64
+    bool b68 = false;              // +0x68
+    float f6C = 0.f;               // +0x6C
+    uint32_t colour = 0xFFFFFFFF;  // +0x74
+    void show(bool on) { shown = on; }                                           // cSprite::ShowSprite
+    void setPos(int x, int y) { pos[0] = (int16_t)x; pos[1] = (int16_t)y; }      // cSprite::SetSpritePos
+    void setOffset(int x, int y) { off[0] = (int16_t)x; off[1] = (int16_t)y; }   // cSprite::SetSpriteOffset
+    // cSprite::SetPriority (its cGlobalSpriteManager::ChangeRenderList is the list itself here)
+    void setPriority(unsigned p) { list = (uint8_t)p; }
+};
 
 class Wnd;
 struct MessageParams {             // cMessageParams
@@ -61,6 +85,8 @@ public:
     virtual bool onSwipeLeft(const OnDragParams& p) { return call(MsgSwipeLeft, p); }
     virtual bool onSwipeRight(const OnDragParams& p) { return call(MsgSwipeRight, p); }
     virtual void processInput(TouchScreen&, TouchScreen::Touch&) {}   // +0xE0 (a container's)
+    virtual void process() {}                                         // +0x10 (cWnd::Process does nothing)
+    void onHoldTick(const OnClickParams& p) { call(MsgHoldTick, p); }   // cWnd::OnHoldTick (no ForceUnload)
 
     void setMessageCallback(WndMsg m, Callback cb) { callbacks[m] = std::move(cb); }   // cWnd::SetMessageCallback
     void rectScreenSpace(int32_t r[4]) const;                         // cWnd::RectScreenSpace: x, y, w, h
@@ -91,9 +117,83 @@ public:
     // cContainerWnd::ProcessInput (cPdaApp::ProcessInput branches to it)
     void processInput(TouchScreen& ts, TouchScreen::Touch& t) override;
     void windowProcessInput(Wnd* wnd, TouchScreen& ts, TouchScreen::Touch& t);   // cContainerWnd::WindowProcessInput
+    void process() override;                       // cContainerWnd::Process: each child's Process
+    void addChildControl(Wnd* wnd);                // cContainerWnd::AddChildControl: the first free slot, if any
+    // cContainerWnd::RemoveChildControl: its slot freed (true if it was there). (A window's +0x1C, delete it with its
+    // slot, is clear for every window here: their owner keeps them.)
+    bool removeChildControl(Wnd* wnd);
 
     std::vector<Wnd*> children;    // +0x110
+    uint8_t childCount = 0;        // +0x118
     bool swiped = true;            // +0x11B: a swipe was taken since the last drag start
+};
+
+// The touch screen the windows' own steps read (gTouchScreen): PdaProcessInput keeps the one it is given.
+extern TouchScreen* gTouchScreen;
+// cAudioManager::PlayHudSfx(sample, volume), and PlaySfx(sample, volume, 4, 2, 0, false): the game's sound
+extern std::function<void(int sample, int volume)> PlayHudSfx;
+extern std::function<void(int sample, int volume)> PlaySfx;
+
+// Gui::cButton: a window with a sprite (+0x110) that follows it. Its constructors leave +0x130 0, +0x13C 0xFF, +0x138 1,
+// +0x140 / +0x141 0, +0x142 1 and the hold counts 0; the one with sprite data adds the sprite (render list 0, +0x1F 6)
+// at the window's screen position and takes its size, then SetPosition(x, y) and the click callback.
+// Not ported: cWnd's label sprite (+0x10, SetLabel through vtable +0x40): no button on this layer has a label.
+class Button : public Wnd {
+public:
+    Button(Wnd* parent, int x, int y, uint32_t w, uint32_t h, int16_t clickSfx, int16_t pressSfx)
+        : Wnd(parent, x, y, w, h), clickSfx(clickSfx), pressSfx(pressSfx) {}
+    void onClick(const OnClickParams& p) override;     // cButton::OnClick
+    void onPress(const OnClickParams& p) override;     // cButton::OnPress
+    void onRelease(const OnClickParams& p) override;   // cButton::OnRelease
+    void process() override;                           // cButton::Process
+    void processHeld();                                // cButton::ProcessHeld
+    virtual void setPosition(int x, int y);            // cButton::SetPosition (vtable +0x18)
+    void setSprite(Sprite* s, bool resize);            // cButton::SetSprite (its old sprite's RemoveSprite: the owner's)
+
+    Sprite* sprite = nullptr;      // +0x110
+    Sprite* highlight = nullptr;   // +0x118
+    Sprite* back = nullptr;        // +0x120
+    int16_t spriteOff[2] = {0, 0}; // +0x128
+    bool released = false;         // +0x12C
+    uint32_t clickFrame = 0;       // +0x130
+    int16_t clickSfx = -1;         // +0x134
+    int16_t pressSfx = -1;         // +0x136
+    bool sfxOn = true;             // +0x138
+    uint8_t cooldown = 0;          // +0x140
+    bool useCooldown = false;      // +0x141
+    bool pressed = false;          // +0x143
+    uint32_t holdFrames = 0;       // +0x144
+    uint32_t holdTicks = 0;        // +0x148
+    uint32_t holdRate = 0;         // +0x14C
+};
+
+// Gui::cThrowableItem: a button that wobbles while pressed and is thrown by a drag (its sprite flies up the screen
+// and falls away). Its constructor: no sprite data, sfx -1 both, +0x158 / +0x159 clear, state 0, threshold 8, +0x170
+// (the list's count) 0, +0x174 0x3000, index (+0x18C), move and throw samples (+0x18E, +0x190), and both sound limits 0.
+class ThrowableItem : public Button {
+public:
+    ThrowableItem(Wnd* parent, int x, int y, uint8_t index, int16_t moveSfx, int16_t throwSfx);
+    void onPress(const OnClickParams& p) override;   // cThrowableItem::OnPress
+    void onDrag(const OnDragParams& p) override;     // cThrowableItem::OnDrag
+    void process() override;                         // cThrowableItem::Process
+    void setFlying();                                // cThrowableItem::SetFlying
+    int numPressed() const;                          // cThrowableItem::NumPressed: the list's pressed items
+
+    bool selected = false;         // +0x158
+    bool held = false;             // +0x159
+    int32_t state = 0;             // +0x15C: 0 still, 1 wobbling, 2 flying
+    uint32_t threshold = 8;        // +0x160: the drag's magnitude that throws it
+    std::vector<ThrowableItem*>* list = nullptr;   // +0x168 / +0x170: the items it counts as pressed with it
+    int32_t lift = 0x3000;         // +0x174
+    int32_t wobble = 0;            // +0x178
+    int32_t wobbleStep = 0;        // +0x17C
+    int32_t wobbles = 0;           // +0x180
+    int32_t vel[2] = {0, 0};       // +0x184 (20.12)
+    uint8_t index = 0;             // +0x18C
+    int16_t moveSfx = -1;          // +0x18E
+    int16_t throwSfx = -1;         // +0x190
+    static int8_t failedMoveSfxLimit;   // the static mFailedMoveSfxLimit of cThrowableItem
+    static int8_t moveSfxLimit;         // the static mMoveSfxLimit of cThrowableItem
 };
 
 // The running PDA app's touch input, each frame after the touch screen's update: every touch that is on goes to the

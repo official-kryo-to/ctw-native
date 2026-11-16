@@ -77,6 +77,9 @@ struct TouchScreen {
     void dragVector(int32_t out[2]) const;        // cTouchScreen::DragVector (20.12)
     int32_t dragMagnitude() const;                // cTouchScreen::DragMagnitude
     void dragDirection(int32_t out[2]) const;     // cTouchScreen::DragDirection (20.12, a unit vector if 1 or longer)
+    // cTouchScreen::tsIsRectOn: the first touch that is down whose start, or else its position, is in the rectangle
+    // (unsigned compares from x, y) and that no other owner holds; it takes owner (+0x30) and, if its +0x2C is 0, f2C.
+    Touch* isRectOn(int x, int y, int w, int h, int owner, int f2C);
 };
 
 // TransformTouches: a window pixel to the running app's space for its ortho mode (cPdaApp +0x128 and +0x129 as one

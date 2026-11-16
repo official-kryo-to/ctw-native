@@ -168,6 +168,19 @@ static uint32_t length(const int32_t v[2]) {   // FSQRT of the unsigned 64-bit s
     return (uint32_t)std::sqrt((double)(uint64_t)l2);
 }
 
+TouchScreen::Touch* TouchScreen::isRectOn(int x, int y, int w, int h, int owner, int f2C) {   // cTouchScreen::tsIsRectOn
+    for (Touch& t : touches) {
+        if (!t.down) continue;
+        const bool start = (uint32_t)(t.start[0] - x) < (uint32_t)w && (uint32_t)(t.start[1] - y) < (uint32_t)h;
+        if (!start && !((uint32_t)(t.pos[0] - x) < (uint32_t)w && (uint32_t)(t.pos[1] - y) < (uint32_t)h)) continue;
+        if (t.owner != 0 && t.owner != owner) continue;
+        t.owner = owner;
+        if (t.f2C == 0) t.f2C = f2C;
+        return &t;
+    }
+    return nullptr;
+}
+
 int32_t TouchScreen::dragMagnitude() const {   // cTouchScreen::DragMagnitude
     int32_t v[2];
     dragVector(v);
