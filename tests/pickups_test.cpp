@@ -468,6 +468,96 @@ int main() {
         g.player.pos[0] = g.player.pos[1] = 0;
         g.pickups.reset();
     }
+    {   // the search: touching the help box launches it; the search collects, opens and closes the dumpster
+        Game& g = TheGame();
+        g.pickups.reset();
+        g.dumpsters.reset();
+        g.hudText.clearHelp();
+        g.money = 0;
+        g.player.dead = false;
+        g.player.pos[0] = 8 * 4096 + 0x800;
+        g.player.pos[1] = -4096;
+        g.player.pos[2] = 0;
+        g.player.setHeading(0x1234);
+        const std::u16string search = u"search the dumpster";
+        GameTestAccess::text(g, 0x36E, search);
+        g.saveGame.setMissionPassed(ActStructure::kMission3B2, SaveGame::kPassed);
+        g.actStructure.update(g);
+        PickupsTestAccess::place(g, {50, 0x80, 0, 8 * 4096, 0, 0});    // money in a dumpster
+        PickupsTestAccess::place(g, {0, 0x21, 0, 0, 0x6000, 0});       // random stuff, away from the player
+        const uint32_t money = g.pickups.list()[0].uid, stuff = g.pickups.list()[1].uid;
+        int starts = 0;
+        bool random = true;
+        int16_t heading = 0;
+        g.dumpsters.setDumpsterStart = [&](bool r, int16_t h) { ++starts; random = r; heading = h; };
+        g.pickups.update(g);
+        check(g.hudText.help().findInQueue(search) && !g.hudText.isTextBoxBeingTouched(), "the help, not touched yet");
+        g.cutscene = true;   // (no control: EnableControls(false))
+        for (int y = 0; y < 768 && !g.hudText.isTextBoxBeingTouched(); y += 8)
+            for (int x = 0; x < 1024 && !g.hudText.isTextBoxBeingTouched(); x += 8) {
+                const int touch[2] = {x, y};
+                g.hudText.update(false, touch);
+                if (!g.hudText.isTextBoxBeingTouched()) g.pickups.update(g);
+            }
+        check(g.hudText.isTextBoxBeingTouched(), "a touch on the help box: it is being touched");
+        g.pickups.update(g);
+        check(!starts && !g.dumpsters.launched, "a player not in control does not search");
+        g.cutscene = false;
+        for (int y = 0; y < 768 && !starts; y += 8)
+            for (int x = 0; x < 1024 && !starts; x += 8) {
+                const int touch[2] = {x, y};
+                g.hudText.update(false, touch);
+                g.pickups.update(g);
+            }
+        // -ATan2(player x - x, y - player y) = -atan2(0x800, 0x1000) x 10430
+        check(starts == 1 && g.dumpsters.launched && !random && heading == -4835 && g.player.heading() == 0 &&
+              g.dumpsters.pickup == money && g.dumpsters.trash == 5 && g.dumpsters.last[0] == 8 * 4096,
+              "in control: he faces the dumpster and the search starts, five bags in it");
+        check(g.dumpsters.pickUp(g.pickups, false) == 0 && g.dumpsters.ammo(g.pickups) == 50,
+              "the manager's pickup: money, 50");
+        for (int i = 0; i < 200; ++i) {   // (the touched help goes)
+            g.hudText.update(false);
+            g.pickups.update(g);
+        }
+        check(!g.hudText.help().findInQueue(search) && starts == 1, "no help while the search runs");
+        g.dumpsters.trash = 2;
+        g.dumpsters.launch(g.pickups, 0, money, g.pickups.find(money)->pos, g.player.pos, g.frame + 0xE0F);
+        check(g.dumpsters.trash == 2, "the same dumpster searched again within 0xE10 frames keeps its trash");
+        g.dumpsters.launch(g.pickups, 0, money, g.pickups.find(money)->pos, g.player.pos, g.frame + 0x2000);
+        check(g.dumpsters.trash == 5, "later it has five bags again");
+        g.dumpsters.collectPickUp(g.pickups);
+        g.pickups.update(g);
+        check(g.money == 50 && g.pickups.find(money) && g.pickups.find(money)->state == 4,
+              "CollectPickUp: the next Process collects it for the player");
+        Pickups::Pickup* box = g.pickups.find(stuff);
+        g.pickups.setState(*box, 3);
+        check(box->state == 3 && box->fade == 0, "a dumpster set to 3 does not fade");
+        g.pickups.update(g);
+        box = g.pickups.find(stuff);
+        auto propOf = [&](const Pickups::Pickup& p) {
+            for (const Pickups::DumpsterProp& d : g.pickups.dumpsterProps())
+                if (d.key == p.prop) return (int)d.prop.prop;
+            return -1;
+        };
+        check(box->state == 0 && propOf(*box) == 0xC9, "opened: the open prop 0xC9, a pickup again");
+        g.pickups.setState(*box, 3);
+        g.pickups.closeDumpster(g, *box);
+        check(box->state == 0 && propOf(*box) == 0xC8, "CloseDumpster: the closed prop 0xC8, state 0");
+        g.dumpsters.pickup = stuff;
+        check(g.dumpsters.randomPickupType(g.pickups) == (int)box->randomStuff, "random stuff: what it holds");
+        g.dumpsters.collectPickUp(g.pickups);
+        g.pickups.update(g);
+        box = g.pickups.find(stuff);
+        check(box && box->state == 1 && box->timer == 0x4650 && box->hidden == 1,
+              "cPickupRandomStuff::Collect: collected, respawning in 0x4650");
+        g.saveGame.setMissionPassed(ActStructure::kMission3B2, 0);
+        g.actStructure.update(g);
+        g.dumpsters.reset();
+        g.dumpsters.setDumpsterStart = nullptr;
+        g.player.pos[0] = g.player.pos[1] = 0;
+        g.pickups.reset();
+        g.hudText.clearHelp();
+    }
     if (!failures) std::puts("PASS: money, cash meter, pickups and dropped goodies");
     return failures ? 1 : 0;
 }

@@ -323,7 +323,14 @@ public:
         info_.update(paused);
         fadeMissionTitle(paused);
         layout_.updateAndLayout(paused, touch, runningAppBottom);
+        // HUDText::UpdateText's help box: with a touch required (+0) it is being touched (+1) the frame the help box
+        // was (cHelpText_DynamicHudElement::WasTouched), else not.
+        // Not ported: the pad's buttons that count as a touch too (cPlayer::GetPad +0xC bits 9 and 6 with the help
+        // 0x36E showing, else +0xE bit 9): the port's pad has no such words.
+        beingTouched_ = touchRequired_ && help_.wasTouched();
     }
+    void setTextBoxTouchedRequired(bool on) { touchRequired_ = on; }   // HUDText::SetTextBoxTouchedRequired
+    bool isTextBoxBeingTouched() const { return beingTouched_; }       // HUDText::IsTextBoxBeingTouched
 private:
     void addMiscText(std::unique_ptr<ScriptText> text, const std::u16string& value,
                      uint32_t screenWidth, uint32_t heightDivisor);
@@ -336,6 +343,8 @@ private:
     ScriptTextQueue info_;                 // m_InfoTextQueue: its entries may be displayed concurrently
     ScriptTextQueue misc_;                 // m_MiscTextQueue: latest area name interrupts the previous head
     ScriptTextQueue missionName_;          // m_MissionNameTextQueue
+    bool touchRequired_ = false;           // HUDText +0
+    bool beingTouched_ = false;            // HUDText +1
     int titleFade_ = 0;                    // dword_1080248: 0 the title's alpha to 0, 1 fading in, 2 fading out, 3 done
     void fadeMissionTitle(bool paused);
     friend struct HudInfoTestAccess;

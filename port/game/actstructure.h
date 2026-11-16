@@ -17,8 +17,8 @@ class Game;
 class ActStructure {
 public:
     // the missions' places in the table (InitaliseMissionStructure adds them in this order; the save keeps a status
-    // for each place): ids 0x3B2, 0x3B5 and 0x3C7
-    static constexpr int kMission3B2 = 38, kMission3B5 = 41, kMission3C7 = 73;
+    // for each place): ids 0x3B2, 0x3B4 (KEN_A01..A06 are 0x3B1..0x3B6 in a row), 0x3B5 and 0x3C7
+    static constexpr int kMission3B2 = 38, kMission3B4 = 40, kMission3B5 = 41, kMission3C7 = 73;
 
     void reset(Game& game);                  // a new mission structure: the cap back at four stars, nothing running
     void setOnMission(Game& game, bool on);  // a mission begins (LaunchMission) or is unloaded

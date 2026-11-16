@@ -132,28 +132,35 @@ int Pickups::nearDumpster(const Game& g, const Pickup& p) const {
     return 2;
 }
 
-// cBasePickup::Process in state 0 for a dumpster (+0xCA). Nobody near (IsPlayerNearDumpster 2): a script pickup (+0xC9)
-// not hidden (+0x38 clear) goes, +0xC0 = 4 (no fade: it is a dumpster). The player near: nothing while the dumpsters
-// are locked (gPickupManager +0x190). With the player (gPlayers[id]) neither arrested nor dead (+0x1108 bit 31), on foot
+// cBasePickup::Process in state 0 for a dumpster (+0xCA). Collected by the search (+0xCE, SetAsDumpsterCollected):
+// +0xCE cleared and the pickup's Collect(+0xCC), counted as taken (+0x38) as a touch's is. Else nobody near
+// (IsPlayerNearDumpster 2): a script pickup (+0xC9) not hidden (+0x38 clear) goes, +0xC0 = 4 (no fade: it is a
+// dumpster). The player near: nothing while a search runs (gDumpsterManager +0) or the dumpsters are locked
+// (gPickupManager +0x190). With the player (gPlayers[id]) neither arrested nor dead (+0x1108 bit 31), on foot
 // (cPed::Vehicle), the dumpster's prop there (+0x98), no trip skip or replay message and no taxi trip (the port has none
-// of them) and not getting into a car (IsOn<cGetInVehiclePlayer> on thread 0): the help. The help showing is
-// 0x36E (UnicodeStrcmp with the global text): ResetCurrentHelpTimer; else DisplayHelp(0x36E, font 0, 10 frames, shown
-// now, the queue cleared; no callback, a cPersistentCallBack of no script). Otherwise the help 0x36E showing is deleted.
+// of them) and not getting into a car (IsOn<cGetInVehiclePlayer> on thread 0): in control (cPlayer::IsInControl,
+// +0x118B: EnableControls, off in a cutscene here) with the help box touched (HUDText::IsTextBoxBeingTouched), he turns
+// to the dumpster (cPed::SetHeading(the prop's cEntity::Heading)), no touch is required any more
+// (SetTextBoxTouchedRequired(false)) and the search starts (cDumpsterManager::LaunchDumpster for him, at the pickup);
+// otherwise the help: the help showing is 0x36E (UnicodeStrcmp with the global text): ResetCurrentHelpTimer; else
+// DisplayHelp(0x36E, font 0, 10 frames, shown now, the queue cleared; no callback, a cPersistentCallBack of no script)
+// and its box must be touched (SetTextBoxTouchedRequired(true)). Not in front of it: the help 0x36E showing is deleted.
 // (cPlayer::ControlWrapper is called and its result not used.)
-// Not ported: the search, cDumpsterManager::LaunchDumpster when the help box is touched (cPlayer::IsInControl and
-// HUDText::IsTextBoxBeingTouched; SetHeading(the prop's cEntity::Heading) and SetTextBoxTouchedRequired(false) first),
-// +0xCE (cBasePickup::SetAsDumpsterCollected, from cDumpsterManager::CollectPickUp) collecting it for +0xCC, and state 3
-// (the dumpster opened: CreateDynamicProp(0xC9 or 0x50) for its prop, gDumpsterManager's pickup let go): it needs
-// Gui::cDumpsterWeaponStashApp, which the port does not have (nor gDumpsterManager, whose +0 launched flag, which also
-// holds the help back, is never set).
-// Not ported: cIPhonePad::ActivateControllerInstructions(1, 5.0) and HUDText::SetTextBoxTouchedRequired(true) with the
-// help shown (the port has no on-screen controller instructions, nor a help box to touch).
+// Not ported: cIPhonePad::ActivateControllerInstructions(1, 5.0) with the help shown (the port has no on-screen
+// controller instructions).
+// Not ported: cEventManager::Event of the pickup's script listeners (+0x80) when Collect leaves it in a state other than
+// 0 (no script in the port listens to a pickup).
 void Pickups::dumpsterFrame(Game& g, Pickup& p) {
+    if (p.collectNow) {
+        p.collectNow = false;
+        if (collect(g, p)) ++p.hidden;   // (vtable +0x280 Collect(+0xCC); +0x208 OnReferenced on the first)
+        return;
+    }
     if (nearDumpster(g, p) == 2) {
         if (p.scriptOwned && !p.hidden) p.state = 4;
         return;
     }
-    if (dumpstersLocked) return;
+    if (g.dumpsters.launched || dumpstersLocked) return;
     const std::u16string text = g.mainText(kSearchHelp);
     auto showing = [&] {
         const std::u16string* help = g.hudText.currentHelp();
@@ -165,8 +172,53 @@ void Pickups::dumpsterFrame(Game& g, Pickup& p) {
         if (showing()) g.hudText.deleteCurrentHelp();
         return;
     }
-    if (showing()) g.hudText.resetCurrentHelpTimer();
-    else g.hudText.displayHelp(text, 0xA, true, true);
+    if (!g.cutscene && g.hudText.isTextBoxBeingTouched()) {
+        g.player.setHeading((int16_t)p.heading);
+        g.hudText.setTextBoxTouchedRequired(false);
+        int32_t at[3];
+        g.focus(at);
+        g.dumpsters.launch(*this, 0, p.uid, p.pos, at, g.frame);
+        return;
+    }
+    if (showing()) {
+        g.hudText.resetCurrentHelpTimer();
+        return;
+    }
+    g.hudText.displayHelp(text, 0xA, true, true);
+    g.hudText.setTextBoxTouchedRequired(true);
+}
+
+Pickups::Pickup* Pickups::find(uint32_t uid) {
+    for (Pickup& p : pickups_)
+        if (uid && p.uid == uid) return &p;
+    return nullptr;
+}
+
+const Pickups::Pickup* Pickups::find(uint32_t uid) const {
+    return const_cast<Pickups*>(this)->find(uid);
+}
+
+// The old prop (its +0x4F4 = 0x1F and +0x4E8 bit 9 cleared, then Destroy(false, false) through vtable +0x48) goes and
+// CreateDynamicProp(model, the pickup's +0x74 player) takes its place: +0x6E | 0x100, a script pickup's +0x4F4 0x1F and
+// +0x4E8 | 0x200, then SetMatrix (vtable +0x88) to the old one's matrix (+0x3C..+0x5B): its position and heading.
+void Pickups::swapDumpsterProp(Game& g, Pickup& p, int model) {
+    auto it = std::find_if(props_.begin(), props_.end(), [&](const DumpsterProp& d) { return d.key == p.prop; });
+    int32_t at[3] = {p.pos[0], p.pos[1], p.pos[2]};
+    int16_t heading = (int16_t)p.heading;
+    if (it != props_.end()) {
+        at[0] = it->prop.x; at[1] = it->prop.y; at[2] = it->prop.z;
+        heading = it->prop.heading;
+        destroyProp(p.prop);
+    }
+    p.prop = createProp(g, model, p.cell, at, heading);
+}
+
+// cBasePickup::CloseDumpster: a dumpster's closed prop (0xC8 for type 33, else 0x3F) back in place of the open one; an
+// opened pickup (state 3) with no respawn time (+0xC2 0 or less) is a pickup again (state 0)
+void Pickups::closeDumpster(Game& g, Pickup& p) {
+    if (!p.dumpster) return;
+    swapDumpsterProp(g, p, p.type == Dumpster ? 0xC8 : 0x3F);
+    if (p.timer <= 0 && p.state == 3) p.state = 0;
 }
 
 void Pickups::lionReset() {   // cPickupLuckLion::Reset: no trails, the swirl from the start, no lion collected
@@ -368,6 +420,10 @@ int Pickups::touching(const Game& g, const Pickup& p) const {   // cBasePickup::
 bool Pickups::collect(Game& g, Pickup& p) {
     auto chime = [] { TheSound().playResident(0x26B, 0x7F); };
     switch (p.type) {
+    case Dumpster:   // cPickupRandomStuff::Collect: SetState(1), respawning after GetPickupRespawnTime(4)
+        setState(p, 1);
+        p.timer = 0x4650;
+        return true;
     case LuckLion:   // cPickupLuckLion::Collect: with a statue (+0x98) the collecting starts; the lion stays
         if (p.statue) lionCollecting_ = true;   // (and cBasePickup::Collect's +0xCC: the collector, player 0)
         return false;
@@ -534,6 +590,12 @@ void Pickups::process(Game& g, Pickup& p) {   // cBasePickup::Process
             if (p.hidden) --p.hidden;
             setState(p, 4);
         }
+        break;
+    case 3:   // the dumpster opened (the app's SetState(3)): the open prop (0xC9 for type 33, else 0x50), then state 0
+        swapDumpsterProp(g, p, p.type == Dumpster ? 0xC9 : 0x50);
+        // Not ported: gDumpsterManager's +0x18 callback (cBasePickup::WhenOpened's, called with its id & 0x3FFFFFFF
+        // through vtable +0x10, then cleared): no script in the port sets it
+        p.state = 0;
         break;
     case 4:
         break;

@@ -145,6 +145,7 @@ bool Game::init(const std::string& data, const std::string& mods) {
     if (!LoadVehiclePalettes(vehiclePalettes)) fprintf(stderr, "vehicle palettes missing: shrapnel is magenta\n");
     carGens.reset();
     pickups.reset();
+    dumpsters.reset();   // (cDumpsterManager's constructor; cGame::Shutdown's Reset)
     money = 0;
     // cPlayer::cPlayer: cPopulationManager's schedules (peds 64, vehicles 32), then cLocalAreaKnowledge's (16)
     scheduler.reset();

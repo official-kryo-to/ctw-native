@@ -37,12 +37,10 @@
 // While dumpsters are unlocked (cPickupManager +0x190: locked at Reset, unlocked by ResetWorldDefaults once mission
 // 0x3B2 is passed) the player on foot in front of one (IsPlayerNearDumpster) gets the help text 0x36E.
 //
-// Not ported: searching a dumpster, from touching that help box (HUDText::IsTextBoxBeingTouched) on: cDumpsterManager
-// (LaunchDumpster, ScriptPlayer::SetDumpsterStart) and the PDA app it runs, Gui::cDumpsterWeaponStashApp, which gives
-// what the dumpster holds (cDumpsterManager::CollectPickUp) and opens or closes it (cBasePickup::CloseDumpster): the
-// port has no cDumpsterWeaponStashApp. Other script pickup types are not ported either; a weapon that would replace a
-// different one in its slot waits for the phone's "touch to swap" box, which the port does not have, so it stays where
-// it is.
+// Touching that help box searches the dumpster (dumpsterapp.h): the app opens it (state 3: the open prop), gives what
+// it holds (SetAsDumpsterCollected: Process collects it for the player, +0xCE) and closes it again (CloseDumpster).
+// Other script pickup types are not ported; a weapon that would replace a different one in its slot waits for the
+// phone's "touch to swap" box, which the port does not have, so it stays where it is.
 #pragma once
 #include <cstdint>
 #include "ctw_types.h"
@@ -85,6 +83,8 @@ public:
         uint16_t heading = 0;         // +0xC4: the dumpster's heading
         uint32_t prop = 0;            // +0x98: the dumpster's dynamic prop (its key in dumpsterProps(); 0 none)
         uint32_t randomStuff = 0;     // cPickupRandomStuff +0xD4: what the dumpster holds
+        uint8_t collector = 0;        // +0xCC: the player it is collected for
+        bool collectNow = false;      // +0xCE: a dumpster's pickup to collect (SetAsDumpsterCollected)
     };
     static constexpr int kLionStatueModel = 0xCD;   // the statue's ePropModel
     // a dynamic prop the pickups make (cDynamicPropManager::CreateDynamicProp): a dumpster, an entity of its sector
@@ -115,6 +115,11 @@ public:
     static int weaponFromType(int type);
     static int typeFromWeapon(int weapon);           // AddDroppedWeapon's switch (-1: none)
     const std::vector<Pickup>& list() const { return pickups_; }
+    Pickup* find(uint32_t uid);                      // a weak pointer's pickup (nullptr: gone)
+    const Pickup* find(uint32_t uid) const;
+    static void setAsDumpsterCollected(Pickup& p, uint8_t player) { p.collector = player; p.collectNow = true; }   // cBasePickup::SetAsDumpsterCollected
+    void setState(Pickup& p, uint8_t state);         // cBasePickup::SetState
+    void closeDumpster(Game& g, Pickup& p);          // cBasePickup::CloseDumpster
     int getWorld(int index, CtwWorldPickup* out) const;
     int setWorld(Game& g, const CtwWorldPickup* state);
     int removeWorld(uint32_t id);
@@ -161,7 +166,9 @@ private:
     int touching(const Game& g, const Pickup& p) const;   // IsTouchingPlayer: 0 the player, 2 nobody
     bool eligible(const Game& g, const Pickup& p) const;
     bool collect(Game& g, Pickup& p);                // the pickup's Collect: true to keep counting it as taken
-    void setState(Pickup& p, uint8_t state);         // cBasePickup::SetState
+    // the dumpster's prop (+0x98) destroyed and one of model made in its place (CreateDynamicProp, SetMatrix of the
+    // old one's matrix)
+    void swapDumpsterProp(Game& g, Pickup& p, int model);
     void process(Game& g, Pickup& p);                // cBasePickup::Process
     friend struct PickupsTestAccess;
     int freeSlots() const { return (shared_ ? 256 : kPoolSize) - (int)pickups_.size(); }

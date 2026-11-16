@@ -76,7 +76,7 @@ target_sources(ctw_gameplay PRIVATE game/sequence.cpp game/comicscreen.cpp game/
 target_sources(ctw_gameplay PRIVATE game/scriptgarages.cpp)
 target_sources(ctw_gameplay PRIVATE game/globalfader.cpp game/events.cpp)
 target_sources(ctw_gameplay PRIVATE game/pedcomments.cpp)
-target_sources(ctw_gameplay PRIVATE game/guitouch.cpp game/guiwnd.cpp)
+target_sources(ctw_gameplay PRIVATE game/guitouch.cpp game/guiwnd.cpp game/dumpsterapp.cpp)
 target_sources(ctw_gameplay PRIVATE game/interiors.cpp)
 target_sources(ctw_gameplay PRIVATE game/police.cpp game/policedriving.cpp)
 target_include_directories(ctw_gameplay PUBLIC game)

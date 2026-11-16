@@ -41,6 +41,7 @@
 #include "sequence.h"
 #include "comicscreen.h"
 #include "sinkingcar.h"
+#include "dumpsterapp.h"
 #include "guitouch.h"
 #include "devmenu.h"
 #include "hotwiring.h"
@@ -156,6 +157,7 @@ public:
     bool damagePlayer(int amount);           // PC (multiplayer mods): a hit another player's game reports
     bool playerFiring = false;               // the fire button is held on foot this frame (multiplayer mods)
     Pickups pickups;                         // gPickupManager (pickups.h)
+    DumpsterManager dumpsters;               // gDumpsterManager (dumpsterapp.h)
     Projectiles projectiles;                 // grenades, molotovs, flashbangs, mines and rockets (projectiles.cpp)
     int weaponCycle = 0;                     // input: -1 previous / +1 next weapon this frame
     // mods (PC aiming): fire at this world point instead of along the facing; the upper body turns to it
