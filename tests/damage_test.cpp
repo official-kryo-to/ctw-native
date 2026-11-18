@@ -372,6 +372,35 @@ int main() {
         check(driver->vehicle == 302 && g.cars[0].seatUser[0] == 42, "a punch on a car leaves its driver inside");
     }
 
+    // cVehicle::Damage's TryToTriggerAlarm(false): a hit on a parked generated car with a hotwire class sets its alarm
+    // off before CanBeHit, so even a hit the car refuses does; not with its engine running
+    {
+        reset(g);
+        VehicleInfo info{};
+        const int32_t at[3] = {0, 0, 0};
+        Vehicle parked;
+        parked.init(info, 0, at, 0, 0);
+        parked.uid = 401;
+        parked.setHotWireMode(1);   // a hotwire class on a generated car (+0x944 bits 11 to 13)
+        g.cars.push_back(parked);
+        DamageTarget onParked;
+        onParked.car = &g.cars[0];
+        DamageInfo punch = DamageInfo::from(DamageInfo::LocalPlayer, 0, 10, 0);
+        Damage(g, onParked, punch);
+        check(g.cars[0].alarmTimer == 0xFF, "a punch on a parked generated car sets its alarm off");
+        g.cars[0].alarmTimer = 0;
+        g.cars[0].playerDamageOnly = true;
+        DamageInfo stranger = DamageInfo::from(DamageInfo::NoSource, 0, 10, 0);
+        const int health = g.cars[0].health();
+        Damage(g, onParked, stranger);
+        check(g.cars[0].alarmTimer == 0xFF && g.cars[0].health() == health,
+              "a hit the car refuses (CanBeHit) still sets the alarm off first");
+        g.cars[0].alarmTimer = 0;
+        g.cars[0].engineOn = true;
+        Damage(g, onParked, punch);
+        check(g.cars[0].alarmTimer == 0, "a car with its engine running has no alarm to set off");
+    }
+
     std::fprintf(stderr, failures ? "damage test: %d failures\n" : "damage test ok\n", failures);
     return failures ? 1 : 0;
 }

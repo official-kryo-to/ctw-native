@@ -362,8 +362,12 @@ bool carCanBeHit(const Vehicle& car, const DamageInfo& info, const Source& s) {
 }
 
 // cVehicle::Damage. Type 8 (a collision) comes from Vehicle::DoOnCollisionWorking, which has no Game: it is not taken here.
-// Not ported: cVehicle::Damage's hot-wire alarm (+0x944 & 0x3000 with bit 11, +0x96C and cEventManager::Event), and
-// cVehicle::IsFriendOf (the player's ePedType)
+// cVehicle::Damage's hit on a parked car sets its alarm off: cVehicle::TryToTriggerAlarm(false) inlined at the start
+// (before CanBeHit, so a hit it then refuses still sets it off): not with +0x94C bit 1, not with the engine running
+// (vtable +0x420), only with a hotwire class (+0x944 & 0x3000) on a generated car (bit 11) that is alive (+0x77 bit 2):
+// +0x96C = 0xFF and cEventManager::Event of the listener's alarm list (+0x5E). The port's collisions (type 8) do not
+// come through here (see below), so they set no alarm off.
+// Not ported: cVehicle::IsFriendOf (the player's ePedType)
 // Not ported: cVehicle::Damage's knock-off of a bike driver for type 0 (seat flags +0x8E0 & 0x110, cSeats::Get,
 // cSeats::HelperWarpOutOf, cVehicle::GetDriverPedType) and, for type 8, the 0x3B33 scale of a player-driven source and
 // the +0x948 scale table; type 8 is not taken (above)
@@ -396,7 +400,9 @@ void hitEffects(Game& g, const Vehicle& car, int type, const Source& src) {
 
 void damageCar(Game& g, Vehicle& car, const DamageInfo& info) {
     const int type = info.type;
-    if (car.dead() || type == 8) return;                      // +0x77 bit 2
+    if (car.dead()) return;                                   // +0x77 bit 2
+    car.tryToTriggerAlarm(false);
+    if (type == 8) return;
     const Source src = resolve(g, info);
     if (type != 15 && !carCanBeHit(car, info, src)) return;   // vtable +0x138
     const bool ownerIsPlayer = src.player || (src.car && src.driverIsPlayer);
