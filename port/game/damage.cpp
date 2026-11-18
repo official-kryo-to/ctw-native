@@ -368,9 +368,8 @@ bool carCanBeHit(const Vehicle& car, const DamageInfo& info, const Source& s) {
 // +0x96C = 0xFF and cEventManager::Event of the listener's alarm list (+0x5E). The port's collisions (type 8) do not
 // come through here (see below), so they set no alarm off.
 // Not ported: cVehicle::IsFriendOf (the player's ePedType)
-// Not ported: cVehicle::Damage's knock-off of a bike driver for type 0 (seat flags +0x8E0 & 0x110, cSeats::Get,
-// cSeats::HelperWarpOutOf, cVehicle::GetDriverPedType) and, for type 8, the 0x3B33 scale of a player-driven source and
-// the +0x948 scale table; type 8 is not taken (above)
+// Not ported: for type 8, the 0x3B33 scale of a player-driven source and the +0x948 scale table (type 8 is not taken,
+// above), and cVehicle::GetDriverPedType. (The type-0 knock-off of a bike's rider is ported: see damageCar.)
 // Not ported: cVehicle::Damage's takedown bookkeeping (cTakeDownProperties::TakedownDamage, cVehicle::SignalPossibleTakeDown,
 // cPed::Vehicle of the players, the damage types 0x1C87 and the blasts (type & 0xFFFFFFFE) == 6, the +0x9A1 sums with
 // 0xFFFFFFB0 and 0xFFFFFFE2 floors, the +0x970 timer 0x1E0)
