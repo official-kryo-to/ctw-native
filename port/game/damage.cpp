@@ -412,6 +412,16 @@ void damageCar(Game& g, Vehicle& car, const DamageInfo& info) {
         if (car.playerDriving()) amount = kPlayerDamagePercent * amount / 100;   // gPlayerDamagePercent
         amount = std::max<uint32_t>(amount, 1);
     }
+    // cVehicle::Damage's knock-off of a bike's rider: a type-0 hit (a punch) on a bike (ClassId 0x2E) with a driver
+    // (+0x8E0 & 0x110) is cVehicle::KnockOffDriver(source, the hit's direction) inlined: cSeats::Get(seat 0),
+    // cSeats::HelperWarpOutOf(seat 0, at the bike, 1, 1, 0, 0, 1), then the rider's Damage (vtable +0x130) with one
+    // point and xmmword_466610's type 21, effects 1 and 1, weapon 0x1D. (A bike has no doors: DamageDoors, which comes
+    // first in the listing, changes nothing for it.) Not ported: the hit's source as the rider's attacker (the port's
+    // KnockOffDriver carries none).
+    if (type == 0 && car.isBike() && car.seatUser[0] != -1) {
+        const int32_t dir[3] = {info.dir[0], info.dir[1], info.dir[2]};
+        g.knockOffDriver(car, dir);
+    }
     car.damage((int)amount);                                  // DamageDoors, then SetHealth (the player's car only catches fire)
     hitEffects(g, car, type, src);
     // the driver's reaction (GetReaction), for the sources the port's reaction code knows: the player and vehicles

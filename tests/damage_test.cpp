@@ -331,6 +331,47 @@ int main() {
         reset(g);
     }
 
+    // cVehicle::Damage's knock-off: a punch (type 0) on a bike with a rider throws him off (KnockOffDriver);
+    // a bullet on the same bike, or a punch on a car, leaves the driver in his seat
+    {
+        auto ride = [&](bool bike, uint32_t pedUid, uint32_t carUid) {
+            VehicleInfo info{};
+            info.raw[0] = bike ? 1 : 0;   // the info's type: 1 is a cBike
+            const int32_t at[3] = {0, 0, 0};
+            Vehicle v;
+            v.init(info, 0, at, 0, 0);
+            v.uid = carUid;
+            g.cars.push_back(v);
+            Pedestrians::Ped* rider = addPed(g, pedUid);
+            rider->vehicle = carUid;
+            rider->seat = 0;
+            rider->body.hidden = true;
+            g.cars.back().seatUser[0] = (int)pedUid;
+            return rider;
+        };
+        reset(g);
+        g.peds.peds.reserve(8);
+        Pedestrians::Ped* biker = ride(true, 41, 301);
+        DamageTarget onBike;
+        onBike.car = &g.cars[0];
+        DamageInfo punch = DamageInfo::from(DamageInfo::LocalPlayer, 0, 10, 0);
+        punch.dir[0] = 4096;
+        DamageInfo shot = DamageInfo::from(DamageInfo::LocalPlayer, 0, 10, 1);
+        Damage(g, onBike, shot);
+        check(biker->vehicle == 301 && g.cars[0].seatUser[0] == 41, "a bullet on a bike leaves its rider on it");
+        Damage(g, onBike, punch);
+        check(biker->vehicle == 0 && biker->seat == -1 && g.cars[0].seatUser[0] == -1 && !biker->body.hidden,
+              "a punch on a bike knocks its rider off");
+        check(biker->body.health == 126 && biker->body.reacting(), "with KnockOffDriver's one-point type-21 hit");
+        reset(g);
+        g.peds.peds.reserve(8);
+        Pedestrians::Ped* driver = ride(false, 42, 302);
+        DamageTarget onCar2;
+        onCar2.car = &g.cars[0];
+        Damage(g, onCar2, punch);
+        check(driver->vehicle == 302 && g.cars[0].seatUser[0] == 42, "a punch on a car leaves its driver inside");
+    }
+
     std::fprintf(stderr, failures ? "damage test: %d failures\n" : "damage test ok\n", failures);
     return failures ? 1 : 0;
 }

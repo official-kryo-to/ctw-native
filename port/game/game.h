@@ -242,6 +242,8 @@ public:
                         bool projectileOwner = false);
     // Explosion::AddExplosion(source, pos, 10, ...): a cExplosionWaterExplosion (a grenade going off in water)
     void addWaterExplosion(const int32_t pos[3]);
+    // cVehicle::KnockOffDriver(source, dir): the driver warped out at the vehicle and given its type-21 hit
+    void knockOffDriver(Vehicle& car, const int32_t dir[3]);
     // cSmoke::CreateSmoke(owner, pos, life, colour): a cSmoke of its own (not a vehicle's) at pos
     void createSmoke(const int32_t pos[3], int16_t life, int8_t colour);
     void enableExplosionRadiusCheck(bool enable) { explosionRadiusCheck_ = enable; } // native script switch; off at Reset

@@ -997,12 +997,17 @@ void Game::processVehicleReactions() {
 }
 
 void Game::processKnockOffs() {
-    for (int i = 0; i < (int)cars.size(); ++i) {
-        Vehicle& car = cars[i];
+    for (Vehicle& car : cars) {
         if (!car.knockOff.pending) continue;
         car.knockOff.pending = false;
         const int32_t dir[3] = {car.knockOff.dir[0], car.knockOff.dir[1], car.knockOff.dir[2]};
-        if (i != playerCar) { peds.knockOffDriver(*this, car, dir); continue; }
+        knockOffDriver(car, dir);
+    }
+}
+
+void Game::knockOffDriver(Vehicle& car, const int32_t dir[3]) {   // cVehicle::KnockOffDriver
+    {
+        if (playerCar < 0 || &car != &cars[playerCar]) { peds.knockOffDriver(*this, car, dir); return; }
         // cSeats::HelperWarpOutOf: the player leaves the seat at once, at the vehicle's position
         for (int& occupant : car.seatUser) if (occupant == -2) occupant = -1;
         player.hidden = player.attached = false;
