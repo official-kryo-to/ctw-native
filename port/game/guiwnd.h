@@ -19,6 +19,7 @@
 #include "guitouch.h"
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <vector>
 
 namespace Gui {
@@ -43,6 +44,11 @@ struct Sprite {
     bool b68 = false;              // +0x68
     float f6C = 0.f;               // +0x6C
     uint32_t colour = 0xFFFFFFFF;  // +0x74
+    // a text sprite (AddSpriteImpl's text form, a cTextSprite): its string, eFont, width and eJustification
+    std::u16string text;
+    uint8_t font = 0;
+    uint16_t textWidth = 0;
+    uint8_t justify = 0;
     void show(bool on) { shown = on; }                                           // cSprite::ShowSprite
     void setPos(int x, int y) { pos[0] = (int16_t)x; pos[1] = (int16_t)y; }      // cSprite::SetSpritePos
     void setOffset(int x, int y) { off[0] = (int16_t)x; off[1] = (int16_t)y; }   // cSprite::SetSpriteOffset
