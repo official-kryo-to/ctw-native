@@ -315,6 +315,17 @@ public:
     // cGenericPlayerMiniGameTask for the sinking car: the app with the game's sound, fade and splash; drowned, the
     // player dies (cSinkingCarApp::Process state 5). done(escaped) runs after SetFinished.
     bool startSinkingCar(int style, std::function<void(bool escaped)> done = nullptr);
+    // the dumpster search (dumpsterapp.h): cDumpsterManager::LaunchDumpster's ScriptPlayer::SetDumpsterStart gives the
+    // player the minigame task that runs the app (startDumpster); each frame the app on the PDA (processDumpsterApp).
+    // dumpsterSprites: SS_Dumpster.bin (read from the WAD the first time it is needed).
+    DumpsterApp dumpsterApp;
+    std::vector<SpriteDef> dumpsterSprites;
+    void initDumpsters();                                 // the manager's and the GUI's hooks (init)
+    void startDumpster(bool randomStuff, int16_t heading);
+    void processDumpsterApp();
+    // the running PDA app on the window layer: its container (cPda's input goes to it) and ortho mode (cPdaApp +0x128)
+    Gui::ContainerWnd* pdaWindow();
+    int pdaOrtho() const;
     // hotwiring (hotwiring.h): the app while the player sits in a car that needs it (cPlayerInVehicleHotwire);
     // cHotWire's record: the vehicle types learnt and the successes a class (at most 15); a mission's
     // ScriptPlayer::WhenSucceedsHotwire / WhenFailsHotwire (onHotwire) and SuppressHotwireTimelimit

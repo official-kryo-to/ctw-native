@@ -449,6 +449,122 @@ static void take() {
     Gui::PlaySfx = nullptr;
 }
 
+// ---- the wiring: the help box's touch starts the search on the PDA; searched, what was in it is the player's ----
+
+// a frame of Game::tick's PDA part: the pointer in the running app's space, the touch screen, the app's input, the app
+static void gameFrame(Game& g, int state = 1, int x = 0, int y = 0) {
+    g.touchScreen.pointer(1, state, x, y);
+    ++g.touchScreen.frontendFrame;
+    g.touchScreen.update();
+    Gui::PdaProcessInput(g.touchScreen, g.pdaWindow());
+    g.processDumpsterApp();
+}
+
+static void gameTap(Game& g, int x, int y) {
+    gameFrame(g, 2, x, y);
+    gameFrame(g, 0, x, y);
+    gameFrame(g);
+    gameFrame(g);
+}
+
+static void wired() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "ctw-dumpster-wired";
+    fs::create_directories(dir);
+    const DumpsterTables t = syntheticTables();
+    {
+        std::ofstream f(dir / "dumpster_tables.bin", std::ios::binary);
+        f.write("CTWDUMP1", 8);
+        f.write((const char*)t.stuffPalette, sizeof t.stuffPalette);
+        f.write((const char*)t.trashSprite, sizeof t.trashSprite);
+        f.write((const char*)t.pickupX, sizeof t.pickupX);
+        f.write((const char*)t.itemX, sizeof t.itemX);
+        f.write((const char*)t.itemY, sizeof t.itemY);
+        f.write((const char*)t.pickupSprite, sizeof t.pickupSprite);
+        f.write((const char*)t.pickupPalette, sizeof t.pickupPalette);
+        f.write((const char*)t.outlineSprite, sizeof t.outlineSprite);
+        f.write((const char*)t.stuffType, sizeof t.stuffType);
+        f.write((const char*)t.stuffOutline, sizeof t.stuffOutline);
+    }
+    check(LoadDumpsterTables(dir.string()), "synthetic dumpster tables");
+    Game& g = TheGame();
+    g.initDumpsters();
+    g.dumpsterSprites.assign(40, SpriteDef{0, 0, 0, 0, 0, 0, 60, 40});
+    RandInit(5);
+    g.pickups.reset();
+    g.dumpsters.reset();
+    g.hudText.clearHelp();
+    g.money = 0;
+    g.cutscene = false;
+    g.player.dead = false;
+    g.player.pos[0] = 4 * 4096;
+    g.player.pos[1] = -4096;
+    g.player.pos[2] = 0;
+    GameTestAccess::text(g, 0x36E, u"search the dumpster");
+    g.saveGame.setMissionPassed(ActStructure::kMission3B2, SaveGame::kPassed);
+    g.actStructure.update(g);
+    PickupsTestAccess::place(g, {50, 0x80, 0, 4 * 4096, 0, 0});   // $50 in a dumpster, the player one unit south
+    const uint32_t uid = g.pickups.list()[0].uid;
+    g.hudText.update(false, nullptr);   // (a frame with no press: the help box not being touched)
+    g.pickups.update(g);
+    check(!g.dumpsterApp.active() && g.pdaOrtho() == -1, "no search before the help box is touched");
+    for (int y = 0; y < 768 && !g.dumpsterApp.active(); y += 8)
+        for (int x = 0; x < 1024 && !g.dumpsterApp.active(); x += 8) {
+            const int touch[2] = {x, y};
+            g.hudText.update(false, touch);
+            g.pickups.update(g);
+        }
+    check(g.dumpsters.launched && g.dumpsterApp.active() && g.dumpsterApp.pdaState() == 1 && g.pdaOrtho() == 4 &&
+          !g.pdaWindow() && g.minigameCam.active() && !g.dumpsterApp.randomStuff(),
+          "the help box touched: the search starts on the PDA (ortho 4, its intro), the minigame camera");
+    for (int i = 0; i < 100 && g.dumpsterApp.pdaState() == 1; ++i) gameFrame(g);
+    check(g.pdaWindow() == g.dumpsterApp.window() && g.pdaWindow(), "the intro over: its window takes the touches");
+    gameFrame(g, 2, 300, 600);   // the lid (on the left for a weapon dumpster) dragged up
+    for (int y = 580; y >= 480; y -= 20) gameFrame(g, 3, 300, y);
+    gameFrame(g, 0, 300, 480);
+    gameFrame(g);
+    gameFrame(g);
+    g.pickups.update(g);
+    check(g.dumpsterApp.state() == 2 && propOf(g, *g.pickups.find(uid)) == 0x50, "the lid dragged open");
+    DumpsterApp& app = g.dumpsterApp;
+    // a point of the pickup's button under a bag
+    int px = -1, py = -1;
+    const Gui::Button* pb = app.pickupButton();
+    for (int y = pb->y + 2; y < pb->y + pb->h && px < 0; y += 4)
+        for (int x = pb->x + 2; x < pb->x + pb->w && px < 0; x += 4)
+            for (int i = 0; i < app.trashCount(); ++i) {
+                const Gui::ThrowableItem* it = app.trash(i);
+                if (it->x <= x && it->x + it->w > x && it->y <= y && it->y + it->h > y) { px = x; py = y; }
+            }
+    check(px >= 0, "a bag covers part of the money");
+    gameTap(g, px, py);
+    check(app.state() == 2 && g.money == 0, "under a bag the money cannot be taken");
+    for (int n = 0; n < 5 && app.trashCount() > 0; ++n) {   // the trash thrown aside
+        Gui::ThrowableItem* it = app.trash(0);
+        const int x = it->x + 30, y = it->y + 30;
+        gameFrame(g, 2, x, y);
+        for (int k = 1; k <= 3; ++k) gameFrame(g, 3, x, y - 6 * k);
+        gameFrame(g, 0, x, y - 18);
+        gameFrame(g);
+        gameFrame(g);
+    }
+    check(app.trashCount() == 0 && app.active(), "every bag thrown aside: the money bare");
+    gameTap(g, px, py);
+    g.pickups.update(g);
+    check(g.money == 50 && app.state() == 3, "taken: CollectPickUp gives the player the $50");
+    for (int i = 0; i < 200 && app.active(); ++i) gameFrame(g);
+    const Pickups::Pickup* box = g.pickups.find(uid);
+    check(!app.active() && !g.dumpsters.launched && !g.minigameCam.active() && g.pdaOrtho() == -1 && !g.pdaWindow() &&
+          (!box || box->state != 0) && g.money == 50,
+          "finished: the task ends, the app goes (DeInit, Shutdown), the search over and the camera the player's");
+    g.pickups.reset();
+    g.dumpsters.reset();
+    g.hudText.clearHelp();
+    g.dumpsters.setDumpsterStart = nullptr;
+    Gui::PlaySfx = nullptr;
+    Gui::PlayHudSfx = nullptr;
+}
+
 int main() {
     SDL_Init(0);
     buttons();
@@ -456,6 +572,7 @@ int main() {
     rectOn();
     search();
     take();
+    wired();
     if (failures) return 1;
     std::printf("dumpster: ok\n");
     return 0;

@@ -18,6 +18,7 @@
 #include "audio/audio.h"
 #include "padinput.h"
 #include "os/pak.h"
+#include "os/gamefs.h"
 #include "gfx/assets.h"
 #include <SDL.h>
 #include <glad/gl.h>
@@ -55,6 +56,11 @@ bool Game::init(const std::string& data, const std::string& mods) {
         fprintf(stderr, "chainsaw_tables.bin missing or invalid: run scripts/setup_game.py\n");
         return false;
     }
+    if (!LoadDumpsterTables(dataDir)) {
+        fprintf(stderr, "dumpster_tables.bin missing or invalid: run scripts/setup_game.py\n");
+        return false;
+    }
+    initDumpsters();
     if (!LoadVehicleTables(dataDir)) {
         fprintf(stderr, "vehicle_tables.bin missing or invalid: run scripts/setup_game.py\n");
         return false;
@@ -1567,8 +1573,9 @@ void Game::tick() {
             Host_GetMouse(&mx, &my);
             HudText::ScreenToHud(mx, my, (int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight(), touch);
         }
-        const int appBottom = sinkingCar.hudBottom();
-        hudText.update(false, pressed ? touch : nullptr, sinkingCar.active() ? &appBottom : nullptr);
+        const int appBottom = dumpsterApp.active() ? dumpsterApp.hudBottom() : sinkingCar.hudBottom();
+        hudText.update(false, pressed ? touch : nullptr,
+                       sinkingCar.active() || dumpsterApp.active() ? &appBottom : nullptr);
     }
     // RefreshSprite's typing: in a cutscene at cutSceneScale (2 on a screen 1501 or more wide), else 1.5
     HudText::UpdatePrinting(cutscene ? (OS_ScreenGetWidth() >= 0x5DD ? 2.f : 1.5f) : 1.5f);
@@ -1583,16 +1590,14 @@ void Game::tick() {
         const bool down = Host_MouseDown(0) || Plugins_HostApi().mouse_clicked(0) != 0;
         const int state = down ? (touchPointerDown ? 3 : 2) : (touchPointerDown ? 0 : 1);
         touchPointerDown = down;
-        const int ortho = sinkingCar.active() ? 4 : hotwiring.active() ? hotwiring.orthoMode() : -1;   // cPdaApp +0x128
-        if (TransformTouch(ortho, (int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight(), mx, my))
+        if (TransformTouch(pdaOrtho(), (int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight(), mx, my))
             touchScreen.pointer(1, state, mx, my);
         ++touchScreen.frontendFrame;
         touchScreen.update();
-        Gui::ContainerWnd* app = sinkingCar.window();
-        if (!app) app = hotwiring.window();
-        Gui::PdaProcessInput(touchScreen, app);
+        Gui::PdaProcessInput(touchScreen, pdaWindow());
     }
     sinkingCar.process(frame);
+    processDumpsterApp();
     updateHotwire();
     hotwiring.process(frame, world.timeCycle().time() / 4096.f);
     gameplayHud.process(*this);   // (this frame's HUD state, as the game left it last frame)
@@ -1647,10 +1652,11 @@ void Game::tick() {
         sprint = scriptedState == 3;
         walk = scriptedState == 1;
     }
-    if (arrested_ || arrestGrabbed || cutscene) { mx = my = 0; sprint = walk = false; }
+    // (the dumpster's minigame task on thread 0 holds the player: its cIdle, not the pad, gives his orders)
+    if (arrested_ || arrestGrabbed || cutscene || dumpsterApp.active()) { mx = my = 0; sprint = walk = false; }
     bool enter = enterPressed || std::find(scriptedEnterFrames.begin(), scriptedEnterFrames.end(), (int)frame) != scriptedEnterFrames.end();
     enterPressed = false;
-    if (cutscene) enter = false;   // ScriptPlayer::EnableControls(false)
+    if (cutscene || dumpsterApp.active()) enter = false;   // ScriptPlayer::EnableControls(false)
     if (enter && !player.dead && !arrested_ && !arrestGrabbed && !arrestStopVehicle) {
         if (task.op == CarTask::GotoDoor) task.op = CarTask::None;   // pressing again while walking there cancels
         else enterOrExit();
@@ -1835,7 +1841,7 @@ void Game::tick() {
             PadInput_Weapons(Host_Pad(), fire, throwing);   // a controller: RT fires, LT throws (hold for power)
         }
         if (scriptedInput) { fire = scriptedFire; throwing = scriptedThrow; }
-        if (cutscene) fire = throwing = false;
+        if (cutscene || dumpsterApp.active()) fire = throwing = false;   // (the left button is the touch)
         if (player.inWater && playerCar < 0) fire = throwing = false;   // cPlayer::HandleAiming: not while swimming
         playerFiring = fire && !busy;
         Weapons_PlayerFrame(*this, fire && !busy, weaponCycle, throwing && !busy);
@@ -2124,7 +2130,7 @@ void Game::run() {
 }
 
 bool Game::cursorNeeded() const {
-    return uiPaused || pauseOpen || devMenu.open() || hotwiring.active() || sinkingCar.active();
+    return uiPaused || pauseOpen || devMenu.open() || hotwiring.active() || sinkingCar.active() || dumpsterApp.active();
 }
 
 bool Game::gameKeyboard() const { return Plugins_GameInput() && !devMenu.open(); }
@@ -2205,6 +2211,57 @@ void Game::updateHotwire() {
     });
     if (!started) { c.carGenerated = false; c.engineOn = true; return; }   // (a class not ported yet)
     startMinigameCam(cls == 2 ? -0xA000 : 0xA000);   // Init_MediumMode -10 (qword_47F010), Easy and Hard +10
+}
+
+// ---- the dumpster search (dumpsterapp.h) on the PDA ----
+
+void Game::initDumpsters() {
+    dumpsters.setDumpsterStart = [this](bool randomStuff, int16_t heading) { startDumpster(randomStuff, heading); };
+    Gui::PlayHudSfx = [](int sample, int volume) { TheSound().playHud(sample, volume); };   // cAudioManager::PlayHudSfx
+    Gui::PlaySfx = [](int sample, int volume) { TheSound().playResident(sample, volume); };   // cAudioManager::PlaySfx
+}
+
+// ScriptPlayer's SetDumpsterStart: cGenericPlayerMiniGameTask(app 0x41, status 1, the manager's callback, randomStuff, 1,
+// 0, 0, 0, 0) with its +0x56 set and the heading at +0x58, the player's order on thread 0. The task's iAppTask::Process
+// loads its app (cPda::LoadApp(0x41)): the app's constructor and Init with SS_Dumpster.bin and dumpster_tables.bin. The
+// app starts here, the frame the help box is touched; the original's starts at the task's first Process.
+// Not ported: cPda::Enable(false) (the port's PDA has no switch). The task's callback (+0x30, the manager's +8) is no
+// script's here: CallTaskCompleteCallback calls nothing.
+// Not ported: the task's cIdle(heading) subtask (cIdle::Process, which keeps the player standing to that heading; the
+//   launch has already turned him to the dumpster's) and the taser's cAnimation (+0x54, clear here): the player's
+//   controls are held instead while the app runs (tick).
+void Game::startDumpster(bool randomStuff, int16_t /*heading: the cIdle's*/) {
+    if (dumpsterSprites.empty()) {   // (Init's cSpriteDataSet; read once, the file does not change)
+        GameFs fs;
+        std::vector<uint8_t> bin;
+        SpriteSet set;
+        if (fs.open(dataDir) && fs.read("SS_Dumpster.bin", bin) && set.parse(bin)) dumpsterSprites = set.sprites();
+        else fprintf(stderr, "SS_Dumpster.bin missing or invalid: the dumpster's bags and pickup have no size\n");
+    }
+    dumpsterApp.hasTask = true;
+    dumpsterApp.unload = false;
+    dumpsterApp.taskComplete = nullptr;
+    dumpsterApp.start(*this, dumpsterSprites, TheDumpsterTables(), randomStuff);
+}
+
+// cPda's running app: ProcessIntro / Process. The task's Process (iAppTask's, state 2) sees the app finished: its
+// OnFinished and OnEndApp (cPda::LoadApp(0x10), the app ours) end it; with no minigame task the app goes too (its
+// Process's LoadApp(0x10)), and cPda::LoadApp unloads it: DeInit, Shutdown.
+void Game::processDumpsterApp() {
+    if (!dumpsterApp.active()) return;
+    dumpsterApp.process(*this);
+    if (dumpsterApp.isFinished()) dumpsterApp.hasTask = false;
+    if (!dumpsterApp.hasTask || dumpsterApp.unload) dumpsterApp.stop(*this);
+}
+
+Gui::ContainerWnd* Game::pdaWindow() {
+    if (Gui::ContainerWnd* app = sinkingCar.window()) return app;
+    if (Gui::ContainerWnd* app = dumpsterApp.window()) return app;
+    return hotwiring.window();
+}
+
+int Game::pdaOrtho() const {
+    return sinkingCar.active() || dumpsterApp.active() ? 4 : hotwiring.active() ? hotwiring.orthoMode() : -1;
 }
 
 void Game::playerFollowPoint(int32_t out[3]) const {   // cPed::ActThroughVehicle: a ped sits at its seat
