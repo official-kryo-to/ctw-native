@@ -35,6 +35,10 @@ struct ParticlesTestAccess {
     }
 };
 
+struct VehicleTestAccess {   // Vehicle::onCollision against the world
+    static void collide(Vehicle& v, const int32_t f[3]) { v.onCollision(f, nullptr); }
+};
+
 static int failures;
 static void check(bool ok, const char* why) {
     if (!ok) { std::fprintf(stderr, "FAIL: %s\n", why); ++failures; }
@@ -399,6 +403,30 @@ int main() {
         g.cars[0].engineOn = true;
         Damage(g, onParked, punch);
         check(g.cars[0].alarmTimer == 0, "a car with its engine running has no alarm to set off");
+    }
+
+    // the type-8 Damage of a collision (Vehicle::onCollision) sets a parked generated car's alarm off before its CanBeHit
+    {
+        VehicleInfo heavy{};
+        heavy.raw[0x51] = 0x10;   // mass 0x1000 (info +0x50): the inverse mass 0x1000
+        const int32_t at[3] = {0, 0, 0};
+        Vehicle hit;
+        hit.init(heavy, 0, at, 0, 0);
+        hit.setHotWireMode(1);
+        const int32_t knock[3] = {450 * 4096, 0, 0}, nudge[3] = {10 * 4096, 0, 0};
+        VehicleTestAccess::collide(hit, nudge);
+        check(hit.alarmTimer == 0, "a nudge too soft to damage the car sets no alarm off");
+        const int health = hit.health();
+        VehicleTestAccess::collide(hit, knock);
+        check(hit.alarmTimer == 0xFF && hit.health() < health, "a crash into a parked generated car sets its alarm off");
+        Vehicle guarded;
+        guarded.init(heavy, 0, at, 0, 0);
+        guarded.setHotWireMode(1);
+        guarded.playerDamageOnly = true;
+        const int guardedHealth = guarded.health();
+        VehicleTestAccess::collide(guarded, knock);
+        check(guarded.alarmTimer == 0xFF && guarded.health() == guardedHealth,
+              "even when its CanBeHit then refuses the damage");
     }
 
     std::fprintf(stderr, failures ? "damage test: %d failures\n" : "damage test ok\n", failures);

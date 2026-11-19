@@ -366,7 +366,7 @@ bool carCanBeHit(const Vehicle& car, const DamageInfo& info, const Source& s) {
 // (before CanBeHit, so a hit it then refuses still sets it off): not with +0x94C bit 1, not with the engine running
 // (vtable +0x420), only with a hotwire class (+0x944 & 0x3000) on a generated car (bit 11) that is alive (+0x77 bit 2):
 // +0x96C = 0xFF and cEventManager::Event of the listener's alarm list (+0x5E). The port's collisions (type 8) do not
-// come through here (see below), so they set no alarm off.
+// come through here (see below): Vehicle::onCollision's inlined type-8 Damage sets the alarm off itself.
 // Not ported: cVehicle::IsFriendOf (the player's ePedType)
 // Not ported: for type 8, the 0x3B33 scale of a player-driven source and the +0x948 scale table (type 8 is not taken,
 // above), and cVehicle::GetDriverPedType. (The type-0 knock-off of a bike's rider is ported: see damageCar.)

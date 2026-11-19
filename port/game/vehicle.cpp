@@ -1636,6 +1636,9 @@ void Vehicle::onCollision(const int32_t F[3], const Vehicle* other, const int32_
     int64_t k = (int64_t)((double)invMass_ * invMass_ * s / 16777216.0 / 4096.0);   // (dv)^2
     int64_t dmg = otherIsVehicle ? k - 0x1000 : ((k - 0xA000) * 0x333) >> 12;
     if (dmg <= 0) return;
+    // cVehicle::Damage (type 8) begins with TryToTriggerAlarm(false), before its CanBeHit: a parked generated car run
+    // into hard enough to take damage sets its alarm off (see damage.cpp's damageCar for the other types)
+    tryToTriggerAlarm(false);
     // cVehicle::CanBeHit: with SetPlayerDamageStatus(1), only something the player drives can hurt it
     if (playerDamageOnly && !(other && other->playerDriving_)) return;
     if (other && (int)(dmg >> 12) > 0 && (int)(dmg >> 12) >= hitBy.damage)
