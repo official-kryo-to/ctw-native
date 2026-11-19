@@ -6,6 +6,7 @@
 #include "lookups.h"
 #include "pickups.h"
 #include "random.h"
+#include "weapons.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -90,6 +91,31 @@ uint16_t DumpsterManager::dumpsterHeading(const Pickups& pickups) const {   // c
 namespace {
 constexpr int kAppType = 0x41;   // cPdaApp(0x41, 0x40): its type (+0x144)
 
+// cGXTFile::GetString(id, args...): the string with each 0xFEFF replaced by the next argument as a string and each
+// 0xFEFE by the next argument's 16 bits in "%d". An argument is a pointer read either way: a string's first unit is
+// its number, a number's units its string. (An id out of range leaves the last string, as the shared buffer does.)
+struct GxtArg { std::u16string str; uint16_t num = 0; };
+GxtArg textArg(const std::u16string& s) { return {s, s.empty() ? (uint16_t)0 : (uint16_t)s[0]}; }
+GxtArg numArg(uint16_t n) { return {n ? std::u16string(1, (char16_t)n) : std::u16string(), n}; }
+std::u16string gxtFormat(const Game& g, int id, std::initializer_list<GxtArg> args) {
+    static std::u16string last;
+    const std::u16string s = g.mainText(id);
+    if (s.empty()) return last;
+    std::u16string out;
+    size_t next = 0;
+    for (char16_t c : s) {
+        if (c == 0xFEFE || c == 0xFEFF) {
+            const GxtArg& a = next < args.size() ? args.begin()[next] : GxtArg{};
+            ++next;
+            if (c == 0xFEFF) out += a.str;
+            else for (char ch : std::to_string(a.num)) out += (char16_t)ch;
+            continue;
+        }
+        out += c;
+    }
+    return last = out;
+}
+
 void help(Game& g, int id, int h, int v) {   // HUDImpl::DisplayHelp(id, font 0, 999999999, now, clear, false, none, h, v)
     // Not ported: HUDText::AddHelpToBrief (the brief's cScriptTextTree is not in the port) and the MissionText fallback
     const std::u16string text = g.mainText(id);
@@ -100,6 +126,11 @@ void sfx(int sample, int volume) {   // cAudioManager::PlaySfx(sample, volume, c
     if (Gui::PlaySfx) Gui::PlaySfx(sample, volume);
 }
 
+bool hasWeapon(const WeaponManager& w, int type) {   // cWeaponManager::HasWeapon: a slot's weapon of that type
+    for (int s = 0; s < WeaponManager::kSlots; ++s)
+        if (w.inSlot(s) && w.inSlot(s)->type == type) return true;
+    return false;
+}
 }
 
 Gui::Sprite* DumpsterApp::addSprite(int data, int x, int y) {
@@ -417,8 +448,13 @@ void DumpsterApp::process(Game& g) {
             window_.addChildControl(no_);
             state_ = 6;
         }
+    } else if (state_ == 6) {
+        g.hudText.setTextBoxTouchedRequired(true);
+        if (g.hudText.isTextBoxBeingTouched()) {
+            givePickupToPlayer(g, false);
+            state_ = 3;
+        }
     }
-    // Not ported: state 6, SetTextBoxTouchedRequired / IsTextBoxBeingTouched then GivePickupToPlayer (the next commit)
     // with the minigame task gone the PDA goes back to the HUD (cPda::LoadApp(0x10))
     // Not ported: cPda::IsTransitioning (the port's PDA does not transition between apps)
     if (!hasTask) unload = true;
@@ -459,7 +495,11 @@ void DumpsterApp::loadDumpsterContents() {
     flashTimer_ = 0;
     flashOn_ = false;
     pickup_->setSprite(addSprite(sprite_, 0, 0), true);
-    // Not ported: Pickup_OnClick, the press that takes the pickup (the next commit)
+    // cDumpsterWeaponStashApp::Pickup_OnClick: Pickup_Click at the press in the app's space
+    pickup_->setMessageCallback(Gui::MsgPress, [this](const Gui::MessageParams& m) {
+        const auto& p = static_cast<const Gui::OnClickParams&>(m);
+        pickupClick(*game_, pickup_->x + p.x, pickup_->y + p.y);
+    });
     pickup_->sprite->setPriority(3);
     pickup_->w = pickup_->h = 0x60;   // (cWnd::SetDimensions)
     pickup_->useCooldown = false;
@@ -569,6 +609,122 @@ void DumpsterApp::trashThrown(const Gui::MessageParams& p) {
         if (count_) --count_;
         return;
     }
+}
+
+// cDumpsterWeaponStashApp::Pickup_Click: not while it glides away, nor under a shown bag; then taken
+void DumpsterApp::pickupClick(Game& g, int x, int y) {
+    if (state_ == 3) return;
+    for (uint32_t i = 0; i < count_; ++i) {
+        const Gui::ThrowableItem* it = items_[i];
+        if (!it || !it->sprite || !it->sprite->shown) continue;
+        if (it->x <= x && (int32_t)((uint32_t)it->x + it->w) > x && it->y <= y && (int32_t)((uint32_t)it->y + it->h) > y)
+            return;
+    }
+    outline_->show(false);
+    pickup_->sprite->setPriority(2);
+    givePickupToPlayer(g, true);
+}
+
+void DumpsterApp::collected() {
+    sfx(0x140, 0x14);
+    bright_ = true;   // (DumpsterPaletteSpritesBright.pal)
+    state_ = 3;
+    counter_ = swaps_ = 0;
+}
+
+// cDumpsterWeaponStashApp::GivePickupToPlayer. A weapon touched: given with the pickup's ammo (twice its pickup ammo
+// if none); a melee weapon carried already is rejected; one that cannot be given is swapped (or rejected if carried).
+// From the swap's box (fromTouch false) it replaces the slot's weapon. Random stuff shows what it was (0x1AB with
+// 0x1AC + r): 3 is $10, 5 and 6 are health (to at most 0x5F, then + 0x20).
+// Not ported: SetPhoneTextScale(1.25, 1.5) and RestorePhoneTextScale(1.0) around the text (the drawing's scale)
+void DumpsterApp::givePickupToPlayer(Game& g, bool fromTouch) {
+    const int w = Pickups::weaponFromType(type_);
+    if (w) {
+        const WeaponInfo& info = Weapons_Info(w);
+        if (!fromTouch) {
+            g.giveWeapon(w, g.dumpsters.ammo(g.pickups), true);
+            if (Weapon* cur = g.playerWeapons.current()) cur->unload();   // cWeaponManager::Unload(true)
+            if (!searched_) {
+                g.dumpsters.collectPickUp(g.pickups);
+                searched_ = true;
+            }
+            return;
+        }
+        const int slot = info.slot & 0xFF;
+        int ammo = g.dumpsters.ammo(g.pickups);
+        if (!ammo) ammo = info.pickupAmmo * 2;
+        const bool has = hasWeapon(g.playerWeapons, w);
+        const Weapon* carried = g.playerWeapons.inSlot(slot);
+        if (has && carried && carried->ammoCount() == -1) {
+            rejectWeapon(g);
+            return;
+        }
+        if (!g.giveWeapon(w, ammo, false)) {
+            if (hasWeapon(g.playerWeapons, w)) rejectWeapon(g);
+            else swapWeapon(g);
+            return;
+        }
+        if (Weapon* cur = g.playerWeapons.current()) cur->unload();
+        collected();
+        if (!searched_) {
+            g.dumpsters.collectPickUp(g.pickups);
+            searched_ = true;
+        }
+        return;
+    }
+    removeSprite(found_);
+    static const int kText[9] = {0x1AC, 0x1AD, 0x1AE, 0x1AF, 0x1B0, 0x1B1, 0x1B2, 0x1B3, 0x1B4};
+    int sample = -1;
+    if (stuff_ >= 0 && stuff_ <= 8) {
+        found_ = addText(gxtFormat(g, 0x1AB, {textArg(g.mainText(kText[stuff_]))}), 0x12C, 0x258, 0x400, 1);
+        if (stuff_ == 3) {
+            g.giveMoney(10);
+            sample = 0x354;
+        } else if (stuff_ == 5 || stuff_ == 6) {
+            const uint8_t h = (uint8_t)g.player.health;
+            g.player.health = (uint8_t)((h < 0x5F ? h : 0x5F) + 0x20);
+            sample = 0x22A;
+        } else {
+            sample = stuff_ >= 7 ? 0x1CB : 0x1CD;
+        }
+    } else if (stuff_ == 9) {
+        Rand32NonCritical(4);       // (the drug)
+        Rand32NonCritical(2);       // (how many, one or two)
+        // Not ported: cTradeManager::GetTradeItemById and ccTradeInventory::AddItem, the drugs (qword_467680's item,
+        //   as many as there is room for: GetMaxStorage less GetCurrStorage) and the text 0x198 with that count and
+        //   the item's name: the trade inventory is not in the port.
+        sample = 0x354;
+    }
+    if (sample >= 0) sfx(sample, 0x7F);
+    if (!searched_) {
+        g.dumpsters.collectPickUp(g.pickups);
+        searched_ = true;
+    }
+    collected();
+}
+
+// cDumpsterWeaponStashApp::SwapWeapon: the help box asks to swap the slot's weapon (0x126 with both names)
+// Not ported: DisplayHelp's third and fourth bools (false, true): the port's help box has no such flags
+void DumpsterApp::swapWeapon(Game& g) {
+    const int w = Pickups::weaponFromType(type_);
+    const Weapon* carried = g.playerWeapons.inSlot(Weapons_Info(w).slot & 0xFF);
+    const int old = carried ? carried->type : 0;
+    const std::u16string a = g.mainText(Weapons_Info(w).textId).substr(0, 0x3F);   // (UnicodeStrcpy, 0x40)
+    const std::u16string b = g.mainText(Weapons_Info(old).textId).substr(0, 0x3F);
+    g.hudText.displayHelpAligned(gxtFormat(g, 0x126, {textArg(a), textArg(b)}), 0, true, true, nullptr, 1, 0, kAppType);
+    state_ = 6;
+}
+
+void DumpsterApp::rejectWeapon(Game& g) {   // cDumpsterWeaponStashApp::RejectWeapon
+    setFinished(g);
+    closeDumpster(g);
+}
+
+// cDumpsterWeaponStashApp::SetFinished: finished (code 1) unless the player's screen fades, the task's callback
+void DumpsterApp::setFinished(Game& g) {
+    if (finished_ || g.secondaryFade.fading()) return;
+    finished_ = finishCode_ = true;
+    if (hasTask && taskComplete) taskComplete();
 }
 
 void DumpsterApp::closeDumpster(Game& g) {

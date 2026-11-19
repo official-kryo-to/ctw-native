@@ -8,8 +8,12 @@
 #include "guiwnd.h"
 #include "random.h"
 #include <SDL.h>
+#include "lookups.h"
+#include "weapons.h"
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <vector>
 
 static int failures;
@@ -265,12 +269,193 @@ static void search() {
     Gui::PlaySfx = nullptr;
 }
 
+// ---- taking what the dumpster holds (Pickup_OnClick, Pickup_Click, GivePickupToPlayer, SwapWeapon, RejectWeapon) ----
+
+static DumpsterTables syntheticTables() {
+    DumpsterTables t;
+    const int32_t trash[3] = {17, 16, 15};
+    std::copy(trash, trash + 3, t.trashSprite);
+    for (int r = 0; r < 10; ++r) {
+        t.pickupX[r] = 100;
+        t.stuffPalette[r] = 3;
+        for (int i = 0; i < 5; ++i) { t.itemX[r][i] = 20 + 40 * i; t.itemY[r][i] = 40 + 10 * i; }
+    }
+    for (int i = 0; i < 36; ++i) { t.pickupSprite[i] = 20; t.pickupPalette[i] = 5; }
+    for (int i = 0; i < 29; ++i) { t.outlineSprite[i] = 21; t.stuffType[i] = i - 4; t.stuffOutline[i] = 22; }
+    return t;
+}
+
+// a dumpster placed in front of the player, launched, its app started, the lid opened and every bag thrown away
+static uint32_t searchOpen(Game& g, TouchScreen& ts, DumpsterApp& app, const DumpsterTables& t,
+                           const Collision::PickupPlacement& d, uint32_t randomStuff = 0) {
+    static const std::vector<SpriteDef> data(40, SpriteDef{0, 0, 0, 0, 0, 0, 60, 40});
+    g.pickups.reset();
+    g.dumpsters.reset();
+    g.hudText.clearHelp();
+    PickupsTestAccess::place(g, d);
+    Pickups::Pickup* box = g.pickups.find(g.pickups.list()[0].uid);
+    box->randomStuff = randomStuff;
+    const uint32_t uid = box->uid;
+    g.dumpsters.launch(g.pickups, 0, uid, box->pos, g.player.pos, g.frame);
+    app.hasTask = true;
+    app.start(g, data, t, (d.flags & 0x7F) == 0x21);
+    while (app.pdaState() == 1) appFrame(g, ts, app);
+    drag(g, ts, app, app.randomStuff() ? 700 : 300, 600, 480);
+    g.pickups.update(g);   // (the dumpster's state 3: opened)
+    for (int n = 0; n < 5 && app.trashCount() > 0; ++n) {
+        Gui::ThrowableItem* it = app.trash(0);
+        const int x = it->x + 30, y = it->y + 30, before = app.trashCount();
+        appFrame(g, ts, app, 2, x, y);
+        for (int k = 1; k <= 3 && app.trashCount() == before; ++k) appFrame(g, ts, app, 3, x, y - 6 * k);
+        appFrame(g, ts, app, 0, x, y - 18);
+        appFrame(g, ts, app);
+        appFrame(g, ts, app);
+    }
+    for (int i = 0; i < 60; ++i) appFrame(g, ts, app);
+    return uid;
+}
+
+// a tap on the pickup's button (through the window layer: its press calls Pickup_OnClick)
+static void tapPickup(Game& g, TouchScreen& ts, DumpsterApp& app) {
+    const int x = app.pickupButton()->x + 48, y = app.pickupButton()->y + 48;
+    appFrame(g, ts, app, 2, x, y);
+    appFrame(g, ts, app, 0, x, y);
+    appFrame(g, ts, app);
+    appFrame(g, ts, app);
+}
+
+static void take() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "ctw-dumpster-test";
+    fs::create_directories(dir);
+    WeaponTables w{};
+    for (int32_t& life : w.traceLife) life = 3;
+    for (int i = 0; i < 28; ++i) {
+        w.info[i].maxAmmo = i <= 4 ? -1 : 500;
+        w.info[i].slot = i == 0 ? 0 : i <= 4 ? 1 : i <= 7 ? 2 : 3;
+        w.info[i].clip = i <= 4 ? 0 : 3;
+        w.info[i].pickupAmmo = 4;
+        w.info[i].textId = 0x300 + i;
+    }
+    {
+        std::ofstream f(dir / "weapon_tables.bin", std::ios::binary);
+        f.write("CTWWPN01", 8);
+        f.write((const char*)w.info, sizeof w.info);
+        f.write((const char*)w.defaultAmmo, sizeof w.defaultAmmo);
+        f.write((const char*)w.traceLife, sizeof w.traceLife);   // (each 1 .. 127)
+    }
+    check(Weapons_Init(dir.string()), "a synthetic weapon table");
+    Game& g = TheGame();
+    RandInit(11);
+    g.money = 0;
+    g.player.dead = false;
+    g.player.pos[0] = 4 * 4096;
+    g.player.pos[1] = -4096;
+    g.player.pos[2] = 0;
+    GameTestAccess::text(g, 0x1AB, u"You found \xFEFF!");
+    GameTestAccess::text(g, 0x1AF, u"$10");
+    GameTestAccess::text(g, 0x1B1, u"a first aid kit");
+    GameTestAccess::text(g, 0x126, u"Swap \xFEFF for \xFEFF?");
+    GameTestAccess::text(g, 0x305, u"Pistol");
+    GameTestAccess::text(g, 0x306, u"SMG");
+    std::vector<std::pair<int, int>> sfx;
+    Gui::PlaySfx = [&](int s, int v) { sfx.push_back({s, v}); };
+    const DumpsterTables t = syntheticTables();
+    TouchScreen ts;
+    DumpsterApp app;
+    int completes = 0;
+    app.taskComplete = [&] { ++completes; };
+
+    // random stuff 3: $10, what it was shown, the dumpster searched; the pickup glides away, then finished
+    uint32_t uid = searchOpen(g, ts, app, t, {0, 0x21, 0, 4 * 4096, 0, 0}, 3);
+    check(app.state() == 2 && app.trashCount() == 0 && app.pickupButton()->x == 800, "the bags thrown, the pickup bare");
+    sfx.clear();
+    tapPickup(g, ts, app);
+    check(g.money == 10 && app.found() && app.found()->text == u"You found $10!" && app.state() == 3 &&
+          app.brightPalette() && !app.outline()->shown, "GivePickupToPlayer: $10, the text 0x1AB with 0x1AF, state 3");
+    check(sfx.size() >= 2 && sfx[0] == std::make_pair(0x354, 0x7F) && sfx[1] == std::make_pair(0x140, 0x14),
+          "the money's sample, then the found one");
+    g.pickups.update(g);
+    const Pickups::Pickup* box = g.pickups.find(uid);
+    check(box && box->state == 1 && box->timer == 0x4650, "CollectPickUp: the random stuff collected, to come back");
+    int frames = 0;
+    while (!app.isFinished() && frames < 200) { appFrame(g, ts, app); ++frames; }
+    check(app.pickupButton()->x == 0x2B2 && app.pickupButton()->y == 0x1C2 && completes == 1 && app.finishCode(),
+          "the pickup glides to (0x2B2, 0x1C2), then finished: the task's callback");
+    app.stop(g);
+    check(!g.dumpsters.launched && g.money == 10, "the search over");
+
+    // random stuff 5: health to at most 0x5F, then 0x20 more
+    g.player.health = 0x70;
+    searchOpen(g, ts, app, t, {0, 0x21, 0, 4 * 4096, 0, 0}, 5);
+    sfx.clear();
+    tapPickup(g, ts, app);
+    check(g.player.health == 0x7F && app.found() && app.found()->text == u"You found a first aid kit!" && !sfx.empty() &&
+          sfx[0] == std::make_pair(0x22A, 0x7F) && app.state() == 3, "health: min(0x70, 0x5F) + 0x20, sample 0x22A");
+    app.stop(g);
+
+    // random stuff 9, the drugs: their sample (the trade inventory is not in the port), no text, searched
+    searchOpen(g, ts, app, t, {0, 0x21, 0, 4 * 4096, 0, 0}, 9);
+    sfx.clear();
+    tapPickup(g, ts, app);
+    check(!app.found() && !sfx.empty() && sfx[0] == std::make_pair(0x354, 0x7F) && app.state() == 3 && g.money == 10,
+          "drugs: the sample, nothing else given");
+    app.stop(g);
+
+    // a pistol (pickup type 7, weapon 5) with no ammo of its own: twice its pickup ammo, the weapon unloaded
+    g.playerWeapons = WeaponManager{};
+    uid = searchOpen(g, ts, app, t, {0, 0x80 | 7, 0, 4 * 4096, 0, 0});
+    check(app.pickupButton()->x == 100 && app.pickupButton()->y == 0x92, "the weapon layout's pickup");
+    sfx.clear();
+    tapPickup(g, ts, app);
+    const Weapon* pistol = g.playerWeapons.inSlot(2);
+    check(pistol && pistol->type == 5 && pistol->ammo == 8 && pistol->clip == 0 && pistol->state == 3 &&
+          app.state() == 3 && !sfx.empty() && sfx[0] == std::make_pair(0x140, 0x14),
+          "the pistol given with 2 x 4 rounds, unloaded; state 3");
+    app.stop(g);
+    check(propOf(g, *g.pickups.find(uid)) == 0x50, "a searched dumpster stays open");
+
+    // a bat (type 4, weapon 2) carried already: a melee weapon is rejected, the search over and the dumpster closed
+    completes = 0;
+    g.playerWeapons = WeaponManager{};
+    g.playerWeapons.give(2, 1, true);
+    uid = searchOpen(g, ts, app, t, {0, 0x80 | 4, 0, 4 * 4096, 0, 0});
+    tapPickup(g, ts, app);
+    check(app.isFinished() && completes == 1 && propOf(g, *g.pickups.find(uid)) == 0x3F, "RejectWeapon: finished, closed");
+    app.stop(g);
+
+    // an SMG (type 9, weapon 6) with a pistol in its slot: the swap's help box; touched, the SMG takes its place
+    g.playerWeapons = WeaponManager{};
+    g.playerWeapons.give(5, 20, true);
+    searchOpen(g, ts, app, t, {30, 0x80 | 9, 0, 4 * 4096, 0, 0});
+    tapPickup(g, ts, app);
+    check(app.state() == 6 && g.hudText.help().findInQueue(u"Swap SMG for Pistol?") &&
+          g.playerWeapons.inSlot(2)->type == 5, "SwapWeapon: help 0x126 with both names, state 6");
+    appFrame(g, ts, app);   // (state 6: a touch on the help box required)
+    for (int y = 0; y < 768 && !g.hudText.isTextBoxBeingTouched(); y += 8)
+        for (int x = 0; x < 1024 && !g.hudText.isTextBoxBeingTouched(); x += 8) {
+            const int touch[2] = {x, y};
+            g.hudText.update(false, touch);
+        }
+    appFrame(g, ts, app);
+    const Weapon* smg = g.playerWeapons.inSlot(2);
+    check(smg && smg->type == 6 && smg->ammo == 30 + 20 && app.state() == 3,
+          "the help box touched: the SMG replaces it (GiveWeapon with replace keeps the pistol's 20 rounds)");
+    app.stop(g);
+    g.playerWeapons = WeaponManager{};
+    g.pickups.reset();
+    g.dumpsters.reset();
+    g.hudText.clearHelp();
+    Gui::PlaySfx = nullptr;
+}
+
 int main() {
     SDL_Init(0);
     buttons();
     throwable();
     rectOn();
     search();
+    take();
     if (failures) return 1;
     std::printf("dumpster: ok\n");
     return 0;

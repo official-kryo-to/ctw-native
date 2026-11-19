@@ -121,8 +121,14 @@ private:
     void buildDumpster();
     void trashOnPress(const Gui::OnClickParams& p);
     void trashThrown(const Gui::MessageParams& p);
+    void pickupClick(Game& g, int x, int y);
+    void givePickupToPlayer(Game& g, bool fromTouch);
+    void swapWeapon(Game& g);
+    void rejectWeapon(Game& g);
+    void setFinished(Game& g);
     void closeDumpster(Game& g);   // the manager's pickup's CloseDumpster, unless closed (+0x428) or searched (+0x42A)
     void onExitButtonPress();
+    void collected();              // the palette bright, state 3, the counters 0 (GivePickupToPlayer's tail)
 
     AppWindow window_{*this};
     Gui::Wnd exitWnd_{&window_, 0, 0, 0x54, 0x54};   // AddMinigameExitButton's window (cPdaApp +0x124)
