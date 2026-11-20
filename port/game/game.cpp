@@ -2075,6 +2075,7 @@ void Game::render(int W, int H) {
         }
     }
     if (sinkingCar.active()) sinkingCar.render(W, H);   // the minigame's panel over the world
+    if (dumpsterApp.active()) dumpsterApp.render(W, H);   // the dumpster search over the world (cPda::Render)
     renderMissionHud(W, H);     // the screen fade and the objective line
 
     Hud_Begin(W, H);

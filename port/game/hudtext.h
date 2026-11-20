@@ -53,6 +53,8 @@ struct Sprite {
 // the sheet cTaskBar::GetSpriteDataAllwaysLoaded draws from (SS_AlwaysLoaded): its definitions and texture
 void SetAlwaysLoaded(const std::vector<SpriteDef>* defs, unsigned texture, int pngWidth, int pngHeight);
 const SpriteDef* AlwaysLoaded(int index);
+// that sheet's texture (0 before SetAlwaysLoaded) and RefreshSprite's texel shifts on it (11 - its log2 size)
+unsigned AlwaysLoadedTexture(int* shiftU, int* shiftV);
 
 // cGlobalSpriteManager::AddSpriteImpl(text, font, x, y, restriction, style, width, justification, first, max, ..):
 // nothing when the text has no height

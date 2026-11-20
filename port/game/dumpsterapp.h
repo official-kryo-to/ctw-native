@@ -102,9 +102,22 @@ public:
     bool hasTask = false;       // cPlayer::HasMiniGameTask: the minigame task that runs the app
     std::function<void()> taskComplete;   // the task's CallTaskCompleteCallback
     bool unload = false;        // cPda::LoadApp(0x10) asked for: no task any more, the game stops the app
+    // cPda::Render with the app running, over the world: for each i 0..6 the app's Render(i), then the sprite list
+    // 6 - i (RenderSpriteMask's outline first for the lists 2 to 4). The sprites' pulses and fades move as drawn.
+    void render(int W, int H);
+    const Gui::Sprite* exitSprite() const { return exit_; }      // AddMinigameExitButton's sprite
+    uint16_t bgTexture = 0xFFFF;        // +0x210: the background's texture id (Init)
+    std::vector<uint8_t> sheetSlots;    // gGameDir[23]: a sprite sheet's slot to its texture id (entry slot + 1)
+    // a texture id's GL texture and size (cTexture: Width, +0x20); the PAK's (Assets_Texture) unless set
+    std::function<unsigned(int id, int& w, int& h)> textureOf;
 
 private:
     friend struct DumpsterAppTestAccess;
+    unsigned texture(int id, int& w, int& h) const;
+    void renderLayer(unsigned i) const;   // Render(i)
+    void renderBg(uint32_t pos, uint32_t size, uint32_t uv, uint32_t uvEnd) const;   // RenderBg (Vec2d16s: x low)
+    void renderSpriteMask() const;
+    void refreshSprite(Gui::Sprite& s) const;   // the image path of a sprite's RefreshSprite
     struct AppWindow : Gui::ContainerWnd {   // cPdaApp's container: (0, 0), 1024 x 768, 0x40 children
         explicit AppWindow(DumpsterApp& app) : Gui::ContainerWnd(nullptr, 0, 0, 0x400, 0x300, 0x40), app(app) {}
         void onRelease(const Gui::OnClickParams& p) override;   // cDumpsterWeaponStashApp::OnRelease
@@ -157,6 +170,7 @@ private:
     Gui::Sprite* text195_ = nullptr;   // +0x388
     Gui::Sprite* found_ = nullptr;     // +0x390
     Gui::Sprite* outline_ = nullptr;   // +0x398
+    Gui::Sprite* exit_ = nullptr;      // the sprite of cPdaApp +0x124's sprite window
     Gui::Button* yes_ = nullptr;       // +0x3A0
     Gui::Button* no_ = nullptr;        // +0x3A8
     uint8_t nextId_ = 0x59;            // +0x3B0

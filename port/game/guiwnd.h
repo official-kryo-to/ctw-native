@@ -40,10 +40,15 @@ struct Sprite {
     uint16_t w = 0, h = 0;         // GetSpriteWidth (the data's +0xC), +0x24 (the data's +0xE)
     int16_t pos[2] = {0, 0};       // +0x28
     int16_t off[2] = {0, 0};       // +0x2C
+    int16_t scale[2] = {0x100, 0x100};   // +0x30, +0x32: SetSpriteScale's cFixed 20.12 >> 4
     float alpha = 1.f;             // +0x64
-    bool b68 = false;              // +0x68
-    float f6C = 0.f;               // +0x6C
+    bool b68 = false;              // +0x68: the alpha pulses (RefreshSprite)
+    float f6C = 0.f;               // +0x6C: the pulse's phase
+    float f70 = 0.2f;              // +0x70: the pulse's step, and a fade's
     uint32_t colour = 0xFFFFFFFF;  // +0x74
+    float target = 1.f;            // +0x7C: the alpha a fade goes to
+    bool fading = false;           // +0x80
+    bool alwaysLoaded = false;     // its data is SS_AlwaysLoaded's (cTaskBar::GetSpriteDataAllwaysLoaded), not its owner's
     // a text sprite (AddSpriteImpl's text form, a cTextSprite): its string, eFont, width and eJustification
     std::u16string text;
     uint8_t font = 0;
@@ -52,8 +57,14 @@ struct Sprite {
     void show(bool on) { shown = on; }                                           // cSprite::ShowSprite
     void setPos(int x, int y) { pos[0] = (int16_t)x; pos[1] = (int16_t)y; }      // cSprite::SetSpritePos
     void setOffset(int x, int y) { off[0] = (int16_t)x; off[1] = (int16_t)y; }   // cSprite::SetSpriteOffset
-    // cSprite::SetPriority (its cGlobalSpriteManager::ChangeRenderList is the list itself here)
-    void setPriority(unsigned p) { list = (uint8_t)p; }
+    // cSprite::SetPriority: another list, and cGlobalSpriteManager::ChangeRenderList puts it last in that list
+    void setPriority(unsigned p) {
+        if (list == p) return;
+        list = (uint8_t)p;
+        order = next();
+    }
+    uint32_t order = 0;            // its place in its list: the lists draw their sprites as added (or moved) there
+    static uint32_t next() { static uint32_t n = 0; return ++n; }
 };
 
 class Wnd;

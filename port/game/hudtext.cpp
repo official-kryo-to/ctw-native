@@ -147,6 +147,12 @@ void SetAlwaysLoaded(const std::vector<SpriteDef>* defs, unsigned texture, int p
     g_sheet.shiftV = 11 - log2Up(pngHeight / 2);
 }
 
+unsigned AlwaysLoadedTexture(int* shiftU, int* shiftV) {
+    *shiftU = g_sheet.shiftU;
+    *shiftV = g_sheet.shiftV;
+    return g_sheet.texture;
+}
+
 const SpriteDef* AlwaysLoaded(int index) {
     if (!g_sheet.defs || index < 0 || index >= (int)g_sheet.defs->size()) return nullptr;
     return &(*g_sheet.defs)[(size_t)index];

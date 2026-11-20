@@ -3,19 +3,31 @@
 // See LICENSE in the repository root.
 #include "dumpsterapp.h"
 #include "game.h"
+#include "hudtext.h"
 #include "lookups.h"
 #include "pickups.h"
 #include "random.h"
 #include "weapons.h"
+#include "gfx/assets.h"
+#include "os/os.h"
+#include "os/pak.h"
+#include <glad/gl.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 
 namespace {
 int16_t aTan2(int32_t a, int32_t b) {   // ATan2(cFixed, cFixed): atan2f(a, b) x 10430 (FCVTZS), clamped to a short
     const int v = (int)(atan2f((float)a, (float)b) * 10430.f);
     return (int16_t)std::max(std::min(v, 0x7FFF), -0x8000);
+}
+
+uint16_t tableEntry(const std::vector<uint8_t>& t, int i) {   // a resource's table of words (0 past its end)
+    uint16_t v = 0;
+    if ((size_t)(i + 1) * 2 <= t.size()) std::memcpy(&v, t.data() + i * 2, 2);
+    return v;
 }
 }
 
@@ -137,6 +149,7 @@ Gui::Sprite* DumpsterApp::addSprite(int data, int x, int y) {
     sprites_.emplace_back();
     Gui::Sprite& s = sprites_.back();
     s.data = data;
+    s.order = Gui::Sprite::next();   // (the newest of list 0)
     if (data >= 0 && data < (int)spriteData.size()) { s.w = spriteData[(size_t)data].w; s.h = spriteData[(size_t)data].h; }
     s.setPos(x, y);
     return &s;
@@ -145,6 +158,7 @@ Gui::Sprite* DumpsterApp::addSprite(int data, int x, int y) {
 Gui::Sprite* DumpsterApp::addText(const std::u16string& text, int x, int y, uint16_t width, uint8_t justify) {
     sprites_.emplace_back();
     Gui::Sprite& s = sprites_.back();
+    s.order = Gui::Sprite::next();
     s.text = text;
     s.textWidth = width;
     s.justify = justify;
@@ -161,14 +175,17 @@ void DumpsterApp::removeSprite(Gui::Sprite*& s) {
 
 // cDumpsterWeaponStashApp's constructor, then cDumpsterWeaponStashApp::Init.
 // Not ported: cReplayMgr::SetMinigameRunning, cPdaApp::UseScreenSaver, cTaskBar::ShowEmailAlert, cPda::Enable: the port
-//   has no replay, screen saver, task bar or PDA switch (nor the PDA's +0x179C and the task bar's two vtable calls).
+//   has no replay, screen saver, task bar or PDA switch (nor the task bar's two vtable calls). (The PDA's +0x179C, 0x1C,
+//   is render's sprite mask.)
 // Not ported: cPdaApp::Init past the app's state 1 (cContainerWnd::Init, the mini HUD and HUD bars hidden, the help
 //   queue's ClearQueue): the port's HUD has no mini HUD, bars or queue of that kind.
-// Not ported: cBgManager::LoadBgPalette (greendumpscreenpalette.pal / DumpsterScreenPaletteBg.pal): the drawing.
-// Not ported: cResourceManager::Load, Release and AddRef, cTextureManager::IsLoaded and Load: the background texture
-//   (gGameDir +0x34's entry +0x9A / +0x8E, +0x210), the drawing.
-// Not ported: cSprite::SetSpriteScale of the exit sprite by 4/3 over the screen's aspect, and the pickup button's width
-//   by it (SetDimensions, which LoadDumpsterContents sets again): the drawing.
+// Not ported: cBgManager::LoadBgPalette (greendumpscreenpalette.pal / DumpsterScreenPaletteBg.pal): libGame.so loads a
+//   palette and draws nothing with it (the palette's LoadVram returns 1, its GetColour has no caller; the textures
+//   are drawn as they are), so it changes nothing on the screen.
+// Not ported: cResourceManager::Release and AddRef, cTextureManager::IsLoaded (the port's texture cache keeps what it
+//   loads and loads on first use) and the table's free.
+// Not ported: the pickup button's width by the exit sprite's scale (its SetDimensions, which LoadDumpsterContents
+//   sets again before it is read).
 // Not ported: cCockroach::cCockroach, the four cockroaches (+0x218..+0x230): they only run once LaunchCockroaches, from
 //   Spawn3DBag, finds a 3D cBinBag, and the port cannot make those physics props; until then their sprites stay
 //   hidden and their Process does nothing.
@@ -226,6 +243,13 @@ void DumpsterApp::start(Game& g, const std::vector<SpriteDef>& data, const Dumps
     random_ = randomStuff;
     slide_ = random_ ? 0x200 : -0x200;
     g.startMinigameCam(random_ ? 0xA000 : -0xA000);   // cMinigameCam: qword_47A6A0 / qword_47F010
+    // the background: gGameDir +0x34's table (cResourceManager::Load), its word +0x9A (the random stuff's) or +0x8E,
+    // loaded as a texture (cTextureManager::Load: the port's on first use) and kept at +0x210. (The sheets' slots,
+    // gGameDir[23], are read with it: the port's cSpriteData give a slot, not the texture.)
+    std::vector<uint8_t> directory, backgrounds;
+    if (Assets_Pak().read(0, directory) && Assets_Pak().read(tableEntry(directory, 0x34 / 2), backgrounds))
+        bgTexture = tableEntry(backgrounds, (random_ ? 0x9A : 0x8E) / 2);
+    if (!directory.empty()) Assets_Pak().read(tableEntry(directory, 23), sheetSlots);
     for (int i = 0; i < 8; ++i) {   // (the cockroaches' splats)
         splatB_[i] = addSprite(i & 1 ? 11 : 12, 0, 0);
         splatA_[i] = addSprite(i & 1 ? 1 : 6, 0, 0);
@@ -284,6 +308,19 @@ void DumpsterApp::start(Game& g, const std::vector<SpriteDef>& data, const Dumps
     exitWnd_.y = (random_ ? 0x2D0 : 0x168) - 0x2A;
     exitWnd_.setMessageCallback(Gui::MsgClick, [this](const Gui::MessageParams&) { onExitButtonPress(); });
     window_.addChildControl(&exitWnd_);
+    // its sprite window's sprite: SS_AlwaysLoaded's 0x5D at the window, offset (0x2A, -0x2A), its alpha 0 fading to
+    // 1 (+0x7C, +0x80); then scaled by (4/3) / the screen's aspect across (0.5 added, FCVTZS), 0x1000 down
+    exit_ = addSprite(-1, exitWnd_.x, exitWnd_.y);
+    exit_->alwaysLoaded = true;
+    exit_->data = 0x5D;
+    exit_->setOffset(0x2A, -0x2A);
+    exit_->alpha = 0.f;
+    exit_->target = 1.f;
+    exit_->fading = true;
+    const unsigned screenH = OS_ScreenGetHeight();
+    const float k = 1.3333334f / ((float)OS_ScreenGetWidth() / (float)(screenH > 1 ? screenH : 1));
+    exit_->scale[0] = (int16_t)((uint32_t)(int32_t)std::fma(k, 4096.f, 0.5f) >> 4);   // SetSpriteScale: each >> 4
+    exit_->scale[1] = 0x1000 >> 4;
     active_ = true;
 }
 
@@ -740,9 +777,11 @@ void DumpsterApp::onExitButtonPress() {   // cDumpsterWeaponStashApp::OnExitButt
 
 // cDumpsterWeaponStashApp::DeInit, then cDumpsterWeaponStashApp::Shutdown: the help and texts cleared, the dumpster
 // closed unless it was searched, every window and sprite gone, the search over; the player's camera again.
-// Not ported: cReplayMgr::SetMinigameRunning, cPdaApp::DeInit (its HUD bars and app windows), the PDA's +0x179C and
-//   the task bar (see start).
-// Not ported: cBgManager::RestoreDefaultBgPalette, RestoreDefaultSpritePalette, DeleteMinigameExitButton (the drawing)
+// Not ported: cReplayMgr::SetMinigameRunning, cPdaApp::DeInit (its HUD bars and app windows) and the task bar (see
+//   start); the PDA's +0x179C goes with the app's drawing.
+// Not ported: cBgManager::RestoreDefaultBgPalette, RestoreDefaultSpritePalette: palettes nothing draws with (see
+//   start).
+// Not ported: DeleteMinigameExitButton, the exit sprite's fade out (target 0): the app's sprites go with it here.
 void DumpsterApp::stop(Game& g) {
     if (!active_) return;
     g.hudText.clearHelp();
@@ -756,11 +795,251 @@ void DumpsterApp::stop(Game& g) {
     windows_.clear();
     pickup_ = yes_ = no_ = nullptr;
     sprites_.clear();
-    flash_ = text195_ = found_ = outline_ = nullptr;
+    flash_ = text195_ = found_ = outline_ = exit_ = nullptr;
     for (int i = 0; i < 8; ++i) splatA_[i] = splatB_[i] = splatC_[i] = splatD_[i] = nullptr;
     spriteData.clear();
     g.dumpsters.launched = false;
     g.restoreCam();   // Shutdown: cFollowPedCam (0x23000) from the minigame camera's view
     active_ = false;
     pdaState_ = 3;   // (cPdaApp::Shutdown)
+}
+
+// ---- the drawing: cPda::Render with the app running ----
+
+namespace {
+int roundQ12(int v) {   // CalculateVerts' rounding of a 20.12: to the nearest, halves away from zero
+    if (v >= 1) return (v >> 12) + (v >> 11 & 1);
+    const int n = -v;
+    return -((n >> 12) + (n >> 11 & 1));
+}
+
+int log2Of(int v) {   // a loaded texture's WidthLog2 / HeightLog2
+    int n = 0;
+    while ((1 << n) < v) ++n;
+    return n;
+}
+
+// RefreshSprite's colour: each channel of +0x74 times the alpha / 255 (x 0x8081 >> 23), the alpha on top
+uint32_t premultiplied(uint32_t rgb, unsigned a) {
+    auto k = [a](unsigned v) { return ((v * a & 0xFFFF) * 0x8081u) >> 23; };
+    return k(rgb & 0xFF) | k(rgb >> 8 & 0xFF) << 8 | k(rgb >> 16 & 0xFF) << 16 | a << 24;
+}
+
+uint32_t vec(int x, int y) { return (uint32_t)y << 16 | (uint16_t)x; }   // a Vec2d16 in a register: x the low half
+}
+
+unsigned DumpsterApp::texture(int id, int& w, int& h) const {
+    w = h = 0;
+    if (textureOf) return textureOf(id, w, h);
+    const unsigned gl = Assets_Texture(id);
+    return gl && Assets_TextureSize(id, &w, &h) ? gl : 0;
+}
+
+// cDumpsterWeaponStashApp::RenderBg(pos, size, uv, uvEnd): the background (+0x210; nothing for 0 or 0xFFFF) as a
+// strip in SetOrthoMatrix(0, 1024, 0, 768, -1, 1) (y up), white (xmmword_46AB40): (x, y), (x + w, y), (x, y - h),
+// (x + w, y - h), every value cut to 16 bits; its texture coordinates in 2048ths, 0x800 / the width (and the height)
+// times the texel (integer divisions). Then DepthFunc(0x207).
+// Not ported: NewTextures (the ids 0x1F40..0x1F71: textures the game makes, never the table's word) and the texture's
+//   type 5 test (+0xC): what the port loads from the PAK is a texture.
+void DumpsterApp::renderBg(uint32_t pos, uint32_t size, uint32_t uv, uint32_t uvEnd) const {
+    if (bgTexture == 0 || bgTexture == 0xFFFF) return;
+    int tw, th;
+    const unsigned gl = texture(bgTexture, tw, th);
+    if (!gl || tw <= 0 || th <= 0) return;
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0.0, 1024.0, 0.0, 768.0, -1.0, 1.0);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    const uint32_t ku = (uint32_t)(0x800 / tw), kv = (uint32_t)(0x800 / th);
+    const int16_t x0 = (int16_t)pos, x1 = (int16_t)(pos + size);
+    const int16_t y0 = (int16_t)(pos >> 16), y1 = (int16_t)((pos >> 16) - (size >> 16));
+    const int16_t u0 = (int16_t)(ku * uv), u1 = (int16_t)(ku * uvEnd);
+    const int16_t v0 = (int16_t)(kv * (uint32_t)((int32_t)uv >> 16)), v1 = (int16_t)(kv * (uint32_t)((int32_t)uvEnd >> 16));
+    const int16_t x[4] = {x0, x1, x0, x1}, y[4] = {y0, y0, y1, y1};
+    const int16_t u[4] = {u0, u1, u0, u1}, v[4] = {v0, v0, v1, v1};
+    glColor4f(1.f, 1.f, 1.f, 1.f);
+    glEnable(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, gl);
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+    glBegin(GL_TRIANGLE_STRIP);   // DrawQuadTEMP<cGlVtx2dPT>
+    for (int i = 0; i < 4; ++i) {
+        glTexCoord2f(u[i] / 2048.f, v[i] / 2048.f);
+        glVertex2f(x[i], y[i]);
+    }
+    glEnd();
+    glDisable(GL_TEXTURE_2D);
+    glDepthFunc(GL_ALWAYS);
+}
+
+// cDumpsterWeaponStashApp::Render(i): the background's parts at cPda::Render's i (0..6, before the sprite list
+// 6 - i), moved by the intro's offset (+0x434, its low half); i 3 only once the lid is open (state not 0), 5 only
+// before (state 0)
+void DumpsterApp::renderLayer(unsigned i) const {
+    auto at = [this](int dx, int y) { return vec(slide_ + dx, y); };
+    switch (i) {
+    case 0:
+        if (random_) renderBg(at(0x263, 0x1DC), vec(0x1A1, 0x1E1), vec(0x1A8, 0), vec(0x34A, 0x1E1));
+        else renderBg(at(0, 0x300), vec(0x1AC, 0x1E4), 0, vec(0x1AC, 0x1E4));
+        return;
+    case 3:
+        if (state_ == 0) return;
+        if (random_) renderBg(at(0x271, 0x1DB), vec(0x19F, 0x73), 0, vec(0x19F, 0x73));
+        else renderBg(at(-1, 0x308), vec(0x17E, 0x67), vec(0x1E2, 2), vec(0x360, 0x69));
+        return;
+    case 4:
+        if (random_) renderBg(at(0x28C, 0x96), vec(0x17D, 0x96), vec(0xF, 0x7A), vec(0x18C, 0x110));
+        else renderBg(at(-2, 0x1D6), vec(0x19E, 0x9C), vec(0x1D0, 0x84), vec(0x36E, 0x120));
+        return;
+    case 5:
+        if (state_ != 0) return;
+        if (random_) renderBg(at(0x271, 0x190), vec(0x195, 0x115), vec(0xF, 0x11D), vec(0x1A4, 0x232));
+        else renderBg(at(-4, 0x2CC), vec(0x199, 0x115), vec(0x1CE, 0x152), vec(0x367, 0x267));
+        return;
+    }
+}
+
+// cDumpsterWeaponStashApp::RenderSpriteMask: a strip of four from the intro's offset (+0x434) written to the depth
+// only (DepthTest(true), Colour(0, 0, 0, 0xFF) of xmmword_468730, AlphaTest(false), ColourMask(false), DepthMask(true),
+// each vertex 0xFF0000FF), then ColourMask(true), DepthMask(false), DepthFunc(0x202): the list's sprites show inside it
+void DumpsterApp::renderSpriteMask() const {
+    const int s = (uint16_t)slide_;
+    const int16_t r[4][2] = {{(int16_t)(s + 0x276), 0x18C}, {(int16_t)(s + 0x400), 0x1D0}, {(int16_t)(s + 0x29F), 0},
+                             {(int16_t)(s + 0x400), 0}};
+    const int16_t w[4][2] = {{(int16_t)s, 0x300}, {(int16_t)(s + 0x170), 0x300}, {(int16_t)s, 0x12C},
+                             {(int16_t)(s + 0x199), 0x175}};
+    const int16_t(&v)[4][2] = random_ ? r : w;
+    glEnable(GL_DEPTH_TEST);
+    glColor4ub(0, 0, 0, 0xFF);
+    glDisable(GL_ALPHA_TEST);
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_TEXTURE_2D);
+    glBegin(GL_TRIANGLE_STRIP);   // DrawQuadTEMP<cGlVtx2dPC>(.., 5, 0)
+    for (const auto& p : v) {
+        glColor4ub(0xFF, 0, 0, 0xFF);
+        glVertex2f(p[0], p[1]);
+    }
+    glEnd();
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDepthMask(GL_FALSE);
+    glDepthFunc(GL_EQUAL);
+}
+
+// A sprite's RefreshSprite, its image path: a fade (+0x80) steps the alpha by +0x70 to +0x7C, a pulse (+0x68) sets it
+// to sin(phase) x 0.4 + 0.6 and steps the phase by +0x70, both hidden or not. Shown, the alpha x 255 (FCVTZU, 0xFF at
+// most) under 0xF draws nothing; else CalculateVerts' corners (unrotated: fastsin(0) 0, fastsin(0x4000) 0x1000; the
+// scale 8.8) about the data's anchor at the position plus the offset (y up: 0x300 - y + the offset's y), as two
+// triangles of the sheet in 2048ths (the texel << 11 - the texture's log2), the colour premultiplied by the alpha; a
+// data with no texture (id 0) is a quad of the colour, its alpha on top.
+// Not ported: the PDA's alpha (cPda +0x1798, the least of it and the sprite's under +0x98): the port's PDA does not
+//   fade. The screen restriction (+0x20): restriction 1's sprites are skipped while gGame's byte +2 is set (a byte the
+//   port does not keep); every sprite here is drawn.
+void DumpsterApp::refreshSprite(Gui::Sprite& s) const {
+    if (s.fading) {
+        const float up = s.alpha + s.f70;
+        if (up < s.target) s.alpha = up;
+        else {
+            const float down = s.alpha - s.f70;
+            if (down <= s.target) {
+                s.alpha = s.target;
+                s.fading = false;
+            } else s.alpha = down;
+        }
+    }
+    if (s.b68) {
+        const float phase = s.f6C;
+        s.f6C = phase + s.f70;
+        s.alpha = std::fma(std::sin(phase), 0.4f, 0.6f);
+    }
+    if (!s.shown || s.data < 0) return;
+    const SpriteDef* d = s.alwaysLoaded ? HudText::AlwaysLoaded(s.data)
+                         : s.data < (int)spriteData.size() ? &spriteData[(size_t)s.data] : nullptr;
+    if (!d) return;
+    const float scaled = s.alpha * 255.f;
+    const unsigned a8 = scaled > 0.f ? (unsigned)scaled : 0u;
+    const unsigned a = a8 < 0xFF ? a8 : 0xFF;
+    if (a < 0xF) return;
+    unsigned gl = 0;
+    int shiftU = 0, shiftV = 0;
+    if (s.alwaysLoaded) {
+        gl = HudText::AlwaysLoadedTexture(&shiftU, &shiftV);
+        if (!gl) return;
+    } else if (const int id = tableEntry(sheetSlots, d->sheetSlot + 1)) {
+        int tw, th;
+        gl = texture(id, tw, th);
+        if (!gl) return;
+        shiftU = 11 - log2Of(tw);
+        shiftV = 11 - log2Of(th);
+    }
+    const int cx = 0x1000 * s.scale[0] >> 8, cy = 0x1000 * s.scale[1] >> 8;
+    const int X = s.pos[0] + s.off[0], Y = s.off[1] - s.pos[1] + 0x300;
+    const int w1 = d->w + 1, h1 = d->h + 1;
+    const int16_t left = (int16_t)(roundQ12(-d->offX * cx) + X), right = (int16_t)(roundQ12((w1 - d->offX) * cx) + X);
+    const int16_t top = (int16_t)(roundQ12(d->offY * cy) + Y), bottom = (int16_t)(roundQ12((d->offY - h1) * cy) + Y);
+    const unsigned su = (unsigned)shiftU & 31, sv = (unsigned)shiftV & 31;
+    const int16_t u0 = (int16_t)((uint32_t)d->x << su), u1 = (int16_t)(((uint32_t)d->x << su) + ((uint32_t)w1 << su));
+    const int16_t v0 = (int16_t)((uint32_t)d->y << sv), v1 = (int16_t)(((uint32_t)d->y << sv) + ((uint32_t)h1 << sv));
+    const int16_t vx[6] = {left, right, left, right, right, left}, vy[6] = {top, top, bottom, top, bottom, bottom};
+    const int16_t tu[6] = {u0, u1, u0, u1, u1, u0}, tv[6] = {v0, v0, v1, v0, v1, v1};
+    const uint32_t rgb = s.colour & 0xFFFFFF, c = gl ? premultiplied(rgb, a) : rgb | a << 24;
+    if (gl) {
+        glEnable(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D, gl);
+        glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+    } else glDisable(GL_TEXTURE_2D);
+    glColor4ub((GLubyte)c, (GLubyte)(c >> 8), (GLubyte)(c >> 16), (GLubyte)(c >> 24));
+    glBegin(GL_TRIANGLES);
+    for (int i = 0; i < 6; ++i) {
+        if (gl) glTexCoord2f(tu[i] / 2048.f, tv[i] / 2048.f);
+        glVertex2f(vx[i], vy[i]);
+    }
+    glEnd();
+    glDisable(GL_TEXTURE_2D);
+}
+
+// cPda::Render with the app running, its ortho mode 4 (1024 x 768 over the whole screen, y up): no depth written,
+// DepthFunc(0x207), blending; for each i 0..6 the app's Render(i) (vtable +0x30), then the list 6 - i: for the lists
+// in the PDA's +0x179C (Init's 0x1C: 2, 3 and 4) RenderSpriteMask (vtable +0x38) before and DepthFunc(0x207) after,
+// the list's sprites between (the sprite manager's ProcessSprites: the app's, as added or moved to the list).
+// Not ported: the app's text sprites (the yes / no labels, 0x195, 0x196 and what the random stuff was: their
+//   cTextSprite's Render): DumpsterApp::addText keeps the string, no cTextSprite is made for them yet. The other parts
+//   of cPda::Render (the task bar, the help manager and message box popups) are not the app's; the HUD's sprites of
+//   the same lists are drawn after it (Game::renderMissionHud).
+void DumpsterApp::render(int W, int H) {
+    if (!active_ || W <= 0 || H <= 0) return;
+    glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_TEXTURE_BIT | GL_CURRENT_BIT);
+    glMatrixMode(GL_PROJECTION);
+    glPushMatrix();
+    glLoadIdentity();
+    glOrtho(0.0, 1024.0, 0.0, 768.0, -1.0, 1.0);
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glLoadIdentity();
+    glViewport(0, 0, W, H);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_LIGHTING);
+    glDepthMask(GL_FALSE);
+    glDepthFunc(GL_ALWAYS);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    constexpr unsigned kSpriteMask = 0x1C;   // (the PDA's +0x179C)
+    std::vector<Gui::Sprite*> list;
+    for (unsigned i = 0; i < 7; ++i) {
+        const unsigned priority = 6 - i;
+        renderLayer(i);
+        const bool masked = kSpriteMask >> priority & 1;
+        if (masked) renderSpriteMask();
+        list.clear();
+        for (Gui::Sprite& s : sprites_)
+            if (s.list == priority) list.push_back(&s);
+        std::stable_sort(list.begin(), list.end(), [](const Gui::Sprite* a, const Gui::Sprite* b) { return a->order < b->order; });
+        for (Gui::Sprite* s : list) refreshSprite(*s);
+        if (masked) glDepthFunc(GL_ALWAYS);
+    }
+    glMatrixMode(GL_PROJECTION);
+    glPopMatrix();
+    glMatrixMode(GL_MODELVIEW);
+    glPopMatrix();
+    glPopAttrib();
 }
