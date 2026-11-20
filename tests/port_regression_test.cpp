@@ -2306,6 +2306,14 @@ static void sinkingCarHelp() {
     other.displayHelpAligned(u"help", 5, true, true, nullptr, 1, 3, 0x20);
     check(other.currentHelp() && *other.currentHelp() == u"help" && other.layout().pendingH() == 0 &&
           other.layout().pendingV() == 0, "under an app below 0x3C the alignment does not change");
+    // HUDText::DisplayHelp keeps h and v 1..3 only: 3 is the last (v 3 reads the table's 4), 4 is out (both 0)
+    HudText::Hud edge;
+    edge.displayHelpAligned(u"help", 5, true, true, nullptr, 3, 2, 0x41);
+    check(edge.layout().pendingH() == 3 && edge.layout().pendingV() == 1, "h 3 is kept, v 2 is the table's 1");
+    HudText::Hud out;
+    out.displayHelpAligned(u"help", 5, true, true, nullptr, 4, 4, 0x41);
+    check(out.currentHelp() && *out.currentHelp() == u"help" && out.layout().pendingH() == 0 &&
+          out.layout().pendingV() == 0, "h 4 and v 4 are out of range: the alignment switches to 0, 0");
 }
 
 // cHotWiringApp's intro: cPdaApp::SetTransitionOffset(0x21E, 0), then ProcessMinigameIntro a frame at a time. The

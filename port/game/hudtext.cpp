@@ -1033,14 +1033,14 @@ void Hud::displayHelp(const std::u16string& text, unsigned frames, bool showNow,
 
 void Hud::displayHelpAligned(const std::u16string& text, unsigned frames, bool showNow, bool clear,
                              std::function<void()> callback, int h, int v, int runningAppType) {
-    // HUDText::DisplayHelp: the global alignment switches before the queue is touched. The table is the four words at
-    // 0x486C98 in libGame.so (2, 1, 4, and the word after them, which an out of range v of 4 reads too). An h or v
-    // outside 1..4 is 0 (the original prints "Mini game run" for it; a debug line, not ported). The caller passes
+    // HUDText::DisplayHelp: the global alignment switches before the queue is touched. The table is the three words at
+    // 0x486C98 in libGame.so (2, 1, 4). An h or v outside 1..3 (h - 1 and v - 1 unsigned, CMP #3: B.CC keeps it,
+    // B.CS drops it) is 0 (the original prints "Mini game run" for it; a debug line, not ported). The caller passes
     // the app type, so cPda::RunningAppType's -1 for no app (0xFFFFFFFF) never comes up here.
-    static const int kGlobalJustifyByV[4] = {2, 1, 4, 0x636F4C38};
+    static const int kGlobalJustifyByV[3] = {2, 1, 4};
     if (runningAppType >= 0x3C) {
-        if ((unsigned)(h - 1) >= 4) h = 0;
-        const int table = (unsigned)(v - 1) < 4 ? kGlobalJustifyByV[v - 1] : 0;
+        if ((unsigned)(h - 1) >= 3) h = 0;
+        const int table = (unsigned)(v - 1) < 3 ? kGlobalJustifyByV[v - 1] : 0;
         layout_.switchGlobalAlignment(h, table);
     }
     displayHelp(text, frames, showNow, clear, std::move(callback));
