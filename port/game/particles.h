@@ -273,8 +273,9 @@ private:
 // cParticleEmitterBlood: the local general particle controller's 16 blood drops (range 0x70000, flat quads of
 // sprite 0), attached to the player like the rain. AddParticle(cSimpleMover) puts one dark red, spinning drop at the
 // victim for ten frames (cParticleEmitterBase::UpdateParticle, no gravity). At this range the velocities scale to at
-// most a few position units a frame, so the drops barely drift. The cut-in-half offset (cSimpleMover +0x348 bit 7)
-// is not reachable: CutPedInHalf is not ported.
+// most a few position units a frame, so the drops barely drift. The cut-in-half offset (cSimpleMover +0x348 bit 7,
+// set by CutPedInHalf only for an sDamageInfo with +0x29: see damage.cpp) is not reachable: no explosion the port
+// makes has that flag.
 class BloodEmitter : public Emitter {
 public:
     explicit BloodEmitter(const int32_t pos[3]) : Emitter(pos, 16, 0x70000, 0, false) {}

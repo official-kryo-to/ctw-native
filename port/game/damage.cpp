@@ -147,8 +147,12 @@ struct Victim {
 // sDamageInfo +0xC normalised, or the facing (+0x42) when it is zero, cut to cFixed<4,12>. On success the arms set
 // +0x338 bit 22 (0x400000), all four bits 22 and 23 (0xC00000). With bits 20 and 22 both set (0x500000) after it, the
 // ped bleeds (+0x338 |= 0x400) and the upper cPedSprite's +0x3A is 1.
-// Not ported: sDamageInfo +0x29's branch (+0x338 |= 0x400, +0x348 bit 7, the upper cPedSprite's +0x3A cleared): the
-// port's DamageInfo has no +0x29, which only cBaseExplosion +0xA5 sets (explosions.cpp).
+// Not ported: sDamageInfo +0x29's branch (+0x338 |= 0x400, +0x348 bit 7, the upper cPedSprite's +0x3A cleared). Only
+// cBaseExplosion +0xA5 sets +0x29, and +0xA5 is Explosion::AddExplosion's first bool: false from every caller but the
+// projectiles' Destroy and OnCollision, which pass their cBaseProjectile +0x112. That is the launcher's sWeaponYoke
+// +0x11 (cGrenadeLauncher / cMolotovLauncher / cRocketLauncher / cMineLauncher / cFlashBangLauncher::CreateBullet),
+// which only a mission script's Ped::FireSecondary(..., true) sets (cPed::Act resets the yoke with +0x11 clear; the
+// tank and WorldImpl::CreateRocket pass false): the missions are not ported, so it is never set.
 void cutPedInHalf(Game& g, const Victim& v, const DamageInfo& info) {
     Player& body = *v.body;
     const int type = info.type;

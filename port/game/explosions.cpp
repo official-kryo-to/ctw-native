@@ -77,7 +77,8 @@ int ExplosionBlast::vehicleDamage(int32_t distance, int32_t bound, bool occupied
 }
 
 // Not ported: the source (the explosion's owner, cBaseExplosion +0x98: the port's explosions carry none, so nobody is
-// credited or blamed) and sDamageInfo +0x29 (cBaseExplosion +0xA5), which the port's dispatch does not read.
+// credited or blamed) and sDamageInfo +0x29 (cBaseExplosion +0xA5), set only for a mission script's projectile
+// (see damage.cpp's cutPedInHalf).
 DamageInfo ExplosionBlast::damageInfo(uint32_t damage, const int32_t direction[3]) const {
     DamageInfo info = DamageInfo::from(DamageInfo::NoSource, 0, damage, damageKind());
     for (int k = 0; k < 3; ++k) info.dir[k] = direction[k];
