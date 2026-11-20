@@ -34,6 +34,7 @@ struct SoundTestAccess {
         Sound& sound = TheSound(); sound.res_.data.resize(1);
         sound.people_.clear(); sound.stopSlots(sound.ped_);
         sound.tables_.events[0].mode = sound.tables_.events[73].mode = sound.tables_.events[99].mode = 2;
+        sound.tables_.events[39].mode = sound.tables_.events[77].mode = 2;   // cUzi::FireSfx / ReloadSfx
     }
     static bool npcEvent(uint32_t uid, int event, const int32_t pos[3]) {
         const Sound& sound = TheSound();
@@ -51,12 +52,13 @@ struct SoundTestAccess {
 static void tables(const std::filesystem::path& dir) {
     WeaponTables table{};
     for (auto& weapon : table.info) weapon.scale[0] = weapon.scale[1] = 4096;
-    for (int type : {0, 1, 5}) {
+    for (int type : {0, 1, 5, 8}) {
         auto& weapon = table.info[type]; weapon.maxAmmo = type < 5 ? -1 : 100;
         weapon.range = (type < 5 ? 3 : 30) * 4096; weapon.damage = type < 5 ? 10 : 20;
         weapon.fireDelay = 6; weapon.reloadTime = 8; weapon.effect = type;
     }
     table.info[5].clip = 2; table.info[5].slot = 2;
+    table.info[8].clip = 3; table.info[8].slot = 3;
     for (int32_t& life : table.traceLife) life = 3;
     std::ofstream weapons(dir / "weapon_tables.bin", std::ios::binary);
     weapons.write("CTWWPN01", 8); weapons.write((const char*)table.info, sizeof table.info);
@@ -273,6 +275,44 @@ int main() {
         }
         check(misses > 0 && before - ped(shooter).script.weapons->current()->ammo <= 1 && ped(victim).body.health >= 107,
               "shots above the fire chance miss: the firing state without a bullet");
+        game.peds.peds.clear();
+    }
+    {   // cUzi::CreateBullet for a ped: its own bullet and clip, cUzi::FireSfx (39) and cUzi::ReloadSfx (77) on the ped
+        Player& gunman = scene(game);
+        Weapon uzi(8); uzi.addAmmo(6);
+        Weapons_NpcFrame(game, gunman, uzi, true, 41);
+        check(game.player.health == 120 && gunman.health == 127 && uzi.ammo == 5 && uzi.clip == 2 && uzi.state == 1 &&
+              gunman.weaponType == 8 && gunman.upperAim, "a ped's Uzi fires its own bullet at the player");
+        check(SoundTestAccess::npcEvent(41, 39, gunman.pos) && SoundTestAccess::playerSilent() &&
+              game.muzzleFlashes.count() == 1, "the Uzi's fire sound and muzzle flash are the ped's");
+        bool reloaded = false;
+        for (int i = 0; i < 30 && !reloaded; ++i) {
+            Weapons_NpcFrame(game, gunman, uzi, true, 41);
+            reloaded = SoundTestAccess::npcEvent(41, 77, gunman.pos);
+        }
+        check(reloaded && uzi.ammo == 3 && game.player.health < 120, "the Uzi empties its clip of 3, then reloads on the ped");
+    }
+    for (int sub : {0, 2, 3}) {   // SetPedType's Uzi for cop subtypes 2 and 3 in the armed response
+        scene(game); game.peds.peds[0].subtype = sub; game.wanted.setLevel(4, false, true);
+        PedsTestAccess::police(game);
+        check(game.peds.peds[0].enforcer.weapon.type == (sub ? 8 : 5) && game.player.health < 127,
+              "cop subtypes 2 and 3 fire the Uzi they are given, subtype 0 the pistol");
+        game.wanted.setLevel(0, false, true); PedsTestAccess::police(game);
+    }
+    {   // cPed::FirePrimary through a mission ped's own manager with the Uzi Ped::GiveWeapon hands it
+        scene(game); game.player.pos[1] = 100 * 4096; game.peds.peds.clear(); game.peds.peds.reserve(4);
+        const int32_t at[3] = {0, 0, 0}, there[3] = {0, 10 * 4096, 0};
+        const uint32_t shooter = game.peds.createMissionPed(game, 1, at), victim = game.peds.createMissionPed(game, 1, there);
+        auto ped = [&](uint32_t uid) -> Pedestrians::Ped& { return *game.peds.find(uid); };
+        std::copy(at, at + 3, ped(shooter).body.pos); std::copy(there, there + 3, ped(victim).body.pos);
+        ped(shooter).body.health = ped(victim).body.health = 127;
+        check(game.peds.giveWeapon(ped(shooter), 8, 50, false) && ped(shooter).script.weapons->current()->type == 8,
+              "Ped::GiveWeapon(8) puts the Uzi in the mission ped's hand");
+        game.peds.setFireChance(ped(shooter), 100);
+        check(game.peds.setKill(ped(shooter), victim, 0x10C00000), "the kill order is taken");
+        for (int i = 0; i < 12; ++i) PedsTestAccess::script(game, ped(shooter));
+        check(ped(shooter).script.weapons->current()->ammo < 50 && ped(victim).body.health < 127 &&
+              ped(shooter).body.weaponType == 8, "the mission ped fires its Uzi at its target");
         game.peds.peds.clear();
     }
     SoundTestAccess::prepare(); std::filesystem::remove_all(dir); SDL_Quit();

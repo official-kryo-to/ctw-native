@@ -564,7 +564,9 @@ void traceAndFlash(Game& g, Weapon& w, const int32_t origin[3], int32_t dir[3], 
     }
 }
 
-const int kFireSfx[19][3] = {   // cAudioManager::AddSoundEvent(event, volume, radius) per FireSfx
+// cAudioManager::AddSoundEvent(event, volume, radius) per FireSfx. cUzi::FireSfx: AddSoundEvent(0x27, 100, the ped's
+// entity (+0x72), 1000 (0x3E8), -1 (0xFFFFFFFF), 1, a zero vector, false), on the ped as weaponSound plays it.
+const int kFireSfx[19][3] = {
     {}, {}, {}, {}, {}, {0, 100, 1000}, {0, 100, 1000}, {34, 100, 1000}, {39, 100, 1000}, {39, 100, 1000},
     {1, 40, 200}, {1, 40, 200}, {1, 100, 1000}, {3, 100, 1000}, {3, 100, 1000}, {38, 70, 1000}, {}, {}, {45, 100, 1000}};
 
@@ -591,6 +593,13 @@ void createBullet(Game& g, Weapon& w, Player* shooter = nullptr, uint32_t uid = 
         traceAndFlash(g, w, origin, d2, range, 1, info.damage, true, -1);
         return;
     }
+    // cUzi::CreateBullet (cPistol's but for the explosion type): FireSfx (vtable +0x78), GetBulletOrigin (on foot the
+    // ped's +0x50), cPed::FireDirection, PrimaryWeaponRange (vtable +0x1C0: cPed's and cPlayer's read cWeaponInfo
+    // +0x1C), then HelperMakeTraceAndFlash with trace 0, flash 2 and the damage (cWeaponInfo +0x10 of the weapon's
+    // Type, vtable +0x38), the ped's move rate (+0x357), its manager, the weapon, the ped and its yoke. (Its 0x333
+    // argument the helper never reads.)
+    // Not ported: HelperMakeTraceAndFlash's Explosion::AddExplosion of the impact (type 13 for the Uzi): traceAndFlash
+    // makes none for any gun.
     int32_t d[3] = {f[0], f[1], f[2]};
     const int kind = w.type == 15 ? 2 : (w.type == 13 || w.type == 14) ? 1 : 0;   // cMinigun: trace 2, flash 4
     const int flash = w.type == 15 ? 4 : (w.type == 13 || w.type == 14) ? 0 : 2;   // cColt / cAK47: flash 0
@@ -829,7 +838,7 @@ void updateWeapon(Game& g, Weapon& w, Player* shooter = nullptr, uint32_t uid = 
                     {73, 40, 200},    // cPistol
                     {73, 40, 200},    // cDualPistol
                     {73, 40, 200},    // cDesertEagle
-                    {77, 40, 200},    // cUzi
+                    {77, 40, 200},    // cUzi::ReloadSfx
                     {77, 40, 200},    // cMp5
                     {78, 40, 200},    // cShotgun
                     {43, 40, 200},    // cSawnOffShotgun
@@ -879,6 +888,8 @@ void updateWeapon(Game& g, Weapon& w, Player* shooter = nullptr, uint32_t uid = 
 struct ThrowButton { bool held = false; int frames = 0, power = 0; };
 ThrowButton gThrow;
 uint8_t gBurst = 0;   // cPed +0x364 (+0x363, the burst length, is 1 for every ped: cPed::Reset)
+// the weapons whose Fire the port has for a ped (not the player) on foot: fists, nightstick, pistol and Uzi
+bool pedFires(int type) { return type == 0 || type == 1 || type == 5 || type == 8; }
 }   // namespace
 
 int Weapons_ThrowPower() { return gThrow.held ? gThrow.power : -1; }
@@ -897,8 +908,7 @@ void Weapons_NpcFrame(Game& g, Player& shooter, Weapon& weapon, bool fireHeld, u
     // Share the native cWeapon state machine and the on-foot damage geometry.
     // Task selection supplies the NPC's fire direction; it never borrows the
     // player's weapon manager, yoke, targeting or ammunition.
-    if (!gOk || &shooter == &g.player || !uid ||
-        (weapon.type != 0 && weapon.type != 1 && weapon.type != 5)) {
+    if (!gOk || &shooter == &g.player || !uid || !pedFires(weapon.type)) {
         shooter.weaponType = shooter.weaponState = 0;
         shooter.weaponFlags = 0; shooter.upperAim = false; shooter.weaponMovementScale = 4096;
         return;
@@ -912,7 +922,7 @@ void Weapons_NpcFrame(Game& g, Player& shooter, Weapon& weapon, bool fireHeld, u
     if (weapon.type == 1 && ((weapon.state && (weapon.state == 1 || !(weapon.flags & 1))) ||
                             (weapon.flags & 2)) && shooter.enteredUpperFrame(4))
         weaponSound(&shooter, uid, 7, 127, 200);
-    shooter.upperAim = fire && weapon.type == 5;
+    shooter.upperAim = fire && weapon.type >= 5;
     shooter.weaponType = weapon.type;
     shooter.weaponState = weapon.state;
     shooter.weaponFlags = weapon.flags;
@@ -936,7 +946,8 @@ void PedWeaponYoke::setFire(bool fire) {   // sWeaponYoke::SetFire: only a chang
 // in the water.
 // Not ported: cWeaponManager +2, set on the press (the port's manager has no such byte); cPed::FirePrimary's
 // cEventManager::Event of the ped's fired, reloading and reloaded lists (the port's peds have no listener lists); and the
-// weapons other than fists, nightstick and pistol, whose fire the port has only for the player (they do not fire).
+// weapons other than fists, nightstick, pistol and Uzi (pedFires), whose fire the port has only for the player (they do
+// not fire).
 bool Weapons_PedFrame(Game& g, Player& shooter, WeaponManager& m, PedFire& f, bool inVehicle, uint32_t uid) {
     if (!gOk || &shooter == &g.player || !uid) return false;
     PedWeaponYoke& y = f.yoke;
@@ -976,7 +987,7 @@ bool Weapons_PedFrame(Game& g, Player& shooter, WeaponManager& m, PedFire& f, bo
         if (fireNow) {
             // cPed::FirePrimary -> cWeaponManager::Fire(ped, true, yoke)
             Weapon& now = *m.current();
-            const bool can = now.type == 0 || now.type == 1 || now.type == 5;
+            const bool can = pedFires(now.type);
             if (!shooter.inWater && can) {
                 if (y.miss) {   // the firing state alone
                     if (now.state == 0) {
