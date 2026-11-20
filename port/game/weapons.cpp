@@ -565,7 +565,8 @@ void traceAndFlash(Game& g, Weapon& w, const int32_t origin[3], int32_t dir[3], 
 }
 
 // cAudioManager::AddSoundEvent(event, volume, radius) per FireSfx. cUzi::FireSfx: AddSoundEvent(0x27, 100, the ped's
-// entity (+0x72), 1000 (0x3E8), -1 (0xFFFFFFFF), 1, a zero vector, false), on the ped as weaponSound plays it.
+// entity (+0x72), 1000 (0x3E8), -1 (0xFFFFFFFF), 1, a zero vector, false), on the ped as weaponSound plays it;
+// cAK47::FireSfx the same with event 3.
 const int kFireSfx[19][3] = {
     {}, {}, {}, {}, {}, {0, 100, 1000}, {0, 100, 1000}, {34, 100, 1000}, {39, 100, 1000}, {39, 100, 1000},
     {1, 40, 200}, {1, 40, 200}, {1, 100, 1000}, {3, 100, 1000}, {3, 100, 1000}, {38, 70, 1000}, {}, {}, {45, 100, 1000}};
@@ -598,8 +599,10 @@ void createBullet(Game& g, Weapon& w, Player* shooter = nullptr, uint32_t uid = 
     // +0x1C), then HelperMakeTraceAndFlash with trace 0, flash 2 and the damage (cWeaponInfo +0x10 of the weapon's
     // Type, vtable +0x38), the ped's move rate (+0x357), its manager, the weapon, the ped and its yoke. (Its 0x333
     // argument the helper never reads.)
-    // Not ported: HelperMakeTraceAndFlash's Explosion::AddExplosion of the impact (type 13 for the Uzi): traceAndFlash
-    // makes none for any gun.
+    // cAK47::CreateBullet: the same but for its origin, the ped's +0x50 itself (what GetBulletOrigin gives on foot),
+    // trace 1 and flash 0.
+    // Not ported: HelperMakeTraceAndFlash's Explosion::AddExplosion of the impact (type 13 for the Uzi and the AK47):
+    // traceAndFlash makes none for any gun.
     int32_t d[3] = {f[0], f[1], f[2]};
     const int kind = w.type == 15 ? 2 : (w.type == 13 || w.type == 14) ? 1 : 0;   // cMinigun: trace 2, flash 4
     const int flash = w.type == 15 ? 4 : (w.type == 13 || w.type == 14) ? 0 : 2;   // cColt / cAK47: flash 0
@@ -843,7 +846,7 @@ void updateWeapon(Game& g, Weapon& w, Player* shooter = nullptr, uint32_t uid = 
                     {78, 40, 200},    // cShotgun
                     {43, 40, 200},    // cSawnOffShotgun
                     {43, 100, 1000},  // cDoubleBarreledShotgun
-                    {74, 40, 200},    // cAK47
+                    {74, 40, 200},    // cAK47::ReloadSfx
                     {74, 40, 200},    // cColt
                     {72, 100, 200},   // cMinigun
                     {},
@@ -888,8 +891,8 @@ void updateWeapon(Game& g, Weapon& w, Player* shooter = nullptr, uint32_t uid = 
 struct ThrowButton { bool held = false; int frames = 0, power = 0; };
 ThrowButton gThrow;
 uint8_t gBurst = 0;   // cPed +0x364 (+0x363, the burst length, is 1 for every ped: cPed::Reset)
-// the weapons whose Fire the port has for a ped (not the player) on foot: fists, nightstick, pistol and Uzi
-bool pedFires(int type) { return type == 0 || type == 1 || type == 5 || type == 8; }
+// the weapons whose Fire the port has for a ped (not the player) on foot: fists, nightstick, pistol, Uzi and AK47
+bool pedFires(int type) { return type == 0 || type == 1 || type == 5 || type == 8 || type == 13; }
 }   // namespace
 
 int Weapons_ThrowPower() { return gThrow.held ? gThrow.power : -1; }
@@ -946,8 +949,8 @@ void PedWeaponYoke::setFire(bool fire) {   // sWeaponYoke::SetFire: only a chang
 // in the water.
 // Not ported: cWeaponManager +2, set on the press (the port's manager has no such byte); cPed::FirePrimary's
 // cEventManager::Event of the ped's fired, reloading and reloaded lists (the port's peds have no listener lists); and the
-// weapons other than fists, nightstick, pistol and Uzi (pedFires), whose fire the port has only for the player (they do
-// not fire).
+// weapons other than fists, nightstick, pistol, Uzi and AK47 (pedFires), whose fire the port has only for the player
+// (they do not fire).
 bool Weapons_PedFrame(Game& g, Player& shooter, WeaponManager& m, PedFire& f, bool inVehicle, uint32_t uid) {
     if (!gOk || &shooter == &g.player || !uid) return false;
     PedWeaponYoke& y = f.yoke;

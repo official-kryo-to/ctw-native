@@ -151,7 +151,7 @@ private:
 // cPlayer::FirePrimary). fireHeld: the button state; cycle: -1 previous, +1 next weapon.
 // throwHeld: the secondary (thrown weapon) button.
 void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld = false);
-// On-foot NPC fists, nightstick, pistol and Uzi; the caller supplies its task's aim
+// On-foot NPC fists, nightstick, pistol, Uzi and AK47; the caller supplies its task's aim
 // and fire request. Weapon state/ammunition belong to that NPC, independently.
 void Weapons_NpcFrame(Game& g, Player& shooter, Weapon& weapon, bool fireHeld, uint32_t uid);
 // A ped's own sWeaponYoke (cPed +0x200) and burst (+0x363 / +0x364), for the peds that fire through their own weapon

@@ -35,6 +35,7 @@ struct SoundTestAccess {
         sound.people_.clear(); sound.stopSlots(sound.ped_);
         sound.tables_.events[0].mode = sound.tables_.events[73].mode = sound.tables_.events[99].mode = 2;
         sound.tables_.events[39].mode = sound.tables_.events[77].mode = 2;   // cUzi::FireSfx / ReloadSfx
+        sound.tables_.events[3].mode = sound.tables_.events[74].mode = 2;    // cAK47::FireSfx / ReloadSfx
     }
     static bool npcEvent(uint32_t uid, int event, const int32_t pos[3]) {
         const Sound& sound = TheSound();
@@ -52,13 +53,14 @@ struct SoundTestAccess {
 static void tables(const std::filesystem::path& dir) {
     WeaponTables table{};
     for (auto& weapon : table.info) weapon.scale[0] = weapon.scale[1] = 4096;
-    for (int type : {0, 1, 5, 8}) {
+    for (int type : {0, 1, 5, 8, 13}) {
         auto& weapon = table.info[type]; weapon.maxAmmo = type < 5 ? -1 : 100;
         weapon.range = (type < 5 ? 3 : 30) * 4096; weapon.damage = type < 5 ? 10 : 20;
         weapon.fireDelay = 6; weapon.reloadTime = 8; weapon.effect = type;
     }
     table.info[5].clip = 2; table.info[5].slot = 2;
     table.info[8].clip = 3; table.info[8].slot = 3;
+    table.info[13].clip = 3; table.info[13].slot = 4;
     for (int32_t& life : table.traceLife) life = 3;
     std::ofstream weapons(dir / "weapon_tables.bin", std::ios::binary);
     weapons.write("CTWWPN01", 8); weapons.write((const char*)table.info, sizeof table.info);
@@ -292,11 +294,26 @@ int main() {
         }
         check(reloaded && uzi.ammo == 3 && game.player.health < 120, "the Uzi empties its clip of 3, then reloads on the ped");
     }
-    for (int sub : {0, 2, 3}) {   // SetPedType's Uzi for cop subtypes 2 and 3 in the armed response
-        scene(game); game.peds.peds[0].subtype = sub; game.wanted.setLevel(4, false, true);
+    {   // cAK47::CreateBullet for a ped: its own bullet and clip, cAK47::FireSfx (3) and cAK47::ReloadSfx (74) on the ped
+        Player& gunman = scene(game);
+        Weapon ak(13); ak.addAmmo(6);
+        Weapons_NpcFrame(game, gunman, ak, true, 41);
+        check(game.player.health == 120 && gunman.health == 127 && ak.ammo == 5 && ak.clip == 2 && ak.state == 1 &&
+              gunman.weaponType == 13 && gunman.upperAim, "a ped's AK47 fires its own bullet at the player");
+        check(SoundTestAccess::npcEvent(41, 3, gunman.pos) && SoundTestAccess::playerSilent() &&
+              game.muzzleFlashes.count() == 1, "the AK47's fire sound and muzzle flash are the ped's");
+        bool reloaded = false;
+        for (int i = 0; i < 30 && !reloaded; ++i) {
+            Weapons_NpcFrame(game, gunman, ak, true, 41);
+            reloaded = SoundTestAccess::npcEvent(41, 74, gunman.pos);
+        }
+        check(reloaded && ak.ammo == 3 && game.player.health < 120, "the AK47 empties its clip of 3, then reloads on the ped");
+    }
+    for (int sub : {0, 1, 2, 3}) {   // SetPedType's AK47 for cop subtype 1, Uzi for 2 and 3, in the armed response
+        scene(game); game.peds.peds[0].subtype = sub; game.wanted.setLevel(6, false, true);
         PedsTestAccess::police(game);
-        check(game.peds.peds[0].enforcer.weapon.type == (sub ? 8 : 5) && game.player.health < 127,
-              "cop subtypes 2 and 3 fire the Uzi they are given, subtype 0 the pistol");
+        check(game.peds.peds[0].enforcer.weapon.type == (sub == 1 ? 13 : sub ? 8 : 5) && game.player.health < 127,
+              "cop subtype 1 fires the AK47, 2 and 3 the Uzi they are given, subtype 0 the pistol");
         game.wanted.setLevel(0, false, true); PedsTestAccess::police(game);
     }
     {   // cPed::FirePrimary through a mission ped's own manager with the Uzi Ped::GiveWeapon hands it
