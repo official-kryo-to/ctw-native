@@ -109,7 +109,10 @@ compatibility with the original.
   burning, running over or killing peds and cops, damaging cop cars, jacking, and explosions from the player's
   weapons are crimes with the original points and instant-star rules. One lit star decays while no cop car is on
   screen (faster further from where a cop last saw him); two or more need cop cars taken down; a lost star stays
-  dimmed through the 300-frame no-crime probation. The HUD shows the six stars (lit, half-alpha when taken down,
+  dimmed through the 300-frame no-crime probation. A pursuing cop car that stays within twenty units of the player, or that his car
+  hits, is stamped for a takedown; from then it is held at 80 health, and losing more than 75 since the stamp, being
+  left on its side, or running head on into a wall at speed takes it down in full view (siren off, panels thrown off).
+  Not yet: the takedown HUD, PIT spins, and takedowns by water, explosions or a flip onto the roof. The HUD shows the six stars (lit, half-alpha when taken down,
   probation sprite, flashing and popping in as cMiniHud does). The population answers it: WantedModifier puts
   more cop cars in the mix per star (capped per level, fewer while a star is dimmed), from two stars on every
   vehicle spawned is a cop (freeing the car off screen the longest when full), and the cop unit and vehicle come
