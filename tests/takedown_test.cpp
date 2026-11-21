@@ -42,6 +42,8 @@ struct VehicleTestAccess {
     }
     static bool onSide(const Vehicle& v) { return v.onItsSide(nullptr); }
     static void wall(Vehicle& v, const int32_t n[3]) { v.staticGeometryTakeDown(n); }
+    static void bump(Vehicle& v, const Vehicle& other) { v.aggressiveCollision(other); }
+    static void drivenByPlayer(Vehicle& v) { v.playerDriving_ = true; }
     static int16_t rocking(const Vehicle& v) { return v.sideRock_; }
     static void setRocking(Vehicle& v, int16_t r) { v.sideRock_ = r; }
     static void roll(Vehicle& v) {   // on its left side: its right row points up
@@ -204,6 +206,34 @@ int main() {
         v.vel[1] = 20 * 4096;
         VehicleTestAccess::wall(v, wall);
         check(signals == 1, "at 20 units a second it is not");
+    }
+
+    // cAggressiveDriving::OnCollision against vehicles: the player's car hit outside a ram stamps the cop car; a
+    // stamped cop car passes its stamp on to another cop car it hits
+    {
+        Vehicle cop = car(0, 0);
+        cop.copDriver = true;
+        cop.seatUser[0] = 7;
+        cop.pursuing = true;
+        Vehicle player = car(5 * 4096, 0);
+        VehicleTestAccess::drivenByPlayer(player);
+        cop.pursuitCourse = 9;
+        VehicleTestAccess::bump(cop, player);
+        check(!cop.takeDownTimer, "a cop's own ram (course 9) does not stamp his car");
+        cop.pursuitCourse = 1;
+        VehicleTestAccess::bump(cop, player);
+        check(cop.takeDownTimer == 0x5A, "the player's car hitting a pursuing cop car stamps it");
+        Vehicle other = car(0, 0);
+        other.copDriver = true;
+        other.seatUser[0] = 8;
+        VehicleTestAccess::setHealth(other, 120);
+        cop.takeDownTimer = 33;
+        VehicleTestAccess::bump(other, cop);
+        check(other.takeDownTimer == 33 && other.takeDownHealth == 120,
+              "a stamped cop car passes its timer to a cop car that runs into it");
+        Vehicle civilian = car(0, 0);
+        VehicleTestAccess::bump(civilian, cop);
+        check(!civilian.takeDownTimer, "but not to a car without a cop driver");
     }
 
     // SignalPossibleTakeDown: stamped, on screen and wholly seen, the player wanted -> SetTakenDown and OnTakeDown

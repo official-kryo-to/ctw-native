@@ -201,6 +201,8 @@ public:
     // +0x9A1 its health then); taking it down from there (+0x948 bit 14) is cWantedManager::OnTakeDown. The port's
     // one player is gPlayers[0], so the stamp's +0x948 bits 29-30 (the player's +0x1134) are always 0.
     uint8_t takeDownTimer = 0;
+    uint8_t pursuitCourse = 0;   // the pursuing cop's cAggressiveDriving +0x42 (Traffic::enforce copies it each frame)
+    void propagateTakeDownTimer(const Vehicle& from);   // cVehicle::PropogateTakeDownTimer
     uint8_t takeDownHealth = 0;
     bool takenDown = false;
     void stampTakeDownInfo();                 // cVehicle::StampTakeDownInfo
@@ -363,6 +365,7 @@ private:
     void releaseFlap(int slot);   // cVehicle::SetFlap(slot, false)
     bool onItsSide(Collision* col) const;   // cVehicle::IsVehicleOnItsSide
     void staticGeometryTakeDown(const int32_t n[3]);   // cAggressiveDriving::OnCollision against the world
+    void aggressiveCollision(const Vehicle& other);    // ... against another vehicle
     void rockOnSide(const Controls& y, Collision* col);   // cWheeledVehicle::Act's car on its side
     void setDead();
     uint8_t health_ = 0xFF;

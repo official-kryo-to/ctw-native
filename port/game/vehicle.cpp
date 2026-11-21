@@ -1610,6 +1610,7 @@ void Vehicle::onCollision(const int32_t F[3], const Vehicle* other, const int32_
                               (int64_t)fwd[2] * (int32_t)((uint32_t)contact[2] - (uint32_t)pos[2]);
         if (along < 0) hitBehind = true;
     }
+    if (pursuing && other) aggressiveCollision(*other);   // cAggressiveDriving::OnCollision
     {   // cGotoTargetInVehicleOnNetwork::OnCollision
         const int64_t size = (int64_t)torque_[0] * torque_[0] + (int64_t)torque_[1] * torque_[1] + (int64_t)torque_[2] * torque_[2];
         if ((int32_t)(uint32_t)std::sqrt((double)(uint64_t)size) > 0x190000) hardHit = true;
@@ -1787,14 +1788,38 @@ void Vehicle::rockOnSide(const Controls& y, Collision* col) {
 // police pursuit, which keeps +0x948 bit 27 set) going faster than cTakeDownProperties' 0x16549 (about 22 units a
 // second, cSimpleMover::GetSpeed) into a surface that is no floor (normal z at most 0xB4E) head on (its forward row .
 // the normal at most 0xFF4B0FFF, about -0.7 in Q24) signals a takedown ("Takedown by static geometry").
-// Not ported: the rest of cAggressiveDriving::OnCollision for vehicles (cVehicle::PropogateTakeDownTimer between
-// cop cars, cVehicle::MarkCollisionIntentional's stamp of a cop car the wanted player rams, +0x44 / +0x46 of the task)
+// (cAggressiveDriving::OnCollision against a vehicle is Vehicle::aggressiveCollision.)
 void Vehicle::staticGeometryTakeDown(const int32_t n[3]) {
     if (!pursuing || !signalTakeDown) return;
     if (0x16549 >= speed() || n[2] > 0xB4E) return;
     const int32_t facing = fwd[0] * n[0] + fwd[1] * n[1] + fwd[2] * n[2];
     if (facing > (int32_t)0xFF4B0FFF) return;
     signalTakeDown(*this, false, signalTakeDownContext);
+}
+
+// cVehicle::PropogateTakeDownTimer: the stamp of a car this one ran into (its timer and +0x948 bits 29-30, 0 here),
+// with this car's own health as its +0x9A1
+void Vehicle::propagateTakeDownTimer(const Vehicle& from) {
+    takeDownTimer = from.takeDownTimer;
+    takeDownHealth = health_;
+}
+
+// cAggressiveDriving::OnCollision against another vehicle, for the pursuing cop's car (the task's target is the player:
+// his transport is the car he drives). Any other car: a stamped one passes its stamp on to this one when this is not
+// stamped and can be taken down (cVehicle::CanBeTakenDown: a cop driver, not taken down, the player wanted, which the
+// pursuit running means). The player's car, outside a ram (the courses 9 and 10): this car's
+// cVehicle::MarkCollisionIntentional with it, whose stamp (the same as StampTakeDownInfo's) is a cop's car not taken
+// down, with the player wanted, hit by the cPlayer's transport.
+// Not ported: cPhysical::MarkCollisionIntentional's +0x1E1, which marks this car (or, in a ram, the player's car) and which
+// cVehicle::Damage reads (a final hit of 0 from it) and cPhysicalIntegrator::CalcImpactCar spins the other car with
+// and clears (the port's calcImpactCar is not that far ported); the task's +0x44 and +0x46 (cVehicle::GetDriverPedType 0xD)
+void Vehicle::aggressiveCollision(const Vehicle& other) {
+    if (!other.playerDriving_) {
+        if (other.takeDownTimer && !takeDownTimer && driverIsCop() && !takenDown) propagateTakeDownTimer(other);
+        return;
+    }
+    if (pursuitCourse == 9 || pursuitCourse == 10) return;
+    if (driverIsCop() && !takenDown) stampTakeDownInfo();
 }
 
 void Vehicle::releaseFlap(int slot) {

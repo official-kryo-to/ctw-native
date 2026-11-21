@@ -178,6 +178,7 @@ bool Traffic::enforce(Game& g,Vehicle& v,Driver& d) {
         return true;
     }
     int32_t aim[3];pursuitTarget(g,v,d.pursuit,aim);
+    v.pursuitCourse=d.pursuit.course;
     const int32_t* motion=target ? target->vel : g.player.vel;
     d.speedValue=(uint8_t)drivingProps_.speedValue(4);
     d.controls=AIDriving::towards(v,drivingProps_,aim,(int32_t)d.speedValue<<12,motion);
