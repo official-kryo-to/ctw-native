@@ -50,8 +50,8 @@ namespace {
 
 // Supported entity-target branches of aggressive driving (0x6fab04): select the target-relative side, follow
 // the extracted offset transitions, and retain the native 60/180-frame ram/holdoff windows. Mounted weapons,
-// takedown stamping and event callbacks still require their original task/event dependencies.
-void Traffic::pursuitTarget(const Game& g,const Vehicle& v,Driver::Pursuit& state,int32_t out[3]) {
+// event callbacks still require their original task/event dependencies.
+void Traffic::pursuitTarget(const Game& g,Vehicle& v,Driver::Pursuit& state,int32_t out[3]) {
     const bool inCar=g.playerCar>=0 && g.playerCar<(int)g.cars.size();
     const Vehicle* target=inCar ? &g.cars[g.playerCar] : nullptr;
     const int32_t* position=target ? target->pos : g.player.pos;
@@ -100,7 +100,14 @@ void Traffic::pursuitTarget(const Game& g,const Vehicle& v,Driver::Pursuit& stat
         else sector=(uint8_t)((along>0 ? 5 : 3)+(side>0 ? 1 : 0));
         if (sector==3 || sector==4) sector=state.course==1 ? 3 : 4;
         state.offset=sector;
-    }
+        state.hangAround=0;
+    } else if (state.hangAround>1) {
+        // within twenty units for more than mCopHangAroundFramesBeforeTakedownTimerStarted (a cTakeDownProperties static) (1)
+        // frames: a cop in a pursuit (IsCopSpecialOperations: enforce's cop driver, the player wanted) stamps his car
+        // (cVehicle::CanBeTakenDown: not taken down) when its timer is not running; the target is the player
+        if (!v.takeDownTimer && !v.takenDown && g.wanted.level()>0) v.stampTakeDownInfo();
+    } else if (state.hangAround) ++state.hangAround;   // += 1 << the time slice (+0x60), 0 in the port
+    else if (v.screenTimer==0xFF) state.hangAround=1;   // started on screen (+0x77 bit 1)
     const bool reached=state.course<11 && distanceSquared(v.pos,out)<=(int64_t)0x2800*0x2800;
     if (reached) {
         if (state.offset!=state.course && state.course!=9 && state.course!=10) {

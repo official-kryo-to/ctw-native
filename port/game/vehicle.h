@@ -95,6 +95,9 @@ public:
     uint32_t lastDamagedBy = 0;   // cEntity::LastDamagedBy (0 nobody, Game::kPlayerOnFoot, else a vehicle uid)
     bool playerDriving() const { return playerDriving_; }   // the player holds it (cEntity +0x77 bit 0)
     void damage(int amount);                      // cVehicle::Damage (collision damage)
+    // cVehicle::Damage's DamageDoors and health for a hit that is not a collision: with the car stamped, through the
+    // takedown bookkeeping (takeDownHealthDamage). True when it signals a takedown.
+    bool damageForTakeDown(uint32_t amount, bool counts, bool direct, int type);
     void loseHealth(int amount);                  // ... its health (the player's car only ever catches fire)
     // SetHealth(health, false) below full health: at 31 or more the burn timer restarts (190 or more would also
     // release the smoke, 255 close the flaps and 0 kill the vehicle; no caller needs those yet)
@@ -194,6 +197,24 @@ public:
     bool copDriver = false;                   // the driver the port made is a cop (+0x34C of the seat's ped)
     bool driverIsCop() const { return copDriver && seatUser[0] >= 0; }   // GetDriverPedType == 0xA
     bool doorsLocked = false;                 // cSeats +0x23 (cSeats::LockDoors)
+    // takedowns (cTakeDownProperties): a cop car that closed in on the wanted player is stamped (+0x9A0 its timer,
+    // +0x9A1 its health then); taking it down from there (+0x948 bit 14) is cWantedManager::OnTakeDown. The port's
+    // one player is gPlayers[0], so the stamp's +0x948 bits 29-30 (the player's +0x1134) are always 0.
+    uint8_t takeDownTimer = 0;
+    uint8_t takeDownHealth = 0;
+    bool takenDown = false;
+    void stampTakeDownInfo();                 // cVehicle::StampTakeDownInfo
+    void processTakeDownTimer();              // cVehicle::ProcessAlways' first part (last frame's on-screen bit)
+    void setTakenDown(bool on);               // cVehicle::SetTakenDown
+    static uint32_t takedownDamage(uint32_t amount);   // cTakeDownProperties::TakedownDamage
+    // cVehicle::Damage's health for a stamped car (+0x9A0 set), in place of its SetHealth: `counts` (the player did
+    // it, or something moving ran into it), `direct` (the player's own weapon types, 0x1C87), the type and, for type
+    // 8, the hit before TakedownDamage. True when the damage signals a takedown.
+    bool takeDownHealthDamage(uint32_t amount, bool counts, bool direct, int type, uint32_t finalHit);
+    // cVehicle::SignalPossibleTakeDown from inside the car's own damage (a collision has no Game): the game installs
+    // it around its collision passes (TakeDownSignal). True when the car was taken down.
+    static bool (*signalTakeDown)(Vehicle& car, bool force, void* context);
+    static void* signalTakeDownContext;
 
     // entity matrix (cEntity +0x3C): rows right, forward, up (Q12), position +0x50
     int16_t right[3], fwd[3], up[3];
@@ -334,7 +355,10 @@ private:
     friend void Vehicles_AddSkidmarks(class Game& game, const Vehicle& car);
     void modelMatrix(float out[16]) const;
     // OnCollision + DoOnCollisionWorking; contact: the record's +8, where it was hit (nullptr: not reported)
-    void onCollision(const int32_t force[3], const Vehicle* other, const int32_t* contact = nullptr);
+    // fromEntity: what hit it moves (sCollisionRecord +0x31 clear: sDamageInfo +0x2B), when `other` is not a vehicle
+    void onCollision(const int32_t force[3], const Vehicle* other, const int32_t* contact = nullptr,
+                     bool fromEntity = false);
+    void releaseFlap(int slot);   // cVehicle::SetFlap(slot, false)
     void setDead();
     uint8_t health_ = 0xFF;
     bool dead_ = false;
@@ -380,6 +404,21 @@ private:
     friend class PropDynamics;
     friend class AIDriving;
     friend class Fountain;   // cFountainStream::OnCollision applies its jet as a world force
+};
+
+// Installs Vehicle::signalTakeDown for the collisions run while it lives (Vehicle::collideCars, the props' hits)
+struct TakeDownSignal {
+    TakeDownSignal(bool (*f)(Vehicle&, bool, void*), void* context)
+        : prevF_(Vehicle::signalTakeDown), prevC_(Vehicle::signalTakeDownContext) {
+        Vehicle::signalTakeDown = f;
+        Vehicle::signalTakeDownContext = context;
+    }
+    ~TakeDownSignal() { Vehicle::signalTakeDown = prevF_; Vehicle::signalTakeDownContext = prevC_; }
+    TakeDownSignal(const TakeDownSignal&) = delete;
+    TakeDownSignal& operator=(const TakeDownSignal&) = delete;
+private:
+    bool (*prevF_)(Vehicle&, bool, void*);
+    void* prevC_;
 };
 
 // A head light pool's matrix rows 0 and 1 from the hit's normal (HELPERGetRayCollision, after its line collision)

@@ -20,6 +20,7 @@ void Game::updateWanted() {
     int32_t at[3];
     focus(at);
     for (Vehicle& car : cars) {
+        car.processTakeDownTimer();   // ProcessAlways reads +0x77 bit 1 before the frame sets it again
         const bool onScreen = view.canSee(car.pos, car.boundRadius());
         const bool seen = onScreen || multiplayerWorld.seenByOthers(*this, car.pos, car.boundRadius());
         car.screenTimer = seen ? 0xFF : car.screenTimer ? (uint8_t)(car.screenTimer - 1) : 0;   // +0x99C

@@ -51,6 +51,7 @@ struct CameraView {
     // fov: cBaseCam::SetFov's vertical half-angle (the default 0x1555, 30 degrees)
     void set(const int32_t eye[3], uint16_t yaw, uint16_t pitch, int screenWidth, int screenHeight, int16_t fov = 0x1555);
     bool canSee(const int32_t p[3], int32_t radius) const;   // cBaseCam::CanSee
+    int canSeeAll(const int32_t p[3], int32_t radius) const;   // cBaseCam::CanSeeAll: 0 out, 1 partly, 3 wholly in
 };
 
 class WorldSectors {

@@ -372,11 +372,10 @@ bool carCanBeHit(const Vehicle& car, const DamageInfo& info, const Source& s) {
 // +0x96C = 0xFF and cEventManager::Event of the listener's alarm list (+0x5E). The port's collisions (type 8) do not
 // come through here (see below): Vehicle::onCollision's inlined type-8 Damage sets the alarm off itself.
 // Not ported: cVehicle::IsFriendOf (the player's ePedType)
-// Not ported: for type 8, the 0x3B33 scale of a player-driven source and the +0x948 scale table (type 8 is not taken,
-// above), and cVehicle::GetDriverPedType. (The type-0 knock-off of a bike's rider is ported: see damageCar.)
-// Not ported: cVehicle::Damage's takedown bookkeeping (cTakeDownProperties::TakedownDamage, cVehicle::SignalPossibleTakeDown,
-// cPed::Vehicle of the players, the damage types 0x1C87 and the blasts (type & 0xFFFFFFFE) == 6, the +0x9A1 sums with
-// 0xFFFFFFB0 and 0xFFFFFFE2 floors, the +0x970 timer 0x1E0)
+// Type 8's scales (a cop car rammed by the player: 0x3B33; the +0x948 collision multiplier) are Vehicle::onCollision's.
+// Not ported: cVehicle::GetDriverPedType. (The type-0 knock-off of a bike's rider is ported: see damageCar.)
+// cVehicle::Damage's takedown bookkeeping (cTakeDownProperties::TakedownDamage, the +0x9A1 sums with their 0xFFFFFFB0
+// and 0xFFFFFFE2 floors, the +0x970 timer 0x1E0, cVehicle::SignalPossibleTakeDown) is Vehicle::takeDownHealthDamage.
 // Not ported: cVehicle::Damage's lethal-hit work (cEntity::LastDamagedBy, the four Rand16Critical rolls of cVehicle::CreateDebris
 // at 0xA000, the 0x20000000008080 flags, Explosion::AddExplosion, cVehicle::OnCriticallyDamaged, cVehicle::SetHealth's
 // SetDead, cStatsManager::IncNumberOfCarsAndBikesDestroyed and IncNumberOfBoatsDestroyed by the info's type, records of
@@ -431,7 +430,13 @@ void damageCar(Game& g, Vehicle& car, const DamageInfo& info) {
         const int32_t dir[3] = {info.dir[0], info.dir[1], info.dir[2]};
         g.knockOffDriver(car, dir);
     }
-    car.damage((int)amount);                                  // DamageDoors, then SetHealth (the player's car only catches fire)
+    // DamageDoors, then SetHealth (the player's car only catches fire); a stamped car's takedown bookkeeping. The hit
+    // counts for a takedown when the player did it (the source's ResolvedForPed is the cPlayer: the player, or a car
+    // he drives), unless it is the player's own weapon (the source the cPlayer itself and the type in 0x1C87: 0, 1, 2,
+    // 7, 10, 11 and 12), which instead is not held. (Another source counts for a blast of a projectile, ClassId
+    // 0x23..0x27: the port's explosions carry no source.)
+    const bool direct = src.player && type <= 12 && ((0x1C87u >> type) & 1);
+    if (car.damageForTakeDown(amount, ownerIsPlayer && !direct, direct, type)) g.signalPossibleTakeDown(car, false);
     hitEffects(g, car, type, src);
     // the driver's reaction (GetReaction), for the sources the port's reaction code knows: the player and vehicles
     if (src.player || src.car) g.vehicleReaction(car, type, (int)info.damage, sourceCar, src.pos);

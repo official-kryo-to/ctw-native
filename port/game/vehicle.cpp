@@ -11,6 +11,7 @@
 #include "sound.h"
 #include "world/worldrenderer.h"
 #include "cargens.h"
+#include "random.h"
 #include "fixedmath.h"
 #include <glad/gl.h>
 #include <algorithm>
@@ -1598,7 +1599,7 @@ void Vehicle::modelMatrix(float M[16]) const {
 }
 
 // ============================================================================================== damage
-void Vehicle::onCollision(const int32_t F[3], const Vehicle* other, const int32_t* contact) {
+void Vehicle::onCollision(const int32_t F[3], const Vehicle* other, const int32_t* contact, bool fromEntity) {
     if (contact) {   // cGotoTargetInVehicleStraightLine::OnCollision (through cAITaskHub::OnCollision)
         const int64_t along = (int64_t)fwd[0] * (int32_t)((uint32_t)contact[0] - (uint32_t)pos[0]) +
                               (int64_t)fwd[1] * (int32_t)((uint32_t)contact[1] - (uint32_t)pos[1]) +
@@ -1648,20 +1649,38 @@ void Vehicle::onCollision(const int32_t F[3], const Vehicle* other, const int32_
     const int amount = (int)(dmg >> 12);
     if (dead_ || amount <= 0) return;
     damageDoors((unsigned)amount);
+    int hit;
     if (driverIsCop() && other && other->playerDriving_) {
         const int32_t reduced = (int32_t)(uint32_t)((uint64_t)((int64_t)(amount << 12) * 0x3B33) >> 24);
         const uint32_t room = (uint32_t)health_ - 0x1F;
-        loseHealth((int)(room < (uint32_t)reduced ? room : (uint32_t)reduced));
+        hit = (int)(room < (uint32_t)reduced ? room : (uint32_t)reduced);
     } else {
         const int32_t scaled = (int32_t)(uint32_t)((uint64_t)((int64_t)(amount << 12) * collisionDamageScale) >> 24);
-        loseHealth(scaled > 1 ? scaled : 1);
+        hit = scaled > 1 ? scaled : 1;
     }
+    if (!takeDownTimer) { loseHealth(hit); return; }
+    // a stamped car: cVehicle::Damage's takedown bookkeeping. The hit counts when the player's car (the source's
+    // ResolvedForPed is the cPlayer) or anything else that moves ran into it (sDamageInfo +0x2B: the record's +0x31
+    // clear); a wall does not (no source). The final hit is the hit before TakedownDamage. Not ported: the hit's
+    // zeroing for a source whose transport made the collision intentional (cPhysical +0x1E1, which only
+    // cAggressiveDriving::OnCollision's MarkCollisionIntentional sets: not ported)
+    const bool counts = other != nullptr || fromEntity;
+    if (takeDownHealthDamage(hit < 0 ? 0u : (uint32_t)hit, counts, false, 8, hit < 0 ? 0u : (uint32_t)hit) &&
+        signalTakeDown)
+        signalTakeDown(*this, false, signalTakeDownContext);
 }
 
 void Vehicle::damage(int amount) {   // cVehicle::Damage (collision damage, 100 %)
     if (dead_ || amount <= 0) return;
     damageDoors((unsigned)amount);
     loseHealth(amount < 2 ? 1 : amount);
+}
+
+bool Vehicle::damageForTakeDown(uint32_t amount, bool counts, bool direct, int type) {
+    if (!takeDownTimer) { damage((int)amount); return false; }
+    if (dead_) return false;
+    damageDoors(amount);
+    return takeDownHealthDamage(amount, counts, direct, type, amount);
 }
 
 void Vehicle::loseHealth(int d) {
@@ -1674,6 +1693,131 @@ void Vehicle::loseHealth(int d) {
         if (health_ > 0x1E) burnTimer_ = 0x1E0;   // cVehicle::SetHealth
     }
     if (health_ < 0x1E && playerDriving_) health_ = 0x1E;
+}
+
+bool (*Vehicle::signalTakeDown)(Vehicle&, bool, void*) = nullptr;
+void* Vehicle::signalTakeDownContext = nullptr;
+
+// cTakeDownProperties::TakedownDamage: a hit of 20 or more as it is; a smaller one x (x / 20 = t, Q12) is
+// (t * x + q * (1 - t)) with q = sqrt(t * 0x666) * 0x15999 / 0x666, so small hits on a stamped car count for more
+uint32_t Vehicle::takedownDamage(uint32_t x) {
+    if (x > 0x13) return x;
+    const uint32_t q = x << 12;
+    const uint32_t t = (uint32_t)(((uint64_t)q * 0xCCCCCCCDu) >> 36);
+    const uint32_t root = (uint32_t)std::sqrt((double)(t * 0x666u));
+    const int64_t scaled = (int64_t)(int32_t)root * 0x15999;
+    const int32_t r = (int32_t)(scaled / 0x666);   // the SMULH by 0xA00A00A00A00A00B and LSR 10: a division by 0x666
+    const int64_t blend = (int64_t)r * (int64_t)(int32_t)(0x1000 - t);
+    return (uint32_t)(((uint64_t)(uint32_t)(t * q) + (uint64_t)((blend << 20) >> 20)) >> 24);
+}
+
+// cVehicle::StampTakeDownInfo: the timer set to mTakeDownFrames (a cTakeDownProperties static) (0x5A); a fresh stamp takes
+// the health (+0x99D) as its +0x9A1. (It calls the player's vtable +0x2F8, cPlayer::WantedLevel, and drops the result.)
+void Vehicle::stampTakeDownInfo() {
+    if (!takeDownTimer) takeDownHealth = health_;
+    takeDownTimer = 0x5A;
+}
+
+// cVehicle::ProcessAlways: a stamped car off screen (+0x77 bit 1 clear: the port's screenTimer below 0xFF, as last
+// frame left it) drops its timer to 0, on screen counts it down; at 0 +0x948 bit 31 is cleared (nothing the port has
+// reads it) and mbOnePassTakeDown (a cTakeDownProperties static) (1) sets it back to 1: once stamped, the car stays so
+void Vehicle::processTakeDownTimer() {
+    if (!takeDownTimer) return;
+    if (screenTimer != 0xFF) takeDownTimer = 0;
+    else --takeDownTimer;
+    if (!takeDownTimer) takeDownTimer = 1;
+}
+
+// cVehicle::SetFlap(slot, false): a panel that came off is put back (gDebrisManager's piece dropped: +0x950 = 0xFF,
+// +0x944 bit 24 + slot cleared), its door's +0x930 angle and +0x932 speed are zeroed and it flaps (+0x948 bit slot).
+// Not ported: +0x944 bit 19 + slot cleared (SetFlap(true)'s shut panels, which the port does not keep)
+// Not ported: the hatch's cModelInstance::SetMatrix (slot 4) of a CMatrix43::MakeIdentity 1000 units down
+// Not ported: SetFlap(true)'s cModelInstance::InitialMatrix for the hatch; +0x940 = 0 without +0x946 bit 7
+// Not ported: cModelInstance::ReparentNode (the port draws a panel from debris_ and doors_)
+// Not ported: cVehicleModelInstance::SetAlpha of the panels (the same)
+void Vehicle::releaseFlap(int slot) {
+    debris_[slot] = Debris{};
+    doors_[slot].angle = 0;
+    doors_[slot].speed = 0;
+    flapBits_ |= (uint8_t)(1 << slot);
+}
+
+// cVehicle::SetTakenDown: +0x948 bit 14. Taking down a car turns its siren off (+0x98A), clears the +0x9A0 halfword
+// (the timer and +0x9A1), lets all five panels flap and throws each off (cVehicle::CreateDebris(slot, 0x5000), when
+// Rand16Critical(0xFF) is not 0: the game makes the piece, Vehicle::processDebris, with the car's model), and sounds
+// AddSoundEvent(0x18, 0x7F, uid, 0xBB8, -1, 1). Not ported: cAudioManager::StartDeadEffects(uid, siren, 0) (see
+// updateHeadLights' note)
+void Vehicle::setTakenDown(bool on) {
+    if (takenDown == on) return;
+    takenDown = on;
+    if (!on) return;
+    siren = false;
+    takeDownTimer = takeDownHealth = 0;
+    for (int slot = 0; slot < 5; ++slot) releaseFlap(slot);
+    for (int slot = 0; slot < 5; ++slot)
+        if (Rand16Critical(0xFF) & 0xFFFF) pendingDebris_[slot] = 0x5000;
+    TheSound().takenDown(*this);
+}
+
+// cVehicle::Damage's health for a car with +0x9A0 set (after its DamageDoors and type-8 scales): the hit through
+// cTakeDownProperties::TakedownDamage. Unless the player's own weapon did it (`direct`), the car is held at 80
+// health: a hit that would kill it (health 31 or more) leaves 80 and adds what it lost to +0x9A1 (at most 0xFF), and
+// a hit that leaves it more than mDeltaHealthForTakeDown (a cTakeDownProperties static) (75) below +0x9A1 is the takedown
+// (counted hits only: from 81 or more it too is held at 80, +0x9A1 = 80 + the loss, at least 0). A collision (type 8)
+// needs a final hit of mFinalHitDamageAmountByEntity (9) or more, and one that does not take it down holds a car at
+// 31..79 health at 80. The player's own car (gPlayers[0]'s cPed::Vehicle; a type-14 hit skips the test) takes a
+// lethal hit as it always does, and keeps 30 (+0x9A1 raised by what that gives back). Type 15, and a lethal direct
+// hit, is the critical damage with no takedown.
+bool Vehicle::takeDownHealthDamage(uint32_t amount, bool counts, bool direct, int type, uint32_t finalHit) {
+    const bool mine = playerDriving_;
+    amount = takedownDamage(amount);
+    const uint32_t h = health_;
+    if (type == 15 || (!(mine && type != 14) && amount >= h && direct)) { loseHealth((int)amount); return false; }
+    bool checkDelta = true;
+    if (amount >= h) {
+        if (h >= 0x1F && !direct) {   // loc_8E40FC
+            const int32_t loss = std::max((int32_t)takeDownHealth - (int32_t)h, -0x50) + 0x50;
+            health_ = 0x50;
+            takeDownHealth = (uint8_t)((uint32_t)loss < 0xFF ? loss : 0xFF);
+            burnTimer_ = 0x1E0;
+            checkDelta = false;
+        } else {
+            loseHealth((int)amount);
+            if (mine) return false;   // loc_8E45AC
+        }
+    } else {
+        health_ = (uint8_t)(h - amount);   // cVehicle::SetHealth
+        if (health_ > 0x1E) burnTimer_ = 0x1E0;
+    }
+    if (checkDelta && counts) {
+        const uint32_t delta = (uint32_t)takeDownHealth - health_;
+        if (delta > 0x4B) {
+            if (health_ >= 0x51) {
+                const int32_t d = (int32_t)delta;
+                health_ = 0x50;
+                takeDownHealth = (uint8_t)((d > -0x50 ? d : -0x50) + 0x50);
+                burnTimer_ = 0x1E0;
+            }
+        } else counts = false;
+    }
+    if (type == 8) {
+        if (counts) counts = finalHit >= 9;
+        if (!counts && !direct && health_ >= 0x1F && health_ <= 0x4F) {   // loc_8E419C
+            const uint32_t v = (uint32_t)takeDownHealth - health_ + 0x50;
+            health_ = 0x50;
+            burnTimer_ = 0x1E0;
+            takeDownHealth = (uint8_t)(v < 0xFF ? v : 0xFF);
+        }
+    }
+    if (health_ <= 0x1D && mine) {   // loc_8E41DC: the player's car keeps 30
+        const uint32_t was = health_;
+        health_ = 0x1E;
+        if (takeDownTimer) {
+            const int32_t v = std::max((int32_t)takeDownHealth - (int32_t)was, -0x1E) + 0x1E;
+            takeDownHealth = (uint8_t)((uint32_t)v < 0xFF ? v : 0xFF);
+        }
+    }
+    return counts;
 }
 
 void Vehicle::setHealthBelowSmoke(unsigned health) {

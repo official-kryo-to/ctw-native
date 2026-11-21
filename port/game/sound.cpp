@@ -629,6 +629,10 @@ void Sound::addGibSound(uint32_t uid, const int32_t pos[3]) {   // cAudioManager
     addEvent(e, 0x7D, 0x7F, 0x12C, sample);
 }
 
+void Sound::takenDown(const Vehicle& v) {   // cVehicle::SetTakenDown
+    if (ok()) addEvent(ents_[v.uid], 0x18, 0x7F, 0xBB8, -1);
+}
+
 void Sound::startBurnout(const Vehicle& v) {   // cAudioManager::StartBurnout
     if (ok()) addEvent(ents_[v.uid], 0x93, 0x50, 0x12C, -1);
 }

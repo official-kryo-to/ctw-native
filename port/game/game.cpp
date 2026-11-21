@@ -1012,6 +1012,26 @@ void Game::processKnockOffs() {
     }
 }
 
+// cVehicle::SignalPossibleTakeDown(force): only a stamped car (+0x9A0) not yet taken down, and unless forced only one
+// on screen (+0x77 bit 1: the port's screenTimer) that the player's camera sees whole (cBaseCam::CanSeeAll(position,
+// +0x68) & 2), with the player wanted (cPlayer::WantedLevel: the car is not IsFakedForPursuitPurposes, +0x9A4, which
+// only scripts set). (Boats, ClassId 0x29..0x2B, and a tank without +0x64 bit 1 never are: the port has neither.)
+bool Game::signalPossibleTakeDown(Vehicle& car, bool force) {
+    const bool unseen = !force && (car.screenTimer != 0xFF || !(view.canSeeAll(car.pos, car.boundRadius()) & 2));
+    if (car.takenDown || !car.takeDownTimer || unseen) return false;
+    if (!wanted.level()) return false;
+    car.setTakenDown(true);
+    onTakeDown();
+    return true;
+}
+
+// cPlayer::OnTakeDown: the wanted level's OnTakeDown (the car is not IsFakedForPursuitPurposes: see above)
+// Not ported: cMiniHud::OnTakedown (the takedown HUD of the car)
+// Not ported: +0x123C = gGameFrameCounter (nothing the port has reads it), the script processes' takedown events
+void Game::onTakeDown() {
+    wanted.onTakeDown();
+}
+
 void Game::knockOffDriver(Vehicle& car, const int32_t dir[3]) {   // cVehicle::KnockOffDriver
     {
         if (playerCar < 0 || &car != &cars[playerCar]) { peds.knockOffDriver(*this, car, dir); return; }
@@ -1728,9 +1748,12 @@ void Game::tick() {
         for (int i = 0; i < (int)cars.size(); ++i) if (multiplayerWorld.simulatesVehicle(*this, i))
             cars[i].act(i == playerCar ? dc : carControls(cars[i]), i == playerCar && playerSeat == 0, &collision);
         peds.update(*this);
-        Vehicle::collideCars(cars, playerCar, frame);
-        multiplayerWorld.advanceVehicles(*this, OS_TimeAccurate());
-        propDynamics.checkImpacts(*this);
+        {
+            const TakeDownSignal takeDowns(&Game::signalTakeDownHook, this);
+            Vehicle::collideCars(cars, playerCar, frame);
+            multiplayerWorld.advanceVehicles(*this, OS_TimeAccurate());
+            propDynamics.checkImpacts(*this);
+        }
         for (int i = 0; i < (int)cars.size(); ++i) {
             Vehicle& c = cars[i];
             if (multiplayerWorld.simulatesVehicle(*this, i)) c.integrate(&collision);
@@ -1865,9 +1888,12 @@ void Game::tick() {
         player.advance(&collision, false);   // the player may swim
         if (player.splashed) addWaterSplash(player.pos, 9, player.vel, -1);   // cPed::Integrate: fell in
     }
-    Vehicle::collideCars(cars, -1, frame);
-    multiplayerWorld.advanceVehicles(*this, OS_TimeAccurate());
-    propDynamics.checkImpacts(*this);
+    {
+        const TakeDownSignal takeDowns(&Game::signalTakeDownHook, this);
+        Vehicle::collideCars(cars, -1, frame);
+        multiplayerWorld.advanceVehicles(*this, OS_TimeAccurate());
+        propDynamics.checkImpacts(*this);
+    }
     for (int i = 0; i < (int)cars.size(); ++i) {
         Vehicle& c = cars[i];
         if (multiplayerWorld.simulatesVehicle(*this, i)) c.integrate(&collision);

@@ -137,6 +137,22 @@ bool CameraView::canSee(const int32_t p[3], int32_t radius) const {   // cBaseCa
     return (side ^ (side >> 31)) <= (int32_t)(((int64_t)depth * tanH + (int64_t)invCos * radius) >> 12);
 }
 
+// cBaseCam::CanSeeAll: CanSee's two tests (the sphere touches the view), then 3 when it lies wholly inside (both
+// bounds less the radius term still hold), else 1
+int CameraView::canSeeAll(const int32_t p[3], int32_t radius) const {
+    const int64_t d[3] = {(int64_t)p[0] - pos[0], (int64_t)p[1] - pos[1], (int64_t)p[2] - pos[2]};
+    const int32_t depth = (int32_t)((-m[6] * d[0] - m[7] * d[1] - m[8] * d[2]) >> 12);
+    const int32_t up = (int32_t)((m[3] * d[0] + m[4] * d[1] + m[5] * d[2]) >> 12);
+    const int32_t upAbs = up ^ (up >> 31);
+    const int32_t vDepth = (int32_t)(((int64_t)depth * tanV) >> 12), vRadius = (int32_t)(((int64_t)invCos * radius) >> 12);
+    if (vDepth + vRadius < upAbs) return 0;
+    const int32_t side = (int32_t)((m[0] * d[0] + m[1] * d[1] + m[2] * d[2]) >> 12);
+    const int32_t sideAbs = side ^ (side >> 31);
+    const int32_t hDepth = (int32_t)(((int64_t)depth * tanH) >> 12), hRadius = (int32_t)(((int64_t)invCos * radius) >> 12);
+    if (hDepth + hRadius < sideAbs) return 0;
+    return hDepth - hRadius >= sideAbs && vDepth - vRadius >= upAbs ? 3 : 1;
+}
+
 // ---- WorldSectors ---------------------------------------------------------------------------------------------------
 
 void WorldSectors::sectorOf(int32_t x, int32_t y, int& sx, int& sy) {   // wv2d::Set

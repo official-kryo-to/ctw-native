@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Kryo.to
+// See LICENSE in the repository root.
+// Cop car takedowns on synthetic data: cTakeDownProperties::TakedownDamage, cVehicle::StampTakeDownInfo and its
+// ProcessAlways timer, cVehicle::Damage's takedown bookkeeping, cVehicle::SignalPossibleTakeDown / SetTakenDown /
+// cPlayer::OnTakeDown and cAggressiveDriving::UpdateTarget's stamp.
+#define SDL_MAIN_HANDLED
+#include "game.h"
+#include "damage.h"
+#include <SDL.h>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+
+static int failures;
+static void check(bool ok, const char* why) {
+    if (!ok) { std::fprintf(stderr, "FAIL: %s\n", why); ++failures; }
+}
+
+struct TrafficTestAccess {   // cAggressiveDriving::UpdateTarget's pursuit, one frame of it
+    static void pursue(Game& g, Vehicle& v, uint16_t& hangAround) {
+        Traffic::Driver::Pursuit state;
+        state.initialized = true;
+        state.course = 1;
+        state.offset = 8;
+        state.hangAround = hangAround;
+        int32_t aim[3];
+        g.traffic.pursuitTarget(g, v, state, aim);
+        hangAround = state.hangAround;
+    }
+};
+
+struct VehicleTestAccess {
+    static void collide(Vehicle& v, const int32_t f[3], const Vehicle* other) { v.onCollision(f, other); }
+    static void setHealth(Vehicle& v, int h) { v.health_ = (uint8_t)h; }
+    static int pending(const Vehicle& v, int slot) { return v.pendingDebris_[slot]; }
+};
+
+static void wantedTable(const std::filesystem::path& path) {   // one takedown per star (police_test's fixture)
+    std::ofstream out(path, std::ios::binary);
+    out.write("CTWWANT1", 8);
+    const uint16_t thresholds[8] = {0, 40, 150, 500, 1000, 2000, 4000, 8000};
+    for (uint16_t threshold : thresholds) {
+        const uint16_t chances = 0;
+        out.write((const char*)&threshold, 2); out.write((const char*)&chances, 2);
+    }
+    const uint16_t crimes[26]{};
+    const int32_t carCrimes[13]{}, levels[7] = {0, 1, 1, 1, 1, 1, 1}, zero[7]{}, probation = 100;
+    out.write((const char*)crimes, sizeof crimes); out.write((const char*)carCrimes, sizeof carCrimes);
+    out.write((const char*)levels, sizeof levels);
+    for (int i = 0; i < 11; ++i) out.write((const char*)zero, sizeof zero);
+    out.write((const char*)&probation, 4);
+}
+
+static Vehicle car(int32_t x, int32_t y) {
+    VehicleInfo info{};
+    const int32_t at[3] = {x, y, 0};
+    Vehicle v;
+    v.init(info, 0, at, 0, 0);
+    return v;
+}
+
+int main() {
+    SDL_Init(0);
+    Game& g = TheGame();
+    const auto dir = std::filesystem::temp_directory_path() / "ctw-takedown-synthetic";
+    std::filesystem::create_directories(dir);
+    wantedTable(dir / "wanted_tables.bin");
+    check(g.wanted.init(dir.string()), "synthetic wanted fixture loads");
+
+    // TakedownDamage: hits under 20 count for more, 20 and over as they are
+    check(Vehicle::takedownDamage(0) == 0 && Vehicle::takedownDamage(1) == 7 && Vehicle::takedownDamage(10) == 17 &&
+          Vehicle::takedownDamage(19) == 19, "TakedownDamage raises small hits");
+    check(Vehicle::takedownDamage(20) == 20 && Vehicle::takedownDamage(50) == 50, "and leaves a hit of 20 or more");
+
+    // the stamp and its timer: 0x5A frames on screen, then held at 1 (mbOnePassTakeDown); off screen straight to 1
+    {
+        Vehicle v = car(0, 0);
+        VehicleTestAccess::setHealth(v, 200);
+        v.stampTakeDownInfo();
+        check(v.takeDownTimer == 0x5A && v.takeDownHealth == 200, "a stamp sets the timer and takes the health");
+        VehicleTestAccess::setHealth(v, 150);
+        v.stampTakeDownInfo();
+        check(v.takeDownHealth == 200, "a stamp on a running timer keeps the health it took");
+        v.screenTimer = 0xFF;
+        for (int i = 0; i < 0x59; ++i) v.processTakeDownTimer();
+        check(v.takeDownTimer == 1, "the timer counts down on screen");
+        v.processTakeDownTimer();
+        check(v.takeDownTimer == 1, "and stays at 1 once it runs out");
+        v.takeDownTimer = 40;
+        v.screenTimer = 0xFE;
+        v.processTakeDownTimer();
+        check(v.takeDownTimer == 1, "off screen it drops to 1");
+        Vehicle fresh = car(0, 0);
+        fresh.processTakeDownTimer();
+        check(fresh.takeDownTimer == 0, "an unstamped car has no timer");
+    }
+
+    // the health bookkeeping: counted hits more than 75 below the stamp's health take the car down (from 81 or more it
+    // is held at 80); a collision needs a final hit of 9
+    {
+        Vehicle v = car(0, 0);
+        v.stampTakeDownInfo();   // health 255
+        check(!v.takeDownHealthDamage(40, true, false, 8, 40) && v.health() == 215, "a hit 40 below is not yet a takedown");
+        check(v.takeDownHealthDamage(40, true, false, 8, 40) && v.health() == 80 && v.takeDownHealth == 160,
+              "80 below is: held at 80, the loss carried into +0x9A1");
+        Vehicle soft = car(0, 0);
+        soft.stampTakeDownInfo();
+        VehicleTestAccess::setHealth(soft, 150);
+        check(!soft.takeDownHealthDamage(8, true, false, 8, 8), "a collision's final hit under 9 does not take it down");
+        Vehicle wall = car(0, 0);
+        wall.stampTakeDownInfo();
+        VehicleTestAccess::setHealth(wall, 60);
+        check(!wall.takeDownHealthDamage(20, false, false, 8, 20) && wall.health() == 80 && wall.takeDownHealth == 255,
+              "a wall (not counted) leaves a stamped car at 31..79 held at 80");
+        Vehicle lethal = car(0, 0);
+        lethal.stampTakeDownInfo();
+        VehicleTestAccess::setHealth(lethal, 100);
+        check(!lethal.takeDownHealthDamage(150, false, false, 3, 150) && !lethal.dead() && lethal.health() == 80 &&
+              lethal.takeDownHealth == 235, "a lethal hit on a stamped car leaves 80");
+        Vehicle shot = car(0, 0);
+        shot.stampTakeDownInfo();
+        VehicleTestAccess::setHealth(shot, 100);
+        check(!shot.takeDownHealthDamage(150, false, true, 1, 150) && shot.dead(),
+              "the player's own weapon kills a stamped car with no hold");
+        VehicleInfo heavy{};
+        heavy.raw[0x51] = 0x10;   // mass 0x1000 (info +0x50), as damage_test's crash
+        const int32_t at[3] = {0, 0, 0};
+        Vehicle crash;
+        crash.init(heavy, 0, at, 0, 0);
+        int32_t knock[3] = {450 * 4096, 0, 0};
+        crash.stampTakeDownInfo();
+        Vehicle rammer = car(5 * 4096, 0);
+        VehicleTestAccess::collide(crash, knock, &rammer);
+        check(crash.health() < 255 && !crash.dead(), "a stamped car takes a collision through the bookkeeping");
+    }
+
+    // SignalPossibleTakeDown: stamped, on screen and wholly seen, the player wanted -> SetTakenDown and OnTakeDown
+    {
+        g.cars.clear();
+        g.playerCar = -1;
+        g.wanted.setLevel(2, false, true);
+        const int32_t eye[3] = {0, -30 * 4096, 4096};
+        g.view.set(eye, 0, 0, 640, 480);   // 30 units south, looking north at the car
+        g.cars.push_back(car(0, 0));
+        Vehicle& v = g.cars[0];
+        v.siren = true;
+        check(!g.signalPossibleTakeDown(v, false), "an unstamped car is not taken down");
+        v.stampTakeDownInfo();
+        v.screenTimer = 0xFE;
+        check(!g.signalPossibleTakeDown(v, false), "nor one off screen");
+        v.screenTimer = 0xFF;
+        const int before = g.wanted.takeDowns();
+        check(g.signalPossibleTakeDown(v, false) && v.takenDown && !v.siren && v.takeDownTimer == 0,
+              "a stamped cop car in full view is taken down: siren off, timer cleared");
+        check(g.wanted.takeDowns() == before + 1, "and it counts as a takedown for the wanted level");
+        int thrown = 0;
+        for (int slot = 0; slot < 5; ++slot) thrown += VehicleTestAccess::pending(v, slot) == 0x5000;
+        check(thrown >= 1, "its panels are thrown off (CreateDebris 0x5000)");
+        check(!g.signalPossibleTakeDown(v, true), "a car is taken down once");
+        g.cars.reserve(4);
+        g.cars.push_back(car(0, 0));
+        g.cars[1].stampTakeDownInfo();
+        g.cars[1].screenTimer = 0xFF;
+        const int32_t away[3] = {0, 30 * 4096, 4096};
+        g.view.set(away, 0, 0, 640, 480);   // looking away from it
+        check(!g.signalPossibleTakeDown(g.cars[1], false), "a car the camera does not see whole is not");
+        check(g.signalPossibleTakeDown(g.cars[1], true), "unless forced");
+        g.cars.push_back(car(0, 0));
+        g.cars[2].stampTakeDownInfo();
+        g.wanted.setLevel(0, false, true);
+        check(!g.signalPossibleTakeDown(g.cars[2], true), "with the player not wanted, never");
+    }
+
+    // the whole chain from a hit: the player's hit that is not his weapon (type 9) counts; his bullets do not
+    {
+        g.cars.clear();
+        g.wanted.setLevel(2, false, true);
+        const int32_t eye[3] = {0, -30 * 4096, 4096};
+        g.view.set(eye, 0, 0, 640, 480);
+        g.cars.push_back(car(0, 0));
+        g.cars[0].uid = 501;
+        g.cars[0].stampTakeDownInfo();
+        g.cars[0].screenTimer = 0xFF;
+        DamageTarget t;
+        t.car = &g.cars[0];
+        Damage(g, t, DamageInfo::from(DamageInfo::LocalPlayer, 0, 50, 1));
+        check(!g.cars[0].takenDown, "the player's bullets do not take a stamped car down");
+        Damage(g, t, DamageInfo::from(DamageInfo::LocalPlayer, 0, 100, 9));
+        check(g.cars[0].takenDown, "a big enough hit of his that is not his weapon does");
+    }
+
+    // cAggressiveDriving::UpdateTarget: within twenty units for more than one frame, the cop stamps his car
+    {
+        g.cars.clear();
+        g.playerCar = -1;
+        g.wanted.setLevel(2, false, true);
+        g.player.pos[0] = g.player.pos[1] = g.player.pos[2] = 0;
+        Vehicle v = car(5 * 4096, 0);
+        v.screenTimer = 0xFF;
+        uint16_t hang = 0;
+        TrafficTestAccess::pursue(g, v, hang);
+        check(hang == 1 && !v.takeDownTimer, "the count starts on screen within twenty units");
+        TrafficTestAccess::pursue(g, v, hang);
+        check(hang == 2 && !v.takeDownTimer, "and goes on");
+        TrafficTestAccess::pursue(g, v, hang);
+        check(v.takeDownTimer == 0x5A, "past one frame the car is stamped");
+        Vehicle far = car(60 * 4096, 0);
+        far.screenTimer = 0xFF;
+        uint16_t farHang = 2;
+        TrafficTestAccess::pursue(g, far, farHang);
+        check(farHang == 0 && !far.takeDownTimer, "beyond twenty units the count is reset");
+        g.wanted.setLevel(0, false, true);
+    }
+
+    std::fprintf(stderr, failures ? "takedown test: %d failures\n" : "takedown test ok\n", failures);
+    SDL_Quit();
+    return failures ? 1 : 0;
+}

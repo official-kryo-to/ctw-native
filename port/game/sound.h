@@ -73,6 +73,7 @@ public:
     // 3 + Rand32NonCritical(4) and one of four samples plays as event 0x7D (volume 0x7F, radius 0x12C) on the ped
     void addGibSound(uint32_t uid, const int32_t pos[3]);
     int8_t gibDelay = 0;
+    void takenDown(const Vehicle& v);      // cVehicle::SetTakenDown's AddSoundEvent(0x18, 0x7F, uid, 0xBB8, -1, 1)
     void startBurnout(const Vehicle& v);   // cAudioManager::StartBurnout: event 0x93 as the burnout launches
     // cCar::UpdateAlarm's AddSoundEvent(event, 0x7F, uid, 0x12C, GetHornSfx(VehicleID), 1, no offset, false)
     void alarmHorn(Game& g, const Vehicle& v, int event);

@@ -456,7 +456,7 @@ bool PropDynamics::hit(Game& g,Vehicle& car,Loose& l) {
         if(!contactForces(car,l.body,cars[i],props[j],point,fa,fb)) continue;
         car.applyWorldForce(point,fa,8); applyForce(g,l,point,fb,car.pos,car.vel,true);
         car.recalcKinematics(); l.body.recalcKinematics();
-        if(!applied) car.onCollision(fa,nullptr);
+        if(!applied) car.onCollision(fa,nullptr,nullptr,true);   // the prop moves (sDamageInfo +0x2B)
         applied=true;
     }
     return applied;

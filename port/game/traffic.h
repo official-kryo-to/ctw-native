@@ -84,6 +84,7 @@ private:
         struct Pursuit {
             bool active = false, leaving = false, initialized = false;
             uint8_t course = 8, offset = 8, timer = 0;
+            uint16_t hangAround = 0;   // the task's +0x40: frames within twenty units before the takedown stamp
         } pursuit;
         AISpline spline;
         int32_t speed = 6 << 12;   // +0xE8
@@ -139,7 +140,7 @@ private:
     void rejoin(Game& g, Vehicle& v, Driver& d);
     void wanderUnderPhysics(Game& g, Vehicle& v, Driver& d);   // cWanderRoadsUnderPhysics::Process
     bool enforce(Game& g, Vehicle& v, Driver& d); // police vehicle pursuit and the handoff to arrest on foot
-    void pursuitTarget(const Game& g, const Vehicle& v, Driver::Pursuit& state, int32_t out[3]);
+    void pursuitTarget(const Game& g, Vehicle& v, Driver::Pursuit& state, int32_t out[3]);
     int32_t roadSpeed(Game& g, const Vehicle& v, const Driver& d) const;   // iAITask::GetRoadSpeed
     friend struct TrafficTestAccess;
 };
