@@ -362,6 +362,7 @@ private:
                      bool fromEntity = false);
     void releaseFlap(int slot);   // cVehicle::SetFlap(slot, false)
     bool onItsSide(Collision* col) const;   // cVehicle::IsVehicleOnItsSide
+    void staticGeometryTakeDown(const int32_t n[3]);   // cAggressiveDriving::OnCollision against the world
     void rockOnSide(const Controls& y, Collision* col);   // cWheeledVehicle::Act's car on its side
     void setDead();
     uint8_t health_ = 0xFF;

@@ -1178,7 +1178,10 @@ void Vehicle::calcImpactEnv(const Rec& rc, bool friction) {   // cPhysicalIntegr
         int64_t along = ((int64_t)vel[0] * fwd[0] + (int64_t)vel[1] * fwd[1] + (int64_t)vel[2] * fwd[2]) * 0x100000;
         tyre_[0].spin = (int32_t)(((along & (int64_t)0xFFFFFFFF00000000ULL) / wheelRadius_) >> 20);
     }
-    if (!noFriction) onCollision(f, nullptr, rc.p);   // (not reported while resting on the surface)
+    if (!noFriction) {   // (not reported while resting on the surface)
+        staticGeometryTakeDown(rc.n);
+        onCollision(f, nullptr, rc.p);
+    }
 }
 
 void Vehicle::springImpact(const Rec& rc) {   // cPhysicalIntegrator::SpringImpact
@@ -1777,6 +1780,21 @@ void Vehicle::rockOnSide(const Controls& y, Collision* col) {
     if (++sideFrames_ >= 0xB && signalTakeDown) signalTakeDown(*this, false, signalTakeDownContext);
     if (sideRock_ >= 1) sideRock_ = (int16_t)(sideRock_ > 0x51 ? 0x50 : sideRock_ - 1);
     else if (sideRock_ < 0) sideRock_ = (int16_t)((uint16_t)sideRock_ < 0xFFAF ? -0x50 : sideRock_ + 1);
+}
+
+// cAggressiveDriving::OnCollision (through cAITaskHub::OnCollision, before cVehicle::DoOnCollisionWorking) for a
+// record with +0x31 set, the static geometry the port's world collisions are: a pursuing cop car (the task is the port's
+// police pursuit, which keeps +0x948 bit 27 set) going faster than cTakeDownProperties' 0x16549 (about 22 units a
+// second, cSimpleMover::GetSpeed) into a surface that is no floor (normal z at most 0xB4E) head on (its forward row .
+// the normal at most 0xFF4B0FFF, about -0.7 in Q24) signals a takedown ("Takedown by static geometry").
+// Not ported: the rest of cAggressiveDriving::OnCollision for vehicles (cVehicle::PropogateTakeDownTimer between
+// cop cars, cVehicle::MarkCollisionIntentional's stamp of a cop car the wanted player rams, +0x44 / +0x46 of the task)
+void Vehicle::staticGeometryTakeDown(const int32_t n[3]) {
+    if (!pursuing || !signalTakeDown) return;
+    if (0x16549 >= speed() || n[2] > 0xB4E) return;
+    const int32_t facing = fwd[0] * n[0] + fwd[1] * n[1] + fwd[2] * n[2];
+    if (facing > (int32_t)0xFF4B0FFF) return;
+    signalTakeDown(*this, false, signalTakeDownContext);
 }
 
 void Vehicle::releaseFlap(int slot) {

@@ -41,6 +41,7 @@ struct VehicleTestAccess {
         v.rockOnSide(y, nullptr);
     }
     static bool onSide(const Vehicle& v) { return v.onItsSide(nullptr); }
+    static void wall(Vehicle& v, const int32_t n[3]) { v.staticGeometryTakeDown(n); }
     static int16_t rocking(const Vehicle& v) { return v.sideRock_; }
     static void setRocking(Vehicle& v, int16_t r) { v.sideRock_ = r; }
     static void roll(Vehicle& v) {   // on its left side: its right row points up
@@ -181,6 +182,28 @@ int main() {
         up.init(heavy, 0, at, 0, 0);
         VehicleTestAccess::rock(up, 0, 4096);
         check(VehicleTestAccess::rocking(up) == 0 && signals == 1, "upright, nothing counts");
+    }
+
+    // cAggressiveDriving::OnCollision: a pursuing cop car driven head on into a wall at speed signals a takedown
+    {
+        const TakeDownSignal hook(&countSignal, nullptr);
+        signals = 0;
+        Vehicle v = car(0, 0);
+        v.fwd[0] = 0; v.fwd[1] = 4096; v.fwd[2] = 0;
+        v.vel[0] = 0; v.vel[1] = 30 * 4096; v.vel[2] = 0;
+        const int32_t wall[3] = {0, -4096, 0}, floor[3] = {0, 0, 4096}, side[3] = {-4096, 0, 0};
+        VehicleTestAccess::wall(v, wall);
+        check(signals == 0, "a car not in a pursuit is not");
+        v.pursuing = true;
+        VehicleTestAccess::wall(v, floor);
+        check(signals == 0, "nor a pursuing one landing on a floor");
+        VehicleTestAccess::wall(v, side);
+        check(signals == 0, "nor one grazing a wall");
+        VehicleTestAccess::wall(v, wall);
+        check(signals == 1, "a pursuing car head on into a wall at 30 units a second is");
+        v.vel[1] = 20 * 4096;
+        VehicleTestAccess::wall(v, wall);
+        check(signals == 1, "at 20 units a second it is not");
     }
 
     // SignalPossibleTakeDown: stamped, on screen and wholly seen, the player wanted -> SetTakenDown and OnTakeDown
