@@ -34,7 +34,24 @@ struct VehicleTestAccess {
     static void collide(Vehicle& v, const int32_t f[3], const Vehicle* other) { v.onCollision(f, other); }
     static void setHealth(Vehicle& v, int h) { v.health_ = (uint8_t)h; }
     static int pending(const Vehicle& v, int slot) { return v.pendingDebris_[slot]; }
+    static void rock(Vehicle& v, int32_t throttle, int32_t steer) {
+        Vehicle::Controls y;
+        y.throttle = throttle;
+        y.steer = steer;
+        v.rockOnSide(y, nullptr);
+    }
+    static bool onSide(const Vehicle& v) { return v.onItsSide(nullptr); }
+    static int16_t rocking(const Vehicle& v) { return v.sideRock_; }
+    static void setRocking(Vehicle& v, int16_t r) { v.sideRock_ = r; }
+    static void roll(Vehicle& v) {   // on its left side: its right row points up
+        v.right[0] = 0; v.right[1] = 0; v.right[2] = 4096;
+        v.fwd[0] = 0; v.fwd[1] = 4096; v.fwd[2] = 0;
+        v.up[0] = -4096; v.up[1] = 0; v.up[2] = 0;
+    }
 };
+
+static int signals;
+static bool countSignal(Vehicle&, bool, void*) { ++signals; return false; }
 
 static void wantedTable(const std::filesystem::path& path) {   // one takedown per star (police_test's fixture)
     std::ofstream out(path, std::ios::binary);
@@ -133,6 +150,37 @@ int main() {
         Vehicle rammer = car(5 * 4096, 0);
         VehicleTestAccess::collide(crash, knock, &rammer);
         check(crash.health() < 255 && !crash.dead(), "a stamped car takes a collision through the bookkeeping");
+    }
+
+    // cWheeledVehicle::Act's car on its side: rocked with the steer, pushed over with the throttle, and after 11 frames
+    // the takedown signal
+    {
+        VehicleInfo heavy{};
+        heavy.raw[0x51] = 0x10;   // mass 0x1000
+        const int32_t at[3] = {0, 0, 0};
+        Vehicle v;
+        v.init(heavy, 0, at, 0, 0);
+        check(!VehicleTestAccess::onSide(v), "an upright car is not on its side");
+        VehicleTestAccess::roll(v);
+        check(VehicleTestAccess::onSide(v), "a car rolled over 90 degrees is");
+        const TakeDownSignal hook(&countSignal, nullptr);
+        signals = 0;
+        VehicleTestAccess::rock(v, 0, 4096);
+        check(VehicleTestAccess::rocking(v) == 0x1D, "steering right rocks it (0x1E, less one as it settles)");
+        VehicleTestAccess::rock(v, 0, -4096);
+        check(VehicleTestAccess::rocking(v) == -0x3B + 1, "steering left rocks it the other way");
+        VehicleTestAccess::setRocking(v, 0x50);
+        const int32_t before = v.angVel[1];
+        VehicleTestAccess::rock(v, 4096, 0);
+        check(v.angVel[1] == before - 0x4000 && v.physicsActive(), "rocked far enough, the throttle pushes it over");
+        for (int i = 0; i < 7; ++i) VehicleTestAccess::rock(v, 0, 0);
+        check(signals == 0, "ten frames on its side are not yet a takedown");
+        VehicleTestAccess::rock(v, 0, 0);
+        check(signals == 1, "the eleventh is signalled");
+        Vehicle up;
+        up.init(heavy, 0, at, 0, 0);
+        VehicleTestAccess::rock(up, 0, 4096);
+        check(VehicleTestAccess::rocking(up) == 0 && signals == 1, "upright, nothing counts");
     }
 
     // SignalPossibleTakeDown: stamped, on screen and wholly seen, the player wanted -> SetTakenDown and OnTakeDown

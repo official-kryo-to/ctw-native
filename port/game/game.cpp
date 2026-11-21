@@ -1745,8 +1745,11 @@ void Game::tick() {
             return;
         }
         if (!multiplayerWorld.client()) traffic.update(*this);
-        for (int i = 0; i < (int)cars.size(); ++i) if (multiplayerWorld.simulatesVehicle(*this, i))
-            cars[i].act(i == playerCar ? dc : carControls(cars[i]), i == playerCar && playerSeat == 0, &collision);
+        {   // cWheeledVehicle::Act's car on its side can signal a takedown
+            const TakeDownSignal takeDowns(&Game::signalTakeDownHook, this);
+            for (int i = 0; i < (int)cars.size(); ++i) if (multiplayerWorld.simulatesVehicle(*this, i))
+                cars[i].act(i == playerCar ? dc : carControls(cars[i]), i == playerCar && playerSeat == 0, &collision);
+        }
         peds.update(*this);
         {
             const TakeDownSignal takeDowns(&Game::signalTakeDownHook, this);
@@ -1876,8 +1879,11 @@ void Game::tick() {
     else if (player.reacting() && player.actReaction(&pedSprites,Pedestrians::vehicleAbove(*this,player)))
         TheSound().pedThrownBack(player.pos);   // cAnimation::HandleFrameResets
     if (!multiplayerWorld.client()) traffic.update(*this);
-    for (int i = 0; i < (int)cars.size(); ++i) if (multiplayerWorld.simulatesVehicle(*this, i))
-        cars[i].act(carControls(cars[i]), false, &collision);
+    {   // cWheeledVehicle::Act's car on its side can signal a takedown
+        const TakeDownSignal takeDowns(&Game::signalTakeDownHook, this);
+        for (int i = 0; i < (int)cars.size(); ++i) if (multiplayerWorld.simulatesVehicle(*this, i))
+            cars[i].act(carControls(cars[i]), false, &collision);
+    }
     const bool wasDead = player.dead;
     peds.update(*this);
     if (!wasDead && player.dead) {

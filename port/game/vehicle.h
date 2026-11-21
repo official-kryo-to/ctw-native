@@ -306,6 +306,8 @@ private:
     int32_t force_[3] = {0, 0, 0}, torque_[3] = {0, 0, 0};   // +0x104, +0x110
     bool physics_ = false;                    // +0x1DA
     bool simple_ = false;                     // +0x956
+    int16_t sideRock_ = 0;                    // +0xB52: the rocking of a car on its side (+-0x1E a steer, 0x47 pushes)
+    int16_t sideFrames_ = 0;                  // +0xB54: frames on its side (11: a takedown)
     bool collided_ = false, collidedPrev_ = false;   // +0x1DF, +0x1E0
     bool meshNear_ = false;                   // +0x1DE
     bool playerDriving_ = false;              // +0x1E7
@@ -359,6 +361,8 @@ private:
     void onCollision(const int32_t force[3], const Vehicle* other, const int32_t* contact = nullptr,
                      bool fromEntity = false);
     void releaseFlap(int slot);   // cVehicle::SetFlap(slot, false)
+    bool onItsSide(Collision* col) const;   // cVehicle::IsVehicleOnItsSide
+    void rockOnSide(const Controls& y, Collision* col);   // cWheeledVehicle::Act's car on its side
     void setDead();
     uint8_t health_ = 0xFF;
     bool dead_ = false;

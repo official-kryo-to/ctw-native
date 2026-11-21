@@ -431,6 +431,7 @@ void Vehicle::act(const Controls& yIn, bool playerDriving, Collision* col) {
     b64_ &= 0xFFF9;   // this frame's brake / reverse
     if (physicsActive()) railBraking = false;   // (a simulated car is not on rails any more)
     if (hazards) indicators = 3;               // CommonActToSimpleAndPhysics: bit 9 sets both every frame
+    rockOnSide(y, col);
     // cWheeledVehicle::Act (the driver's controls)
     b62_ = 0;
     b64_ = (uint16_t)((b64_ & 0xFFFE) | (y.noReverse ? 1 : 0));
@@ -1735,6 +1736,49 @@ void Vehicle::processTakeDownTimer() {
 // Not ported: SetFlap(true)'s cModelInstance::InitialMatrix for the hatch; +0x940 = 0 without +0x946 bit 7
 // Not ported: cModelInstance::ReparentNode (the port draws a panel from debris_ and doors_)
 // Not ported: cVehicleModelInstance::SetAlpha of the panels (the same)
+// cVehicle::IsVehicleOnItsSide: not with its up row's z over 0xE66; in simple physics (IsSetToSimplePhysics, +0x956)
+// never (the ground taken as its up); else when its up row lies across the ground's normal (CCollision::GetGround
+// under it: |normal . up| below 0x19A). (No collision loaded: the flat ground the port's other ground tests take.)
+bool Vehicle::onItsSide(Collision* col) const {
+    if (up[2] > 0xE66) return false;
+    if (simple_) return false;
+    Collision::Ground g{0, 0, {0, 0, 1}};
+    if (col && col->ok()) g = col->ground(pos[0] / 4096.f, pos[1] / 4096.f, pos[2] / 4096.f);
+    const int32_t n[3] = {(int32_t)lroundf(g.normal[0] * 4096.f), (int32_t)lroundf(g.normal[1] * 4096.f),
+                          (int32_t)lroundf(g.normal[2] * 4096.f)};
+    int32_t d = (n[0] * up[0] + n[1] * up[1] + n[2] * up[2]) >> 12;
+    if (d < 0) d = -d;
+    return d < 0x19A;
+}
+
+// cWheeledVehicle::Act, after CommonActToSimpleAndPhysics: a car on its side and slower than about 1.1 units a second
+// rocks with the steer (+0xB52 to 0x1E less what it held the right way, -0x1E the left), and with the throttle on and
+// +0xB52 at 0x47 or more it is pushed over about its forward row (its mass x 64 >> 16 into +0xEC, the other way when
+// its right row points up) and set to physics. Each frame on its side counts (+0xB54): from 11 on, a stamped cop car
+// is taken down ("Takedown by inversion" is cVehicle::Process's; this one has no message). Off its side both clear.
+// +0xB52 then falls back towards 0 by one a frame, from at most 0x50 (-0x50).
+void Vehicle::rockOnSide(const Controls& y, Collision* col) {
+    if (!onItsSide(col)) {
+        sideRock_ = sideFrames_ = 0;
+        return;
+    }
+    const int64_t speed = (int64_t)vel[0] * vel[0] + (int64_t)vel[1] * vel[1] + (int64_t)vel[2] * vel[2];
+    if (speed <= 0x4FFFFFF) {
+        if (y.steer >= 1) {
+            if (sideRock_ <= 0) sideRock_ = (int16_t)(0x1E - sideRock_);
+        } else if (y.steer < 0 && sideRock_ >= 0) sideRock_ = (int16_t)(-0x1E - sideRock_);
+        if (y.throttle && sideRock_ >= 0x47) {
+            int32_t push = mass_ << 2;
+            if (right[2] > 0) push = -push;
+            for (int k = 0; k < 3; ++k) angVel[k] += (fwd[k] * (push << 4)) >> 16;
+            setToPhysics(true);
+        }
+    }
+    if (++sideFrames_ >= 0xB && signalTakeDown) signalTakeDown(*this, false, signalTakeDownContext);
+    if (sideRock_ >= 1) sideRock_ = (int16_t)(sideRock_ > 0x51 ? 0x50 : sideRock_ - 1);
+    else if (sideRock_ < 0) sideRock_ = (int16_t)((uint16_t)sideRock_ < 0xFFAF ? -0x50 : sideRock_ + 1);
+}
+
 void Vehicle::releaseFlap(int slot) {
     debris_[slot] = Debris{};
     doors_[slot].angle = 0;
