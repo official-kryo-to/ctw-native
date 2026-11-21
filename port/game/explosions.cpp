@@ -183,7 +183,10 @@ void Game::affectBlast(const ExplosionBlast& blast) {
             DamageTarget onCar;
             onCar.car = &cars[i];
             Damage(*this, onCar, blast.damageInfo((uint32_t)hit.damage, hit.force));
-            // Not ported: cVehicle::SignalPossibleTakeDown(false) after it, for an explosion whose vtable +0x270 says so
+            // Not ported: cVehicle::SignalPossibleTakeDown(false) after it, for an explosion whose TryTakedown (vtable
+            // +0x270) says so: not reachable. cBaseExplosion's is false, cExplosionGeneric's +0xB0 is AddExplosion's 0,
+            // and cExplosionBigVehicle's +0xB2 is cVehicle::Damage's +0x974 (the air ram's timer: damage.cpp's air
+            // ram note), which nothing in the port sets
         }
         propDynamics.explosion(*this, blast);
     }
