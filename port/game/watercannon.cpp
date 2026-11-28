@@ -118,6 +118,56 @@ Fountain::Fountain(const int32_t p[3], const int16_t v[3]) {
     jet_.colour = 0x7F39;
 }
 
+bool WaterCannon::currentPoint(int index, int32_t out[3]) const {   // CWaterCannon::GetCurrentPoint
+    if (index < 0 || index >= 16) return false;
+    const int slot = (head_ - 1 - index) & 15;
+    if (!age_[slot]) return false;
+    for (int k = 0; k < 3; ++k) out[k] = pos_[slot][k];
+    return true;
+}
+
+// cFireTruck::KnockOverPeds: samples points 0, 2, 4, 6, 8, 10, 12, 14; any live on-foot non-player ped within
+// 20 units (0x14000) of the truck and 2 units XY ((dx^2 + dy^2) >> 12 < 0x4000) of a point takes type-13 effect-2
+// 0-damage knockdown from the truck (xmmword_46AC00 = {13, 2, 2, 29}).
+void WaterCannon::knockOverPeds(Game& g, const Vehicle& truck) const {
+    constexpr int64_t kTruckRange2 = (int64_t)0x14000 * 0x14000;
+    for (int i = 0; i < 16; i += 2) {
+        int32_t pt[3];
+        if (!currentPoint(i, pt)) continue;
+        for (Pedestrians::Ped& p : g.peds.peds) {
+            if (p.vehicle || p.body.dead || p.deadFrames >= 0 || p.puppet.on) continue;
+            const int64_t tdx = (int64_t)p.body.pos[0] - truck.pos[0];
+            const int64_t tdy = (int64_t)p.body.pos[1] - truck.pos[1];
+            if (tdx * tdx + tdy * tdy > kTruckRange2) continue;
+            const int64_t dx = (int64_t)p.body.pos[0] - pt[0];
+            const int64_t dy = (int64_t)p.body.pos[1] - pt[1];
+            if (((dx * dx + dy * dy) >> 12) >= 0x4000) continue;
+            DamageInfo info = DamageInfo::from(DamageInfo::CarSource, truck.uid, 0, 13);
+            for (int k = 0; k < 3; ++k) info.dir[k] = pt[k] - truck.pos[k];
+            info.effect = info.fatalEffect = 2;
+            info.weaponType = 0x1D;
+            DamageTarget target;
+            target.ped = &p;
+            Damage(g, target, info);
+        }
+    }
+}
+
+// cFireTruck::Act (water cannon): upright (up.z >= 0x801), nozzle at (pos.x, pos.y, pos.z + 0x3800), velocity along
+// truck forward at 0x1800 (1.5 units/frame), PutOutFires(false) and KnockOverPeds.
+void WaterCannon::fireTruckAct(Game& g, const Vehicle& truck, bool fire) {
+    if (!fire || truck.dead() || truck.up[2] < 0x801) return;
+    const int32_t at[3] = {truck.pos[0], truck.pos[1], truck.pos[2] + 0x3800};
+    const int32_t vel[3] = {
+        (int32_t)(((int64_t)truck.fwd[0] * 0x1800) >> 12),
+        (int32_t)(((int64_t)truck.fwd[1] * 0x1800) >> 12),
+        0,
+    };
+    input(at, vel, g.frame);
+    putOutFires(g, false);
+    knockOverPeds(g, truck);
+}
+
 void WaterCannon::putOutFires(Game& g, bool strong) {   // CWaterCannon::PutOutFires
     const int32_t* head = pos_[head_];
     maxPoints = 0x11;

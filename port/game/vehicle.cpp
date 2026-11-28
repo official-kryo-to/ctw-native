@@ -2046,6 +2046,17 @@ void Vehicle::setReplicatedHealth(int health, bool dead) {
     if (health_ >= 0x1F) burnTimer_ = 0x1E0;
 }
 
+void Vehicle::respray() {   // cVehicle::Respray
+    if (dead_) return;
+    repair();
+    palette = (uint8_t)(palette + 1 > 0x18 ? 0 : palette + 1);
+}
+
+bool Vehicle::isValidResprayCar(int id) {   // GarageHandler::IsValidResprayCar
+    if ((uint32_t)id > 0x22u) return true;
+    return ((0x3FFFBFE2FULL >> id) & 1u) != 0;
+}
+
 bool Vehicle::burstTyre(int tyre) {   // cWheeledVehicle::BurstTyre(ETyreType)
     if ((unsigned)tyre >= 2 || tyre_[tyre].burst) return false;
     tyre_[tyre].burst = true;

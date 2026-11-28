@@ -327,6 +327,7 @@ void Game::updateWorldObjects() {   // once per game frame, after the vehicles m
     updateCityEmitters();
     for (auto& kv : fountains)
         for (auto& f : kv.second) f->process(*this);
+    fireTruckCannon.step();
     propDynamics.update(*this);
     processSmokes();
     for (auto& d : doors) d->process();   // script-door animation; generic prop lifecycle: see doors-port.md
@@ -1097,6 +1098,15 @@ void Game::processPlayerInVehicle() {
     Vehicle& me = cars[playerCar];
     if (me.alarmTimer != 0 && wanted.level() == 0 && wanted.copInView(frame) && ((frame & 7u) == 0))
         wanted.registerCrime(0xC, frame);
+    // Pay 'n' Spray (GarageHandler::DoneRespray): driving a valid car slowly into an unlocked type-2 garage resprays it
+    if (scriptGarages.ready()) {
+        const int gIdx = scriptGarages.closest(me.pos, true, false, 2, 0x24);
+        if (gIdx < 0) {
+            lastResprayGarage_ = -1;
+        } else if (gIdx != lastResprayGarage_ && me.speed() < (5 << 12)) {
+            if (resprayPlayerCar(200)) lastResprayGarage_ = gIdx;
+        }
+    }
     if (!me.inWater || !allowSinkingCarAutoStart || sinkingCar.active() || task.op != CarTask::None) return;
     const int style = me.sinkingStyle();
     const bool otherPdaApp = hotwiring.active() || dumpsterApp.active() || radio.appOpen();
@@ -1110,6 +1120,28 @@ void Game::processPlayerInVehicle() {
         if (escaped) pullPlayerOutOfCar();
         restoreCam();
     });
+}
+
+// GarageHandler::DoneRespray + cVehicle::Respray: valid car + enough money -> repair, cycle palette 0..24,
+// sound event 0x66, +3h clock, clear wanted level, charge $200 and record spentOnPayNSpray.
+bool Game::resprayPlayerCar(int cost) {
+    if (playerCar < 0 || playerCar >= (int)cars.size()) return false;
+    Vehicle& me = cars[playerCar];
+    if (me.dead() || !Vehicle::isValidResprayCar(me.infoId) || money < cost) return false;
+    me.respray();
+    TheSound().respray(me);
+    money -= cost;
+    stats.addSpentOnPayNSpray((uint32_t)cost);
+    TimeCycle& tc = world.timeCycle();
+    const uint32_t oldTime = tc.time();
+    tc.setTime(oldTime + (3u << 12));
+    tc.evaluate();
+    if ((int32_t)tc.time() < (int32_t)oldTime) {
+        tc.day = tc.day + 1 == 7 ? 0 : tc.day + 1;
+        stats.incDaysPassedInGame();
+    }
+    wanted.scriptSetLevel(0, false, false, true);
+    return true;
 }
 
 void Game::processVehicleDeaths() {
@@ -1850,6 +1882,18 @@ void Game::tick() {
             finishShortFrame();
             return;
         }
+        if (playerSeat == 0 && cars[playerCar].infoId == 6) {
+            bool fire = false, throwing = false;
+            if (!cutscene && !scriptedInput) {
+                const uint8_t* ks = SDL_GetKeyboardState(nullptr);
+                const uint32_t mouse = SDL_GetMouseState(nullptr, nullptr);
+                fire = ks[SDL_SCANCODE_SPACE] || ((mouse & SDL_BUTTON(SDL_BUTTON_LEFT)) && !Plugins_MouseOnUi(0));
+                PadInput_Weapons(Host_Pad(), fire, throwing);
+            } else if (scriptedInput) {
+                fire = scriptedFire;
+            }
+            fireTruckCannon.fireTruckAct(*this, cars[playerCar], fire);
+        }
         if (playerSeat == 0 && speedScale != 1.f && dc.throttle > 0) {   // mods: the speed changer nudges the driven vehicle's speed
             Vehicle& me = cars[playerCar];
             if (speedScale < 1.f || me.speed() < (int32_t)(30.f * 4096.f * speedScale)) {
@@ -2102,6 +2146,7 @@ void Game::render(int W, int H) {
         const uint32_t ambient = world.timeCycle().ok() ? world.timeCycle().colour(13) : 0x808080u;
         for (auto& kv : fountains)
             for (auto& f : kv.second) f->render(cam, ambient);
+        fireTruckCannon.render(cam, ambient);
         for (const auto& c : contrails) c->render(cam);
     }
     TheParticles().render(cam);

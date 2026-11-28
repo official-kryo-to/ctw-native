@@ -114,6 +114,10 @@ public:
     struct ExplosionHit { bool reached = false; int damage = 0; int32_t force[3] = {0, 0, 0}; };
     void explosionHit(const struct ExplosionBlast& blast, bool occupiedByPlayer, ExplosionHit* hit = nullptr);
     bool repair();                               // mod API: restore a living vehicle, without resurrecting wrecks
+    // cVehicle::Respray: repairs vehicle (SetHealth 0xFF), cycles palette 0..24, plays sound event 0x66
+    void respray();
+    // GarageHandler::IsValidResprayCar: bitmask 0x3FFFBFE2F for ids 0..0x22, true above 0x22
+    static bool isValidResprayCar(int vehicleId);
     // cWheeledVehicle::BurstTyre(ETyreType): pops front (0) or rear (1) tyre; returns true if newly burst (sfx 0x5B)
     bool burstTyre(int tyre);
     bool tyreBurst(int tyre) const { return (unsigned)tyre < 2 && tyre_[tyre].burst; }

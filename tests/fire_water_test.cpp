@@ -271,6 +271,52 @@ int main() {
         ex.clear();
     }
 
+    // cFireTruck::Act + CWaterCannon::GetCurrentPoint + cFireTruck::KnockOverPeds
+    {
+        reset(g, false);
+        g.player.pos[0] = 50 * 4096;
+        addCar(g, 20);
+        g.cars[0].infoId = 6;   // Fire Truck
+        g.cars[0].fwd[0] = 0; g.cars[0].fwd[1] = 4096; g.cars[0].fwd[2] = 0;
+        g.cars[0].up[0] = 0; g.cars[0].up[1] = 0; g.cars[0].up[2] = 4096;
+        addPed(g, 21);
+        g.peds.peds[0].body.pos[0] = 0;
+        g.peds.peds[0].body.pos[1] = 3 * 4096;
+        g.peds.peds[0].body.pos[2] = 0;
+        WaterCannon cannon;
+        for (int f = 0; f < 6; ++f) {
+            cannon.fireTruckAct(g, g.cars[0], true);
+            cannon.step();
+            ++g.frame;
+        }
+        int32_t pt[3]{};
+        check(cannon.currentPoint(0, pt), "CWaterCannon::GetCurrentPoint returns active stream point");
+        check(g.peds.peds[0].body.reacting() && g.peds.peds[0].body.health == 127,
+              "cFireTruck::KnockOverPeds knocks down a pedestrian in the stream with 0 damage");
+    }
+
+    // cVehicle::Respray + GarageHandler::IsValidResprayCar + Game::resprayPlayerCar (Pay 'n' Spray)
+    {
+        reset(g, false);
+        check(Vehicle::isValidResprayCar(0) && !Vehicle::isValidResprayCar(6) && !Vehicle::isValidResprayCar(18),
+              "GarageHandler::IsValidResprayCar accepts civilian cars and rejects Fire Truck (6) and Cop Car (18)");
+        addCar(g, 22);
+        g.cars[0].infoId = 0;
+        g.cars[0].palette = 24;
+        g.cars[0].burstTyre(0);
+        g.cars[0].damage(100);
+        g.playerCar = 0;
+        g.money = 500;
+        const uint32_t spentBefore = g.stats.data().spentOnPayNSpray;
+        check(g.resprayPlayerCar(200), "Pay 'n' Spray resprays a valid car when the player has $200");
+        check(g.cars[0].health() == 255 && !g.cars[0].tyreBurst(0) && g.cars[0].palette == 0 &&
+              g.money == 300 && g.stats.data().spentOnPayNSpray == spentBefore + 200,
+              "respray repairs health/tyres, wraps palette 24->0, charges $200 and updates Pay 'n' Spray stat");
+        g.cars[0].infoId = 18;   // Cop Car
+        check(!g.resprayPlayerCar(200), "Pay 'n' Spray refuses police cars");
+        g.playerCar = -1;
+    }
+
     g.fires.clear();
     SDL_Quit();
     return failures ? 1 : 0;

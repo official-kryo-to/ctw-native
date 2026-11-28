@@ -122,7 +122,7 @@ compatibility with the original.
   pistols from two (subtypes 2 and 3 carry Uzis, subtype 1 at six stars carries the AK47; cArrestOnFoot's AbortKillingOrder rule: an arrest needs the player below 21 health, and from two
   stars standing still or already held). The arresting cop's countdown ends in the "Busted" screen; a cop at the
   driver's door of a slow car (any speed at one star) makes the player get out. Wanted cops spawn at the usual places, not on the original's ring around the
-  player; from three stars on while driving, police road blocks (`cRoadBlocks::AddRoadBlock`: cop cars across each lane backed by armed pistol cops) spawn ahead of the player every 128 frames by the wanted table's chances. Stinger traps, helicopters and the higher levels' units are not ported.
+  player; from three stars on while driving, police road blocks (`cRoadBlocks::AddRoadBlock`: cop cars across each lane backed by armed pistol cops) and stinger traps (`cRoadBlocks::AddStingerTrap` / `cStinger::OnCollision` bursting both front and rear tyres via `cWheeledVehicle::BurstTyre`) spawn ahead of the player every 128 frames by the wanted table's chances. Helicopters and the higher levels' units are not ported.
 - **Pedestrians:** civilians and cops walk the pavement network of each world sector, using the original zone
   population, spawn schedule, spawn ring, cleanup distance and `pedinfo.bin` looks (gender, body, colours).
   Joggers run, and everyone hurries in the rain. Nearby player vehicles retain the task's run-speed limit;
@@ -213,8 +213,8 @@ compatibility with the original.
   incomplete. Secondary smoke currently uses one emitter per burst.
 - Driving a closed car into water in free roam now auto-starts the sinking-car escape minigame (`Gui::cSinkingCarApp`, with `PullPlayerOutOfCar` on escape), while open-top vehicles and bikes knock the player off (`cPlayer::Process`); driving an alarming car in front of a cop at wanted level 0 registers crime `0xC` every 8 frames. Gate slats retain the original zero-height
   floor test; this does not fix the remaining waterfront mesh/collision clipping reports.
-  Specialised prop smash branches, the fire truck's water cannon, the shared vehicle-fragment pool,
-  complete carjacking reactions and specialised traffic/task branches remain incomplete.
+  Specialised prop smash branches, the shared vehicle-fragment pool,
+  complete carjacking reactions and specialised traffic/task branches remain incomplete. The Fire Truck's roof water cannon (`cFireTruck::Act` / `KnockOverPeds` / `CWaterCannon::PutOutFires`) sprays when pressing Fire while driving, and Pay 'n' Spray garages (`cVehicle::Respray`, `GarageHandler::IsValidResprayCar` / `DoneRespray`) repair, respray and clear wanted levels for $200.
 - Scripted, aiming and specialised cameras, shake through camera-mode/death transitions, and the hidden-player
   visibility aid.
 - Boats, the jet ski, helicopters and the tank.

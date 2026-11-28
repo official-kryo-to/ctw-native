@@ -104,6 +104,9 @@ public:
     std::vector<uint8_t> vehiclePalettes;    // cVehicleInfoManager +0x18: 16 RGB555 colours a palette
     std::map<int, std::vector<class Emitter*>> cityEmitters;   // cell key -> its emitters
     std::map<int, std::vector<std::unique_ptr<Fountain>>> fountains;   // cell key -> its fountains (type 1)
+    WaterCannon fireTruckCannon;             // cFireTruck's CWaterCannon (vehicle 6)
+    bool resprayPlayerCar(int cost = 200);   // GarageHandler::DoneRespray (Pay 'n' Spray)
+    int lastResprayGarage_ = -1;             // prevents re-triggering Pay 'n' Spray until leaving the garage
     PropDynamics propDynamics;               // street furniture knocked over by vehicles
     PedSprites pedSprites;
     FollowPedCam camera;
