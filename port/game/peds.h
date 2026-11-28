@@ -153,6 +153,7 @@ public:
         // before the next process drops the pending one), cIdle when there is none.
         struct Script {
             bool on = false;
+            bool reactiveAttack = false;   // ambient cPed::HandleReaction(Attack) cKill order
             uint8_t moveRate = 0;      // cPed +0x35B (Ped::SetWalking: 2)
             struct Order {
                 enum Kind { None, GoTo, ExitVehicle, Kill } kind = None;
@@ -288,6 +289,7 @@ public:
     // Entity::SetProofs's nine flags, in its order: bullets, run over, blasts, fire, +0x6E bit 6, bit 8, melee, taser, bit 15
     void setProofs(Ped& p, bool a1, bool a2, bool a3, bool a4, bool a5, bool a6, bool a7, bool a8, bool a9);
     // Ped::SetKill(target, flags): a cKill order. False when the order is not taken.
+    static constexpr uint32_t kPlayerTarget = 0xFFFFFFFFu;   // cKill targeting the local cPlayer
     bool setKill(Ped& p, uint32_t target, uint32_t flags);
     // Ped::SetDive(direction, flags, no entity) for a ped in a vehicle: it jumps out and rolls. False when not taken.
     bool setDive(Ped& p, uint32_t flags);
@@ -346,7 +348,7 @@ private:
     void scriptOrders(Game& g, Ped& p);   // cAITaskHub::Process for a mission ped: the pending order, the exit from a car
     void scriptStep(Game& g, Ped& p);     // the order's on-foot half: cGotoTargetOnFootStraightLine, cKill, cIdle
     static void scriptSleep(Ped& p);      // cAITaskThread::OnSleep for thread 0: thread 2's cDazed takes the hub
-    bool killOver(const Ped& p) const;    // cKill::Process's first tests: the target is gone or dead
+    bool killOver(const Game& g, const Ped& p) const;    // cKill::Process's first tests: the target is gone or dead
     bool killStep(Game& g, Ped& p);       // cKill::Process on foot and the ped's aim; true: the fire is held
     // thread 2 with a cDazed: true when it took the frame; begin: the ped's own task has this frame, then the cDazed begins
     bool dazedThread(Game& g, Ped& p, bool& begin);

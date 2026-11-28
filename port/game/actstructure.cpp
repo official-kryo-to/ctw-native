@@ -63,5 +63,6 @@ void ActStructure::resetWorldDefaults(Game& game) {
     game.wanted.setMaxLevel(maxWantedLevel_);
     game.wanted.setMultiplier(0x64);
     game.suppressHotwireTimer = false;
+    game.allowSinkingCarAutoStart = true;
     game.pickups.dumpstersLocked = !game.saveGame.isMissionPassed(kMission3B2);
 }

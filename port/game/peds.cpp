@@ -737,7 +737,21 @@ void Pedestrians::react(Game& g, Ped& p, int action, const int32_t from[3], uint
         startRoll(p, dir);
         return;
     }
-    if (r != Flee && r != FleeOrGetIn && r != Attack) return;   // (attacking is not ported: the ped flees)
+    if (r == Attack && fromPlayer && !g.player.dead && !g.arrested() &&
+        (p.weapon == 5 || p.weapon == 8 || p.weapon == 13)) {
+        // cPed::HandleReaction(2, entity): AddPedComment(3, uid, true, 100, 600), then cKill(target, 0x0204041B, false)
+        TheSound().addPedComment(g, p.uid, 3, 100, 0x258);
+        if (!p.script.weapons) giveWeapon(p, p.weapon, 999, true);
+        p.script.on = true;
+        p.script.reactiveAttack = true;
+        Ped::Script::Order o;
+        o.kind = Ped::Script::Order::Kill;
+        o.target = kPlayerTarget;
+        o.flags = 0x0204041Bu;
+        p.script.pending = o;
+        return;
+    }
+    if (r != Flee && r != FleeOrGetIn && r != Attack) return;   // unarmed Attack still flees (melee cKill not ported)
     // cFleeOnFoot::SetupFlee: on the pavement network, follow it from whichever end of its link leads away;
     // without one, run straight away
     p.flee = {};
@@ -1312,7 +1326,8 @@ uint32_t Pedestrians::createMissionPed(Game& g, int type, const int32_t pos[3]) 
 
 // Ped::GiveWeapon: types 1 to 27 go to cPed::GiveWeapon -> cWeaponManager::GiveWeapon(type, ammo, replace)
 bool Pedestrians::giveWeapon(Ped& p, int type, int ammo, bool replace) {
-    if ((uint32_t)(type - 1) > 0x1A || !p.script.weapons) return false;
+    if ((uint32_t)(type - 1) > 0x1A) return false;
+    if (!p.script.weapons) p.script.weapons = std::make_shared<WeaponManager>();
     return p.script.weapons->give(type, ammo, replace);
 }
 
@@ -1537,10 +1552,14 @@ void Pedestrians::scriptOrders(Game& g, Ped& p) {
             return;
         }
     }
-    if (s.cur.kind == Ped::Script::Order::Kill && killOver(p)) {   // the task is done
+    if (s.cur.kind == Ped::Script::Order::Kill && killOver(g, p)) {   // the task is done
         s.cur = {};
         s.exit = {};
         s.kill = {};
+        if (s.reactiveAttack && s.pending.kind == Ped::Script::Order::None) {
+            s.on = false;
+            s.reactiveAttack = false;
+        }
     }
     if ((s.cur.kind == Ped::Script::Order::GoTo || s.cur.kind == Ped::Script::Order::Kill) && !s.exit.on && p.vehicle) {
         // the on-foot goto's process, and cKill's: a ped in a vehicle is cleared out of it first, iAITask::ClearedVehicle's
@@ -1721,7 +1740,8 @@ void Pedestrians::scriptStep(Game& g, Ped& p) {
 // collective it would ask for a new target; the port's peds have none.)
 // Not ported: the test of the target's cPed +0x348 bits 0 and 1 (cPed::SetIgnoredBy: nothing in the port clears them,
 // cPed::Reset sets both), which ends the task for a target the ped is to ignore.
-bool Pedestrians::killOver(const Ped& p) const {
+bool Pedestrians::killOver(const Game& g, const Ped& p) const {
+    if (p.script.cur.target == kPlayerTarget) return g.player.dead || g.arrested();
     const Ped* t = find(p.script.cur.target);
     return !t || t->body.dead;
 }
@@ -1747,12 +1767,20 @@ bool Pedestrians::killOver(const Ped& p) const {
 bool Pedestrians::killStep(Game& g, Ped& p) {
     auto& s = p.script;
     auto& k = s.kill;
-    const Ped* t = find(s.cur.target);
-    if (!t) return false;
+    int32_t targetPos[3];
+    if (s.cur.target == kPlayerTarget) {
+        if (g.player.dead || g.arrested()) return false;
+        g.focus(targetPos);
+    } else {
+        const Ped* t = find(s.cur.target);
+        if (!t) return false;
+        std::copy(t->body.pos, t->body.pos + 3, targetPos);
+    }
+    if (!s.weapons) return false;
     if (p.body.inWater) s.weapons->setUse(0, false);
-    const int32_t d[3] = {(int32_t)((uint32_t)t->body.pos[0] - (uint32_t)p.body.pos[0]),
-                          (int32_t)((uint32_t)t->body.pos[1] - (uint32_t)p.body.pos[1]),
-                          (int32_t)((uint32_t)t->body.pos[2] - (uint32_t)p.body.pos[2])};
+    const int32_t d[3] = {(int32_t)((uint32_t)targetPos[0] - (uint32_t)p.body.pos[0]),
+                          (int32_t)((uint32_t)targetPos[1] - (uint32_t)p.body.pos[1]),
+                          (int32_t)((uint32_t)targetPos[2] - (uint32_t)p.body.pos[2])};
     const int64_t d2 = (int64_t)d[0] * d[0] + (int64_t)d[1] * d[1] + (int64_t)d[2] * d[2];
     bool target = false, scatter = false;
     int16_t heading = 0;

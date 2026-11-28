@@ -332,6 +332,31 @@ int main() {
               ped(shooter).body.weaponType == 8, "the mission ped fires its Uzi at its target");
         game.peds.peds.clear();
     }
+    {   // Ambient gang ped reactive Attack (cPed::HandleReaction -> cKill targeting kPlayerTarget): fires Uzi at player
+        // and stops once the player is dead (cPlayer::IsArrestedOrDead)
+        scene(game);
+        game.player.dead = false; game.player.health = 127;
+        game.player.pos[0] = 0; game.player.pos[1] = 8 * 4096; game.player.pos[2] = 0;
+        auto& gang = game.peds.peds[0];
+        gang.type = 2; gang.subtype = 1; gang.weapon = 8;
+        gang.body.pos[0] = gang.body.pos[1] = gang.body.pos[2] = 0;
+        game.peds.giveWeapon(gang, 8, 999, true);
+        game.peds.setFireChance(gang, 100);
+        gang.script.on = true;
+        gang.script.reactiveAttack = true;
+        gang.script.pending = {};
+        gang.script.pending.kind = Pedestrians::Ped::Script::Order::Kill;
+        gang.script.pending.target = Pedestrians::kPlayerTarget;
+        gang.script.pending.flags = 0x0204041Bu;
+        for (int i = 0; i < 12; ++i) PedsTestAccess::script(game, gang);
+        check(game.player.health < 127 && gang.body.weaponType == 8,
+              "reactive Attack cKill targeting kPlayerTarget fires the ped's Uzi at the player");
+        game.player.dead = true;
+        PedsTestAccess::script(game, gang);
+        check(!gang.script.on && !gang.script.reactiveAttack,
+              "reactive Attack cKill clears once the player is dead");
+        game.peds.peds.clear();
+    }
     SoundTestAccess::prepare(); std::filesystem::remove_all(dir); SDL_Quit();
     return failures ? 1 : 0;
 }

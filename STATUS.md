@@ -122,7 +122,7 @@ compatibility with the original.
   pistols from two (subtypes 2 and 3 carry Uzis, subtype 1 at six stars carries the AK47; cArrestOnFoot's AbortKillingOrder rule: an arrest needs the player below 21 health, and from two
   stars standing still or already held). The arresting cop's countdown ends in the "Busted" screen; a cop at the
   driver's door of a slow car (any speed at one star) makes the player get out. Wanted cops spawn at the usual places, not on the original's ring around the
-  player; road blocks, helicopters and the higher levels' units are not ported.
+  player; from three stars on while driving, police road blocks (`cRoadBlocks::AddRoadBlock`: cop cars across each lane backed by armed pistol cops) spawn ahead of the player every 128 frames by the wanted table's chances. Stinger traps, helicopters and the higher levels' units are not ported.
 - **Pedestrians:** civilians and cops walk the pavement network of each world sector, using the original zone
   population, spawn schedule, spawn ring, cleanup distance and `pedinfo.bin` looks (gender, body, colours).
   Joggers run, and everyone hurries in the rain. Nearby player vehicles retain the task's run-speed limit;
@@ -199,7 +199,7 @@ compatibility with the original.
   higher levels' units, route-finding pursuit) and the rest of the original gameplay HUD.
 - The GPS's world markers along the road and the PDA map's route, mission/location blips, a control for the rotating-map setting (the rotation itself is ported), HUD fades,
   the stats screen and the full pause/PDA layout. The radar work is a subset of the HUD, not complete UI parity.
-- Pedestrians do not talk, fight, or use building doors or attractors.
+- Pedestrians do not talk, or use building doors or attractors; armed peds (such as gang members carrying Uzis) whose `cPed::HandleReaction` rolls `Attack` now fight back against the player with `cKill` instead of fleeing, while unarmed `Attack` reactions still flee.
   Traffic is cars only.
 - Pedestrian physics still needs the full collision-cache ordering/limits, collision flags that stop AI movement,
   pinned-body crush-damage behavior, sprite pose-height interpolation and other combat damage/reaction types.
@@ -211,7 +211,7 @@ compatibility with the original.
   adaptation pending the native entity scheduler. Prop health resets at the port's existing cleanup distance,
   not the native sector/entity lifetime. Other specialised explosions, and the original shared particle-pool capacity/update ordering remain
   incomplete. Secondary smoke currently uses one emitter per burst.
-- Buoyancy, people and vehicles going into water (drowning, sinking cars) and other debris. Gate slats retain the original zero-height
+- Driving a closed car into water in free roam now auto-starts the sinking-car escape minigame (`Gui::cSinkingCarApp`, with `PullPlayerOutOfCar` on escape), while open-top vehicles and bikes knock the player off (`cPlayer::Process`); driving an alarming car in front of a cop at wanted level 0 registers crime `0xC` every 8 frames. Gate slats retain the original zero-height
   floor test; this does not fix the remaining waterfront mesh/collision clipping reports.
   Specialised prop smash branches, the fire truck's water cannon, the shared vehicle-fragment pool,
   complete carjacking reactions and specialised traffic/task branches remain incomplete.
