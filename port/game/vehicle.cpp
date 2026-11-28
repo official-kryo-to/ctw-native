@@ -683,6 +683,7 @@ void Vehicle::updatePhysics(Collision* col, const Controls& y) {   // cWheeledVe
     int32_t waterZ = 0;
     if (isCarInWater(waterZ, col)) {
         if (!inWater) {
+            // Not ported: +0x6E bit 2 (script no-collision flag) guard before Explosion::AddExplosion type 8
             waterSplashed = true;
             engineOn = false;   // +0x9FF
         }
@@ -696,6 +697,7 @@ void Vehicle::updatePhysics(Collision* col, const Controls& y) {   // cWheeledVe
         calcForces();
         handleSettling(col);
         updateIsInWater(waterZ);
+        damageWobble();
         return;
     }
     setInWater(false);
@@ -1774,22 +1776,28 @@ void Vehicle::damage(int amount) {   // cVehicle::Damage (collision damage, 100 
 }
 
 bool Vehicle::damageForTakeDown(uint32_t amount, bool counts, bool direct, int type) {
-    if (!takeDownTimer) { damage((int)amount); return false; }
+    if (!takeDownTimer) {
+        if (dead_ || (int)amount <= 0) return false;
+        damageDoors(amount);
+        // cVehicle::Damage: type 14 (0xE, drowning) bypasses the player-vehicle 0x1E health hold
+        loseHealth(amount < 2 ? 1 : (int)amount, type == 14);
+        return false;
+    }
     if (dead_) return false;
     damageDoors(amount);
     return takeDownHealthDamage(amount, counts, direct, type, amount);
 }
 
-void Vehicle::loseHealth(int d) {
+void Vehicle::loseHealth(int d, bool bypassPlayerHold) {
     if (d <= 0) return;
     if ((int)health_ <= d) {
-        if (playerDriving_) health_ = 0x1E;   // the player's car does not blow up at once: it catches fire
+        if (playerDriving_ && !bypassPlayerHold) health_ = 0x1E;   // the player's car does not blow up at once: it catches fire
         else { health_ = 0; setDead(); return; }
     } else {
         health_ = (uint8_t)(health_ - d);
         if (health_ > 0x1E) burnTimer_ = 0x1E0;   // cVehicle::SetHealth
     }
-    if (health_ < 0x1E && playerDriving_) health_ = 0x1E;
+    if (health_ < 0x1E && playerDriving_ && !bypassPlayerHold) health_ = 0x1E;
 }
 
 bool (*Vehicle::signalTakeDown)(Vehicle&, bool, void*) = nullptr;
@@ -1951,7 +1959,7 @@ bool Vehicle::takeDownHealthDamage(uint32_t amount, bool counts, bool direct, in
     const bool mine = playerDriving_;
     amount = takedownDamage(amount);
     const uint32_t h = health_;
-    if (type == 15 || (!(mine && type != 14) && amount >= h && direct)) { loseHealth((int)amount); return false; }
+    if (type == 15 || (!(mine && type != 14) && amount >= h && direct)) { loseHealth((int)amount, type == 14); return false; }
     bool checkDelta = true;
     if (amount >= h) {
         if (h >= 0x1F && !direct) {   // loc_8E40FC
@@ -1961,7 +1969,7 @@ bool Vehicle::takeDownHealthDamage(uint32_t amount, bool counts, bool direct, in
             burnTimer_ = 0x1E0;
             checkDelta = false;
         } else {
-            loseHealth((int)amount);
+            loseHealth((int)amount, type == 14);
             if (mine) return false;   // loc_8E45AC
         }
     } else {
@@ -1988,7 +1996,7 @@ bool Vehicle::takeDownHealthDamage(uint32_t amount, bool counts, bool direct, in
             takeDownHealth = (uint8_t)(v < 0xFF ? v : 0xFF);
         }
     }
-    if (health_ <= 0x1D && mine) {   // loc_8E41DC: the player's car keeps 30
+    if (health_ <= 0x1D && mine && type != 14) {   // loc_8E41DC: the player's car keeps 30 (type 14 bypasses)
         const uint32_t was = health_;
         health_ = 0x1E;
         if (takeDownTimer) {

@@ -98,7 +98,7 @@ public:
     // cVehicle::Damage's DamageDoors and health for a hit that is not a collision: with the car stamped, through the
     // takedown bookkeeping (takeDownHealthDamage). True when it signals a takedown.
     bool damageForTakeDown(uint32_t amount, bool counts, bool direct, int type);
-    void loseHealth(int amount);                  // ... its health (the player's car only ever catches fire)
+    void loseHealth(int amount, bool bypassPlayerHold = false);   // ... its health (the player's car only catches fire unless type 14)
     void setHealth(unsigned health, bool adjustTakeDown);   // cVehicle::SetHealth
     // SetHealth(health, false) below full health: at 31 or more the burn timer restarts (190 or more would also
     // release the smoke, 255 close the flaps and 0 kill the vehicle; no caller needs those yet)

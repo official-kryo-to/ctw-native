@@ -661,6 +661,26 @@ int main() {
         Damage(g, onCar, drown);
         check(g.cars[0].dead() && g.cars[0].diedInWater,
               "type-14 drowning kills the vehicle with diedInWater set to skip explosion");
+
+        // Player-driven vehicle: normal lethal damage still holds at 0x1E (30), but type-14 drowning bypasses the
+        // 0x1E hold (cVehicle::Damage CMP W25, #0xE) and kills the vehicle without exploding.
+        g.cars.clear();
+        Vehicle pv;
+        pv.init(heavy, 0, seaPos, 0, 0);
+        pv.uid = 809;
+        pv.act(Vehicle::Controls{}, true, nullptr);   // marks playerDriving_ = true
+        g.cars.push_back(pv);
+        DamageTarget onPlayerCar;
+        onPlayerCar.car = &g.cars[0];
+        DamageInfo blast = DamageInfo::from(DamageInfo::NoSource, 0, 1000, 7);
+        Damage(g, onPlayerCar, blast);
+        check(!g.cars[0].dead() && g.cars[0].health() == 0x1E,
+              "non-type-14 lethal damage holds a player-driven vehicle at 0x1E health");
+        DamageInfo drownPlayer = DamageInfo::from(DamageInfo::CarSource, 809, 1000, 14);
+        drownPlayer.weaponType = 0x1D;
+        Damage(g, onPlayerCar, drownPlayer);
+        check(g.cars[0].dead() && g.cars[0].health() == 0 && g.cars[0].diedInWater,
+              "type-14 drowning bypasses the 0x1E hold and kills a player-driven vehicle with diedInWater set");
     }
 
     std::fprintf(stderr, failures ? "takedown test: %d failures\n" : "takedown test ok\n", failures);
