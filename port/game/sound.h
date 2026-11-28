@@ -74,6 +74,7 @@ public:
     void addGibSound(uint32_t uid, const int32_t pos[3]);
     int8_t gibDelay = 0;
     void takenDown(const Vehicle& v);      // cVehicle::SetTakenDown's AddSoundEvent(0x18, 0x7F, uid, 0xBB8, -1, 1)
+    void roofSpark(const Vehicle& v);      // cAudioManager::AddRoofSparkSfx: event 0x94/0x95, cooldown +0x30CC
     void startBurnout(const Vehicle& v);   // cAudioManager::StartBurnout: event 0x93 as the burnout launches
     // cCar::UpdateAlarm's AddSoundEvent(event, 0x7F, uid, 0x12C, GetHornSfx(VehicleID), 1, no offset, false)
     void alarmHorn(Game& g, const Vehicle& v, int event);
@@ -117,6 +118,7 @@ private:
     bool commentAt(Game& game,uint32_t uid,int type,int volume,int radius,uint32_t now);   // cPedComment::Add
     uint8_t bulletHitFrames_=0;      // cAudioManager +0x30A9
     uint8_t thrownBackFrames_=0;     // +0x30C8
+    int8_t roofSparkFrames_=0;       // +0x30CC
     void updatePedComments(Game& game);
     uint32_t ticks_ = 0;
     uint32_t lastCollision_ = 0;

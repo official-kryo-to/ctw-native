@@ -52,10 +52,11 @@ private:
     Loose makeBody(Game& game, int cx, int cy, int index) const;
     void applyForce(Game& game, Loose& prop, const int32_t point[3], const int32_t force[3],
                     const int32_t* sourcePos = nullptr, const int32_t* sourceVelocity = nullptr, bool vehicleImpact = false,
-                    int forceType = 8);
+                    int forceType = 8, Vehicle* sourceCar = nullptr);
     // strength: Smash's uint, the force's magnitude (ApplyWorldForce) or the damage beyond the health (Damage)
     void smash(Game& game, Loose& prop, const int32_t point[3], const int32_t force[3],
-               const int32_t* sourcePos, const int32_t* sourceVelocity, bool vehicleImpact, uint32_t strength);
+               const int32_t* sourcePos, const int32_t* sourceVelocity, bool vehicleImpact, uint32_t strength,
+               Vehicle* sourceCar = nullptr);
     void setOnFire(Game& game, Loose& prop);   // cDynamicProp::SetOnFire
     void damage(Game& game, Loose& prop, int amount, int kind, const int32_t direction[3]);
     // cDynamicProp's Damage for damage type 0 (the melee hits): source and its velocity are the attacker's; true
@@ -65,7 +66,7 @@ private:
     int health(const Game& game, const Loose& prop) const;
     void smashParticles(Game& game, Loose& prop, const int32_t point[3], const int32_t force[3], int effect,
                         const int32_t* sourcePos, const int32_t* sourceVelocity, bool vehicleImpact,
-                        uint32_t strength);
+                        uint32_t strength, Vehicle* sourceCar = nullptr);
     bool hit(Game& game, Vehicle& car, Loose& prop);
     bool hit(Game& game, Loose& a, Loose& b);
     template<class A, class B>

@@ -24,7 +24,7 @@ void normalise(int32_t p[3]) {
 
 void PropDynamics::smashParticles(Game& g, Loose& l, const int32_t point[3], const int32_t force[3], int effect,
                                  const int32_t* sourcePos, const int32_t* sourceVelocity, bool vehicleImpact,
-                                 uint32_t strength) {
+                                 uint32_t strength, Vehicle* sourceCar) {
     const int32_t at[3] = {l.prop.x,l.prop.y,l.prop.z};
     const uint32_t ambient = g.world.timeCycle().ok() ? g.world.timeCycle().colour(13) : 0x808080u;
     const int32_t half[3] = {l.body.hx,l.body.hy,l.body.hz};
@@ -55,11 +55,13 @@ void PropDynamics::smashParticles(Game& g, Loose& l, const int32_t point[3], con
         return;
     }
     if (effect == 21) { // Smash3: a petrol pump blows up (a type-7 cExplosionBigVehicle) and leaves a petrol fire
-        // (the player-state and PDA-app guards and the takedown signal for a vehicle that hit it are not ported)
+        // Not ported: Smash3's player-state and PDA-app guards
         int32_t blast[3]; l.body.worldCG(blast);
         for (int k = 0; k < 3; ++k) blast[k] += (int32_t)Rand32Critical(0x332)-0x199;
         g.addBigExplosion(blast, 7, 0x1000, force);
         g.fires.start(g, at, Fires::None, 0, 900, 0, true, false, nullptr, true);
+        // cDynamicProp::Smash3: a vehicle that smashed a petrol pump signals a takedown ("Takedown by Petrol pump")
+        if (sourceCar && Vehicle::signalTakeDown) Vehicle::signalTakeDown(*sourceCar, false, Vehicle::signalTakeDownContext);
         return;
     }
     if (effect == 17) { l.broken = false; return; } // Smash1 clears success; movable does not imply broken
@@ -75,8 +77,12 @@ void PropDynamics::smashParticles(Game& g, Loose& l, const int32_t point[3], con
         // generic blast, anything softer opens its gas jet (a type-11 cExplosionHotDog along the force)
         setOnFire(g, l);
         int32_t blast[3]; l.body.worldCG(blast);
-        if (vehicleImpact || strength >= 0x33) g.addPropExplosion(blast,0x8CC);
-        else g.addHotDogExplosion(blast, force);
+        if (vehicleImpact || strength >= 0x33) {
+            g.addPropExplosion(blast,0x8CC);
+            // cDynamicProp::Smash2: a vehicle that burst a hotdog cart signals a takedown ("Takedown by Hotdog")
+            if (sourceCar && Vehicle::signalTakeDown)
+                Vehicle::signalTakeDown(*sourceCar, false, Vehicle::signalTakeDownContext);
+        } else g.addHotDogExplosion(blast, force);
         return;
     }
     if (effect == 26 || effect == 27) { // Smash2: slats span the prop's transformed right axis
@@ -175,7 +181,8 @@ PropDynamics::Loose PropDynamics::makeBody(Game& g,int cx,int cy,int index) cons
 }
 
 void PropDynamics::applyForce(Game& g,Loose& l,const int32_t p[3],const int32_t f[3],
-                              const int32_t* sourcePos, const int32_t* sourceVelocity, bool vehicleImpact, int forceType) {
+                              const int32_t* sourcePos, const int32_t* sourceVelocity, bool vehicleImpact, int forceType,
+                              Vehicle* sourceCar) {
     const auto* kind=g.props.kindForProp(l.prop.prop);
     if(!kind) return;
     const int32_t magnitude=mulq(length(f),0x111);
@@ -207,7 +214,7 @@ void PropDynamics::applyForce(Game& g,Loose& l,const int32_t p[3],const int32_t 
             l.collidable=false; // UpRoot clears entity contacts, retaining world collisions for this effect
         } else l.body.applyWorldForce(p,f,forceType);
     }
-    if(smash) this->smash(g,l,p,f,sourcePos,sourceVelocity,vehicleImpact,(uint32_t)magnitude);
+    if(smash) this->smash(g,l,p,f,sourcePos,sourceVelocity,vehicleImpact,(uint32_t)magnitude,sourceCar);
     if(l.broken || l.uprooted) {
         g.collision.setPropState(l.cx,l.cy,l.index,1);
         g.collision.setPropSolid(l.cx,l.cy,l.index,false);
@@ -216,13 +223,13 @@ void PropDynamics::applyForce(Game& g,Loose& l,const int32_t p[3],const int32_t 
 
 void PropDynamics::smash(Game& g, Loose& l, const int32_t p[3], const int32_t f[3],
                          const int32_t* sourcePos, const int32_t* sourceVelocity, bool vehicleImpact,
-                         uint32_t strength) {
+                         uint32_t strength, Vehicle* sourceCar) {
     if (l.broken) return;
     const auto* kind = g.props.kindForProp(l.prop.prop); if (!kind) return;
     l.broken = true;
     const int32_t at[3] = {l.prop.x,l.prop.y,l.prop.z};
     TheSound().propSmash(at,kind->smashEffect);
-    smashParticles(g,l,p,f,kind->smashEffect,sourcePos,sourceVelocity,vehicleImpact,strength);
+    smashParticles(g,l,p,f,kind->smashEffect,sourcePos,sourceVelocity,vehicleImpact,strength,sourceCar);
     int32_t axis[3] = {-f[1],f[0],0}; normalise(axis);
     const bool loose = fullPhysics_ && l.uprooted;   // full physics: it falls over by itself instead
     // a lamp starts its bend either way: a thin pole hardly turns from one push and would slide along upright
@@ -454,7 +461,7 @@ bool PropDynamics::hit(Game& g,Vehicle& car,Loose& l) {
     for(int i=0;i<nc;++i) for(int j=0;j<np && l.collidable;++j) {
         int32_t point[3],fa[3],fb[3];
         if(!contactForces(car,l.body,cars[i],props[j],point,fa,fb)) continue;
-        car.applyWorldForce(point,fa,8); applyForce(g,l,point,fb,car.pos,car.vel,true);
+        car.applyWorldForce(point,fa,8); applyForce(g,l,point,fb,car.pos,car.vel,true,8,&car);
         car.recalcKinematics(); l.body.recalcKinematics();
         if(!applied) car.onCollision(fa,nullptr,nullptr,true);   // the prop moves (sDamageInfo +0x2B)
         applied=true;

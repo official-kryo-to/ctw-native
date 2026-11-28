@@ -1759,14 +1759,22 @@ void Game::tick() {
             multiplayerWorld.advanceVehicles(*this, OS_TimeAccurate());
             propDynamics.checkImpacts(*this);
         }
-        for (int i = 0; i < (int)cars.size(); ++i) {
-            Vehicle& c = cars[i];
-            if (multiplayerWorld.simulatesVehicle(*this, i)) c.integrate(&collision);
-            c.processAlways(frame, world.timeCycle().time(), !multiplayerWorld.simulatesVehicle(*this,i) && task.car != i);
-            if (const int horn = c.updateAlarm()) TheSound().alarmHorn(*this, c, horn);
-            Vehicles_AddSkidmarks(*this, c); c.processDebris(carModel(c.infoId));
-            c.processDamage(frame, !multiplayerWorld.client());
-            if (!multiplayerWorld.client()) c.checkForDriverFallingOut();
+        {
+            const TakeDownSignal takeDowns(&Game::signalTakeDownHook, this);
+            for (int i = 0; i < (int)cars.size(); ++i) {
+                Vehicle& c = cars[i];
+                if (multiplayerWorld.simulatesVehicle(*this, i)) c.integrate(&collision);
+                c.processAlways(frame, world.timeCycle().time(), !multiplayerWorld.simulatesVehicle(*this,i) && task.car != i);
+                if (const int horn = c.updateAlarm()) TheSound().alarmHorn(*this, c, horn);
+                Vehicles_AddSkidmarks(*this, c); c.processDebris(carModel(c.infoId));
+                int32_t sparkPos[3]; int16_t sparkDir[3];
+                if (c.processRoof(frame, &collision, !multiplayerWorld.client(), sparkPos, sparkDir)) {
+                    addSpark(sparkPos, sparkDir, 0x10, false, 0, true, 0x11F, 0x2E0, 0x1000);
+                    TheSound().roofSpark(c);
+                }
+                c.processDamage(frame, !multiplayerWorld.client());
+                if (!multiplayerWorld.client()) c.checkForDriverFallingOut();
+            }
         }
         if (!multiplayerWorld.client()) traffic.afterPhysics(*this);
         projectiles.process(*this);
@@ -1902,14 +1910,22 @@ void Game::tick() {
         multiplayerWorld.advanceVehicles(*this, OS_TimeAccurate());
         propDynamics.checkImpacts(*this);
     }
-    for (int i = 0; i < (int)cars.size(); ++i) {
-        Vehicle& c = cars[i];
-        if (multiplayerWorld.simulatesVehicle(*this, i)) c.integrate(&collision);
-        c.processAlways(frame, world.timeCycle().time(), !multiplayerWorld.simulatesVehicle(*this,i) && task.car != i);
-        if (const int horn = c.updateAlarm()) TheSound().alarmHorn(*this, c, horn);
-        Vehicles_AddSkidmarks(*this, c); c.processDebris(carModel(c.infoId));
-        c.processDamage(frame, !multiplayerWorld.client());
-        if (!multiplayerWorld.client()) c.checkForDriverFallingOut();
+    {
+        const TakeDownSignal takeDowns(&Game::signalTakeDownHook, this);
+        for (int i = 0; i < (int)cars.size(); ++i) {
+            Vehicle& c = cars[i];
+            if (multiplayerWorld.simulatesVehicle(*this, i)) c.integrate(&collision);
+            c.processAlways(frame, world.timeCycle().time(), !multiplayerWorld.simulatesVehicle(*this,i) && task.car != i);
+            if (const int horn = c.updateAlarm()) TheSound().alarmHorn(*this, c, horn);
+            Vehicles_AddSkidmarks(*this, c); c.processDebris(carModel(c.infoId));
+            int32_t sparkPos[3]; int16_t sparkDir[3];
+            if (c.processRoof(frame, &collision, !multiplayerWorld.client(), sparkPos, sparkDir)) {
+                addSpark(sparkPos, sparkDir, 0x10, false, 0, true, 0x11F, 0x2E0, 0x1000);
+                TheSound().roofSpark(c);
+            }
+            c.processDamage(frame, !multiplayerWorld.client());
+            if (!multiplayerWorld.client()) c.checkForDriverFallingOut();
+        }
     }
     if (!multiplayerWorld.client()) traffic.afterPhysics(*this);
     projectiles.process(*this);

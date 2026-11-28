@@ -111,15 +111,15 @@ compatibility with the original.
   screen (faster further from where a cop last saw him); two or more need cop cars taken down; a lost star stays
   dimmed through the 300-frame no-crime probation. A pursuing cop car that stays within twenty units of the player, or that his car
   hits, is stamped for a takedown; from then it is held at 80 health, and losing more than 75 since the stamp, being
-  left on its side, or running head on into a wall at speed takes it down in full view (siren off, panels thrown off).
-  Not yet: the takedown HUD, PIT spins, and takedowns by water, explosions or a flip onto the roof. The HUD shows the six stars (lit, half-alpha when taken down,
+  left on its side, flipped onto its roof (`cVehicle::IsOnRoof` / `cVehicle::Process`, which also damages and sparks inverted cars), smashed into a hotdog cart or petrol pump (`cDynamicProp::Smash2` / `Smash3`), or running head on into a wall at speed takes it down in full view (siren off, panels thrown off).
+  Not yet: the takedown HUD, PIT spins, and takedowns by water or explosions. The HUD shows the six stars (lit, half-alpha when taken down,
   probation sprite, flashing and popping in as cMiniHud does). The population answers it: WantedModifier puts
   more cop cars in the mix per star (capped per level, fewer while a star is dimmed), from two stars on every
   vehicle spawned is a cop (freeing the car off screen the longest when full), and the cop unit and vehicle come
   from GetCopSubType / GetCopsVehicleId. Cop cars give chase (cAggressiveDriving's target sides, rams and
   hold-offs, straight at the player: the road-network route search is not ported), stop within 20 units once the
   player is slow, wrecked or overturned, and the cops get out. On foot they close in, punch at one star and shoot
-  pistols from two (cArrestOnFoot's AbortKillingOrder rule: an arrest needs the player below 21 health, and from two
+  pistols from two (subtypes 2 and 3 carry Uzis, subtype 1 at six stars carries the AK47; cArrestOnFoot's AbortKillingOrder rule: an arrest needs the player below 21 health, and from two
   stars standing still or already held). The arresting cop's countdown ends in the "Busted" screen; a cop at the
   driver's door of a slow car (any speed at one star) makes the player get out. Wanted cops spawn at the usual places, not on the original's ring around the
   player; road blocks, helicopters and the higher levels' units are not ported.
@@ -150,7 +150,7 @@ compatibility with the original.
   weapon of its kind (ShouldWeAutoPickupThisWeapon); otherwise it waits for the phone's swap box, which the port does
   not have. Peds carry money by the zone's affluence ($10 to $60) and gang members their pedinfo weapon
   (GetAssignedWeapon); a dead ped drops the weapon, or else the money, once the body is still, for about 17 seconds
-  while five of the 30 pickup slots are free. Dead bodies lie in their fallen pose for 600 frames, then go. The luck lions the map places swirl with trails and sparkles; the one the save names stands as a statue with its energy glow, and collecting it shrinks it away with the storm, the sound, the stats and the help text (its lightning bolt is drawn by nothing, as in the original). The map's dumpsters stand with their contents and show the search help once mission 0x3B2 is passed; searching one (the stash app) is not ported yet, nor mission pickups.
+  while five of the 30 pickup slots are free. Dead bodies lie in their fallen pose for 600 frames, then go. The luck lions the map places swirl with trails and sparkles; the one the save names stands as a statue with its energy glow, and collecting it shrinks it away with the storm, the sound, the stats and the help text (its lightning bolt is drawn by nothing, as in the original). The map's dumpsters stand with their contents and show the search help once mission 0x3B2 is passed; touching the help opens the dumpster search minigame (`Gui::cDumpsterWeaponStashApp`: lid, trash bags, taking or swapping the pickup). Mission pickups are not ported yet.
 - **Random numbers:** the original four-stream generator and seed.
 - **Radio:** the original radio app (**Tab** in a car): the station carousel (the original's quarter-step scrolling,
   swipe sound and "Music Player" heading), the equaliser driven by the music, favourite stars and the volume meter,

@@ -30,6 +30,15 @@ struct TrafficTestAccess {   // cAggressiveDriving::UpdateTarget's pursuit, one 
     }
 };
 
+struct PropDynamicsTestAccess {
+    static void smashEffect(Game& g, int effect, Vehicle* car) {
+        PropDynamics::Loose prop{};
+        prop.body.pos[0] = prop.body.pos[1] = prop.body.pos[2] = 0;
+        const int32_t zero[3] = {0, 0, 0};
+        g.propDynamics.smashParticles(g, prop, zero, zero, effect, nullptr, nullptr, car != nullptr, 0x5000, car);
+    }
+};
+
 struct VehicleTestAccess {
     static void collide(Vehicle& v, const int32_t f[3], const Vehicle* other) { v.onCollision(f, other); }
     static void setHealth(Vehicle& v, int h) { v.health_ = (uint8_t)h; }
@@ -50,6 +59,12 @@ struct VehicleTestAccess {
         v.right[0] = 0; v.right[1] = 0; v.right[2] = 4096;
         v.fwd[0] = 0; v.fwd[1] = 4096; v.fwd[2] = 0;
         v.up[0] = -4096; v.up[1] = 0; v.up[2] = 0;
+    }
+    static void invert(Vehicle& v, int32_t z) {   // upside down on its roof
+        v.right[0] = -4096; v.right[1] = 0; v.right[2] = 0;
+        v.fwd[0] = 0; v.fwd[1] = 4096; v.fwd[2] = 0;
+        v.up[0] = 0; v.up[1] = 0; v.up[2] = -4096;
+        v.pos[2] = z;
     }
 };
 
@@ -312,6 +327,48 @@ int main() {
         TrafficTestAccess::pursue(g, far, farHang);
         check(farHang == 0 && !far.takeDownTimer, "beyond twenty units the count is reset");
         g.wanted.setLevel(0, false, true);
+    }
+
+    // cVehicle::IsOnRoof and cVehicle::Process's inversion damage, takedown and roof sparks
+    {
+        Vehicle v = car(0, 0);
+        v.uid = 2;
+        v.hz = 2048;   // 2 * hz = 4096
+        check(!v.isOnRoof(nullptr), "an upright car is not on its roof");
+        VehicleTestAccess::invert(v, 3 * 4096);
+        check(!v.isOnRoof(nullptr), "an upside-down car high above the ground is not on its roof");
+        VehicleTestAccess::invert(v, 4096);
+        check(v.isOnRoof(nullptr), "an upside-down car with 2*hz at ground level is on its roof");
+        const TakeDownSignal hook(&countSignal, nullptr);
+        signals = 0;
+        int32_t sparkPos[3]{}; int16_t sparkDir[3]{};
+        // odd parity (frame 1 + uid 2 = 3): no roof damage or inversion takedown on this frame
+        check(!v.processRoof(1, nullptr, true, sparkPos, sparkDir) && v.health() == 255 && signals == 0,
+              "roof damage and inversion takedown run on alternating frames");
+        // even parity (frame 2 + uid 2 = 4), stopped (|vel|^2 <= 0xFFFFFFF): takes 1 damage and signals takedown
+        check(!v.processRoof(2, nullptr, true, sparkPos, sparkDir) && v.health() == 254 && signals == 1,
+              "a stationary car on its roof takes 1 damage and signals Takedown by inversion");
+        // fast slide (|vel|^2 >= 0xA000001): emits roof sparks at (pos.x, pos.y, 0x800) along -vel/2, no inversion takedown
+        v.pos[0] = 7 * 4096; v.pos[1] = -3 * 4096;
+        v.vel[0] = 5 * 4096; v.vel[1] = 0; v.vel[2] = 0;   // 5^2 * 4096^2 = 0x19000000 > 0xFFFFFFF and >= 0xA000001
+        check(v.processRoof(4, nullptr, true, sparkPos, sparkDir) && v.health() == 253 && signals == 1,
+              "a sliding car on its roof emits sparks and takes damage without inversion takedown while moving fast");
+        check(sparkPos[0] == 7 * 4096 && sparkPos[1] == -3 * 4096 && sparkPos[2] == 0x800 &&
+              sparkDir[0] == -2048 && sparkDir[1] == 0 && sparkDir[2] == 0,
+              "roof spark spawns at (pos.x, pos.y, 0x800) along (-vel normalised) >> 1");
+    }
+
+    // cDynamicProp::Smash2 (hotdog cart) and Smash3 (petrol pump) takedown signals when smashed by a vehicle
+    {
+        const TakeDownSignal hook(&countSignal, nullptr);
+        signals = 0;
+        Vehicle cop = car(0, 0);
+        PropDynamicsTestAccess::smashEffect(g, 21, &cop);
+        check(signals == 1, "smashing a petrol pump (effect 21) with a vehicle signals a takedown");
+        PropDynamicsTestAccess::smashEffect(g, 23, &cop);
+        check(signals == 2, "smashing a hotdog cart (effect 23) with a vehicle signals a takedown");
+        PropDynamicsTestAccess::smashEffect(g, 21, nullptr);
+        check(signals == 2, "a non-vehicle petrol pump smash does not signal a vehicle takedown");
     }
 
     std::fprintf(stderr, failures ? "takedown test: %d failures\n" : "takedown test ok\n", failures);

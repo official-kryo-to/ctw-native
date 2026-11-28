@@ -117,6 +117,11 @@ public:
     void setPose(const int32_t pos[3], const float q[4], const int32_t velocity[3]);
     void orientation(float q[4]) const { for (int k = 0; k < 4; ++k) q[k] = q_[k]; }
     void processDamage(uint32_t frame, bool authoritative = true); // replicas render effects without advancing death
+    // cVehicle::IsOnRoof and cVehicle::Process's inverted-car work: every other frame, 1 point of type-8 roof damage
+    // and (at speed^2 <= 0xFFFFFFF) SignalPossibleTakeDown ("Takedown by inversion"); sliding at speed^2 >= 0xA000001
+    // returns true with the spark's world position and Q4.12 half-direction for AddSpark / AddRoofSparkSfx.
+    bool isOnRoof(Collision* col) const;
+    bool processRoof(uint32_t frame, Collision* col, bool authoritative, int32_t sparkPos[3], int16_t sparkDir[3]);
     void checkForDriverFallingOut();              // cVehicle::CheckForDriverFallingOut
     void processDebris(const Model* model);
     void explosionDebris(const Model* model);

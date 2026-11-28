@@ -633,6 +633,16 @@ void Sound::takenDown(const Vehicle& v) {   // cVehicle::SetTakenDown
     if (ok()) addEvent(ents_[v.uid], 0x18, 0x7F, 0xBB8, -1);
 }
 
+void Sound::roofSpark(const Vehicle& v) {   // cAudioManager::AddRoofSparkSfx
+    if (roofSparkFrames_ > 0) return;
+    const int ev = Rand32NonCritical(0x64) > 0x32 ? 0x95 : 0x94;
+    roofSparkFrames_ = (int8_t)(Rand32NonCritical(0x14) + 6);
+    if (!ok()) return;
+    Entity& e = ents_[v.uid];
+    for (int k = 0; k < 3; ++k) e.pos[k] = v.pos[k];
+    addEvent(e, ev, 0x28, 0x12C, -1);
+}
+
 void Sound::startBurnout(const Vehicle& v) {   // cAudioManager::StartBurnout
     if (ok()) addEvent(ents_[v.uid], 0x93, 0x50, 0x12C, -1);
 }
@@ -681,6 +691,7 @@ void Sound::update(Game& g) {
     ++ticks_;
     if (bulletHitFrames_) --bulletHitFrames_;   // the per-frame countdowns of cAudioManager::DoProcess
     if (thrownBackFrames_) --thrownBackFrames_;
+    if (roofSparkFrames_ > 0) --roofSparkFrames_;
     for(auto it=water_.begin();it!=water_.end();) {
         if(!it->second.seen) { stopSlots(it->second); it=water_.erase(it); continue; }
         processEntity(g,it->second,false);

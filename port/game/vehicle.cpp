@@ -1982,6 +1982,46 @@ void Vehicle::checkForDriverFallingOut() {   // cVehicle::CheckForDriverFallingO
     knockOff.dir[0] = -fwd[0]; knockOff.dir[1] = -fwd[1]; knockOff.dir[2] = 0;
 }
 
+// cVehicle::IsOnRoof: up row z < 0, then local (0, 0, 2 * hz) in world space within 0.5 units (0x400 << 12 squared)
+// of CCollision::GetGround (no collision loaded: the flat z = 0 ground the port's other ground tests take).
+bool Vehicle::isOnRoof(Collision* col) const {
+    if (up[2] >= 0) return false;
+    const int32_t local[3] = {0, 0, (int32_t)((uint32_t)hz << 1)};
+    int32_t w[3];
+    localToWorld(local, w);
+    Collision::Ground g{0, 0, {0, 0, 1}};
+    if (col && col->ok()) g = col->ground(w[0] / 4096.f, w[1] / 4096.f, w[2] / 4096.f);
+    const int64_t dz = (int64_t)std::lround(g.z * 4096.f) - w[2];
+    return dz * dz < ((int64_t)0x400 << 12);
+}
+
+// cVehicle::Process's roof-contact block (+0x99D != 0, IsOnRoof, not dead): on alternating frames (gGameFrameCounter
+// + pool index even; uid stands for the pool index here), 1 point of type-8 roof damage (source null) and, if
+// |vel|^2 <= 0xFFFFFFF, SignalPossibleTakeDown(false) ("Takedown by inversion"). Every frame on its roof at
+// |vel|^2 >= 0xA000001 emits sparks at (pos.x, pos.y, 0x800) along (-vel normalised if > 0x28000) >> 1 and
+// cAudioManager::AddRoofSparkSfx.
+bool Vehicle::processRoof(uint32_t frame, Collision* col, bool authoritative, int32_t sparkPos[3], int16_t sparkDir[3]) {
+    if (health_ == 0 || dead_ || !isOnRoof(col)) return false;
+    if (authoritative && (((frame + uid) & 1u) == 0)) {
+        damageDoors(1);
+        const int32_t scaled = (int32_t)(uint32_t)((uint64_t)((int64_t)(1 << 12) * collisionDamageScale) >> 24);
+        const int hit = scaled > 1 ? scaled : 1;
+        if (!takeDownTimer) loseHealth(hit);
+        else if (takeDownHealthDamage((uint32_t)hit, false, false, 8, (uint32_t)hit) && signalTakeDown)
+            signalTakeDown(*this, false, signalTakeDownContext);
+        const int64_t v2 = (int64_t)vel[0] * vel[0] + (int64_t)vel[1] * vel[1] + (int64_t)vel[2] * vel[2];
+        if (v2 <= 0xFFFFFFFLL && signalTakeDown) signalTakeDown(*this, false, signalTakeDownContext);
+    }
+    const int64_t v2 = (int64_t)vel[0] * vel[0] + (int64_t)vel[1] * vel[1] + (int64_t)vel[2] * vel[2];
+    if (v2 < 0xA000001LL) return false;
+    int32_t dir[3] = {-vel[0], -vel[1], -vel[2]};
+    const int64_t d2 = (int64_t)dir[0] * dir[0] + (int64_t)dir[1] * dir[1] + (int64_t)dir[2] * dir[2];
+    if (d2 > 0x28000LL) Normalise3(dir);
+    sparkPos[0] = pos[0]; sparkPos[1] = pos[1]; sparkPos[2] = 0x800;
+    for (int k = 0; k < 3; ++k) sparkDir[k] = (int16_t)((uint32_t)dir[k] >> 1);
+    return true;
+}
+
 void Vehicle::processDamage(uint32_t frame, bool authoritative) {   // the damage part of cVehicle::Process (+ cSmoke::Process)
     if (!dead_) {
         if (health_ < 0xBE) {   // smoke from the engine: 3/4 of the way to the front, 1 unit up
