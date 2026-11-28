@@ -86,6 +86,37 @@ int main() {
         check(!RoadBlocks_Place(g, centre, north, 2), "overlapping road block is rejected");
     }
 
+    // 3. Stinger traps (cRoadBlocks::AddStingerTrap + cStinger::OnCollision + cWheeledVehicle::BurstTyre)
+    {
+        RoadBlocks_ClearStingers();
+        g.cars.clear();
+        g.player.pos[0] = 300 * 4096; g.player.pos[1] = 400 * 4096; g.player.pos[2] = 0;
+        const int32_t pos[3] = {300 * 4096, 400 * 4096, 0};
+        const int32_t north[3] = {0, 4096, 0};
+        check(RoadBlocks_PlaceStinger(g, pos, north, 1, 5 * 4096) && RoadBlocks_StingerCount() == 1,
+              "stinger trap places on clear road");
+        // Spawn a car away from the stinger: tyres stay intact
+        const int32_t farPos[3] = {300 * 4096, 420 * 4096, 0};
+        const int idx = g.spawnCar(0, farPos, 0);
+        check(idx >= 0, "test car spawns");
+        if (idx >= 0) {
+            RoadBlocks_ProcessStingers(g);
+            check(!g.cars[idx].tyreBurst(0) && !g.cars[idx].tyreBurst(1), "car clear of stinger keeps intact tyres");
+            // Drive over the stinger: both front (0) and rear (1) tyres burst
+            g.cars[idx].pos[0] = 300 * 4096;
+            g.cars[idx].pos[1] = 400 * 4096;
+            g.cars[idx].pos[2] = 0;
+            RoadBlocks_ProcessStingers(g);
+            check(g.cars[idx].tyreBurst(0) && g.cars[idx].tyreBurst(1),
+                  "driving over a stinger strip bursts both front and rear tyres");
+        }
+        // Moving far away cleans up the stinger
+        g.player.pos[0] = g.player.pos[1] = 0;
+        RoadBlocks_ProcessStingers(g);
+        check(RoadBlocks_StingerCount() == 0, "stinger strip despawns when player moves far away");
+        RoadBlocks_ClearStingers();
+    }
+
     std::filesystem::remove_all(dir);
     std::fprintf(stderr, failures ? "roadblocks test: %d failures\n" : "roadblocks test ok\n", failures);
     SDL_Quit();

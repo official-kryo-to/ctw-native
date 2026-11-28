@@ -320,7 +320,7 @@ bool WantedManager::process(uint32_t frame, const int32_t pos[3], bool inVehicle
     if (inVehicle && state_ != 2 && level_ >= 3 && level_ <= 7 && (frame & 127) == 127) {
         const uint32_t roll = Rand32Critical(100);
         if (roll < tables_.levels[level_].roadBlock) roadBlockPending_ = true;
-        // Not ported: else if (roll < tables_.levels[level_].stinger) gRoadBlocks.AddStingerTrap(player)
+        else if (roll < tables_.levels[level_].stinger) stingerPending_ = true;
     }
     const bool result = changed_ || prev != (state_ == 2 ? 0 : level_);
     changed_ = false;

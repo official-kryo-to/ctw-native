@@ -2046,6 +2046,12 @@ void Vehicle::setReplicatedHealth(int health, bool dead) {
     if (health_ >= 0x1F) burnTimer_ = 0x1E0;
 }
 
+bool Vehicle::burstTyre(int tyre) {   // cWheeledVehicle::BurstTyre(ETyreType)
+    if ((unsigned)tyre >= 2 || tyre_[tyre].burst) return false;
+    tyre_[tyre].burst = true;
+    return true;
+}
+
 bool Vehicle::repair() {
     if (dead_) return false;
     health_ = 0xFF;

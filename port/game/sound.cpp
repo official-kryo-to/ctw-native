@@ -643,6 +643,20 @@ void Sound::roofSpark(const Vehicle& v) {   // cAudioManager::AddRoofSparkSfx
     addEvent(e, ev, 0x28, 0x12C, -1);
 }
 
+void Sound::burstTyre(const Vehicle& v) {   // cWheeledVehicle::BurstTyre
+    if (!ok()) return;
+    Entity& e = ents_[v.uid];
+    for (int k = 0; k < 3; ++k) e.pos[k] = v.pos[k];
+    addEvent(e, 0x5B, 0x7F, 0xC8, -1);
+}
+
+void Sound::respray(const Vehicle& v) {   // cVehicle::Respray
+    if (!ok()) return;
+    Entity& e = ents_[v.uid];
+    for (int k = 0; k < 3; ++k) e.pos[k] = v.pos[k];
+    addEvent(e, 0x66, 0x7F, 0x7D0, -1);
+}
+
 void Sound::startBurnout(const Vehicle& v) {   // cAudioManager::StartBurnout
     if (ok()) addEvent(ents_[v.uid], 0x93, 0x50, 0x12C, -1);
 }

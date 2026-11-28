@@ -75,6 +75,8 @@ public:
     int8_t gibDelay = 0;
     void takenDown(const Vehicle& v);      // cVehicle::SetTakenDown's AddSoundEvent(0x18, 0x7F, uid, 0xBB8, -1, 1)
     void roofSpark(const Vehicle& v);      // cAudioManager::AddRoofSparkSfx: event 0x94/0x95, cooldown +0x30CC
+    void burstTyre(const Vehicle& v);      // cWheeledVehicle::BurstTyre: event 0x5B, volume 0x7F, radius 0xC8
+    void respray(const Vehicle& v);        // cVehicle::Respray: event 0x66, volume 0x7F, radius 0x7D0
     void startBurnout(const Vehicle& v);   // cAudioManager::StartBurnout: event 0x93 as the burnout launches
     // cCar::UpdateAlarm's AddSoundEvent(event, 0x7F, uid, 0x12C, GetHornSfx(VehicleID), 1, no offset, false)
     void alarmHorn(Game& g, const Vehicle& v, int event);

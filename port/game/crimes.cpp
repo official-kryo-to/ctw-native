@@ -28,7 +28,9 @@ void Game::updateWanted() {
         if (!car.dead() && onScreen && isCopCar(*this, car)) wanted.setCopInView(frame, at, car.pursuing);
     }
     wanted.process(frame, at, playerCar >= 0);   // cPlayer::Process -> cWantedManager::Process
-    if (wanted.takeRoadBlockRequest()) RoadBlocks_Add(*this);   // cWantedManager::Process -> cRoadBlocks::AddRoadBlock
+    if (wanted.takeRoadBlockRequest()) RoadBlocks_Add(*this);      // cWantedManager::Process -> cRoadBlocks::AddRoadBlock
+    if (wanted.takeStingerRequest()) RoadBlocks_AddStinger(*this); // cWantedManager::Process -> cRoadBlocks::AddStingerTrap
+    RoadBlocks_ProcessStingers(*this);                             // cStinger::OnCollision tyre puncture check
     wanted.recordLongestChase(stats);            // cPlayer::Process -> cPlayer::CalcLongestPoliceChaseStat (inline there)
 }
 

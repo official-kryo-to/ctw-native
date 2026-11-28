@@ -24,3 +24,16 @@ bool RoadBlocks_Place(Game& g, const int32_t centre[3], const int32_t dir[3], in
 // cRoadBlocks::AddRoadBlock(cPlayer *): picks a road link crossing the 20-unit (0x14000) circle around the player,
 // checks clearance (0x8000), and spawns the roadblock.
 bool RoadBlocks_Add(Game& g);
+
+// cStinger: spike strip (half-extents 20480 x 819 x 2048 at pos + (0, 0, 0x333)); pops both tyres (BurstTyre 0 and 1)
+// of any wheeled vehicle that drives over it (cStinger::OnCollision).
+struct StingerTrap {
+    int32_t pos[3] = {0, 0, 0};     // world centre (z includes +0x333)
+    int32_t fwd[3] = {0, 4096, 0};  // normalised along the lane (Q12)
+    int32_t right[3] = {4096, 0, 0};// perpendicular across the lane (Q12)
+};
+bool RoadBlocks_PlaceStinger(Game& g, const int32_t pos[3], const int32_t fwd[3], int lanes, int32_t laneWidth);
+bool RoadBlocks_AddStinger(Game& g);           // cRoadBlocks::AddStingerTrap(cPlayer *)
+void RoadBlocks_ProcessStingers(Game& g);      // cStinger::OnCollision + far cleanup
+void RoadBlocks_ClearStingers();
+int RoadBlocks_StingerCount();

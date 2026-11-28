@@ -114,6 +114,9 @@ public:
     struct ExplosionHit { bool reached = false; int damage = 0; int32_t force[3] = {0, 0, 0}; };
     void explosionHit(const struct ExplosionBlast& blast, bool occupiedByPlayer, ExplosionHit* hit = nullptr);
     bool repair();                               // mod API: restore a living vehicle, without resurrecting wrecks
+    // cWheeledVehicle::BurstTyre(ETyreType): pops front (0) or rear (1) tyre; returns true if newly burst (sfx 0x5B)
+    bool burstTyre(int tyre);
+    bool tyreBurst(int tyre) const { return (unsigned)tyre < 2 && tyre_[tyre].burst; }
     void teleport(const int32_t pos[3], int16_t heading); // rebuild the physics transform, upright and stationary
     // PC (multiplayer mods): any rotation (quaternion x, y, z, w) and motion, left under physics
     void setPose(const int32_t pos[3], const float q[4], const int32_t velocity[3]);

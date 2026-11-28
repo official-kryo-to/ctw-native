@@ -3,6 +3,7 @@
 // See LICENSE in the repository root.
 #include "roadblocks.h"
 #include "game.h"
+#include "sound.h"
 #include <algorithm>
 #include <cmath>
 
@@ -120,4 +121,107 @@ bool RoadBlocks_Add(Game& g) {
         if (RoadBlocks_Place(g, pt, dir, lanes)) return true;
     }
     return false;
+}
+
+namespace {
+std::vector<StingerTrap> gStingers;
+constexpr int32_t kStingerHalfX = 20480;   // qword_47DE10[0]: 5.0 units across the road
+constexpr int32_t kStingerHalfY = 819;     // qword_47DE10[1]: 0.2 units along the road
+constexpr int32_t kStingerHalfZ = 0x800;   // 0.5 units vertically
+constexpr int32_t kStingerMaxDist = 120 * 4096;
+}   // namespace
+
+void RoadBlocks_ClearStingers() { gStingers.clear(); }
+int RoadBlocks_StingerCount() { return (int)gStingers.size(); }
+
+// cRoadBlocks::AddStingerTrap + cStinger::cStinger
+bool RoadBlocks_PlaceStinger(Game& g, const int32_t pos[3], const int32_t fwdIn[3], int lanes, int32_t laneWidth) {
+    if (!RoadBlocks_IsAreaClear(g, pos, 0x8000)) return false;
+    int32_t fwd[3] = {fwdIn[0], fwdIn[1], fwdIn[2]};
+    Gps::Normalise3(fwd);
+    const int32_t right[3] = {fwd[1], -fwd[0], 0};
+    // Cop placed at pos + (lanes * laneWidth / 2) * right, facing right
+    const int32_t halfRoad = (int32_t)(((int64_t)laneWidth * (lanes << 12)) >> 13);
+    int32_t copPos[3] = {
+        pos[0] + (int32_t)(((int64_t)halfRoad * right[0]) >> 12),
+        pos[1] + (int32_t)(((int64_t)halfRoad * right[1]) >> 12),
+        pos[2] + (int32_t)(((int64_t)halfRoad * right[2]) >> 12),
+    };
+    g.peds.spawnRoadBlockCop(g, copPos, headingFromDir(right[0], right[1]));
+    // cStinger::cStinger: placed at copPos - (laneWidth / 2) * right, z + 0x333
+    const int32_t halfLane = laneWidth >> 1;
+    StingerTrap s;
+    s.pos[0] = copPos[0] - (int32_t)(((int64_t)halfLane * right[0]) >> 12);
+    s.pos[1] = copPos[1] - (int32_t)(((int64_t)halfLane * right[1]) >> 12);
+    s.pos[2] = copPos[2] - (int32_t)(((int64_t)halfLane * right[2]) >> 12) + 0x333;
+    for (int k = 0; k < 3; ++k) { s.fwd[k] = fwd[k]; s.right[k] = right[k]; }
+    if (gStingers.size() >= 8) gStingers.erase(gStingers.begin());
+    gStingers.push_back(s);
+    return true;
+}
+
+// cRoadBlocks::AddStingerTrap(cPlayer *): targets 69 units (0x45 * fwd) ahead of the player on a road link
+bool RoadBlocks_AddStinger(Game& g) {
+    const auto& links = g.localArea.roads();
+    if (links.empty() || !g.roads.ok()) return false;
+    int32_t centre[3];
+    g.focus(centre);
+    int32_t fwd[3] = {g.player.fwd[0], g.player.fwd[1], 0};
+    if (g.playerCar >= 0 && g.playerCar < (int)g.cars.size()) {
+        fwd[0] = g.cars[g.playerCar].fwd[0];
+        fwd[1] = g.cars[g.playerCar].fwd[1];
+    }
+    const int32_t target[3] = {centre[0] + fwd[0] * 0x45, centre[1] + fwd[1] * 0x45, centre[2]};
+    for (const auto& link : links) {
+        const int from = link.a.index, to = link.b.index;
+        if (from >= g.roads.count() || to >= g.roads.count()) continue;
+        const auto& na = g.roads.node(from);
+        const auto& nb = g.roads.node(to);
+        if ((na.flags | nb.flags) & 0x800) continue;
+        int32_t A[3], B[3], length;
+        uint16_t lo, hi;
+        g.roads.pos(from, A);
+        g.roads.pos(to, B);
+        if (!ChordCircle(A, B, target, 0x3000, lo, hi, length)) continue;
+        int32_t dir[3] = {B[0] - A[0], B[1] - A[1], B[2] - A[2]};
+        Gps::Normalise3(dir);
+        const uint16_t mid = (uint16_t)((lo + hi) >> 1);
+        int32_t pt[3];
+        for (int k = 0; k < 3; ++k) {
+            const int32_t span = (int32_t)(((int64_t)link.length * dir[k]) >> 12);
+            pt[k] = A[k] + (int32_t)(((int64_t)span * mid) >> 12);
+        }
+        if (g.view.canSee(pt, 0x5000)) continue;
+        const RoadMeta meta = g.roads.meta(from);
+        if (RoadBlocks_PlaceStinger(g, pt, dir, meta.lanes, meta.halfWidth << 1)) return true;
+    }
+    return false;
+}
+
+// cStinger::OnCollision: any wheeled vehicle overlapping the stinger's OBB bursts both front (0) and rear (1) tyres
+void RoadBlocks_ProcessStingers(Game& g) {
+    if (gStingers.empty()) return;
+    int32_t centre[3];
+    g.focus(centre);
+    for (auto it = gStingers.begin(); it != gStingers.end();) {
+        const int64_t pdx = (int64_t)it->pos[0] - centre[0], pdy = (int64_t)it->pos[1] - centre[1];
+        if (pdx * pdx + pdy * pdy > (int64_t)kStingerMaxDist * kStingerMaxDist) {
+            it = gStingers.erase(it);
+            continue;
+        }
+        for (Vehicle& car : g.cars) {
+            if (car.dead()) continue;
+            const int32_t dx = car.pos[0] - it->pos[0];
+            const int32_t dy = car.pos[1] - it->pos[1];
+            const int32_t dz = car.pos[2] - it->pos[2];
+            if (std::abs(dz) > kStingerHalfZ + car.hz) continue;
+            const int32_t localX = (int32_t)(((int64_t)dx * it->right[0] + (int64_t)dy * it->right[1]) >> 12);
+            const int32_t localY = (int32_t)(((int64_t)dx * it->fwd[0] + (int64_t)dy * it->fwd[1]) >> 12);
+            if (std::abs(localX) <= kStingerHalfX + car.hx && std::abs(localY) <= kStingerHalfY + car.hy) {
+                if (car.burstTyre(0)) TheSound().burstTyre(car);
+                if (car.burstTyre(1)) TheSound().burstTyre(car);
+            }
+        }
+        ++it;
+    }
 }
