@@ -22,6 +22,7 @@ import random, struct, sys
 random.seed(7)
 blob = bytearray(random.randrange(256) for _ in range(0x50000))
 blob[0x27250:0x27250 + 48] = struct.pack('<6q', 4096, -4096, 123, 0, 2**31 - 1, -2**31)  # int64 table, fits int32
+blob[0x230c8 + 24 * 2 + 8:0x230c8 + 24 * 2 + 12] = struct.pack('<i', -1)  # GPS ResolvePos table terminator (xmin == -1)
 open(sys.argv[1], 'wb').write(blob)
 PY
 cp "$here"/fixture/* "$work/"
