@@ -683,6 +683,53 @@ int main() {
               "type-14 drowning bypasses the 0x1E hold and kills a player-driven vehicle with diedInWater set");
     }
 
+    // cPlayer::Process in-vehicle tail: alarming-car crime 0xC every 8 frames in cop view, open-top water knock-off,
+    // and Gui::cSinkingCarApp::PullPlayerOutOfCar
+    {
+        g.cars.clear();
+        g.wanted.setLevel(0, false, true);
+        g.player.dead = false;
+        g.player.health = 100;
+        g.player.hidden = true;
+        VehicleInfo openInfo{};
+        openInfo.raw[0x8E] = 4;   // bit 2: openTop()
+        const int32_t at[3] = {0, 0, 0};
+        Vehicle v;
+        v.init(openInfo, 0, at, 0, 0);
+        v.uid = 901;
+        v.seatUser[0] = -2;
+        v.alarmTimer = 200;
+        g.cars.push_back(v);
+        g.playerCar = 0;
+        g.frame = 8;
+        g.wanted.setCopInView(8, at, false);
+        const uint32_t ratingBefore = g.wanted.rating();
+        g.frame = 9;   // not a multiple of 8
+        g.processPlayerInVehicle();
+        check(g.wanted.rating() == ratingBefore, "alarming car crime does not fire off the 8-frame cadence");
+        g.frame = 8;   // multiple of 8, cop in view, wanted level 0
+        g.processPlayerInVehicle();
+        // Open-top car in water knocks the player off
+        g.cars[0].setInWater(true);
+        g.processPlayerInVehicle();
+        check(g.playerCar == -1 && !g.player.hidden && g.cars[0].seatUser[0] == -1,
+              "driving an open-top car into water knocks the player out of the seat");
+        // PullPlayerOutOfCar removes the player cleanly without fall damage
+        g.cars.clear();
+        VehicleInfo closedInfo{};
+        Vehicle closed;
+        closed.init(closedInfo, 0, at, 0, 0);
+        closed.uid = 902;
+        closed.seatUser[0] = -2;
+        g.cars.push_back(closed);
+        g.playerCar = 0;
+        g.player.hidden = true;
+        g.player.health = 88;
+        g.pullPlayerOutOfCar();
+        check(g.playerCar == -1 && !g.player.hidden && g.player.health == 88 && g.cars[0].seatUser[0] == -1,
+              "PullPlayerOutOfCar removes the player from a sinking car without taking damage");
+    }
+
     std::fprintf(stderr, failures ? "takedown test: %d failures\n" : "takedown test ok\n", failures);
     SDL_Quit();
     return failures ? 1 : 0;

@@ -1068,6 +1068,50 @@ void Game::knockOffDriver(Vehicle& car, const int32_t dir[3]) {   // cVehicle::K
     }
 }
 
+void Game::pullPlayerOutOfCar() {   // Gui::cSinkingCarApp::PullPlayerOutOfCar -> cVehicle::RemovePed(player, false, false)
+    if (playerCar < 0 || playerCar >= (int)cars.size()) return;
+    Vehicle& car = cars[playerCar];
+    for (int& occupant : car.seatUser) if (occupant == -2) occupant = -1;
+    player.hidden = player.attached = false;
+    std::copy(car.pos, car.pos + 3, player.pos);
+    player.vel[0] = player.vel[1] = player.vel[2] = 0;
+    player.placeOnGround(&collision);
+    Plugins_EmitEvent(CTW_EVENT_PLAYER_EXITED_VEHICLE, car.uid, car.infoId);
+    playerCar = -1; task = CarTask{}; enterPressed = false;
+    int32_t previousView[3]; uint16_t viewYaw, viewPitch; uint32_t blocked;
+    leaveCarView(previousView, viewYaw, viewPitch, blocked);
+    camera.reset(player.pos, player.heading());
+    camera.inherit(previousView, viewYaw, viewPitch, blocked);
+    radio.update(*this);
+}
+
+// cPlayer::Process (in-vehicle tail):
+// 1. Driving a vehicle whose alarm is sounding (+0x96C != 0) with 0 wanted level while a cop sees the player
+//    registers crime 0xC every 8 frames ((gGameFrameCounter & 7) == 0).
+// 2. When the vehicle is in water (+0x64 bit 1, not a boat) and AllowSinkingCarMinigameAutoStart (+0x1745) is on
+//    and the player is not exiting/rolling out or already in a minigame: if sinkingStyle == 4 (info +0x8E & 0xE000
+//    == 0x8000), or open-top (cVehicle::IsOpenTop), or another PDA app is open, KnockOffDriver along (-fwd.x, -fwd.y,
+//    0); otherwise auto-start Gui::cSinkingCarApp (app 0x55) for the vehicle's sinking style.
+void Game::processPlayerInVehicle() {
+    if (playerCar < 0 || playerCar >= (int)cars.size() || !player.hidden || player.dead) return;
+    Vehicle& me = cars[playerCar];
+    if (me.alarmTimer != 0 && wanted.level() == 0 && wanted.copInView(frame) && ((frame & 7u) == 0))
+        wanted.registerCrime(0xC, frame);
+    if (!me.inWater || !allowSinkingCarAutoStart || sinkingCar.active() || task.op != CarTask::None) return;
+    const int style = me.sinkingStyle();
+    const bool otherPdaApp = hotwiring.active() || dumpsterApp.active() || radio.appOpen();
+    if (style == 4 || me.openTop() || otherPdaApp) {
+        const int32_t dir[3] = {-me.fwd[0], -me.fwd[1], 0};
+        knockOffDriver(me, dir);
+        return;
+    }
+    startSinkingCar(style, [this](bool escaped) {
+        hudText.clearHelp();
+        if (escaped) pullPlayerOutOfCar();
+        restoreCam();
+    });
+}
+
 void Game::processVehicleDeaths() {
     for (Vehicle& car : cars) {
         if (!car.justDied) continue;
@@ -1801,6 +1845,7 @@ void Game::tick() {
         processKnockOffs();
         processVehicleReactions();
         processVehicleDeaths();
+        if (!multiplayerWorld.client()) processPlayerInVehicle();
         if (playerCar < 0) {
             finishShortFrame();
             return;

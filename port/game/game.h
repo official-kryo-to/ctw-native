@@ -249,6 +249,9 @@ public:
     void addWaterExplosion(const int32_t pos[3]);
     // cVehicle::KnockOffDriver(source, dir): the driver warped out at the vehicle and given its type-21 hit
     void knockOffDriver(Vehicle& car, const int32_t dir[3]);
+    void pullPlayerOutOfCar();           // Gui::cSinkingCarApp::PullPlayerOutOfCar -> cVehicle::RemovePed
+    void processPlayerInVehicle();       // cPlayer::Process: alarming-car crime 0xC + free-roam sinking car trigger
+    bool allowSinkingCarAutoStart = true;   // cPda +0x1745 (PDAImpl::AllowSinkingCarMinigameAutoStart)
     // cVehicle::SignalPossibleTakeDown: true when the car was taken down (cVehicle::SetTakenDown, cPlayer::OnTakeDown)
     bool signalPossibleTakeDown(Vehicle& car, bool force);
     static bool signalTakeDownHook(Vehicle& car, bool force, void* game) {
