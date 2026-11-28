@@ -4,6 +4,7 @@
 // Sword contact timing and geometry on synthetic data; no original weapon tables are embedded here.
 #define SDL_MAIN_HANDLED
 #include "game.h"
+#include "os/os.h"
 #include "sound.h"
 #include <SDL.h>
 #include <algorithm>
@@ -78,6 +79,7 @@ struct SoundTestAccess {
         sound.stopSlots(sound.ped_);return count;
     }
     static void armScream() {   // synthetic speech for comment type 9 (the shock scream), no game data
+        while ((uint32_t)(OS_TimeAccurate() * 1000.0) == 0) SDL_Delay(1);
         Sound& sound=TheSound();PedCommentTables& t=sound.commentTables_;
         t.loaded=true;t.samples[0][9]={40,4};t.samples[1][9]={40,4};
         t.timing[9].ownGap=t.timing[9].repeatGap=t.timing[9].randomGap=t.timing[9].peerGap=0;t.timing[9].nextAllowed=0;

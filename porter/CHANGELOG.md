@@ -3,6 +3,30 @@
 What changed in each release of CTW-Native. A release is the Porter exe with the game inside, so every entry
 covers both. The newest is on top; the release workflow publishes the entry of the version it builds.
 
+## 0.6.0
+
+- **Hotwiring minigames**: All three difficulty tiers — easy screwdriver ignition, medium unscrew-panel-and-wire-twist,
+  and hard cable-scanner 4-digit code — with touch exit support.
+- **Dumpster diving minigame**: Search dumpsters around the city by lifting the lid, tossing trash bags aside, and
+  taking or swapping hidden weapons and pickups.
+- **Cop takedowns & Takedown HUD**: Ram police cars into walls, flip them onto their side or roof, or knock them into
+  petrol pumps, hotdog carts, or water. The new Takedown HUD tracks disabled cop cars with flying red crosses; tipped
+  cars can also be rocked back onto their wheels.
+- **Police escalation**: Police road blocks and stinger spike strips that blow out tyres at 3+ stars, tougher cops
+  firing Uzis and AK-47s, and alarming stolen cars attracting police attention.
+- **Pay 'n' Spray & Fire Truck**: Drive into Pay 'n' Spray garages to repair, respray, and clear your wanted level for
+  $200. Use the Fire Truck's roof water cannon to extinguish fires and knock people down.
+- **Water & sinking cars**: Driving a closed car into water in free roam starts the sinking-car window-smashing escape
+  minigame (bikes and open-tops throw you off). Vehicles sink and drown in water, and thrown grenades/molotovs splash
+  and detonate in water.
+- **Combat, gore & reactions**: Chainsaw hold/cut/blood spray and gib audio, severed limbs flying and resting on the
+  ground, flash bangs that white out the screen and daze people, burning pedestrians running in panic, melee swings
+  smashing street furniture, punching riders off bikes, armed gang members fighting back, bullet sparks/shrapnel on
+  vehicles, parked car alarms, and taser shock screams.
+- **World, GPS & polish**: Swirling luck lions and the collectible lion statue, GPS route markers on the road and radar
+  zone names, proper night/engine-on headlights, upside-down cars catching fire and scraping sparks, safehouse/interior/
+  garage/fade and first-mission fixes, camera roof-escape fix, and Mod API 17.
+
 ## 0.5.0
 
 0.4.0 was never published; its changes are in this release too (the second half of the list).
