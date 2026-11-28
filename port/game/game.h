@@ -67,6 +67,7 @@
 
 class Game {
 public:
+    Game() { wanted.setTakedownListener(&gameplayHud.takedownHud()); }
     bool init(const std::string& dataDir, const std::string& modsDir);
     void run();
     void shutdown();
@@ -253,7 +254,7 @@ public:
     static bool signalTakeDownHook(Vehicle& car, bool force, void* game) {
         return static_cast<Game*>(game)->signalPossibleTakeDown(car, force);
     }
-    void onTakeDown();   // cPlayer::OnTakeDown (the car it is given only reaches what is not ported)
+    void onTakeDown(uint32_t vehicleUid = 0);   // cPlayer::OnTakeDown (cMiniHud::OnTakedown + cWantedManager::OnTakeDown)
     // cSmoke::CreateSmoke(owner, pos, life, colour): a cSmoke of its own (not a vehicle's) at pos
     void createSmoke(const int32_t pos[3], int16_t life, int8_t colour);
     void enableExplosionRadiusCheck(bool enable) { explosionRadiusCheck_ = enable; } // native script switch; off at Reset

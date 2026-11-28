@@ -45,6 +45,26 @@ int wantedFlashStyle(const WantedManager& w, uint32_t frame) {
     if (!w.ok() || w.onProbation() || !w.actualLevel()) return 0;
     return w.starsLit() > 1 || w.showCopIndicator(frame) ? 5 : 1;
 }
+float wantedStarsPosX(int width, int height, int& virtualWidth) {   // WANTED_STARS_POS_X from cMiniHud::Init
+    virtualWidth = height ? 3 * width * 256 / height : 1024;
+    const int extra = (virtualWidth - 0x400) >> 1;
+    return (float)(extra + 0x37C) - 0.125f * (float)(extra + extra + 0x400);
+}
+TakedownHud::ProjectResult projectTakedownVehicle(uint32_t uid, int& sx, int& sy, void* ctx) {
+    const Game& g = *static_cast<const Game*>(ctx);
+    for (const Vehicle& v : g.cars) {
+        if (v.uid != uid) continue;
+        const int w = (int)OS_ScreenGetWidth(), h = (int)OS_ScreenGetHeight();
+        const int virtualWidth = h ? 3 * w * 256 / h : 1024;
+        const float p[3] = {v.pos[0] / 4096.f, v.pos[1] / 4096.f, v.pos[2] / 4096.f};
+        float out[2];
+        if (!g.worldToScreen(p, virtualWidth, 768, out)) return TakedownHud::ProjectResult::OffScreen;
+        sx = (int)out[0];
+        sy = (int)out[1];
+        return TakedownHud::ProjectResult::Projected;
+    }
+    return TakedownHud::ProjectResult::Missing;
+}
 }
 
 bool GameplayHud::init(const std::string& dir) {
@@ -127,6 +147,15 @@ void GameplayHud::process(Game& game) {
         if (flashing && !wasFlashing_) { flashCount_ = 0; flashOn_ = true; }   // SetFlashing(true)
         else if (flashing && flashCount_++ > 5) { flashCount_ = 0; flashOn_ = !flashOn_; }
         wasFlashing_ = flashing;
+        // cMiniHud::Process: cTakedownHud::ProcessAfterMiniHud, Show(star0 visible or flashing), then cSprite::RefreshSprite
+        int virtualWidth = 1024;
+        const float x0 = wantedStarsPosX((int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight(), virtualWidth);
+        const int litCount = w.starsLit() + (takedown_.shouldOneMoreStarBeLit() ? 1 : 0);
+        const bool star0Hidden = takedown_.shouldLastStarBeInvisibleDueToFlashing() && litCount == 1;
+        const bool star0Active = !game.cutscene && w.actualLevel() > 0 && !star0Hidden;
+        takedown_.processAfterMiniHud(game.wanted, x0, virtualWidth, projectTakedownVehicle, &game, game.cutscene);
+        takedown_.show(star0Active);
+        takedown_.refreshSprites();
     }
     if (cash_.step(game.money)) TheSound().playHud(0x193, 0x14);
 }
@@ -252,6 +281,7 @@ void GameplayHud::render(const Game& game, int width, int height) const {
         }
     }
     renderWantedStars(game, k, width, height);
+    renderTakedownHud(k);
     renderCash(game, k);
     glPopAttrib();
 }
@@ -355,18 +385,33 @@ void GameplayHud::processBlips(Game& game) {
 void GameplayHud::renderWantedStars(const Game& game, float k, int width, int height) const {
     const WantedManager& w = game.wanted;
     if (!w.ok()) return;
-    // WANTED_STARS_POS_X from cMiniHud::Init, in the 768-high HUD space; 22 apart at y 12
-    const int virtualWidth = height ? 3 * width * 256 / height : 1024;
-    const int extra = (virtualWidth - 0x400) >> 1;
-    const float x0 = (float)(extra + 0x37C) - 0.125f * (float)(extra + extra + 0x400);
-    const bool lit = !w.onProbation();   // (cTakedownHud's extra lit star is not ported)
-    const int litCount = w.starsLit(), display = w.actualLevel();
+    // cMiniHud::UpdateWantedStars: WANTED_STARS_POS_X from cMiniHud::Init, in the 768-high HUD space; 22 apart at y 12
+    int virtualWidth = 1024;
+    const float x0 = wantedStarsPosX(width, height, virtualWidth);
+    const bool oneMore = takedown_.shouldOneMoreStarBeLit();
+    const bool lastInvisible = takedown_.shouldLastStarBeInvisibleDueToFlashing();
+    const bool lit = !w.onProbation() || oneMore;
+    const int litCount = w.starsLit() + (oneMore ? 1 : 0);
+    const int display = w.actualLevel();
     for (int i = 0; i < 6; ++i) {
         if (i >= display) continue;
+        if (lastInvisible && i == litCount - 1) continue;
         if (w.starsFlashing() && !flashOn_) continue;
         const float alpha = lit && i >= litCount && i != 0 ? 0.5f : 1.f;   // stars taken down are dimmed
         sprite(lit ? 124 : 125, (x0 + 22.f * i) * k, 12.f * k, k * starScale_[i], 0.f, alpha);
     }
+}
+
+void GameplayHud::renderTakedownHud(float k) const {
+    // Gui::cTdElemtent sprites (0x7A cop car icon at layer 0xD, 0x79 red cross on top at layer 1)
+    for (int i = 0; i < 6; ++i) {
+        const TakedownHud::Element& e = takedown_.element(i);
+        if (e.car.shown) sprite(0x7A, e.car.x * k, e.car.y * k, k);
+        if (e.carCrossed.shown) sprite(0x7A, e.carCrossed.x * k, e.carCrossed.y * k, k);
+        if (e.cross.shown) sprite(0x79, e.cross.x * k, e.cross.y * k, k * (e.cross.scale / 4096.f));
+    }
+    const TakedownHud::Sprite& fc = takedown_.flyCross();
+    if (fc.shown) sprite(0x79, fc.x * k, fc.y * k, k * (fc.scale / 4096.f));
 }
 
 bool CashMeter::step(int32_t money, bool titleShown) {   // cHudApp::UpdateCash

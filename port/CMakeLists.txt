@@ -80,7 +80,7 @@ target_sources(ctw_gameplay PRIVATE game/guitouch.cpp game/guiwnd.cpp game/dumps
 target_sources(ctw_gameplay PRIVATE game/interiors.cpp)
 target_sources(ctw_gameplay PRIVATE game/police.cpp game/policedriving.cpp)
 target_include_directories(ctw_gameplay PUBLIC game)
-target_sources(ctw_gameplay PRIVATE game/radar.cpp game/gamehud.cpp)
+target_sources(ctw_gameplay PRIVATE game/radar.cpp game/gamehud.cpp game/takedownhud.cpp)
 target_sources(ctw_gameplay PRIVATE game/gameplayapi.cpp game/cameraobstruction.cpp)
 target_sources(ctw_gameplay PRIVATE game/multiplayerworld.cpp)
 # The interface typeface the Porter is set in (Kryoto's Teletext, porter/public/fonts: see its README), built into

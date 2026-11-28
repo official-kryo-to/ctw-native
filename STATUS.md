@@ -112,8 +112,8 @@ compatibility with the original.
   dimmed through the 300-frame no-crime probation. A pursuing cop car that stays within twenty units of the player, or that his car
   hits, is stamped for a takedown; from then it is held at 80 health, and losing more than 75 since the stamp, being
   left on its side, flipped onto its roof (`cVehicle::IsOnRoof` / `cVehicle::Process`, which also damages and sparks inverted cars), smashed into a hotdog cart or petrol pump (`cDynamicProp::Smash2` / `Smash3`), or running head on into a wall at speed takes it down in full view (siren off, panels thrown off).
-  Not yet: the takedown HUD, PIT spins, and takedowns by water or explosions. The HUD shows the six stars (lit, half-alpha when taken down,
-  probation sprite, flashing and popping in as cMiniHud does). The population answers it: WantedModifier puts
+  Not yet: PIT spins, and takedowns by water or explosions. The HUD shows the six stars (lit, half-alpha when taken down,
+  probation sprite, flashing and popping in as cMiniHud does) and the takedown car icons underneath (`Gui::cTakedownHud` / `Gui::cTdElemtent`: the red cross pops over the taken-down cop car, shrinks, flies into the next car icon, crosses it out and flashes it while keeping the star lit until the animation completes). The population answers it: WantedModifier puts
   more cop cars in the mix per star (capped per level, fewer while a star is dimmed), from two stars on every
   vehicle spawned is a cop (freeing the car off screen the longest when full), and the cop unit and vehicle come
   from GetCopSubType / GetCopsVehicleId. Cop cars give chase (cAggressiveDriving's target sides, rams and

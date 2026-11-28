@@ -11,8 +11,7 @@
 // the further he is from where a cop last saw him); with two or more lit stars it does not decay at all. When the
 // level falls the stars stay dimmed for a probation of 300 frames: a crime in that time brings the old level back,
 // otherwise it clears. Reaching the maximum level puts the rating just below the next threshold.
-// Not ported yet: the road blocks and stinger traps (their Rand32Critical(100) roll is made), the takedown HUD
-// (cMiniHud::OnTakedownMechanicStart) and the script listeners.
+// Not ported yet: the road blocks and stinger traps (their Rand32Critical(100) roll is made) and the script listeners.
 #pragma once
 #include "lookups.h"
 #include <cstdint>
@@ -22,6 +21,14 @@ class Stats;
 
 class WantedManager {
 public:
+    // Hook to cMiniHud::OnTakedownMechanicStart / IsTakeDownHudDisplayingCars
+    struct TakedownListener {
+        virtual void onTakedownMechanicStart(WantedManager& wanted) = 0;
+        virtual bool isTakeDownHudDisplayingCars() const = 0;
+        virtual ~TakedownListener() = default;
+    };
+
+    void setTakedownListener(TakedownListener* listener) { takedownListener_ = listener; }
     // eCrimeType (the original's names are not exported; these describe the crimes that use them)
     enum Crime {
         HitPed = 1, HitCop = 2, ShootPed = 3, ShootCop = 4, KillPed = 5, KillCop = 6, HitPedWith11 = 7,
@@ -65,6 +72,9 @@ public:
     int level() const { return state_ == 2 ? 0 : level_; }       // cWantedRating::WantedLevel
     int actualLevel() const { return level_; }                    // ActualWantedLevel / GetStarDisplayLevel
     int starsLit() const { return level_ - starsTakenDown(takeDowns_); }   // WantedStarsLit
+    int takeDownsPerStarAtCurrentWantedLevel() const;             // cWantedManager::TakeDownsPerStarAtCurrentWantedLevel
+    bool isOnOneStarDimmedProbationary() const { return oneStarDimmed(); }   // cWantedManager::IsOnOneStarDimmedProbationary
+    void forceFlashing() { flash_ = 0x5A; }                       // cWantedRating::ForceFlashing
     bool starsFlashing() const { return state_ == 2 || flash_ != 0; }       // IsStarsFlashing
     bool onProbation() const { return state_ == 2; }
     bool copInView(uint32_t frame) const { return frame - copInViewFrame_ < 5; }   // IsCopInView
@@ -106,4 +116,5 @@ private:
     // port has no cPlayer constructor to clear them).
     uint16_t chaseMinutes_ = 0, sixStarChaseMinutes_ = 0;
     int lastLevel_ = 0;              // cPlayer +0x1248: the level at the last cPlayer::Process
+    TakedownListener* takedownListener_ = nullptr;
 };

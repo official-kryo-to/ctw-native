@@ -371,6 +371,220 @@ int main() {
         check(signals == 2, "a non-vehicle petrol pump smash does not signal a vehicle takedown");
     }
 
+    // Gui::cTakedownHud / Gui::cTdElemtent / cMiniHud::OnTakedown / cWantedManager takedown HUD hooks
+    {
+        const std::filesystem::path hudDir = std::filesystem::temp_directory_path() / "ctw_takedown_hud_test";
+        std::filesystem::create_directories(hudDir);
+        {
+            std::ofstream out(hudDir / "wanted_tables.bin", std::ios::binary);
+            out.write("CTWWANT1", 8);
+            const uint16_t thresholds[8] = {0, 40, 150, 500, 1000, 2000, 4000, 8000};
+            for (uint16_t threshold : thresholds) {
+                const uint16_t chances = 0;
+                out.write((const char*)&threshold, 2); out.write((const char*)&chances, 2);
+            }
+            const uint16_t crimes[26]{};
+            const int32_t carCrimes[13]{}, levels[7] = {0, 1, 2, 3, 4, 5, 6}, zero[7]{}, probation = 100;
+            out.write((const char*)crimes, sizeof crimes); out.write((const char*)carCrimes, sizeof carCrimes);
+            out.write((const char*)levels, sizeof levels);
+            for (int i = 0; i < 11; ++i) out.write((const char*)zero, sizeof zero);
+            out.write((const char*)&probation, 4);
+        }
+        Game tg;
+        tg.wanted.init(hudDir.string());
+        TakedownHud& hud = tg.gameplayHud.takedownHud();
+        check(hud.state() == 1 && hud.totalElements() == 0, "takedown HUD starts idle with zero elements");
+
+        // Reaching 2 stars triggers cMiniHud::OnTakedownMechanicStart -> StartNewTakedown (2 cars at level 2)
+        tg.wanted.setLevel(2, false, false);
+        check(hud.state() == 2 && hud.totalElements() == 2 && hud.remaining() == 2,
+              "raising to 2 stars shows 2 takedown car icons");
+        check(hud.element(1).car.shown && hud.element(0).car.shown && !hud.element(1).cross.shown,
+              "active car icons are shown uncrossed");
+        check(hud.element(1).car.x < hud.element(0).car.x && hud.element(1).car.y == 0x2C,
+              "ResetPositions lays out elem[total-1] at left, elem[0] to its right at y=0x2C");
+        check(!hud.shouldOneMoreStarBeLit() && !hud.shouldLastStarBeInvisibleDueToFlashing(),
+              "before any pop, no extra star is lit and no star is hidden by flashing");
+
+        // Synthetic projection: vehicle 42 projects to (400, 300), vehicle 43 to (5, 800) (clamped to [16, 752]),
+        // vehicle 45 is alive but behind camera (OffScreen), all others are Missing.
+        auto proj = [](uint32_t uid, int& sx, int& sy, void*) -> TakedownHud::ProjectResult {
+            if (uid == 42) { sx = 400; sy = 300; return TakedownHud::ProjectResult::Projected; }
+            if (uid == 43) { sx = 5; sy = 800; return TakedownHud::ProjectResult::Projected; }
+            if (uid == 45) return TakedownHud::ProjectResult::OffScreen;
+            return TakedownHud::ProjectResult::Missing;
+        };
+
+        // First takedown at 2 stars (remaining 2 -> 1): cPlayer::OnTakeDown calls Pop before WantedManager::OnTakeDown
+        tg.onTakeDown(42);
+        check(hud.state() == 3 && !hud.shouldOneMoreStarBeLit(),
+              "first takedown of 2 enters state 3 without keeping an extra star lit (remaining == 2)");
+        // Frame 1: flying cross appears at 3x scale (0x3000) at projected (400, 300)
+        hud.processAfterMiniHud(tg.wanted, 764.f, 1024, proj, nullptr);
+        check(hud.flyCross().shown && hud.flyCross().scale == 0x3000 &&
+              hud.flyCross().x == 400 && hud.flyCross().y == 300,
+              "flying cross spawns at 3x scale over the taken-down cop car");
+        // Shrinks from 0x3000 to 0x2000 by 0xCC/frame (21 frames), holds 19 frames, flies 15 frames -> crosses elem[1]
+        for (int f = 0; f < 60 && hud.state() == 3; ++f)
+            hud.processAfterMiniHud(tg.wanted, 764.f, 1024, proj, nullptr);
+        check(hud.state() == 2 && hud.remaining() == 1 && !hud.flyCross().shown,
+              "after shrink, hold and 15-frame flight, first car icon is crossed out and HUD returns to state 2");
+        check(hud.element(1).crossedOut && hud.element(1).cross.flashing && hud.element(1).flashTimer == 0x2D,
+              "crossed-out first icon flashes for 45 frames (0x2D)");
+        check(!hud.element(0).crossedOut && hud.element(0).car.shown,
+              "second icon remains uncrossed");
+
+        // Second takedown (remaining 1 -> 0): takes down the 2nd star, queues StartNewTakedown for 1-star
+        tg.onTakeDown(43);
+        check(hud.state() == 3 && hud.shouldOneMoreStarBeLit(),
+              "last takedown of a star keeps the star lit while flying cross animates");
+        // First frame checks clamping: (5, 800) clamps to (16, 752)
+        hud.processAfterMiniHud(tg.wanted, 764.f, 1024, proj, nullptr);
+        check(hud.flyCross().x == 0x10 && hud.flyCross().y == 0x2F0,
+              "WorldCoordToScreenCoordWithinLimits clamps off-edge car to [16, 1008] x [16, 752]");
+        // Run until flying cross finishes landing -> DecrementStack -> Transition (state 4)
+        for (int f = 0; f < 60 && hud.state() == 3; ++f)
+            hud.processAfterMiniHud(tg.wanted, 764.f, 1024, proj, nullptr);
+        check(hud.state() == 4 && hud.remaining() == 0 && hud.shouldOneMoreStarBeLit(),
+              "crossing out the last icon transitions to state 4 and keeps the extra star lit");
+        check(hud.element(0).flashTimer == (int16_t)-1,
+              "dropping to one-star dimmed probation sets flashTimer to -1 (forever)");
+        // Advance a few frames so cross toggles off and verify ShouldLastStarBeInvisibleDueToFlashing
+        bool sawHidden = false;
+        for (int f = 0; f < 10; ++f) {
+            hud.processAfterMiniHud(tg.wanted, 764.f, 1024, proj, nullptr);
+            hud.refreshSprites();
+            if (hud.shouldLastStarBeInvisibleDueToFlashing()) sawHidden = true;
+            // After 10 frames it should have transitioned to the queued 1-star row (or stayed if not queued)
+            if (hud.state() != 4) break;
+        }
+        check(hud.state() == 2 && hud.totalElements() == 1 && hud.remaining() == 1,
+              "state 4 clears and starts the queued 1-star takedown row");
+
+        // Verify ShouldLastStarBeInvisibleDueToFlashing directly during a 1-star forever flash
+        tg.onTakeDown(42);
+        for (int f = 0; f < 60 && hud.state() == 3; ++f) {
+            hud.processAfterMiniHud(tg.wanted, 764.f, 1024, proj, nullptr);
+            hud.refreshSprites();
+        }
+        check(hud.state() == 4 && hud.totalElements() == 1 && hud.element(0).flashTimer == (int16_t)-1,
+              "1-star takedown enters state 4 with forever flash while on one-star dimmed probation");
+        sawHidden = false;
+        for (int f = 0; f < 8; ++f) {
+            hud.processAfterMiniHud(tg.wanted, 764.f, 1024, proj, nullptr);
+            hud.refreshSprites();
+            if (hud.shouldLastStarBeInvisibleDueToFlashing()) sawHidden = true;
+        }
+        check(sawHidden, "ShouldLastStarBeInvisibleDueToFlashing toggles in sync with flashing elem[0].cross");
+
+        // Verify GameplayHud::process runs Show BEFORE RefreshSprite so flashing crosses actually blink off at render time
+        tg.wanted.forceDropWantedLevel(true);
+        hud.reset();
+        tg.wanted.setLevel(2, false, false);
+        tg.onTakeDown(42);
+        for (int f = 0; f < 60 && hud.state() == 3; ++f) {
+            ++tg.frame;
+            tg.gameplayHud.process(tg);
+        }
+        check(hud.state() == 2 && hud.element(1).crossedOut && hud.element(1).cross.flashing,
+              "GameplayHud::process drives flying cross to completion and starts elem[1] flashing");
+        bool sawCrossBlinkOff = false;
+        for (int f = 0; f < 8; ++f) {
+            ++tg.frame;
+            tg.gameplayHud.process(tg);
+            if (!hud.element(1).cross.shown) sawCrossBlinkOff = true;
+        }
+        check(sawCrossBlinkOff, "GameplayHud::process refreshes sprites after Show so crossed-out icon actually blinks off");
+
+        // Rapid back-to-back takedowns queue in delayedVehicles_ and drain in order
+        tg.wanted.setLevel(3, false, false);
+        check(hud.state() == 2 && hud.totalElements() == 3 && hud.remaining() == 3,
+              "3 stars shows 3 takedown car icons");
+        tg.onTakeDown(42);
+        tg.onTakeDown(43);
+        tg.onTakeDown(44);
+        check(hud.state() == 3 && hud.delayedCount() == 3 && !hud.isNewTakeDownOnVehicleStack(),
+              "3 rapid takedowns at 3 stars start flying first and queue 2 vehicles + 1 StartNewTakedown sentinel");
+        for (int f = 0; f < 220 && hud.state() != 2; ++f) {
+            hud.processAfterMiniHud(tg.wanted, 764.f, 1024, proj, nullptr);
+            hud.refreshSprites();
+        }
+        check(hud.state() == 2 && hud.totalElements() == 2 && hud.remaining() == 2 && hud.delayedCount() == 0,
+              "draining all 3 rapid takedowns finishes the 3-star row and starts the queued 2-star row");
+
+        // cWantedManager::RegisterCrime at level 1 when !isTakeDownHudDisplayingCars() restarts takedown HUD
+        tg.wanted.forceDropWantedLevel(true);
+        hud.reset();
+        tg.wanted.setLevel(1, false, false);
+        hud.clearAndHide();
+        check(!hud.isTakeDownHudDisplayingCars(), "ClearAndHide leaves takedown HUD not displaying cars");
+        tg.wanted.registerCrime(WantedManager::HitPed, 10);
+        check(hud.state() == 2 && hud.totalElements() == 1 && hud.remaining() == 1,
+              "RegisterCrime at level 1 restarts takedown HUD when not displaying cars");
+
+        // Dropping wanted level to 0 clears and hides the HUD
+        tg.wanted.forceDropWantedLevel(true);
+        hud.processAfterMiniHud(tg.wanted, 764.f, 1024, proj, nullptr);
+        check(hud.state() == 1 && hud.totalElements() == 0,
+              "clearing wanted level clears and hides the takedown HUD");
+
+        // OffScreen vs Missing during the 19-frame hold: an alive behind-camera vehicle keeps holding (animTimer_ + 1),
+        // while a Missing vehicle ends the hold immediately (animTimer_ = 0x12 -> 0x13).
+        tg.wanted.forceDropWantedLevel(true);
+        hud.reset();
+        tg.wanted.setLevel(2, false, false);
+        tg.onTakeDown(45);   // OffScreen
+        hud.processAfterMiniHud(tg.wanted, 764.f, 1024, proj, nullptr);   // spawn (scale 0x3000)
+        for (int f = 0; f < 21; ++f)                                       // shrink 0x3000 -> 0x2000
+            hud.processAfterMiniHud(tg.wanted, 764.f, 1024, proj, nullptr);
+        check(hud.state() == 3 && hud.flyCross().scale == 0x2000 && hud.animTimer() == 0,
+              "after shrink, OffScreen vehicle enters hold with animTimer == 0");
+        hud.processAfterMiniHud(tg.wanted, 764.f, 1024, proj, nullptr);   // first hold frame
+        check(hud.animTimer() == 1,
+              "OffScreen vehicle during hold increments animTimer by 1 without cutting hold short");
+        // Missing vehicle cuts the hold short immediately on the first hold frame (0x12 -> 0x13)
+        tg.wanted.forceDropWantedLevel(true);
+        hud.reset();
+        tg.wanted.setLevel(2, false, false);
+        tg.onTakeDown(999);   // Missing
+        hud.processAfterMiniHud(tg.wanted, 764.f, 1024, proj, nullptr);
+        for (int f = 0; f < 21; ++f)
+            hud.processAfterMiniHud(tg.wanted, 764.f, 1024, proj, nullptr);
+        hud.processAfterMiniHud(tg.wanted, 764.f, 1024, proj, nullptr);
+        check(hud.animTimer() == 0x13,
+              "Missing vehicle during hold sets animTimer to 0x12 (+1 -> 0x13) to start flight immediately");
+
+        // Exercise projectTakedownVehicle through GameplayHud::process with a real behind-camera car in tg.cars
+        tg.wanted.forceDropWantedLevel(true);
+        hud.reset();
+        tg.cars.clear();
+        tg.wanted.setLevel(2, false, false);
+        {
+            const int32_t eye[3] = {0, 30 * 4096, 4096};
+            tg.view.set(eye, 0, 0, 640, 480);   // looking north (+Y), so car at (0, 0, 0) is behind camera
+            Vehicle behind = car(0, 0);
+            behind.uid = 777;
+            tg.cars.push_back(behind);
+            tg.onTakeDown(777);
+            ++tg.frame;
+            tg.gameplayHud.process(tg);   // spawn
+            for (int f = 0; f < 21; ++f) {
+                ++tg.frame;
+                tg.gameplayHud.process(tg);
+            }
+            ++tg.frame;
+            tg.gameplayHud.process(tg);   // first hold frame with behind-camera vehicle
+            check(hud.animTimer() == 1,
+                  "GameplayHud::process treats a behind-camera car in g.cars as OffScreen, not Missing");
+            tg.cars.clear();              // now remove the car -> Missing
+            ++tg.frame;
+            tg.gameplayHud.process(tg);   // second hold frame with missing vehicle
+            check(hud.animTimer() == 0x13,
+                  "GameplayHud::process cuts hold short once the car is removed from g.cars");
+        }
+        std::filesystem::remove_all(hudDir);
+    }
+
     std::fprintf(stderr, failures ? "takedown test: %d failures\n" : "takedown test ok\n", failures);
     SDL_Quit();
     return failures ? 1 : 0;

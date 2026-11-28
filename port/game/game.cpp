@@ -134,6 +134,8 @@ bool Game::init(const std::string& data, const std::string& mods) {
         fprintf(stderr, "shard_tables.bin missing or invalid: death fades to black (run scripts/setup_game.py)\n");
     if (!wanted.init(dataDir))
         fprintf(stderr, "wanted_tables.bin missing or invalid: no wanted level (run scripts/setup_game.py)\n");
+    wanted.setTakedownListener(&gameplayHud.takedownHud());
+    gameplayHud.takedownHud().reset();
     if (!markers.load(dataDir)) fprintf(stderr, "marker_tables.bin missing or invalid: markers are white (run scripts/setup_game.py)\n");
     if (!garages.load(dataDir)) fprintf(stderr, "garages.dat missing: no garages\n");
     if (!scriptGarages.load(dataDir,garages) || !safehouses.initializeGarageLocks(*this))
@@ -1022,14 +1024,15 @@ bool Game::signalPossibleTakeDown(Vehicle& car, bool force) {
     if (car.takenDown || !car.takeDownTimer || unseen) return false;
     if (!wanted.level()) return false;
     car.setTakenDown(true);
-    onTakeDown();
+    onTakeDown(car.uid);
     return true;
 }
 
-// cPlayer::OnTakeDown: the wanted level's OnTakeDown (the car is not IsFakedForPursuitPurposes: see above)
-// Not ported: cMiniHud::OnTakedown (the takedown HUD of the car)
+// cPlayer::OnTakeDown: cMiniHud::OnTakedown(car) before cWantedManager::OnTakeDown (the car is not
+// IsFakedForPursuitPurposes: see above)
 // Not ported: +0x123C = gGameFrameCounter (nothing the port has reads it), the script processes' takedown events
-void Game::onTakeDown() {
+void Game::onTakeDown(uint32_t vehicleUid) {
+    gameplayHud.onTakedown(vehicleUid);
     wanted.onTakeDown();
 }
 
