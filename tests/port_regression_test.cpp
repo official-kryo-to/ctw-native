@@ -603,8 +603,8 @@ struct CollisionTestAccess {
         check(state.blockedFrames() == 5 && camera[0] == x-10*4096,
               "brief occlusion does not teleport the camera before six blocked frames");
         state.count(target,vertical,true,&col); state.recover(target,camera,&col);
-        check(camera[0] > x+4096 && camera[1] == y && camera[2] == 28*4096,
-              "sustained roof occlusion escapes the nearest edge while preserving camera height");
+        check(camera[0] > x+4096 && camera[1] == y && camera[2] == 28*4096+0x28,
+              "sustained roof occlusion escapes the nearest edge and stores the original raised camera height");
         state.count(target,camera,true,&col);
         check(!state.blockedFrames(), "a recovered clear view resets the consecutive obstruction counter");
         state.reset(6); camera[0] = x-25*4096;
@@ -616,6 +616,20 @@ struct CollisionTestAccess {
         boxes.push_back({target[0],y,45*4096,4096,4096,4096,0,0});
         state.recover(target,camera,&col);
         check(camera[0] == x-25*4096, "overhead obstruction prevents unsafe camera recentering");
+        {
+            boxes.clear(); boxes.push_back({x,y,6*4096,4*4096,8*4096,2048,0,0});
+            const int32_t below[3] = {x,y,0};
+            int32_t escaping[3] = {x-10*4096,y,28*4096};
+            const int32_t escapedX = x+4*4096+0x14CD+0x28;
+            state.reset(6); state.recover(below,escaping,&col);
+            check(escaping[0] == escapedX && escaping[1] == y && escaping[2] == 28*4096+0x28,
+                  "roof recovery tests both side routes horizontally at target height before committing the raised camera pose");
+            boxes.push_back({escapedX,y,15*4096,4096,4096,2048,0,0});
+            escaping[0] = x-10*4096; escaping[1] = y; escaping[2] = 28*4096;
+            state.recover(below,escaping,&col);
+            check(escaping[0] == x-10*4096 && escaping[1] == y && escaping[2] == 28*4096,
+                  "a blocked vertical clearance probe rejects the escape without partially changing camera position");
+        }
         boxes.clear(); boxes.push_back({x,y,6*4096,4096,4096,4096,0,2});
         Collision::LineHit hit;
         const int32_t a[3] = {x,y,0}, b[3] = {x,y,20*4096};
