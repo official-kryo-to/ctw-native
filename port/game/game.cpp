@@ -1073,25 +1073,27 @@ void Game::processVehicleDeaths() {
         if (!car.justDied) continue;
         car.justDied = false;
         if (multiplayerWorld.client()) continue; // host health/destruction and explosion event own the outcome
-        car.explosionDebris(carModel(car.infoId));
+        if (!car.diedInWater) car.explosionDebris(carModel(car.infoId));
         peds.releaseOccupants(*this,car,true);
         Plugins_EmitEvent(CTW_EVENT_VEHICLE_DESTROYED, car.uid, car.infoId);
-        // cVehicle::Damage: vehicles 7, 15 and 53 blow up as a type-6 cExplosionBigVehicle, the rest as an
-        // ordinary type-4 generic explosion
-        bool queued;
-        if (car.infoId == 7 || car.infoId == 15 || car.infoId == 53) {
-            const int32_t still[3] = {0, 0, 0};
-            queued = addBigExplosion(car.pos, 6, 0x1000, still);
-        } else {
-            Explosion explosion{{car.pos[0],car.pos[1],car.pos[2]},3};
-            queued = queueExplosion(explosion);
-            if (queued) shakeNearExplosion(car.pos);
+        // cVehicle::Damage: type 14 (drowning in water) skips CreateDebris and AddExplosion. Otherwise vehicles 7, 15
+        // and 53 blow up as a type-6 cExplosionBigVehicle, the rest as an ordinary type-4 generic explosion.
+        if (!car.diedInWater) {
+            bool queued;
+            if (car.infoId == 7 || car.infoId == 15 || car.infoId == 53) {
+                const int32_t still[3] = {0, 0, 0};
+                queued = addBigExplosion(car.pos, 6, 0x1000, still);
+            } else {
+                Explosion explosion{{car.pos[0],car.pos[1],car.pos[2]},3};
+                queued = queueExplosion(explosion);
+                if (queued) shakeNearExplosion(car.pos);
+            }
+            // the culprit is the car's LastDamagedBy: when that is the player, AddExplosion registers the explosion as
+            // a crime (RegisterExplosionAsCrime for the generic blast, RegisterCrime(11) for the big one). A car he
+            // drives counts as him.
+            if (queued && (car.lastDamagedBy == kPlayerOnFoot || (playerCar >= 0 && car.lastDamagedBy == cars[playerCar].uid)))
+                wanted.registerCrime(WantedManager::Explosion, frame);
         }
-        // the culprit is the car's LastDamagedBy: when that is the player, AddExplosion registers the explosion as
-        // a crime (RegisterExplosionAsCrime for the generic blast, RegisterCrime(11) for the big one). A car he
-        // drives counts as him.
-        if (queued && (car.lastDamagedBy == kPlayerOnFoot || (playerCar >= 0 && car.lastDamagedBy == cars[playerCar].uid)))
-            wanted.registerCrime(WantedManager::Explosion, frame);
         if (playerCar >= 0 && &car == &cars[playerCar]) killInVehicle(car);
     }
     // Blast callbacks can smash explosive props and append to this queue. Copy the firing entry and defer
@@ -1750,10 +1752,25 @@ void Game::tick() {
             return;
         }
         if (!multiplayerWorld.client()) traffic.update(*this);
-        {   // cWheeledVehicle::Act's car on its side can signal a takedown
+        {   // cWheeledVehicle::Act's car on its side and cVehicle::OnEnteringWater can signal a takedown
             const TakeDownSignal takeDowns(&Game::signalTakeDownHook, this);
-            for (int i = 0; i < (int)cars.size(); ++i) if (multiplayerWorld.simulatesVehicle(*this, i))
+            for (int i = 0; i < (int)cars.size(); ++i) if (multiplayerWorld.simulatesVehicle(*this, i)) {
                 cars[i].act(i == playerCar ? dc : carControls(cars[i]), i == playerCar && playerSeat == 0, &collision);
+                if (cars[i].waterSplashed) {
+                    cars[i].waterSplashed = false;
+                    addWaterSplash(cars[i].pos, 8, cars[i].vel, cars[i].mass());
+                }
+                if (cars[i].waterKillPending) {
+                    cars[i].waterKillPending = false;
+                    if (!multiplayerWorld.client()) {
+                        DamageTarget onCar;
+                        onCar.car = &cars[i];
+                        DamageInfo info = DamageInfo::from(DamageInfo::CarSource, cars[i].uid, 1000, 14);
+                        info.weaponType = 0x1D;
+                        Damage(*this, onCar, info);
+                    }
+                }
+            }
         }
         peds.update(*this);
         {
@@ -1892,10 +1909,25 @@ void Game::tick() {
     else if (player.reacting() && player.actReaction(&pedSprites,Pedestrians::vehicleAbove(*this,player)))
         TheSound().pedThrownBack(player.pos);   // cAnimation::HandleFrameResets
     if (!multiplayerWorld.client()) traffic.update(*this);
-    {   // cWheeledVehicle::Act's car on its side can signal a takedown
+    {   // cWheeledVehicle::Act's car on its side and cVehicle::OnEnteringWater can signal a takedown
         const TakeDownSignal takeDowns(&Game::signalTakeDownHook, this);
-        for (int i = 0; i < (int)cars.size(); ++i) if (multiplayerWorld.simulatesVehicle(*this, i))
+        for (int i = 0; i < (int)cars.size(); ++i) if (multiplayerWorld.simulatesVehicle(*this, i)) {
             cars[i].act(carControls(cars[i]), false, &collision);
+            if (cars[i].waterSplashed) {
+                cars[i].waterSplashed = false;
+                addWaterSplash(cars[i].pos, 8, cars[i].vel, cars[i].mass());
+            }
+            if (cars[i].waterKillPending) {
+                cars[i].waterKillPending = false;
+                if (!multiplayerWorld.client()) {
+                    DamageTarget onCar;
+                    onCar.car = &cars[i];
+                    DamageInfo info = DamageInfo::from(DamageInfo::CarSource, cars[i].uid, 1000, 14);
+                    info.weaponType = 0x1D;
+                    Damage(*this, onCar, info);
+                }
+            }
+        }
     }
     const bool wasDead = player.dead;
     peds.update(*this);

@@ -43,7 +43,7 @@ public:
     bool init(const std::string& dataDir);
     bool ok() const { return !world_.empty(); }
 
-    struct Ground { float z; int surface; float normal[3]; };   // surface: 0 = solid, 2 = water (CCollision)
+    struct Ground { float z; int surface; float normal[3]; bool lake = false; };   // surface: 0 = solid, 2 = water; lake: sCollisionRecord +0x30
     // CCollision::GetGround: highest surface at (x, y) that is not more than 0.5 above z.
     Ground ground(float x, float y, float z);
 

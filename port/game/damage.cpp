@@ -437,6 +437,7 @@ void damageCar(Game& g, Vehicle& car, const DamageInfo& info) {
     // 0x23..0x27: the port's explosions carry no source.)
     const bool direct = src.player && type <= 12 && ((0x1C87u >> type) & 1);
     if (car.damageForTakeDown(amount, ownerIsPlayer && !direct, direct, type)) g.signalPossibleTakeDown(car, false);
+    if (type == 14 && car.dead()) car.diedInWater = true;   // cVehicle::Damage: type 14 skips debris and explosion
     hitEffects(g, car, type, src);
     // the driver's reaction (GetReaction), for the sources the port's reaction code knows: the player and vehicles
     if (src.player || src.car) g.vehicleReaction(car, type, (int)info.damage, sourceCar, src.pos);

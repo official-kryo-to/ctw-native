@@ -585,6 +585,84 @@ int main() {
         std::filesystem::remove_all(hudDir);
     }
 
+    // cWheeledVehicle::IsCarInWater, cEntity::SetInWater, cVehicle::OnEnteringWater, cVehicle::SetHealth,
+    // cWheeledVehicle::UpdateIsInWater and type-14 non-explosive water death
+    {
+        VehicleInfo heavy{};
+        heavy.raw[0x51] = 0x10;   // mass 0x1000
+        const int32_t seaPos[3] = {0, 0, -8 * 4096};
+        Vehicle v;
+        v.init(heavy, 0, seaPos, 0, 0);
+        v.hx = 4096; v.hy = 8192; v.hz = 2048;
+
+        int32_t waterZ = 1234;
+        // Sea (isLake = false -> -7.5 = 0xFFFF8800), ground below water (-10.0)
+        check(v.isCarInWater(waterZ, -10 * 4096, false) && waterZ == (int32_t)0xFFFF8800,
+              "IsCarInWater detects a car submerged in the sea (-7.5)");
+        // Bridge above sea (groundZ = 0 > -7.5): not in water
+        check(!v.isCarInWater(waterZ, 0, false) && waterZ == (int32_t)0xFFFF8800,
+              "IsCarInWater rejects a car when groundZ is above waterZ (bridge)");
+        // Lake (isLake = true -> -2.5 = 0xFFFFD800) at z = -3.0
+        v.pos[2] = -3 * 4096;
+        check(v.isCarInWater(waterZ, -4 * 4096, true) && waterZ == (int32_t)0xFFFFD800,
+              "IsCarInWater detects a car submerged in a lake (-2.5)");
+        // Above lake surface (z = 0, bottom = -0.5 > -2.5 - 0.3): not in water
+        v.pos[2] = 0;
+        check(!v.isCarInWater(waterZ, -4 * 4096, true),
+              "IsCarInWater returns false when all bbox vertices are above waterZ - 0x4CC");
+
+        // cEntity::SetInWater -> cVehicle::OnEnteringWater -> SignalPossibleTakeDown(false) once per entry
+        const TakeDownSignal hook(&countSignal, nullptr);
+        signals = 0;
+        v.setInWater(true);
+        check(v.inWater && signals == 1, "entering water signals Takedown by water");
+        v.setInWater(true);
+        check(signals == 1, "staying in water does not re-signal");
+        v.setInWater(false);
+        check(!v.inWater && signals == 1, "leaving water clears inWater without signalling");
+
+        // cVehicle::SetHealth(0x4F, true) caps health at 79 and shifts takeDownHealth by (79 - prev)
+        v.stampTakeDownInfo();   // takeDownHealth = 255
+        v.setHealth(0x4F, true);
+        check(v.health() == 0x4F && v.takeDownHealth == 0x4F,
+              "SetHealth(0x4F, true) sets health to 79 and shifts takeDownHealth accordingly");
+
+        // cWheeledVehicle::UpdateIsInWater: buoyancy, drag, siren off and 601-frame drowning timer
+        v.pos[2] = -4 * 4096;   // bottomZ = -4.5, refZ = -4.0, depth = -4.0 - (-2.5) = -1.5 -> submerged = 0x800 > 0x666
+        v.vel[0] = 10 * 4096; v.vel[1] = 0; v.vel[2] = 0;
+        v.angVel[2] = 4096;
+        v.siren = true;
+        v.updateIsInWater((int32_t)0xFFFFD800);
+        check(!v.siren && v.waterTimer() == 1 && !v.waterKillPending,
+              "UpdateIsInWater turns off siren and starts waterTimer when submerged > 0x666");
+        check(v.vel[0] < 10 * 4096 && v.angVel[2] < 4096,
+              "UpdateIsInWater damps linear and angular velocity");
+        // Shallow water (submerged <= 0x666) resets waterTimer
+        v.pos[2] = -2 * 4096;   // bottomZ = -2.5, refZ = -2.0, depth = +0.5 -> submerged = 0
+        v.updateIsInWater((int32_t)0xFFFFD800);
+        check(v.waterTimer() == 0, "UpdateIsInWater resets waterTimer when submerged <= 0x666");
+        // Deep water for 601 frames triggers waterKillPending
+        v.pos[2] = -4 * 4096;
+        for (int f = 0; f < 0x258; ++f) v.updateIsInWater((int32_t)0xFFFFD800);
+        check(v.waterTimer() == 0x258 && !v.waterKillPending, "600 frames submerged does not yet kill the car");
+        v.updateIsInWater((int32_t)0xFFFFD800);
+        check(v.waterTimer() == 0x259 && v.waterKillPending, "601st frame (0x259) sets waterKillPending");
+
+        // Type-14 water death sets diedInWater = true (cVehicle::Damage skips debris and explosion)
+        // (After 601 frames in water, the 90-frame takedown stamp has long since expired.)
+        g.cars.clear();
+        v.takeDownTimer = 0;
+        g.cars.push_back(v);
+        g.cars[0].uid = 808;
+        DamageTarget onCar;
+        onCar.car = &g.cars[0];
+        DamageInfo drown = DamageInfo::from(DamageInfo::CarSource, 808, 1000, 14);
+        drown.weaponType = 0x1D;
+        Damage(g, onCar, drown);
+        check(g.cars[0].dead() && g.cars[0].diedInWater,
+              "type-14 drowning kills the vehicle with diedInWater set to skip explosion");
+    }
+
     std::fprintf(stderr, failures ? "takedown test: %d failures\n" : "takedown test ok\n", failures);
     SDL_Quit();
     return failures ? 1 : 0;

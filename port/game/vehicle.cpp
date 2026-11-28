@@ -211,6 +211,11 @@ void Vehicle::init(const VehicleInfo& info, int id, const int32_t p[3], int16_t 
     physics_ = false;
     simple_ = false;
     gear_ = 1;
+    inWater = false;
+    waterSplashed = false;
+    waterKillPending = false;
+    diedInWater = false;
+    waterTimer_ = 0;
 }
 
 void Vehicle::placeUpright(const int32_t p[3], int16_t h) {
@@ -606,7 +611,94 @@ void Vehicle::riderRenderBasis(float out[9]) const {
     }
 }
 
-void Vehicle::updatePhysics(Collision* col, const Controls& y) {   // cWheeledVehicle::UpdatePhysics (on land)
+bool Vehicle::isCarInWater(int32_t& waterZ, int32_t groundZ, bool isLake) const {   // cWheeledVehicle::IsCarInWater
+    if (simple_) {
+        waterZ = 0;
+        return false;
+    }
+    waterZ = isLake ? (int32_t)0xFFFFD800 : (int32_t)0xFFFF8800;   // -2.5 lake, -7.5 sea
+    int32_t verts[8][3];
+    bboxVerts(verts);
+    const int32_t threshold = waterZ - 0x4CC;
+    bool anyBelow = false;
+    for (int i = 0; i < 8; ++i) {
+        if (verts[i][2] < threshold) { anyBelow = true; break; }
+    }
+    return anyBelow && waterZ >= groundZ;
+}
+
+bool Vehicle::isCarInWater(int32_t& waterZ, Collision* col) const {
+    if (simple_ || !col || !col->ok()) {
+        waterZ = 0;
+        return false;
+    }
+    const Collision::Ground g = col->ground(pos[0] / 4096.f, pos[1] / 4096.f, pos[2] / 4096.f);
+    return isCarInWater(waterZ, (int32_t)std::lround(g.z * 4096.f), g.lake);
+}
+
+void Vehicle::onEnteringWater() {   // cVehicle::OnEnteringWater
+    // Not ported: cVehicleModelInstance::SetAlpha(0x1F, true, ...) (vehicle alpha fade is not in the renderer)
+    if (signalTakeDown) signalTakeDown(*this, false, signalTakeDownContext);
+}
+
+void Vehicle::setInWater(bool on) {   // cEntity::SetInWater
+    // Not ported: cEventManager::Event water-entry/exit script callback lists (+0x80 +0x20/+0x24)
+    const bool prev = inWater;
+    inWater = on;
+    if (on && !prev) onEnteringWater();
+}
+
+void Vehicle::updateIsInWater(int32_t waterZ) {   // cWheeledVehicle::UpdateIsInWater
+    const int32_t bottomZ = pos[2] - hz;
+    setToSimple(false);
+    const int32_t refZ = bottomZ + 0x800;
+    const int32_t depth = refZ - waterZ;
+    int32_t submerged = (int32_t)(((int64_t)depth * -0x800LL) >> 12);
+    if (submerged < 0) submerged = 0;
+    else if (submerged > 0x800) submerged = 0x800;
+    // Buoyancy force: (-GravityVector * submerged >> 12) * mass >> 12 applied at world CG
+    const int32_t gTerm = (int32_t)(((int64_t)(-kGravityZ) * submerged) >> 12);
+    const int32_t bf[3] = {0, 0, (int32_t)(((int64_t)gTerm * mass_) >> 12)};
+    int32_t cg[3];
+    worldCG(cg);
+    applyWorldForce(cg, bf, 1);
+    // Water drag: clamp(1.0 + (refZ - waterZ) * 0.1, 0.2, 1.0)
+    int32_t drag = (int32_t)((0x1000000LL + (int64_t)depth * 0x199LL) >> 12);
+    if (drag < 0x333) drag = 0x333;
+    else if (drag > 0x1000) drag = 0x1000;
+    for (int k = 0; k < 3; ++k) {
+        vel[k] = (int32_t)(((int64_t)drag * vel[k]) >> 12);
+        angVel[k] = (int32_t)(((int64_t)drag * angVel[k]) >> 12);
+    }
+    if ((uint32_t)submerged > 0x666u) {
+        siren = false;   // +0x98A
+        ++waterTimer_;
+        if (waterTimer_ >= 0x259) waterKillPending = true;
+    } else {
+        waterTimer_ = 0;
+    }
+}
+
+void Vehicle::updatePhysics(Collision* col, const Controls& y) {   // cWheeledVehicle::UpdatePhysics
+    int32_t waterZ = 0;
+    if (isCarInWater(waterZ, col)) {
+        if (!inWater) {
+            waterSplashed = true;
+            engineOn = false;   // +0x9FF
+        }
+        setInWater(true);
+        if (health_ != 0) setHealth(0x4F, true);
+        updateSteering();
+        updateEngine();
+        updateTyres(col);
+        burnoutPower_ = 0;
+        burnout_ = 0;
+        calcForces();
+        handleSettling(col);
+        updateIsInWater(waterZ);
+        return;
+    }
+    setInWater(false);
     updateSteering();
     if (y.alignToMotion &&
         (int64_t)vel[0] * vel[0] + (int64_t)vel[1] * vel[1] + (int64_t)vel[2] * vel[2] >= 0x190000001LL) {
@@ -1907,6 +1999,28 @@ bool Vehicle::takeDownHealthDamage(uint32_t amount, bool counts, bool direct, in
     return counts;
 }
 
+void Vehicle::setHealth(unsigned health, bool adjustTakeDown) {   // cVehicle::SetHealth
+    const uint8_t prev = health_;
+    const uint8_t next = (uint8_t)(health < 0xFFu ? health : 0xFFu);
+    health_ = next;
+    if (adjustTakeDown && takeDownTimer) {
+        int v = (int)takeDownHealth + ((int)next - (int)prev);
+        if (v < 0) v = 0;
+        else if (v > 0xFF) v = 0xFF;
+        takeDownHealth = (uint8_t)v;
+    }
+    if (next == 0xFF) flapBits_ &= ~0x1Fu;   // cVehicle::SetFlap(0..4, false)
+    if (next >= 0x1F) {
+        burnTimer_ = 0x1E0;
+        if (next >= 0xBF && smoke_) {
+            TheParticles().remove(smoke_);
+            smoke_ = nullptr;
+        }
+    } else if (next == 0 && !playerDriving_) {
+        setDead();
+    }
+}
+
 void Vehicle::setHealthBelowSmoke(unsigned health) {
     health_ = (uint8_t)std::min(health, 0xBEu);
     if (health_ >= 0x1F) burnTimer_ = 0x1E0;
@@ -1933,6 +2047,8 @@ bool Vehicle::repair() {
     for (Door& d : doors_) d = Door{};
     std::fill(std::begin(pendingDebris_),std::end(pendingDebris_),0);
     flapBits_ = doorOpenBits_ = 0;
+    waterTimer_ = 0;
+    waterSplashed = waterKillPending = diedInWater = false;
     releaseEffects();
     return true;
 }

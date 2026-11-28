@@ -99,6 +99,7 @@ public:
     // takedown bookkeeping (takeDownHealthDamage). True when it signals a takedown.
     bool damageForTakeDown(uint32_t amount, bool counts, bool direct, int type);
     void loseHealth(int amount);                  // ... its health (the player's car only ever catches fire)
+    void setHealth(unsigned health, bool adjustTakeDown);   // cVehicle::SetHealth
     // SetHealth(health, false) below full health: at 31 or more the burn timer restarts (190 or more would also
     // release the smoke, 255 close the flaps and 0 kill the vehicle; no caller needs those yet)
     void setHealthBelowSmoke(unsigned health);
@@ -126,6 +127,15 @@ public:
     void processDebris(const Model* model);
     void explosionDebris(const Model* model);
     bool justDied = false;
+    bool inWater = false;                         // cEntity +0x64 bit 1 (cEntity::SetInWater)
+    bool waterSplashed = false;                   // pending type-8 water splash on water entry (cWheeledVehicle::UpdatePhysics)
+    bool waterKillPending = false;                // pending type-14 drowning kill after 601 submerged frames (cWheeledVehicle::UpdateIsInWater)
+    bool diedInWater = false;                     // cVehicle::Damage type 14 skips debris and explosion
+    int16_t waterTimer() const { return waterTimer_; }   // cWheeledVehicle +0xB4C
+    bool isCarInWater(int32_t& waterZ, Collision* col) const;   // cWheeledVehicle::IsCarInWater
+    bool isCarInWater(int32_t& waterZ, int32_t groundZ, bool isLake) const;
+    void setInWater(bool on);                     // cEntity::SetInWater
+    void updateIsInWater(int32_t waterZ);         // cWheeledVehicle::UpdateIsInWater
     void releaseEffects();
     // what the sound code reads (CTyre +0x50 burst / +0x52 wheel spin / +0x53 on the ground, CEngine rpm, the
     // driver's gas input, the last acceleration)
@@ -412,6 +422,8 @@ private:
     int numSeats_ = 1;                             // info +0x10C
     void updateDoors(uint32_t mask = 31);
     uint32_t localDoors_ = 0; // locally initiated enter/exit animations retain ownership through closing
+    int16_t waterTimer_ = 0;                      // cWheeledVehicle +0xB4C (submerged frames until type-14 kill at 0x259)
+    void onEnteringWater();                       // cVehicle::OnEnteringWater
     void setDoorClosed(int seat);
     friend struct VehicleTestAccess;
     friend class PropDynamics;
