@@ -316,8 +316,12 @@ bool WantedManager::process(uint32_t frame, const int32_t pos[3], bool inVehicle
             if (state_ != 1) { decayMode_ = 3; state_ = 1; }
         }
     }
-    // road blocks and stinger traps at three stars and more, every 128 frames while driving (not ported: the roll)
-    if (inVehicle && state_ != 2 && level_ >= 3 && level_ <= 7 && (frame & 127) == 127) Rand32Critical(100);
+    // cWantedManager::Process: road blocks and stinger traps at three stars and more, every 128 frames while driving
+    if (inVehicle && state_ != 2 && level_ >= 3 && level_ <= 7 && (frame & 127) == 127) {
+        const uint32_t roll = Rand32Critical(100);
+        if (roll < tables_.levels[level_].roadBlock) roadBlockPending_ = true;
+        // Not ported: else if (roll < tables_.levels[level_].stinger) gRoadBlocks.AddStingerTrap(player)
+    }
     const bool result = changed_ || prev != (state_ == 2 ? 0 : level_);
     changed_ = false;
     return result;

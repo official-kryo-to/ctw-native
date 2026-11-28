@@ -85,6 +85,7 @@ public:
     }
     uint32_t rating() const { return rating_; }
     int takeDowns() const { return takeDowns_; }
+    bool takeRoadBlockRequest() { const bool r = roadBlockPending_; roadBlockPending_ = false; return r; }
     const WantedTables& tables() const { return tables_; }
 
 private:
@@ -116,5 +117,6 @@ private:
     // port has no cPlayer constructor to clear them).
     uint16_t chaseMinutes_ = 0, sixStarChaseMinutes_ = 0;
     int lastLevel_ = 0;              // cPlayer +0x1248: the level at the last cPlayer::Process
+    bool roadBlockPending_ = false;  // cWantedManager::Process rolled a road block on this frame
     TakedownListener* takedownListener_ = nullptr;
 };

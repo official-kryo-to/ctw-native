@@ -434,6 +434,21 @@ void Pedestrians::spawn(Game& g, int type, const Traffic::ZoneInfo& z) {
     peds.push_back(std::move(p));
 }
 
+uint32_t Pedestrians::spawnRoadBlockCop(Game& g, const int32_t pos[3], int16_t heading) {
+    // cRoadBlocks::CreateCop: CreateRandomPed(10, 0), SetForward, GiveWeapon(5, -1, false), SetPos
+    const uint32_t t = g.world.timeCycle().time();
+    const Traffic::ZoneInfo& z = g.traffic.zoneOrDefault(pos[0], pos[1], t - 0x14000u < 0xFFFF3000u);
+    Ped p;
+    if (!appearance(g, p, 10, z, 0)) return 0;
+    std::copy(pos, pos + 3, p.body.pos);
+    p.body.placeOnGround(&g.collision);
+    p.body.setHeading(heading);
+    giveWeapon(p, 5, -1, false);
+    const uint32_t id = p.uid;
+    peds.push_back(std::move(p));
+    return id;
+}
+
 bool Pedestrians::appearance(Game& g, Ped& p, int type, const Traffic::ZoneInfo& z, int subtype) {
     p.uid = nextUid_++;
     p.type = type;

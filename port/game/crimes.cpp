@@ -5,6 +5,7 @@
 // cVehicle::HandlePlayerCrime, cNewGetInVehicle::HandleJackCrime, the cop part of cVehicle::ProcessAlways and the
 // player's call of cWantedManager::Process.
 #include "game.h"
+#include "roadblocks.h"
 
 namespace {
 bool isCopCar(const Game& g, const Vehicle& car) {   // its driver is a cop (cVehicle::GetDriverPedType == 10)
@@ -27,6 +28,7 @@ void Game::updateWanted() {
         if (!car.dead() && onScreen && isCopCar(*this, car)) wanted.setCopInView(frame, at, car.pursuing);
     }
     wanted.process(frame, at, playerCar >= 0);   // cPlayer::Process -> cWantedManager::Process
+    if (wanted.takeRoadBlockRequest()) RoadBlocks_Add(*this);   // cWantedManager::Process -> cRoadBlocks::AddRoadBlock
     wanted.recordLongestChase(stats);            // cPlayer::Process -> cPlayer::CalcLongestPoliceChaseStat (inline there)
 }
 

@@ -274,6 +274,8 @@ public:
     // The script's Ped (kena01 and the other missions): WorldImpl::CreatePed(type, player), Ped::SetMale / SetColour,
     // Ped::WarpIntoVehicle, Ped::SetExitVehicle, Ped::SetGoTo and Ped::SetWalking. uid 0: no ped.
     uint32_t createMissionPed(Game& g, int type, const int32_t pos[3]);
+    // cRoadBlocks::CreateCop: spawns a type-10 subtype-0 cop at pos facing heading, armed with a pistol (5, -1)
+    uint32_t spawnRoadBlockCop(Game& g, const int32_t pos[3], int16_t heading);
     void setMale(Ped& p, bool male);                        // cPed::SetMale
     void setColour(Ped& p, int upper, int legs);            // cPed::SetColour(ePedPal, ePedPal, true)
     bool warpIntoVehicle(Game& g, Ped& p, Vehicle& car, int seat);   // Ped::WarpIntoVehicle(vehicle, seat, false)
