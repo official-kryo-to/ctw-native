@@ -215,12 +215,12 @@ static void queues() {
     GameTestAccess::blast(props);
     for (int i=0;i<3;++i) GameTestAccess::process(props);
     check(props.propDynamics.looseCount() == 32 && PropDynamicsTestAccess::moving(props) &&
-          GameTestAccess::count(props) == 33 && GameTestAccess::waiting(props,32,3),
-          "blast forces smash explosive props and queue growth preserves all deferred newborn explosions");
+          GameTestAccess::count(props) == 20 && GameTestAccess::waiting(props,19,3),
+          "blast forces smash explosive props and queue growth preserves deferred newborn explosions up to the 20-slot Explosion pool");
     for (int i=0;i<2;++i) GameTestAccess::process(props);
-    check(GameTestAccess::waiting(props,32,1), "new prop blasts receive their own full three-call delay");
+    check(GameTestAccess::waiting(props,19,1), "new prop blasts receive their own full three-call delay");
     GameTestAccess::process(props);
-    check(GameTestAccess::count(props) == 33 && props.propDynamics.looseCount() == 32,
+    check(GameTestAccess::count(props) == 20 && props.propDynamics.looseCount() == 32,
           "secondary prop blasts do not repeatedly smash or duplicate their broken owners");
 }
 
