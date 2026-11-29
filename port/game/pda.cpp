@@ -4,6 +4,7 @@
 #include "pda.h"
 
 #include "hud.h"
+#include "guiwnd.h"   // Gui::PlayHudSfx: the PDA's UI sound effects (cAudioManager::PlayHudSfx)
 #include "gfx/spriteset.h"
 #include "gfx/assets.h"      // engine resource/texture loader (loadBody: the DXT phone bezel from game.pak)
 #include "os/datafile.h"
@@ -12,6 +13,7 @@
 #include <glad/gl.h>
 #include <stb_image.h>
 #include <cstdio>
+#include <cmath>
 #include <vector>
 
 namespace pda {
@@ -44,6 +46,23 @@ void drawAlwaysLoadedSprite(const SpriteSet& set, unsigned texture, int texW, in
     glEnd();
     glDisable(GL_TEXTURE_2D);
 }
+
+// A filled circle (the home app-icon discs + pagination dots), rgba floats 0..1.
+void fillDisc(float cx, float cy, float r, float rr, float gg, float bb, float aa) {
+    glDisable(GL_TEXTURE_2D);
+    glColor4f(rr, gg, bb, aa);
+    glBegin(GL_TRIANGLE_FAN);
+    glVertex2f(cx, cy);
+    const int seg = 32;
+    for (int i = 0; i <= seg; ++i) {
+        const float a = (float)i / seg * 6.2831853f;
+        glVertex2f(cx + std::cos(a) * r, cy + std::sin(a) * r);
+    }
+    glEnd();
+}
+
+// Play one PDA UI sound effect (cAudioManager::PlayHudSfx, id + volume), when the host has wired the audio callback.
+void pdaSfx(int id, int vol = 0x7F) { if (Gui::PlayHudSfx) Gui::PlayHudSfx(id, vol); }
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -330,6 +349,7 @@ void Pda::process(int minute, int hour) {
     clockHour_ = hour;
     flashClock(minute, hour);
     updateLoadingOverlay();
+    processHelp();           // step the help overlay's fade (cPdaHelpManager::ProcessTransitions, in effect)
 }
 
 // ---------------------------------------------------------------------------
@@ -404,6 +424,207 @@ bool Pda::loadTheme(const std::string& dataDir) {
 
 void Pda::drawPdaSprite(int index, float x, float y, float scale, float alpha, uint32_t tint) const {
     drawAlwaysLoadedSprite(pdaSheet_, pdaTexture_, pdaTexW_, pdaTexH_, index, x, y, scale, alpha, tint);
+}
+
+// SS_Icons.bin + ss_icons.png: the HOME app-launcher icon atlas (cDesktopEx's cSpriteDataSet("SS_Icons.bin")).
+// Same pipeline as loadTheme: defs through GameFs (ROM.WAD), pixels from the loose png, uploaded as a GL texture.
+bool Pda::loadIcons(const std::string& dataDir) {
+    if (iconTexture_) glDeleteTextures(1, &iconTexture_);
+    iconTexture_ = 0;
+    iconTexW_ = iconTexH_ = 0;
+    iconSheet_ = SpriteSet{};
+
+    GameFs fs;
+    std::vector<uint8_t> defs, png;
+    if (!fs.open(dataDir) || !fs.read("SS_Icons.bin", defs) || !iconSheet_.parse(defs) ||
+        !Data_ReadAll(dataDir + "/ss_icons.png", png)) {
+        iconSheet_ = SpriteSet{};
+        return false;
+    }
+    int channels;
+    unsigned char* pixels = stbi_load_from_memory(png.data(), (int)png.size(), &iconTexW_, &iconTexH_, &channels, 4);
+    if (!pixels) {
+        iconSheet_ = SpriteSet{};
+        iconTexW_ = iconTexH_ = 0;
+        return false;
+    }
+    glGenTextures(1, &iconTexture_);
+    glBindTexture(GL_TEXTURE_2D, iconTexture_);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, iconTexW_, iconTexH_, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    stbi_image_free(pixels);
+    return true;
+}
+
+void Pda::drawIconSprite(int index, float x, float y, float scale, float alpha, uint32_t tint) const {
+    drawAlwaysLoadedSprite(iconSheet_, iconTexture_, iconTexW_, iconTexH_, index, x, y, scale, alpha, tint);
+}
+
+// ---------------------------------------------------------------------------
+// cPdaHelpManager (cPda+0x15a0): the contextual help overlay. See pda.h for the faithfulness note.
+// ---------------------------------------------------------------------------
+
+// SS_PdaHelp.bin + ss_pdahelp.png (the help button glyph, markers and bubble). Same pipeline as loadIcons.
+bool Pda::loadHelp(const std::string& dataDir) {
+    if (helpTexture_) glDeleteTextures(1, &helpTexture_);
+    helpTexture_ = 0;
+    helpTexW_ = helpTexH_ = 0;
+    helpSheet_ = SpriteSet{};
+
+    GameFs fs;
+    std::vector<uint8_t> defs, png;
+    if (!fs.open(dataDir) || !fs.read("SS_PdaHelp.bin", defs) || !helpSheet_.parse(defs) ||
+        !Data_ReadAll(dataDir + "/ss_pdahelp.png", png)) {
+        helpSheet_ = SpriteSet{};
+        return false;
+    }
+    int channels;
+    unsigned char* pixels = stbi_load_from_memory(png.data(), (int)png.size(), &helpTexW_, &helpTexH_, &channels, 4);
+    if (!pixels) {
+        helpSheet_ = SpriteSet{};
+        helpTexW_ = helpTexH_ = 0;
+        return false;
+    }
+    glGenTextures(1, &helpTexture_);
+    glBindTexture(GL_TEXTURE_2D, helpTexture_);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, helpTexW_, helpTexH_, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    stbi_image_free(pixels);
+    return true;
+}
+
+void Pda::drawHelpSprite(int index, float x, float y, float scale, float alpha, uint32_t tint) const {
+    drawAlwaysLoadedSprite(helpSheet_, helpTexture_, helpTexW_, helpTexH_, index, x, y, scale, alpha, tint);
+}
+
+// cPdaHelpManager::AddHelpTip (0x7a98a0): dedupe by gxtId, then append. (The first tip is what arms the "i" button.)
+void Pda::addHelpTip(int /*screen*/, float x, float y, uint16_t gxtId, int pos) {
+    for (const HelpTip& h : helpTips_)
+        if (h.gxtId == gxtId) return;              // dedupe (the binary's +0x238 scan, 0x7a9900)
+    helpTips_.push_back(HelpTip{x, y, gxtId, pos});
+}
+
+void Pda::clearHelpTips() {
+    helpTips_.clear();
+    helpOn_ = false;
+    helpSel_ = 0;
+    helpAlpha_ = 0.f;
+}
+
+void Pda::toggleHelp() { activateHelp(!helpOn_); }
+
+// cPdaHelpManager::ActivateHelp (0x7a802c) + ActivateHelp_OnClick (0x7a6fe4): toggle the overlay; the "i" tap SFX.
+void Pda::activateHelp(bool on) {
+    if (on && helpTips_.empty()) return;           // nothing to show; the "i" is not armed
+    helpOn_ = on;
+    if (on && (helpSel_ < 0 || helpSel_ >= (int)helpTips_.size())) helpSel_ = 0;
+    pdaSfx(0x19d);                                  // PlayHudSfx(0x19d, 0x7f)
+}
+
+// cPdaHelpManager::ChangeHelpTip (0x7a838c): select a tip (clamped) and re-display its text.
+void Pda::selectHelpTip(int idx) {
+    const int n = (int)helpTips_.size();
+    if (n <= 0) return;
+    if (idx < 0) idx = 0;
+    if (idx >= n) idx = n - 1;
+    if (idx == helpSel_) return;
+    helpSel_ = idx;
+    pdaSfx(0x1e6);                                  // CalculateDynamicTextBox PlayHudSfx(0x1e6, 0x7f)
+}
+
+// The fade: alpha climbs to 1 while the overlay is on, falls to 0 when off (ActivateHelp's ~10-frame fade in/out).
+void Pda::processHelp() {
+    const float target = helpOn_ ? 1.f : 0.f;
+    if (helpAlpha_ < target)      helpAlpha_ = (helpAlpha_ + 0.1f < target) ? helpAlpha_ + 0.1f : target;
+    else if (helpAlpha_ > target) helpAlpha_ = (helpAlpha_ - 0.1f > target) ? helpAlpha_ - 0.1f : target;
+}
+
+namespace {
+// Wrap a u16 help string into lines that fit wrapW at the given scale, honouring embedded '\n' and dropping the
+// in-band script-arg tags (0xFEFE number / 0xFEFF string; the help strings carry no script args). Clamped to 13
+// lines, as CalculateDynamicTextBox does. Word width is measured by narrowing to ASCII (the help text is Latin).
+std::vector<std::u16string> wrapHelpText(const std::u16string& s, float scale, float wrapW) {
+    std::vector<std::u16string> lines;
+    std::u16string line, word;
+    auto widthOf = [&](const std::u16string& u) -> float {
+        std::string a;
+        a.reserve(u.size());
+        for (char16_t c : u) a.push_back(c < 0x80 ? (char)c : '?');
+        return Hud_TextWidth(a, scale);
+    };
+    auto flushWord = [&]() {
+        if (word.empty()) return;
+        std::u16string cand = line.empty() ? word : line + u" " + word;
+        if (!line.empty() && widthOf(cand) > wrapW) { lines.push_back(line); line = word; }
+        else line = cand;
+        word.clear();
+    };
+    for (char16_t c : s) {
+        if (c == 0xFEFE || c == 0xFEFF) continue;
+        if (c == u'\n') { flushWord(); lines.push_back(line); line.clear(); continue; }
+        if (c == u' ' || c == u'\t') { flushWord(); continue; }
+        word.push_back(c);
+    }
+    flushWord();
+    if (!line.empty() || lines.empty()) lines.push_back(line);
+    if (lines.size() > 13) lines.resize(13);
+    return lines;
+}
+// Apply a fade alpha to an 0xRRGGBB colour, producing 0xRRGGBBAA for Hud_Rect / Hud_Text.
+uint32_t helpRgba(uint32_t rgb, float a) {
+    uint32_t aa = (uint32_t)(255.f * (a < 0.f ? 0.f : a > 1.f ? 1.f : a));
+    return (rgb << 8) | aa;
+}
+// The cycle-marker row geometry (MUST match between drawHelpOverlay and handleTouch): a centred row of numbered
+// SS_PdaHelp markers near the bottom of the screen, one per tip, the selected one larger (frame 8).
+constexpr float kHelpMarkerY = 560.f, kHelpMarkerGap = 50.f, kHelpMarkerHit = 24.f;
+float helpMarkerX(int i, int n) { return 512.f - (n - 1) * kHelpMarkerGap * 0.5f + i * kHelpMarkerGap; }
+}  // namespace
+
+// Draw the help overlay: dim the app, a white panel with the selected tip's real GXT text, and (for multi-tip apps)
+// a row of numbered markers to cycle. The "i" button itself is drawn in drawTitleBar.
+void Pda::drawHelpOverlay(int width, int height) const {
+    if (helpAlpha_ <= 0.004f || helpTips_.empty()) return;
+    const float a = helpAlpha_ > 1.f ? 1.f : helpAlpha_;
+
+    Hud_Rect(0.f, 0.f, (float)width, (float)height, helpRgba(0x000000u, 0.70f * a));   // dim the live app
+
+    const int sel = (helpSel_ >= 0 && helpSel_ < (int)helpTips_.size()) ? helpSel_ : 0;
+    const std::u16string text = helpText_ ? helpText_(helpTips_[sel].gxtId) : std::u16string();
+    const float ts = 1.1f, wrapW = 620.f, lineH = 28.f;
+    const std::vector<std::u16string> lines = wrapHelpText(text, ts, wrapW);
+
+    const float panelW = wrapW + 72.f;
+    const float panelH = (float)lines.size() * lineH + 72.f;
+    const float px = 512.f - panelW * 0.5f;
+    const float py = 300.f - panelH * 0.5f;                       // a little above centre, leaving room for the markers
+    Hud_Rect(px, py, panelW, panelH, helpRgba(0xF2F4F6u, a));      // white panel (as the title bar)
+    Hud_Rect(px, py, panelW, 6.f, helpRgba(0xC01820u, a));        // the PDA red accent strip on top
+    Hud_Rect(px, py + panelH, panelW, 2.f, helpRgba(0xB8BEC4u, a));
+
+    float ty = py + 28.f;
+    for (const std::u16string& ln : lines) { Hud_Text16(px + 36.f, ty, ts, helpRgba(0x1A1A1Au, a), ln); ty += lineH; }
+
+    const int n = (int)helpTips_.size();
+    if (n > 1) {
+        for (int i = 0; i < n; ++i) {
+            const bool s = (i == sel);
+            const float mx = helpMarkerX(i, n);
+            if (helpLoaded())
+                drawHelpSprite(s ? 8 : 1, mx, kHelpMarkerY, s ? 0.6f : 0.5f, a);   // real marker (selected = frame 8)
+            else
+                fillDisc(mx, kHelpMarkerY, s ? 13.f : 9.f, s ? 1.f : 0.5f, s ? 1.f : 0.5f, s ? 1.f : 0.5f, a);
+            char num[8]; std::snprintf(num, sizeof num, "%d", i + 1);
+            Hud_Text(mx - Hud_TextWidth(num, 0.8f) * 0.5f, kHelpMarkerY - 10.f, 0.8f, helpRgba(0x1A1A1Au, a), num);
+        }
+        Hud_Text(512.f - Hud_TextWidth("< >", 0.9f) * 0.5f, kHelpMarkerY + 22.f, 0.9f, helpRgba(0xC8D0D8u, a), "< >");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -511,12 +732,24 @@ namespace {
 constexpr int kScA = 4, kScD = 7, kScS = 22, kScW = 26, kScReturn = 40, kScSpace = 44,
               kScRight = 79, kScLeft = 80, kScDown = 81, kScUp = 82, kScKpEnter = 88;
 
-struct GalleryEntry { int appId; const char* name; };
-// The shell's three hosted apps, in a fixed launch order (Stats first, as the PDA used to open straight into Stats).
+// The HOME app launcher = cDesktopEx (cDesktopEx::Init 0x75ce8c): a scrollable set of app icons from SS_Icons.bin.
+// Order, icon index and label id follow the real AddButton order in cDesktopEx::Init. `icon` = SS_Icons sprite index
+// (a compile-time immediate in the binary), `labelGxt` = the real GlobalText/PDAText label id, `appId` = the ePdaApp
+// id, `ported` = the app exists in the port. The non-ported apps are blocked by systems the port does not have yet
+// (trade market, weapon shop, radio, replay, save UI); they are shown (dimmed) but do not open.
+struct GalleryEntry { const char* name; int icon; int labelGxt; int appId; bool ported; };
 constexpr GalleryEntry kGallery[] = {
-    { kAppStats,    "STATS" },
-    { kAppMap,      "MAP" },
-    { kAppContacts, "CONTACTS" },
+    { "TRADE",       20, 0x44, 0,            false },  // TradeStats (drug market)
+    { "LOAD",        19, 0x42, 0,            false },  // LoadSave
+    { "EMAIL",       10, 0x46, kAppEmail,    false },  // cEmailApp (ported in a later step)
+    { "CONTACTS",    15, 0x3e, kAppContacts, true  },
+    { "MAP",         11, 0x49, kAppMap,      true  },
+    { "CONTROLS",     2, 0xa8, 0,            false },  // ControllerConfig
+    { "HUD",          2, 0xa7, 0,            false },  // AdjustableHUD
+    { "BRIEF",        7, 0x40, 0,            false },  // Brief (replay)
+    { "STATS",       18, 0x43, kAppStats,    true  },
+    { "RADIO",       17, 0x3f, 0,            false },
+    { "AMMU-NATION",  5, 0x04, 0,            false },  // Ammozone (weapon shop)
 };
 constexpr int kGalleryCount = static_cast<int>(sizeof(kGallery) / sizeof(kGallery[0]));
 }  // namespace
@@ -531,12 +764,51 @@ void Pda::openHome() {
     pendingSwitch_ = false;
     homeOpen_ = true;
     gallerySel_ = 0;
+    pdaSfx(0x145);   // the PDA open sound (cAudioManager::PlayHudSfx 0x145)
 }
 
 int Pda::gallerySelectedApp() const {
     int i = gallerySel_;
     if (i < 0 || i >= kGalleryCount) i = 0;
     return kGallery[i].appId;
+}
+
+void Pda::handleTouch(const Touch& t) {
+    // The title-bar "i" (cPdaHelpManager) and its overlay are shared chrome over BOTH the home and an open app, so
+    // they take input before the gallery/app routing. The "i" hit box must match drawTitleBar; the marker row must
+    // match drawHelpOverlay (helpMarkerX/kHelpMarkerY/kHelpMarkerHit).
+    if (t.pressed && helpArmed() && t.y >= 6.f && t.y <= 60.f && t.x >= 912.f && t.x <= 984.f) { toggleHelp(); return; }
+    if (t.pressed && helpShown()) {
+        const int n = (int)helpTips_.size();
+        for (int i = 0; i < n; ++i) {
+            const float mx = helpMarkerX(i, n);
+            if (std::fabs(t.x - mx) <= kHelpMarkerHit && std::fabs(t.y - kHelpMarkerY) <= kHelpMarkerHit) {
+                selectHelpTip(i);
+                return;
+            }
+        }
+        activateHelp(false);   // a click anywhere else dismisses the help
+        return;
+    }
+    if (homeOpen_) {
+        // Hit-test the app-icon carousel (the layout MUST match drawGallery): icons sit on a horizontal strip whose
+        // centre slot is the current selection. A click picks the icon under the cursor and opens it if it is ported.
+        const float sy = 224.f, sh = 320.f;
+        const float cx = 272.f + 480.f * 0.5f, cy = sy + sh * 0.44f, slot = 112.f;
+        const float baseX = cx - gallerySel_ * slot;
+        const float rel = (t.x - baseX) / slot;
+        const int i = (int)(rel + (rel >= 0.f ? 0.5f : -0.5f));   // the nearest icon slot to the cursor
+        const float dy = t.y - cy;
+        if (i >= 0 && i < kGalleryCount && dy > -58.f && dy < 58.f && t.pressed) {
+            gallerySel_ = i;
+            if (kGallery[i].ported) { homeOpen_ = false; pdaSfx(0x145); loadApp(kGallery[i].appId); }
+            else pdaSfx(0x19d);
+        }
+        return;
+    }
+    // An app is open: the title-bar back arrow returns to the home (geometry matches drawTitleBar barX=44..170).
+    if (t.pressed && t.y >= 10.f && t.y <= 58.f && t.x >= 44.f && t.x <= 170.f) { returnToHome(); return; }
+    processInput(t);   // otherwise route the touch to the hosted app's onInput (row hit-testing, etc.)
 }
 
 // Route one key to the gallery. Left/Up/A/W = previous tile, Right/Down/D/S = next, Enter/KP-Enter/Space = open.
@@ -547,14 +819,18 @@ bool Pda::galleryInput(int scancode) {
     switch (scancode) {
     case kScLeft: case kScA: case kScUp: case kScW:
         gallerySel_ = (gallerySel_ + n - 1) % n;
+        pdaSfx(0x19d);   // the scroll/notch sound
         return true;
     case kScRight: case kScD: case kScDown: case kScS:
         gallerySel_ = (gallerySel_ + 1) % n;
+        pdaSfx(0x19d);
         return true;
     case kScReturn: case kScKpEnter: case kScSpace: {
-        int appId = gallerySelectedApp();
+        if (gallerySel_ < 0 || gallerySel_ >= kGalleryCount || !kGallery[gallerySel_].ported)
+            return true;        // a blocked app (its underlying system is not ported): stay on the home
         homeOpen_ = false;      // leave gallery mode; loadApp hosts the chosen app
-        loadApp(appId);
+        pdaSfx(0x145);          // the open-app sound
+        loadApp(kGallery[gallerySel_].appId);
         return true;
     }
     default:
@@ -573,6 +849,7 @@ void Pda::returnToHome() {
     pendingApp_ = kAppNone;
     pendingSwitch_ = false;
     homeOpen_ = true;
+    pdaSfx(0x24d);   // the Back sound (cTaskBar::Back_OnClick PlayHudSfx 0x24d)
 }
 
 // Draw the gallery: a centred row of labelled app tiles with a visible highlight on the selected one. The real
@@ -580,42 +857,89 @@ void Pda::returnToHome() {
 // has no confirmed per-app icon atlas to reproduce the dock 1:1 (documented deviation). Only Hud_Rect / Hud_Text
 // (the port's own 2D layer) are used -- no game art is drawn, nothing is fabricated.
 void Pda::drawGallery(int width, int height) const {
+    (void)width; (void)height;
+    // The HOME runs inside the PDA's inner screen rect (272,224)-(752,544) = 480x320 (RenderPhoneSurround's final
+    // black quad). cDesktopEx's launcher is a cScrollableButtonSet (a scrollable icon strip). The exact
+    // ReOrderButtons scroll math is not recovered, so this draws a clean horizontal carousel of the REAL SS_Icons
+    // sprites in the REAL order: the selected icon is centred and enlarged, its neighbours flank it, the strip
+    // scrolls with the selection, and the selected app's name sits below (documented layout approximation).
+    const float sx = 272.f, sy = 224.f, sw = 480.f, sh = 320.f;
+    const float cx = sx + sw * 0.5f, cy = sy + sh * 0.44f, slot = 112.f;
     const int n = kGalleryCount;
-    const float tileW = 180.f, tileH = 200.f, gap = 48.f;
-    const float rowW = n * tileW + (n - 1) * gap;
-    const float startX = (static_cast<float>(width) - rowW) * 0.5f;
-    const float y = (static_cast<float>(height) - tileH) * 0.5f;
-
-    // Heading above the row.
-    const char* heading = "SELECT AN APP";
-    const float headScale = 1.5f;
-    const float headW = Hud_TextWidth(heading, headScale);
-    Hud_Text((static_cast<float>(width) - headW) * 0.5f, y - 70.f, headScale, 0xBFD8E6FFu, heading);
+    const float baseX = cx - gallerySel_ * slot;   // scroll so the selected disc is centred
 
     for (int i = 0; i < n; ++i) {
-        const float x = startX + i * (tileW + gap);
+        const float ix = baseX + i * slot;
+        if (ix < sx - slot || ix > sx + sw + slot) continue;   // off the screen strip
         const bool sel = (i == gallerySel_);
-        if (sel) {
-            // Highlight frame behind the selected tile.
-            Hud_Rect(x - 6.f, y - 6.f, tileW + 12.f, tileH + 12.f, 0x33CCFFFFu);
+        const float a = kGallery[i].ported ? 1.f : 0.5f;
+        const float r = sel ? 48.f : 34.f;
+        if (sel) fillDisc(ix, cy, r + 9.f, 1.f, 1.f, 1.f, 0.22f);   // white glow halo on the selected icon
+        const float grey = sel ? 0.60f : 0.34f;                     // the circular disc (selected is lighter)
+        fillDisc(ix, cy, r, grey, grey, grey, a);
+        // the real SS_Icons symbol, centred on the disc and scaled to fit it
+        if (iconsLoaded() && kGallery[i].icon >= 0 && kGallery[i].icon < (int)iconSheet_.sprites().size()) {
+            const SpriteDef& d = iconSheet_.sprites()[kGallery[i].icon];
+            const float w = d.w + 1.f, h = d.h + 1.f;
+            const float longest = w > h ? w : h;
+            const float s = longest > 0.f ? (r * 1.25f) / longest : 1.f;
+            const float ax = ix - (w * 0.5f - d.offX) * s;
+            const float ay = cy - (h * 0.5f - d.offY) * s;
+            drawIconSprite(kGallery[i].icon, ax, ay, s, a);
         }
-        // Tile body (brighter when selected).
-        Hud_Rect(x, y, tileW, tileH, sel ? 0x2E4A5AFFu : 0x1A232BFFu);
-        // Inner "icon" placeholder plate (upper area of the tile) -- a plain plate, not borrowed art.
-        const float pad = 24.f;
-        Hud_Rect(x + pad, y + pad, tileW - 2 * pad, tileH - 2 * pad - 36.f, sel ? 0x0F161CFFu : 0x0C1116FFu);
-        // App name, centred near the tile bottom.
-        const char* name = kGallery[i].name;
-        const float nameScale = 1.1f;
-        const float nameW = Hud_TextWidth(name, nameScale);
-        Hud_Text(x + (tileW - nameW) * 0.5f, y + tileH - 32.f, nameScale,
-                 sel ? 0xFFFFFFFFu : 0xB0C2CEFFu, name);
+    }
+
+    // The focused app's name (and an "unavailable" note for the blocked apps) below the strip.
+    if (gallerySel_ >= 0 && gallerySel_ < n) {
+        const GalleryEntry& g = kGallery[gallerySel_];
+        const float ns = 1.2f;
+        Hud_Text(cx - Hud_TextWidth(g.name, ns) * 0.5f, cy + 66.f, ns,
+                 g.ported ? 0xFFFFFFFFu : 0x9AAAB4FFu, g.name);
+        if (!g.ported)
+            Hud_Text(cx - Hud_TextWidth("indisponible", 0.7f) * 0.5f, cy + 92.f, 0.7f, 0x70808AFFu, "indisponible");
+    }
+
+    // Pagination dots along the bottom (one per app; the selected one brighter + larger), like the real home.
+    const float py = sy + sh - 24.f, gap = 15.f, totalW = (n - 1) * gap;
+    for (int i = 0; i < n; ++i) {
+        const bool on = (i == gallerySel_);
+        const float v = on ? 1.f : 0.45f;
+        fillDisc(cx - totalW * 0.5f + i * gap, py, on ? 4.f : 2.5f, v, v, v, on ? 1.f : 0.7f);
+    }
+}
+
+// The white title bar at the top of the PDA screen: the app's heading (title_) centred, the real back-arrow sprite
+// on the left when an app is open (not the home), and an "i" info marker on the right -- as in the Android PDA.
+void Pda::drawTitleBar() const {
+    const float barX = 44.f, barY = 10.f, barW = 936.f, barH = 48.f;
+    Hud_Rect(barX, barY, barW, barH, 0xF2F4F6FFu);                         // white bar
+    Hud_Rect(barX, barY + barH, barW, 2.f, 0xB8BEC4FFu);                   // a thin shadow line under it
+    if (!title_.empty()) {
+        const float ts = 1.5f;
+        const float approxW = (float)title_.size() * 11.f * ts;           // no u16 width fn exposed -> estimate
+        Hud_Text16(512.f - approxW * 0.5f, barY + 8.f, ts, 0x1A1A1AFFu, title_);
+    }
+    const bool inApp = app_ && app_->id() != kAppNone && app_->id() != kAppHud;
+    if (inApp && frameSheet_ && frameTexture_)                             // the real red back arrow (SS_AlwaysLoaded 0x60)
+        drawAlwaysLoadedSprite(*frameSheet_, frameTexture_, frameTexW_, frameTexH_, 0x60, barX + 20.f, barY + 10.f, 1.2f, 1.f, 0xFFFFFFFFu);
+    // The info "i" = cPdaHelpManager's ActivateHelp button (SS_PdaHelp frame 4), at the bar's right -- shown only
+    // when the current app registered help tips, brighter when the overlay is open.
+    if (helpArmed()) {
+        const float ix = barX + barW - 40.f, iy = barY + barH * 0.5f;
+        if (helpLoaded())
+            drawHelpSprite(4, ix, iy, 0.5f, 1.f, helpShown() ? 0xFFFFFFFFu : 0xC8D0D8FFu);
+        else
+            Hud_Text(ix - 4.f, barY + 10.f, 1.3f, helpShown() ? 0xFFFFFFFFu : 0x8A9098FFu, "i");
     }
 }
 
 Pda::~Pda() {
     if (pdaTexture_) glDeleteTextures(1, &pdaTexture_);
     pdaTexture_ = 0;
+    if (iconTexture_) glDeleteTextures(1, &iconTexture_);
+    iconTexture_ = 0;
+    if (helpTexture_) glDeleteTextures(1, &helpTexture_);
+    helpTexture_ = 0;
 }
 
 namespace {
@@ -655,17 +979,15 @@ void Pda::render(int width, int height) const {
         Hud_Rect(0.f, 0.f, static_cast<float>(width), static_cast<float>(height), 0x0E1216FFu);
     }
 
-    // The PDA device body/frame (loadBody): cPda::RenderPhoneSurround's per-theme bezel. drawBody() places it with
-    // the binary's exact geometry -- x 144..1164, an aspect-fit vertical extent centred at y=328 -- BEHIND the app
-    // content. Only drawn when loadBody() resolved the real game.pak texture; otherwise the current look is kept
-    // (nothing fabricated).
-    if (bodyTexture_)
-        drawBody();
+    // Note: the loadBody() "bezel" (theme table index 0x59) is actually the screen's triangle PATTERN, not a phone
+    // body -- the dark pattern backdrop (SS_AlwaysLoaded id 0x79, drawn above) already provides it, so drawBody() is
+    // not called here. The grey tilted phone "coque" in the original is a 3D-rendered device (a phone model with the
+    // screen as a render-target texture), not a flat image, so it is not reproducible by a flat blit (see notes).
 
     if (app_)
         app_->onRender(width, height);
     else if (homeOpen_)
-        drawGallery(width, height);   // HOME gallery: the labelled app tiles + selection, over the PDA body
+        drawGallery(width, height);   // HOME gallery: the app-icon carousel + selection
 
     // cPdaApp::AddHeading (0x7a5d4c): every PDA app's title heading. The original adds a backing banner sprite from
     // the SS_PdaSprites set (cTaskBar's +0xfe0 / cPda +0xff8, AllocatePdaSpriteSet) plus the GXT title text on top.
@@ -682,9 +1004,6 @@ void Pda::render(int width, int height) const {
     // 0x7c7e54) sets their backing sprites from the SS_AlwaysLoaded set (+0xfd8) -- home id 0x4d (off 0x4d0), back id
     // 0x60 backing / 0x61 highlight (off 0x600/0x610) -- so they belong to the frame sheet, not this atlas, and are
     // deliberately not drawn from the PDA atlas here (drawing them from it would show the wrong art).
-    if (themeLoaded() && app_ && app_->id() != kAppNone && app_->id() != kAppHud) {
-        drawPdaSprite(0x0d, 8.f, -32.f, 1.f, 1.f, 0xFFFFFFFFu);
-    }
 
     // cTaskBar home / back task-bar buttons (cTaskBar::Init 0x7c7d6c; backing sprites set from the SS_AlwaysLoaded
     // set -- cTaskBar +0xfd8, GetSpriteDataAllwaysLoaded -- NOT the SS_PdaSprites atlas, so they are drawn here from
@@ -711,19 +1030,8 @@ void Pda::render(int width, int height) const {
     // Assumptions: IsAPhone==true (the libGame.so handheld path; a tablet/desktop uses scale 1.25 for home), and the
     // widescreen half-excess is 0 (4:3, so PositionScreenSpace == (0,0)). The ids, window rects, scales and
     // SetSpritePos offsets are observation. The 0x61 highlight is hover/press-only and, with no input wired, not drawn.
-    if (frameSheet_ && frameTexture_ && app_ && app_->id() != kAppNone && app_->id() != kAppHud) {
-        const auto& sprites = frameSheet_->sprites();
-        const float homeScale = 2.f;   // cTaskBar::Process IsAPhone path (0x7c87f8)
-        if (0x4d < (int)sprites.size()) {
-            const SpriteDef& hd = sprites[0x4d];
-            const float hx = 40.f - (hd.w + 1.f) * homeScale * 0.5f;   // center (40,40) - scaledSprite/2
-            const float hy = 40.f - (hd.h + 1.f) * homeScale * 0.5f;
-            drawAlwaysLoadedSprite(*frameSheet_, frameTexture_, frameTexW_, frameTexH_, 0x4d,
-                                   hx, hy, homeScale, 1.f, 0xFFFFFFFFu);   // HOME (id 0x4d), centered in its 80x80 window
-        }
-        drawAlwaysLoadedSprite(*frameSheet_, frameTexture_, frameTexW_, frameTexH_, 0x60,
-                               18.f, -6.f, 1.f, 1.f, 0xFFFFFFFFu);   // BACK (id 0x60): SetSpritePos(18,-6), scale 1.0
-    }
+    drawHelpOverlay(width, height);   // cPdaHelpManager: the contextual help bubble over the app (under the title bar)
+    drawTitleBar();   // the white title bar (title + real back arrow + info) -- the shared PDA chrome, over the app
 
     // cPda::RenderPhoneSurround (0x7a1b98): the widescreen letterbox. The original unbinds the texture and draws one
     // black quad (cGlVtx2dPC) spanning the whole widened width [-he, 1024+he] x [0, 768] with RGB 0 and alpha 0x80

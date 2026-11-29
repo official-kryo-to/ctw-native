@@ -132,6 +132,9 @@ public:
     const Pickup* find(uint32_t uid) const;
     static void setAsDumpsterCollected(Pickup& p, uint8_t player) { p.collector = player; p.collectNow = true; }   // cBasePickup::SetAsDumpsterCollected
     void setState(Pickup& p, uint8_t state);         // cBasePickup::SetState
+    // cBasePickup::SetAsDumpster: make a (script) pickup a searchable dumpster, creating its prop. Public so a
+    // mission can place one; the map's own dumpsters set this up internally during pickup load.
+    void setAsDumpster(Game& g, Pickup& p, int16_t heading);
     void closeDumpster(Game& g, Pickup& p);          // cBasePickup::CloseDumpster
     int getWorld(int index, CtwWorldPickup* out) const;
     int setWorld(Game& g, const CtwWorldPickup* state);
@@ -168,7 +171,6 @@ private:
     // CreateDynamicProp(model, cell), then through its vtable SetRotation(0, 0, heading) and SetPos(pos): the key
     uint32_t createProp(Game& g, int model, int cell, const int32_t pos[3], int16_t heading);
     void destroyProp(uint32_t key);                  // cDynamicProp::Destroy (through the prop's vtable)
-    void setAsDumpster(Game& g, Pickup& p, int16_t heading);   // cBasePickup::SetAsDumpster
     int nearDumpster(const Game& g, const Pickup& p) const;    // IsPlayerNearDumpster: 0 the player, 2 nobody
     void dumpsterFrame(Game& g, Pickup& p);          // cBasePickup::Process, state 0, for a dumpster
     std::vector<DumpsterProp> props_;

@@ -131,7 +131,7 @@ bool MapScreen::worldToScreen(const int32_t pos[3], float& sx, float& sy) const 
     return true;
 }
 
-void MapScreen::render(const Game& game, int width, int height) const {
+void MapScreen::render(const Game& game, int width, int height, int vpW, int vpH) const {
     if (!built() || width <= 0 || height <= 0) return;
     viewW_ = width;
     viewH_ = height;
@@ -139,7 +139,8 @@ void MapScreen::render(const Game& game, int width, int height) const {
     const float cmx = centreMapX_, cmy = centreMapY_;
     const float halfW = width * 0.5f, halfH = height * 0.5f;
 
-    Hud_Begin(width, height);
+    if (vpW > 0 && vpH > 0) Hud_BeginOrtho(width, height, vpW, vpH);   // stretch the map ortho over the full window
+    else Hud_Begin(width, height);
     glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_CURRENT_BIT | GL_TEXTURE_BIT);
     glDisable(GL_ALPHA_TEST);
 

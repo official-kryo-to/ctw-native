@@ -56,7 +56,10 @@ public:
     void recentreOnPlayer(const Game& game);
 
     // Draw the map full-screen (pixels, origin top-left). Sets up its own ortho.
-    void render(const Game& game, int width, int height) const;
+    // width/height = the ortho/layout size. vpW/vpH (optional) = the GL viewport size: when set, the ortho is
+    // STRETCHED over that viewport (Hud_BeginOrtho) instead of a viewport equal to width/height. The PDA map passes
+    // the real window size so its 1024x768 map fills the whole screen (not a bottom-left 1024x768 corner).
+    void render(const Game& game, int width, int height, int vpW = 0, int vpH = 0) const;
 
     // Render-space projection for Lane B's blips/legend: world position -> screen
     // pixel, using the same zoom/pan as the last render(). Valid while a hook runs.

@@ -94,6 +94,7 @@ private:
         return f.weaponType == 0 && (f.weaponState == 1 || (f.weaponFlags & 2));
     }
     bool swingPrev_ = false;   // rising-edge latch: one count per swing, holding does not re-count
+    bool flyPrev_ = false;     // rising-edge latch for the fly-kick (a leap, no weapon swing of its own)
     bool shotHitPrev_ = false; // rising-edge latch for a bullet that struck a target
     bool punched_ = false, flyKicked_ = false, roundhoused_ = false, shotTarget_ = false;
     int punches_ = 0, flyKicks_ = 0, roundhouse_ = 0, shots_ = 0;

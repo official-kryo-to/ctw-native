@@ -142,6 +142,13 @@ void WeaponManager::clearAll() {
     locked = wasLocked;
 }
 
+void WeaponManager::removeSlot(int slot) {   // cWeaponManager::RemoveWeaponInSlot: drop the weapon in one slot
+    if (slot < 0 || slot >= kSlots || !slots[slot]) return;
+    slots[slot].reset();
+    if (slot > 7) { if (secondary == slot) { secondary = 0; changed = true; } }
+    else if (cur == slot) { cur = 0; changed = true; }   // the current weapon was dropped: fall back to fists (slot 0)
+}
+
 void WeaponManager::switchedTo(Weapon* w) {   // a weapon whose clip is not full reloads when chosen
     if (w && w->ammoInClip() != (uint8_t)Weapons_Info(w->type).clip) w->unload();
 }
@@ -1145,7 +1152,7 @@ void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld, bool
     // the special-melee button, so the trigger is dormant in the live loop until that one press is plumbed in.
     if (specialMeleePressed && g.playerCar < 0 && !g.player.dead && !g.player.attached && !g.player.inWater &&
         !g.player.flyingKick()) {
-        const Weapon* w = m.current();
+        Weapon* w = m.current();
         if (w && w->melee()) {   // the on-foot melee task is active while a melee weapon (type <= 4) is out
             int32_t tp[3];
             int th;
@@ -1159,6 +1166,10 @@ void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld, bool
                     g.player.upperAim = true;
                 }
                 g.player.startFlyKick();
+                // The kick lands on the sensor-cone target: fire the weapon's ordinary melee hit (the real fly-kick
+                // deals damage through cMeleeBasedWeapon::HitStuffHelper, the same path a punch swing uses). Without
+                // this the kick plays the anim but deals no damage.
+                hitStuff(g, *w, 0x2000, Weapons_Info(w->type).damage, 1, 1, 0);
             }
         }
     }

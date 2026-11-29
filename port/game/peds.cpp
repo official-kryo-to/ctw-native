@@ -1365,6 +1365,16 @@ bool Pedestrians::setKill(Ped& p, uint32_t target, uint32_t flags) {
     return true;
 }
 
+void Pedestrians::attackPlayer(Ped& p) {   // cPed::HandleReaction(Attack) on the player, forced (no reaction roll).
+    p.script.on = true;
+    p.script.reactiveAttack = true;
+    Ped::Script::Order o;
+    o.kind = Ped::Script::Order::Kill;
+    o.target = kPlayerTarget;
+    o.flags = 0x0204041Bu;
+    p.script.pending = o;
+}
+
 void Pedestrians::setMale(Ped& p, bool male) {   // cPed::SetMale
     const Record* info = record(p.type, p.subtype);
     if (info && info->maleOnly && male) return;

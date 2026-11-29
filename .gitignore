@@ -61,3 +61,6 @@ Thumbs.db
 
 # Claude
 .Claude/
+
+# Local disassembly venv (pyelftools + capstone for tools/inspect_so.py); never committed
+.disasm-venv/

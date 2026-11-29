@@ -7,6 +7,7 @@
 // drag-to-pan + fling touch behaviour on top of it.
 #include "pdamap.h"
 #include "game.h"
+#include "os/os.h"   // OS_ScreenGetWidth/Height: render the PDA map stretched over the real window (full screen)
 #include <cmath>
 
 MapPdaApp::MapPdaApp(const RadarMap& map, const Game& game, int appId)
@@ -90,5 +91,8 @@ bool MapPdaApp::onLeave() {
 // Draw the map into the PDA content area. cMapApp::Render draws the radar/blips through cRadar; the port reuses
 // MapScreen::render, which sets up its own full-screen ortho and runs Lane B's blip/legend hooks.
 void MapPdaApp::onRender(int w, int h) const {
-    if (game_ && screen_.built()) screen_.render(*game_, w, h);
+    // Render the map's w x h ortho STRETCHED over the full window (vpW/vpH), so it fills the PDA screen like the other
+    // apps (the shell set Hud_BeginOrtho for them; MapScreen sets its own ortho, so it needs the real window size too).
+    if (game_ && screen_.built())
+        screen_.render(*game_, w, h, (int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight());
 }

@@ -37,6 +37,20 @@ void Hud_Begin(int w, int h) {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 }
 
+void Hud_BeginOrtho(int orthoW, int orthoH, int vpW, int vpH) {
+    glViewport(0, 0, vpW, vpH);                 // the FULL window, so the ortho below is stretched to fill it
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0, orthoW, orthoH, 0, -1, 1);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+}
+
 void Hud_End() {
     glDisable(GL_BLEND);
     glDisable(GL_TEXTURE_2D);

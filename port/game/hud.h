@@ -8,6 +8,10 @@
 
 bool Hud_Init(const std::string& dataDir);
 void Hud_Begin(int width, int height);   // ortho projection, pixels, origin top-left
+// Like Hud_Begin but with a separate VIEWPORT size: the ortho (orthoW x orthoH) is stretched over the vpW x vpH
+// viewport (the full window), instead of a viewport equal to the ortho. Used by the PDA so its 1024x768 space fills
+// the whole window (matching TransformTouch mode 4's window->1024x768 stretch, so mouse clicks line up).
+void Hud_BeginOrtho(int orthoW, int orthoH, int vpW, int vpH);
 void Hud_End();
 void Hud_Text(float x, float y, float scale, uint32_t rgba, const std::string& utf8);
 // Game strings (UTF-16 with the game's colour tags): the line breaks for maxWidth pixels, and drawing

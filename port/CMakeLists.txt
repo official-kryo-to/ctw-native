@@ -85,6 +85,7 @@ target_sources(ctw_gameplay PRIVATE game/gameplayapi.cpp game/cameraobstruction.
 target_sources(ctw_gameplay PRIVATE game/multiplayerworld.cpp)
 target_sources(ctw_gameplay PRIVATE game/forcecam.cpp)  # kena02::cForceCam (ForceCamVolume); no in-game caller yet
 target_sources(ctw_gameplay PRIVATE game/kena02.cpp)    # kena02::cKEN_A02 "Pursuit Farce" dojo melee tutorial (core)
+target_sources(ctw_gameplay PRIVATE game/dummy.cpp)     # kena02::cDummy (TrainingDummy), driven by kena02.cpp
 # The interface typeface the Porter is set in (Kryoto's Teletext, porter/public/fonts: see its README), built into
 # the game as the Porter builds it into its own exe. Without the files the interface uses the game's font.
 set(CTW_UI_FONTS ${CMAKE_CURRENT_LIST_DIR}/../porter/public/fonts)
