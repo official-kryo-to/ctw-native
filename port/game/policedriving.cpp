@@ -22,7 +22,8 @@ int pickCourse() {
 }
 // maths::InterceptPoint's Q24 roots at 0x6df524. Keep the native division-before-shift truncation, including
 // its bounded horizon for distant targets and its near-linear/discriminant branches.
-bool interceptTime(const int32_t delta[3],const int32_t velocity[3],int64_t sourceSpeedSquared,int32_t maximum,int32_t& time) {
+}
+bool InterceptTime(const int32_t delta[3],const int32_t velocity[3],int64_t sourceSpeedSquared,int32_t maximum,int32_t& time) {
     const int32_t zero[3]{};
     const int64_t c=distanceSquared(delta,zero);
     if (c>0x2710000000LL) { time=maximum;return true; }
@@ -44,12 +45,13 @@ bool interceptTime(const int32_t delta[3],const int32_t velocity[3],int64_t sour
     }
     time=(int32_t)(std::min(root,(int64_t)maximum*4096)>>12);return true;
 }
+namespace {
 }
 
 // Supported entity-target branches of aggressive driving (0x6fab04): select the target-relative side, follow
 // the extracted offset transitions, and retain the native 60/180-frame ram/holdoff windows. Mounted weapons,
-// takedown stamping and event callbacks still require their original task/event dependencies.
-void Traffic::pursuitTarget(const Game& g,const Vehicle& v,Driver::Pursuit& state,int32_t out[3]) {
+// event callbacks still require their original task/event dependencies.
+void Traffic::pursuitTarget(const Game& g,Vehicle& v,Driver::Pursuit& state,int32_t out[3]) {
     const bool inCar=g.playerCar>=0 && g.playerCar<(int)g.cars.size();
     const Vehicle* target=inCar ? &g.cars[g.playerCar] : nullptr;
     const int32_t* position=target ? target->pos : g.player.pos;
@@ -75,9 +77,12 @@ void Traffic::pursuitTarget(const Game& g,const Vehicle& v,Driver::Pursuit& stat
     if (ahead>0 || alignment>0) {
         const int32_t maximum=ahead>0 ? (alignment<0 ? 0x1000 : 0x2800) : 0x2000;
         const int32_t zero[3]{};int32_t time=0;
-        if (!interceptTime(delta,velocity,distanceSquared(v.vel,zero),maximum,time)) {
-            const int32_t speed=(int32_t)std::sqrt((double)distanceSquared(velocity,zero));
-            time=speed ? std::clamp((int32_t)(std::sqrt((double)distanceSquared(delta,zero))*4096/speed),0,maximum) : 0;
+        const int64_t moverSpeed=distanceSquared(v.vel,zero);
+        if (!InterceptTime(delta,velocity,moverSpeed,maximum,time)) {
+            // cTarget::GetWorldPos: the time at the chaser's own speed
+            const int32_t speed=(int32_t)std::sqrt((double)moverSpeed);
+            const int64_t length=(int64_t)(uint32_t)std::sqrt((double)distanceSquared(delta,zero));
+            time=speed ? std::clamp((int32_t)(((length<<32)/speed)>>20),0,maximum) : 0;
         }
         for (int k=0;k<3;++k) out[k]+=(int32_t)(((int64_t)velocity[k]*time)>>12);
     }
@@ -95,7 +100,14 @@ void Traffic::pursuitTarget(const Game& g,const Vehicle& v,Driver::Pursuit& stat
         else sector=(uint8_t)((along>0 ? 5 : 3)+(side>0 ? 1 : 0));
         if (sector==3 || sector==4) sector=state.course==1 ? 3 : 4;
         state.offset=sector;
-    }
+        state.hangAround=0;
+    } else if (state.hangAround>1) {
+        // within twenty units for more than mCopHangAroundFramesBeforeTakedownTimerStarted (a cTakeDownProperties static) (1)
+        // frames: a cop in a pursuit (IsCopSpecialOperations: enforce's cop driver, the player wanted) stamps his car
+        // (cVehicle::CanBeTakenDown: not taken down) when its timer is not running; the target is the player
+        if (!v.takeDownTimer && !v.takenDown && g.wanted.level()>0) v.stampTakeDownInfo();
+    } else if (state.hangAround) ++state.hangAround;   // += 1 << the time slice (+0x60), 0 in the port
+    else if (v.screenTimer==0xFF) state.hangAround=1;   // started on screen (+0x77 bit 1)
     const bool reached=state.course<11 && distanceSquared(v.pos,out)<=(int64_t)0x2800*0x2800;
     if (reached) {
         if (state.offset!=state.course && state.course!=9 && state.course!=10) {
@@ -166,6 +178,7 @@ bool Traffic::enforce(Game& g,Vehicle& v,Driver& d) {
         return true;
     }
     int32_t aim[3];pursuitTarget(g,v,d.pursuit,aim);
+    v.pursuitCourse=d.pursuit.course;
     const int32_t* motion=target ? target->vel : g.player.vel;
     d.speedValue=(uint8_t)drivingProps_.speedValue(4);
     d.controls=AIDriving::towards(v,drivingProps_,aim,(int32_t)d.speedValue<<12,motion);

@@ -75,6 +75,25 @@ void Collision::candidates(const int32_t p[3], int32_t R, bool groundSlab, Candi
             }
         }
     }
+    for (const auto& owner : runtimeShapes_) {
+        const RuntimeShapes& shapes = owner.second;
+        for (const Box& b : shapes.boxes) {
+            const int64_t dx = (int64_t)p[0] - b.cx, dy = (int64_t)p[1] - b.cy;
+            if (b.angle == 0 ? std::abs(dx) <= (int64_t)b.hx + R && std::abs(dy) <= (int64_t)b.hy + R
+                             : dx * dx + dy * dy < ((int64_t)b.hx + R + b.hy) * ((int64_t)b.hx + R + b.hy))
+                out.boxes.push_back(&b);
+        }
+        for (const Cyl& c : shapes.cyls) {
+            const int64_t dx = (int64_t)p[0] - c.x, dy = (int64_t)p[1] - c.y, r = (int64_t)c.r + R;
+            if (dx * dx + dy * dy < r * r) out.cyls.push_back(&c);
+        }
+        for (const Mesh& m : shapes.meshes)
+            for (const Tri& t : m.tris) {
+                const int64_t dx = (int64_t)t.p[0] - p[0], dy = (int64_t)t.p[1] - p[1], dz = (int64_t)t.p[2] - p[2];
+                const int64_t r = (int64_t)R + t.radius * 0x1000;
+                if (dx * dx + dy * dy + dz * dz < r * r) out.tris.push_back({&t, m.verts.data()});
+            }
+    }
     if (groundSlab) {   // CCollision::mBox
         Ground g = ground(p[0] / 4096.f, p[1] / 4096.f, p[2] / 4096.f);
         out.slab = {p[0], p[1], (int32_t)lroundf(g.z * 4096.f) - 0x800, 0x64000, 0x64000, 0x800, 0, 0x20};

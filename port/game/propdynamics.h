@@ -19,6 +19,11 @@ public:
     void explosion(Game& game, const struct ExplosionBlast& blast);
     // cFountainStream::OnCollision for knocked-over props in the water: ApplyWorldForce(base, 4 x jet, type 1)
     void waterJet(Game& game, const Fountain& fountain);
+    // The prop branch of cMeleeBasedWeapon's HitStuffHelper: every prop in the sectors within range + 1 of the
+    // attacker whose box holds the point 2 units along the fire direction takes `damage` (damage type 0, from the
+    // attacker's position, in the weapon `weaponType`), then the attacker's HitPropSfx (the player, or the ped `uid`)
+    void meleeHit(Game& game, const int32_t pos[3], const int16_t fireDir[3], const int32_t vel[3], int32_t range,
+                  uint32_t damage, int weaponType, bool localPlayer, uint32_t uid = 0);
     void update(Game& game);
     void render(Game& game) const;   // between the last two ticks when game.interpolate is on
     int looseCount() const { return (int)loose_.size(); }   // the debug overlay
@@ -47,16 +52,21 @@ private:
     Loose makeBody(Game& game, int cx, int cy, int index) const;
     void applyForce(Game& game, Loose& prop, const int32_t point[3], const int32_t force[3],
                     const int32_t* sourcePos = nullptr, const int32_t* sourceVelocity = nullptr, bool vehicleImpact = false,
-                    int forceType = 8);
+                    int forceType = 8, Vehicle* sourceCar = nullptr);
     // strength: Smash's uint, the force's magnitude (ApplyWorldForce) or the damage beyond the health (Damage)
     void smash(Game& game, Loose& prop, const int32_t point[3], const int32_t force[3],
-               const int32_t* sourcePos, const int32_t* sourceVelocity, bool vehicleImpact, uint32_t strength);
+               const int32_t* sourcePos, const int32_t* sourceVelocity, bool vehicleImpact, uint32_t strength,
+               Vehicle* sourceCar = nullptr);
     void setOnFire(Game& game, Loose& prop);   // cDynamicProp::SetOnFire
     void damage(Game& game, Loose& prop, int amount, int kind, const int32_t direction[3]);
+    // cDynamicProp's Damage for damage type 0 (the melee hits): source and its velocity are the attacker's; true
+    // when this hit smashed the prop (Smash set its smashed bit, +0x4E8 bit 30)
+    bool meleeDamage(Game& game, Loose& prop, uint32_t amount, const int32_t direction[3], const int32_t source[3],
+                     const int32_t sourceVelocity[3], int weaponType, bool localPlayer);
     int health(const Game& game, const Loose& prop) const;
     void smashParticles(Game& game, Loose& prop, const int32_t point[3], const int32_t force[3], int effect,
                         const int32_t* sourcePos, const int32_t* sourceVelocity, bool vehicleImpact,
-                        uint32_t strength);
+                        uint32_t strength, Vehicle* sourceCar = nullptr);
     bool hit(Game& game, Vehicle& car, Loose& prop);
     bool hit(Game& game, Loose& a, Loose& b);
     template<class A, class B>

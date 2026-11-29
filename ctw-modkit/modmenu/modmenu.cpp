@@ -56,6 +56,8 @@ struct CtwMod {   // the opaque handle mods receive
     std::map<std::string, float> settings;   // settings.ini, read on first use
     bool settingsLoaded = false, settingsDirty = false;
     std::string error;
+    // this mod's own requests for what the mods share: the keyboard, the player's controls and mouse look
+    bool wantsInput = true, wantsControl = true, wantsCapture = false;
 };
 
 namespace {
@@ -82,7 +84,46 @@ CtwMod* selectedMod();
 
 bool running(const CtwMod& m) { return m.enabled && m.codeLoaded; }
 void log(const std::string& s) { H->log(s.c_str()); }
-void applyGameInput() { H->set_game_input(g_modsWantInput && !g_searchFocused); }
+// The mod whose callback is running. What mods share is asked for by each of them, and the game gets the sum.
+CtwMod* g_calling = nullptr;
+struct Calling {
+    CtwMod* before;
+    explicit Calling(CtwMod* m) : before(g_calling) { g_calling = m; }
+    ~Calling() { g_calling = before; }
+};
+bool g_captureWanted = false;          // a mouse capture asked for outside any mod's callback
+std::vector<CtwMod*> g_cameraOwners;   // the mods that asked for the free camera, the latest last: it has the view
+// The keyboard is the game's while no running mod has taken it for a text field, and the player moves while none
+// has taken the controls for a camera or tool.
+void applyGameInput() {
+    bool input = g_modsWantInput && !g_searchFocused, control = true;
+    for (const auto& m : g_mods)
+        if (running(*m)) { input = input && m->wantsInput; control = control && m->wantsControl; }
+    if (CTW_HOST_HAS(H, set_player_control)) { H->set_game_input(input); H->set_player_control(control); }
+    else H->set_game_input(input && control);   // an older game has one switch for both
+}
+// The mouse is captured while any running mod wants mouse look (and the menu is shut).
+void applyCapture() {
+    bool capture = g_captureWanted;
+    for (const auto& m : g_mods) capture = capture || (running(*m) && m->wantsCapture);
+    H->set_mouse_captured(capture && !g_menuOpen);
+}
+// m asked for the free camera and a mod that asked later has the view: m's camera waits, without the mouse.
+bool cameraWaits(const CtwMod* m) {
+    return m && !g_cameraOwners.empty() && g_cameraOwners.back() != m &&
+           std::find(g_cameraOwners.begin(), g_cameraOwners.end(), m) != g_cameraOwners.end();
+}
+void releaseShared(CtwMod& m) {   // a mod that stops takes its requests with it
+    m.wantsInput = m.wantsControl = true;
+    m.wantsCapture = false;
+    const auto it = std::find(g_cameraOwners.begin(), g_cameraOwners.end(), &m);
+    if (it != g_cameraOwners.end()) {
+        g_cameraOwners.erase(it);
+        if (g_cameraOwners.empty()) H->set_free_camera(0, nullptr, 0.f, 0.f);
+    }
+    applyGameInput();
+    applyCapture();
+}
 
 std::string trim(const std::string& s) {
     size_t a = s.find_first_not_of(" \t"), b = s.find_last_not_of(" \t");
@@ -201,6 +242,7 @@ void api_add_pause_button(CtwMod* m, const char* label, CtwCallback fn, void* us
     auto hook = std::make_unique<PauseButtonHook>(PauseButtonHook{m, fn, user, 0, label});
     hook->id = H->add_pause_button(label, [](void* u) {
         auto* h = static_cast<PauseButtonHook*>(u);
+        Calling calling(h->mod);
         h->fn(h->user);
     }, hook.get());
     if (hook->id) g_pauseButtons.push_back(std::move(hook));
@@ -240,12 +282,12 @@ void api_on_frame(CtwMod* m, CtwCallback fn, void* user) { if (m && fn) g_frameH
 void api_on_character(CtwMod* m,CtwCharacterCallback fn,void* user) {if(m && fn)g_characterHooks.push_back({m,fn,user});}
 int onCharacter(const CtwCharacterPose* pose,void*) {
     const auto hooks=g_characterHooks;
-    for(const auto& h:hooks)if(h.mod->enabled && h.mod->codeLoaded && h.fn(pose,h.user))return 1;
+    for(const auto& h:hooks)if(h.mod->enabled && h.mod->codeLoaded){Calling calling(h.mod);if(h.fn(pose,h.user))return 1;}
     return 0;
 }
 void onFrame(void*) {
     const auto hooks = g_frameHooks;
-    for (const auto& h : hooks) if (h.mod->enabled && h.mod->codeLoaded) h.fn(h.user);
+    for (const auto& h : hooks) if (h.mod->enabled && h.mod->codeLoaded) { Calling calling(h.mod); h.fn(h.user); }
 }
 void api_on_key(CtwMod* m, CtwKeyCallback fn, void* user) { if (fn) g_keyHooks.push_back({m, fn, user}); }
 void api_on_event(CtwMod* m, CtwGameEventCallback fn, void* user) { if (m && fn) g_eventHooks.push_back({m, fn, user}); }
@@ -270,8 +312,45 @@ int api_patch_texture(CtwMod* m, int id, float x, float y, float w, float h, con
     return 1;
 }
 int api_menu_is_open() { return g_menuOpen ? 1 : 0; }
-void api_set_captured(int on) { H->set_mouse_captured(on && !g_menuOpen); }   // the open menu keeps the cursor
-void api_set_game_input(int on) { g_modsWantInput = on != 0; applyGameInput(); }
+void api_set_captured(int on) {   // (the open menu keeps the cursor)
+    if (g_calling) g_calling->wantsCapture = on != 0;
+    else g_captureWanted = on != 0;
+    applyCapture();
+}
+void api_set_game_input(int on) {
+    if (g_calling) g_calling->wantsInput = on != 0;
+    else g_modsWantInput = on != 0;
+    applyGameInput();
+}
+void api_set_player_control(int on) {
+    if (!g_calling) return;
+    g_calling->wantsControl = on != 0;
+    applyGameInput();
+}
+int api_mouse_is_captured() {
+    return !cameraWaits(g_calling) && CTW_HOST_HAS(H, mouse_is_captured) && H->mouse_is_captured() ? 1 : 0;
+}
+// The free camera goes to the mod that asked for it last (a fly-around camera over a third-person view). The others
+// keep asking every frame and get the view back when it lets go.
+void api_free_camera(int on, const float eye[3], float yaw, float pitch) {
+    CtwMod* m = g_calling;
+    if (!m) { H->set_free_camera(on, eye, yaw, pitch); return; }
+    const auto it = std::find(g_cameraOwners.begin(), g_cameraOwners.end(), m);
+    if (!on) {
+        if (it == g_cameraOwners.end()) return;
+        g_cameraOwners.erase(it);
+        if (g_cameraOwners.empty()) H->set_free_camera(0, nullptr, 0.f, 0.f);
+        return;
+    }
+    if (it == g_cameraOwners.end()) g_cameraOwners.push_back(m);
+    if (g_cameraOwners.back() == m) H->set_free_camera(1, eye, yaw, pitch);
+}
+void api_mouse_delta(float* dx, float* dy) {
+    if (!cameraWaits(g_calling)) { H->mouse_delta(dx, dy); return; }
+    if (dx) *dx = 0.f;
+    if (dy) *dy = 0.f;
+}
+float api_mouse_wheel() { return cameraWaits(g_calling) ? 0.f : H->mouse_wheel(); }
 
 CtwApi g_api = {
     CTW_MOD_API_VERSION, sizeof(CtwApi),
@@ -296,12 +375,12 @@ CtwApi g_api = {
     [](int id) { return H->vehicle_spawnable(id); }, [](int id) { return H->spawn_vehicle(id); },
     [](float s) { H->set_speed_scale(s); }, [] { return H->get_speed_scale(); },
     [](float s) { H->set_game_speed(s); }, [] { return H->get_game_speed(); },
-    [](int on, const float eye[3], float yaw, float pitch) { H->set_free_camera(on, eye, yaw, pitch); },
+    api_free_camera,
     api_patch_texture,
     // version 3
     [](float* x, float* y) { H->get_mouse(x, y); }, [](int b) { return H->mouse_down(b); },
-    [](int b) { return H->mouse_clicked(b); }, [] { return H->mouse_wheel(); },
-    api_set_captured, [](float* dx, float* dy) { H->mouse_delta(dx, dy); }, [] { return H->text_input(); },
+    [](int b) { return H->mouse_clicked(b); }, api_mouse_wheel,
+    api_set_captured, api_mouse_delta, [] { return H->text_input(); },
     [](int id, float x, float y, float w, float h, float yaw) { H->draw_vehicle(id, x, y, w, h, yaw); },
     [](float x, float y, float w, float h) { H->set_clip(x, y, w, h); },
     [](float eye[3], float* yaw, float* pitch) { H->get_camera(eye, yaw, pitch); },
@@ -418,6 +497,7 @@ void loadMod(CtwMod& m) {
         auto init = (CtwModInitFn)libSym(m.lib, "ctw_mod_init");
         m.shutdown = (CtwModShutdownFn)libSym(m.lib, "ctw_mod_shutdown");
         if (!init) return fail(m, "no ctw_mod_init in " + m.dllName);
+        Calling calling(&m);
         const int r = init(&m, &g_api);
         if (r != 0) return fail(m, "ctw_mod_init returned " + std::to_string(r));
         m.codeLoaded = true;
@@ -431,7 +511,9 @@ void setEnabled(CtwMod& m, bool on) {
     if (on) loadMod(m);        // textures now; its DLL starts now if it never ran
     else removeTextures(m);    // code stops getting callbacks now and is unloaded at the next start
     const auto hooks = g_enabledHooks;
-    if (m.codeLoaded) for (const auto& h : hooks) if (h.mod == &m) h.fn(on ? 1 : 0, h.user);
+    if (m.codeLoaded) for (const auto& h : hooks) if (h.mod == &m) { Calling calling(&m); h.fn(on ? 1 : 0, h.user); }
+    if (!on) releaseShared(m);   // (whatever it still held of the keyboard, the controls, the mouse and the camera)
+    else { applyGameInput(); applyCapture(); }
     saveEnabled();
 }
 
@@ -445,7 +527,7 @@ void setSearchFocus(bool focused) {
 void setOpen(bool open) {
     g_menuOpen = open;
     if (open) H->set_mouse_captured(0);
-    else { setSearchFocus(false); flushAllSettings(); }
+    else { setSearchFocus(false); flushAllSettings(); applyCapture(); }
 }
 
 int onKey(int k, void*) {
@@ -465,20 +547,20 @@ int onKey(int k, void*) {
     }
     const auto hooks = g_keyHooks;
     for (const auto& h : hooks)
-        if (running(*h.mod) && h.fn(k, h.user)) return 1;
+        if (running(*h.mod)) { Calling calling(h.mod); if (h.fn(k, h.user)) return 1; }
     return 0;   // everything else goes to the game: the player can move with the menu open
 }
 
 void onTick(void*) {
     const auto hooks = g_tickHooks;
     for (const auto& h : hooks)
-        if (running(*h.mod)) h.fn(h.user);
+        if (running(*h.mod)) { Calling calling(h.mod); h.fn(h.user); }
     if (H->frame_count() % 30 == 0) flushAllSettings();
 }
 
 void onGameEvent(const CtwGameEvent* event, void*) {
     const auto hooks = g_eventHooks;
-    for (const auto& h : hooks) if (running(*h.mod)) h.fn(event, h.user);
+    for (const auto& h : hooks) if (running(*h.mod)) { Calling calling(h.mod); h.fn(event, h.user); }
 }
 
 bool matchesSearch(const CtwMod& m) {
@@ -627,8 +709,10 @@ float detail(CtwUi& u, CtwUi& inert, CtwMod& m, float x, float y, float w, bool 
             ctw_ui_slider(&iu, sliderId++, x - 8.f, ry, w + 16.f, h, it.label.c_str(), it.fval, it.mn, it.mx, it.step);
             break;
         case CtwMod::Item::Button:
-            if (ctw_ui_button(&iu, x, ry + 2.f, ctw_ui_button_w(&iu, CTW_UI_MD, it.label.c_str()), h - 4.f, it.label.c_str()))
+            if (ctw_ui_button(&iu, x, ry + 2.f, ctw_ui_button_w(&iu, CTW_UI_MD, it.label.c_str()), h - 4.f, it.label.c_str())) {
+                Calling calling(&m);
                 it.fn(it.user);
+            }
             break;
         case CtwMod::Item::Choice:
             names.clear();
@@ -699,7 +783,7 @@ void onHud(void*) {
         } else ++i;
     const auto hooks = g_hudHooks;
     for (const auto& h : hooks)
-        if (running(*h.mod)) h.fn(h.user);
+        if (running(*h.mod)) { Calling calling(h.mod); h.fn(h.user); }
     if (!g_menuOpen) return;
     if (CTW_MOD_HAS(&g_api, consume_mouse_wheel)) g_api.consume_mouse_wheel();
     drawMenu();
@@ -809,6 +893,9 @@ extern "C" CTW_PLUGIN_EXPORT int ctw_plugin_init(const CtwHostApi* host) {
     g_api.set_puppet_view = gameplay && CTW_HOST_HAS(H,set_puppet_view) ? H->set_puppet_view : nullptr;
     g_api.draw_ui_text = CTW_HOST_HAS(H,draw_ui_text) ? H->draw_ui_text : nullptr;
     g_api.ui_text_width = CTW_HOST_HAS(H,ui_text_width) ? H->ui_text_width : nullptr;
+    g_api.set_player_control = gameplay ? api_set_player_control : nullptr;
+    g_api.draw_character_model_root_motion = gameplay && CTW_HOST_HAS(H,draw_character_model_root_motion) ? H->draw_character_model_root_motion : nullptr;
+    g_api.mouse_is_captured = gameplay && CTW_HOST_HAS(H,mouse_is_captured) ? api_mouse_is_captured : nullptr;
 #undef FORWARD_V4
 #undef FORWARD_V5
     g_api.on_game_event = gameplay && H->on_game_event ? api_on_event : nullptr;
@@ -836,7 +923,7 @@ extern "C" CTW_PLUGIN_EXPORT int ctw_plugin_init(const CtwHostApi* host) {
 extern "C" CTW_PLUGIN_EXPORT void ctw_plugin_shutdown(void) {
     flushAllSettings();
     for (auto& m : g_mods) {
-        if (m->codeLoaded && m->shutdown) m->shutdown();
+        if (m->codeLoaded && m->shutdown) { Calling calling(m.get()); m->shutdown(); }
         if (m->lib) freeLib(m->lib);
     }
     g_textureJobs.clear();

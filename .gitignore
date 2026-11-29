@@ -21,6 +21,7 @@
 *.ico
 
 # Build products, local settings and test output.
+.port-ledger.txt
 **/build*/
 **/_deps/
 **/CMakeFiles/

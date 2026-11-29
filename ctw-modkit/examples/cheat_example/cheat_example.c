@@ -201,7 +201,15 @@ static void spawn(int id) {
     say(text);
 }
 
-static void update_game_input(void) { api->set_game_input(!(search_focused && spawner_open) && !cam_on); }
+/* Typing in the search box takes the keyboard; the free camera takes the player's controls. On a game before API 17
+ * the camera has only the keyboard switch, which also frees the cursor there. */
+static void update_game_input(void) {
+    const int typing = search_focused && spawner_open;
+    if (CTW_MOD_HAS(api, set_player_control)) {
+        api->set_game_input(!typing);
+        api->set_player_control(!cam_on);
+    } else api->set_game_input(!typing && !cam_on);
+}
 
 static void set_spawner(int open) {
     spawner_open = open;
@@ -257,8 +265,10 @@ static void camera_frame(void) {
     cam_was_on = cam_on;
     update_game_input();
     if (!cam_on) return;
-    const int looking = !spawner_open && !api->menu_is_open();
+    int looking = !spawner_open && !api->menu_is_open();
     api->set_mouse_captured(looking);
+    /* a game panel or another mod's window may have the cursor: no turning or speed change then */
+    if (looking && CTW_MOD_HAS(api, mouse_is_captured)) looking = api->mouse_is_captured();
     if (looking) {
         float dx, dy;
         api->mouse_delta(&dx, &dy);

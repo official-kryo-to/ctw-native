@@ -39,6 +39,8 @@ std::vector<EventHook> g_events;
 std::vector<CtwGameEvent> g_pendingEvents;
 std::vector<uint8_t> g_prevKeys, g_curKeys;
 bool g_gameInput = true;
+bool g_playerControl = true;   // set_player_control: a mod's camera or tool has the player's controls
+bool g_uiClaimed = false;      // a mod window was drawn in the last frame (claim_mouse_rect): it has the cursor
 int g_w = 1280, g_h = 720;
 // input collected once per rendered frame (Plugins_DrawHud)
 int g_clicks = 0;
@@ -248,6 +250,8 @@ void h_on_hud(CtwCallback fn, void* u) { if (fn) g_hud.push_back({fn, u}); }
 void h_on_key(CtwKeyCallback fn, void* u) { if (fn) g_keys.push_back({fn, u}); }
 void h_on_event(CtwGameEventCallback fn, void* u) { if (fn) g_events.push_back({fn, u}); }
 void h_game_input(int on) { g_gameInput = on != 0; Plugins_RefreshMouseCapture(); }
+void h_player_control(int on) { g_playerControl = on != 0; }
+int h_mouse_is_captured() { return SDL_GetRelativeMouseMode() ? 1 : 0; }
 
 std::vector<PauseButton> g_pauseButtons;
 
@@ -278,6 +282,8 @@ const CtwHostApi& Plugins_HostApi() {
         g_host.claim_mouse_rect = Plugins_ClaimMouseRect;
         g_host.draw_ui_text = Hud_UiText;
         g_host.ui_text_width = Hud_UiTextWidth;
+        g_host.set_player_control = h_player_control;
+        g_host.mouse_is_captured = h_mouse_is_captured;
         g_host.add_pause_button = [](const char* label, CtwCallback fn, void* user) -> int {
             if (!label || !*label || !fn || g_pauseButtons.size() >= 8) return 0;
             g_pauseButtons.push_back({std::string(label).substr(0, 40), fn, user, true});
@@ -363,6 +369,18 @@ const CtwHostApi& Plugins_HostApi() {
             if (!i->second->attachmentTransform(animation,time,loop!=0,scale,bone,p->attachment_basis,p->attachment_anchor,transform)) return 0;
             return i->second->draw(p->position,p->heading,scale,animation,time,loop!=0,false,&transform);
         };
+        g_host.draw_character_model_root_motion = [](CtwCharacterModel h, const CtwCharacterPose* p, float scale, const char* animation, float phase, int loop) -> int {
+            const auto i = g_characterModels.find(h);
+            if (i == g_characterModels.end() || !p || p->size < offsetof(CtwCharacterPose, reaction_state) ||
+                !(p->flags & CTW_CHARACTER_ATTACHMENT_FRAME) || !animation || !std::isfinite(phase)) return 0;
+            float duration = -1;
+            for (const auto& clip : i->second->animations) if (clip.name == animation) { duration = clip.duration; break; }
+            if (duration < 0) return 0;
+            const float time = std::clamp(phase,0.f,1.f)*duration;
+            CharacterModel::Matrix transform;
+            if (!i->second->attachmentTransform(animation,time,loop!=0,scale,-1,p->attachment_basis,p->attachment_anchor,transform)) return 0;
+            return i->second->draw(p->position,p->heading,scale,animation,time,loop!=0,false,&transform,true);
+        };
         return true;
     }();
     (void)filled;
@@ -435,7 +453,7 @@ void Plugins_Shutdown() {
     g_characterModels.clear();
     g_events.clear(); g_pendingEvents.clear();
     g_pauseButtons.clear();
-    g_gameInput = true; g_captureRequested = false; Host_SetRelativeMouse(false);
+    g_gameInput = g_playerControl = true; g_captureRequested = g_uiClaimed = false; Host_SetRelativeMouse(false);
     Game& g = TheGame();   // nothing a plugin changed about the camera outlives it
     g.freeCam.on = false; g.controlYaw.on = false; g.fovOverride = 0.f; g.renderStyle = {};
     g.blips.erase(std::remove_if(g.blips.begin(), g.blips.end(), [](const RadarBlip& b) { return b.id >= Game::kPluginBlips; }),
@@ -463,6 +481,7 @@ void Plugins_Tick() {
 }
 
 void Plugins_BeginFrame(int w, int h) {
+    g_uiClaimed = !g_claims.empty();   // (the windows drawn with the frame on screen now)
     Plugins_RefreshMouseCapture();
     g_w = w; g_h = h;
     g_clicks = Host_PopClicks();
@@ -513,11 +532,15 @@ void Plugins_ClaimMouseRect(float x, float y, float w, float h) {
 
 bool Plugins_MouseOnUi(int button) { return button >= 0 && button < 3 && g_pressOnUi[button]; }
 
-bool Plugins_GameInput() { return g_gameInput; }
+// The player's keyboard: off while a mod's UI is typed into (set_game_input) or a mod's camera or tool has the
+// controls (set_player_control).
+bool Plugins_GameInput() { return g_gameInput && g_playerControl; }
+bool Plugins_KeyboardTaken() { return !g_gameInput; }
 
 void Plugins_RefreshMouseCapture() {
     // Capture is a gameplay request, not permission to take the cursor from the native pause, radio or weapon
-    // panels. Remember the request so closing a panel restores mouse look without changing the camera mode.
-    Host_SetRelativeMouse(g_captureRequested && g_gameInput && !TheGame().uiPaused);
+    // panels, the developer menu, a touch minigame or a mod's window. Remember the request so closing a panel
+    // restores mouse look without changing the camera mode.
+    Host_SetRelativeMouse(g_captureRequested && g_gameInput && !g_uiClaimed && !TheGame().cursorNeeded());
     if (!SDL_GetRelativeMouseMode()) g_dx = g_dy = 0;
 }

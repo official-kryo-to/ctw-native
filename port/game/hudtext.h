@@ -53,6 +53,8 @@ struct Sprite {
 // the sheet cTaskBar::GetSpriteDataAllwaysLoaded draws from (SS_AlwaysLoaded): its definitions and texture
 void SetAlwaysLoaded(const std::vector<SpriteDef>* defs, unsigned texture, int pngWidth, int pngHeight);
 const SpriteDef* AlwaysLoaded(int index);
+// that sheet's texture (0 before SetAlwaysLoaded) and RefreshSprite's texel shifts on it (11 - its log2 size)
+unsigned AlwaysLoadedTexture(int* shiftU, int* shiftV);
 
 // cGlobalSpriteManager::AddSpriteImpl(text, font, x, y, restriction, style, width, justification, first, max, ..):
 // nothing when the text has no height
@@ -69,6 +71,8 @@ void RemoveSprite(const std::shared_ptr<Sprite>& s);   // RemoveSprite(s, true):
 void RenderSprites(int width, int height);           // cPda::Render's ProcessSprites over the lists
 // a screen point (drawable pixels) in the HUD's aspect-corrected 1024 x 768 space (cTouchScreen's coordinates)
 void ScreenToHud(int sx, int sy, int width, int height, int out[2]);
+// The zone-text mode's projection at zero app offset; the renderer caches it on first use.
+void ZoneTextProjection(int width, int height, float out[16]);
 
 // cHudString<uint> and cHudString<HELP_TEXT_PARAMS>
 struct HudString {
@@ -213,10 +217,13 @@ class Layout {
 public:
     explicit Layout(std::vector<Element*> elements, int top) : elements_(std::move(elements)), dims_(elements_.size()),
                                                                top_(top) {}
-    // touch: a press this frame in the HUD's aspect-corrected 1024 x 768 space (y down), or null
-    void updateAndLayout(bool paused, const int* touch = nullptr);
+    // touch: a press this frame in the HUD's aspect-corrected 1024 x 768 space (y down), or null.
+    // runningAppBottom: the active PDA app's +0x188 HUD boundary; null when no app is running.
+    void updateAndLayout(bool paused, const int* touch = nullptr, const int* runningAppBottom = nullptr);
     void switchGlobalAlignment(int h, int v);
     int lastBottomY() const { return lastBottom_; }
+    int pendingH() const { return pendingH_; }   // the alignment the next switch applies (tests)
+    int pendingV() const { return pendingV_; }
 private:
     struct Dims { int x = 0, y = 0, w = 0, h = 0; };
     std::vector<Element*> elements_;
@@ -232,6 +239,7 @@ private:
 // cScriptText in a cScriptTextQueue (the win/lose line, ...): a string printed at its place for a number of frames,
 // the queue's head on screen
 struct ScriptText {
+    ~ScriptText() { remove(); }            // native ownership also unlinks its retained render sprite
     std::u16string text;                   // +0x20
     int16_t x = 0, y = 0;                  // +0x30, +0x32
     uint16_t frames = 0, total = 0;        // +0x34, +0x36 (0: until removed)
@@ -240,10 +248,11 @@ struct ScriptText {
     bool flashing = false;                 // +0x3B
     int font = 0;                          // +0x3C
     bool centred = false;                  // +0x3E
+    unsigned ortho = 8;                   // projection captured by the typed info-text caller at first Print
     std::shared_ptr<Sprite> sprite;        // +0x28
     // cScriptText::Init(.., text, x, y, frames, font, flashing, centred): its width and height at this text scale
     void init(const std::u16string& s, int px, int py, unsigned n, int f, bool flash, bool centre);
-    void print();                          // cScriptText::Print
+    void print();                          // ordinary/zone projections and nonflashing sprite path
     void setPosition(int px, int py);      // cScriptText::SetPosition
     void remove();                         // cScriptText::Remove
 };
@@ -256,47 +265,91 @@ public:
     ScriptText* top() { return list_.empty() ? nullptr : list_.front().get(); }   // GetTopScriptText
 private:
     std::list<std::unique_ptr<ScriptText>> list_;
+    friend struct HudInfoTestAccess;
 };
 
 // HUDText
 class Hud {
 public:
     Hud() : layout_({&objective_, &help_}, 0x28) {}
+    // Nonflashing info text in the ordinary HUD projection, used by the safehouse zone-name print.
+    void printText(const std::u16string& text, int x, int y, int font, unsigned frames, int wrapWidth);
+    // Save's scoped SetPhoneTextScale / zone-text PrintText / RestorePhoneTextScale(1) sequence.
+    void printZoneText(const std::u16string& text, int x, int y, int font, unsigned frames, int wrapWidth, float scale);
+    void clearAllPrintTexts() { info_.clear(); } // HUDText::ClearAllPrintTexts
+    // Resolved navigation name; retains allocation and OS-query order before initializing the queue entry.
+    void displayMisc(const std::u16string& text, bool extraColours);
+    // The misc part of UpdateText runs after player zone admission and before physical integration.
+    void updateMisc(bool paused, float widescreenAmount, int8_t widescreenDirection);
     // HUDText::DisplayObjective(text, font, frames, .., clear, ..): font 2, the queue cleared first if asked
     // inBorder: a cutscene running with its widescreen bars coming in or out in full: centred in the bottom bar
     // (inCutscene is the string's +0x25 flag)
     void displayObjective(const std::u16string& text, unsigned frames, bool clear, bool inBorder = false,
                           bool inCutscene = false);
     void deleteQueue() { objective_.clearQueue(); }   // HUDText::DeleteQueue
+    void deleteCurrentObjective();
     bool objectiveShown() const { return objective_.current() != nullptr; }
     bool isObjectiveBeingDisplayed() const { return objective_.state() == 4; }
     // HUDText::DisplayHelp(text, font, frames, showNow, clear, .., callback, 0, 0): font 2; the same text again
     // only refreshes it
     void displayHelp(const std::u16string& text, unsigned frames, bool showNow, bool clear,
                      std::function<void()> callback = nullptr);
+    // HUDText::DisplayHelp's justification with the cPda app of type runningAppType running: at 0x3C or more the
+    // global alignment switches to h and the entry of v in the table (the sinking car's call: h 1, v 3)
+    void displayHelpAligned(const std::u16string& text, unsigned frames, bool showNow, bool clear,
+                            std::function<void()> callback, int h, int v, int runningAppType);
     void clearHelp();                      // HUDText::ClearHelp
     void deleteCurrentHelp();              // HUDText::DeleteCurrentHelp
     const std::u16string* currentHelp() const;   // HUDText::GetCurrentHelp
     void resetCurrentHelpTimer();          // HUDText::ResetCurrentHelpTimer
     HelpText& help() { return help_; }
+    const Layout& layout() const { return layout_; }   // g_DynamicHud (tests)
     // HUDText::DisplayWinLose(text, reason, font, frames, now, clearObjectives, ..): centred on the screen at the
     // phone text scale 1.5 (the reason line under it: no mission here gives one)
     void displayWinLose(const std::u16string& text, int font, unsigned frames, bool now, bool clearObjectives);
     // HUDText::DisplayBustedWasted(text, font, frames, now, clearObjectives): centred by its width on the screen, or
     // just above the middle with a win / lose line up (which then sits at the middle)
     void displayBustedWasted(const std::u16string& text, int font, unsigned frames, bool now, bool clearObjectives);
-    // HUDText::UpdateText: the script-text queues, then g_DynamicHud
-    void update(bool paused, const int* touch = nullptr) {
+    // HUDText::SetMissionTitle(id) with the global text's string for it: a cScriptText at the top left (centred for
+    // the four ids 0x336, 0x337, 0x338 and 0x34A) for 240 frames in the zone-text projection, faded in and out
+    void setMissionTitle(const std::u16string& text, unsigned id);
+    void removeMissionTitle() { missionName_.clear(); }   // HUDText::RemoveMissionTitle
+    bool isMissionTitleDisplayed() { return missionName_.top() != nullptr; }   // HUDText::IsMissionTitleDisplayed
+    // Supported script-text queues precede g_DynamicHud, in the original relative order.
+    // Not ported: UpdateText's dialog and win/lose-reason queues, the dialog text's place, and the help-input flags
+    // (the corresponding native queues, app visibility and script HUD flags are absent).
+    void update(bool paused, const int* touch = nullptr, const int* runningAppBottom = nullptr) {
         winLose_.update(paused);
         bustedWasted_.update(paused);
-        layout_.updateAndLayout(paused, touch);
+        missionName_.update(paused);
+        info_.update(paused);
+        fadeMissionTitle(paused);
+        layout_.updateAndLayout(paused, touch, runningAppBottom);
+        // HUDText::UpdateText's help box: with a touch required (+0) it is being touched (+1) the frame the help box
+        // was (cHelpText_DynamicHudElement::WasTouched), else not.
+        // Not ported: the pad's buttons that count as a touch too (cPlayer::GetPad +0xC bits 9 and 6 with the help
+        // 0x36E showing, else +0xE bit 9): the port's pad has no such words.
+        beingTouched_ = touchRequired_ && help_.wasTouched();
     }
+    void setTextBoxTouchedRequired(bool on) { touchRequired_ = on; }   // HUDText::SetTextBoxTouchedRequired
+    bool isTextBoxBeingTouched() const { return beingTouched_; }       // HUDText::IsTextBoxBeingTouched
 private:
+    void addMiscText(std::unique_ptr<ScriptText> text, const std::u16string& value,
+                     uint32_t screenWidth, uint32_t heightDivisor);
+    void addInfoText(const std::u16string& text, int x, int y, int font, unsigned frames, int wrapWidth, unsigned ortho);
     ObjectiveText objective_;
     HelpText help_;
     Layout layout_;
     ScriptTextQueue winLose_;              // m_WinLoseTextQueue
     ScriptTextQueue bustedWasted_;         // m_BustedWastedTextQueue
+    ScriptTextQueue info_;                 // m_InfoTextQueue: its entries may be displayed concurrently
+    ScriptTextQueue misc_;                 // m_MiscTextQueue: latest area name interrupts the previous head
+    ScriptTextQueue missionName_;          // m_MissionNameTextQueue
+    bool touchRequired_ = false;           // HUDText +0
+    bool beingTouched_ = false;            // HUDText +1
+    int titleFade_ = 0;                    // dword_1080248: 0 the title's alpha to 0, 1 fading in, 2 fading out, 3 done
+    void fadeMissionTitle(bool paused);
+    friend struct HudInfoTestAccess;
 };
 
 }

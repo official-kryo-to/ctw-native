@@ -11,6 +11,18 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include "damage.h"
+
+// a bullet (sDamageInfo type `type`) from the player or from nobody, through the damage dispatch
+static void shoot(Game& g, Pedestrians::Ped& p, int damage, int type, bool fromPlayer) {
+    DamageInfo hit = DamageInfo::from(fromPlayer ? DamageInfo::LocalPlayer : DamageInfo::NoSource, 0, (uint32_t)damage, type);
+    hit.dir[1] = 4096;
+    hit.fatalEffect = 2;
+    hit.weaponType = 0x1D;
+    DamageTarget target;
+    target.ped = &p;
+    Damage(g, target, hit);
+}
 
 static int failures;
 static void check(bool ok, const char* why) { if (!ok) { std::fprintf(stderr, "FAIL: %s\n", why); ++failures; } }
@@ -59,7 +71,14 @@ struct PedsTestAccess {
     static void wander(Pedestrians& peds, Game& g, Pedestrians::Ped& p) { peds.wander(g, p); }
     static void stuck(Pedestrians::Ped& p, const int32_t before[3]) { Pedestrians::updateStuck(p, before); }
     static void go(Pedestrians& peds, Game& g, Pedestrians::Ped& p) { peds.gotoTarget(g, p, p.target, 1); }
+    static void order(Pedestrians& peds, Game& g, Pedestrians::Ped& p) { peds.scriptOrders(g, p); }
+    static void script(Pedestrians& peds, Game& g, Pedestrians::Ped& p) { peds.scriptStep(g, p); }
     static void pavement(LocalArea& area, std::vector<LocalArea::Link> links) { area.links_ = std::move(links); }
+    static void addPavement(LocalArea& area, Game& g, const int32_t at[3]) { area.links_.clear(); area.addPavement(g, at); }
+    static void carGenSlot(CarGenManager& gens, const int32_t at[3]) {   // a generator's car waiting to be made
+        gens.slots_[0] = {{at[0], at[1], at[2]}, 0, 0, 0, 0, 100, 0, true};
+    }
+    static bool carGenSlotUsed(const CarGenManager& gens) { return gens.slots_[0].used; }
     static void roads(RoadNetwork& roads, std::vector<RoadNetwork::Node> nodes, std::vector<uint16_t> links) {
         roads.nodes_ = std::move(nodes); roads.links_ = std::move(links);
     }
@@ -173,11 +192,11 @@ int main() {
         // cPed::SetMale 0x878680 reads); type 0 here is a gang (maleOnly 1), type 1 a civilian (maleOnly 0).
         Game gk;
         PedsTestAccess::records(gk.peds, {{0, 0, 1, 0, 20, 20}, {1, 0, 0, 0, 0, 0}}, {0, 1});
-        Stats_PedKilledByPlayer(gk, 0, 1);   // a civilian: a person, not a gang member
+        Stats_PedKilledByPlayer(gk, 1, 0);   // a civilian (type 1, subtype 0: record gangFlag 0): a person, not a gang member
         check(gk.stats.data().peopleKilled == 1 && gk.stats.data().gangKills == 0, "a civilian kill is not a gang kill");
         Stats_PedKilledByPlayer(gk, 0, 0);   // a gang ped (type 0, pedinfo +0x25 set)
         check(gk.stats.data().peopleKilled == 2 && gk.stats.data().gangKills == 1, "a gang-flagged ped counts a gang kill");
-        Stats_PedKilledByPlayer(gk, 0);      // a caller that does not know the type skips the gang lookup
+        Stats_PedKilledByPlayer(gk, 2, 0);   // an unknown type (no record) skips the gang lookup
         check(gk.stats.data().peopleKilled == 3 && gk.stats.data().gangKills == 1, "an unknown-type kill skips the gang lookup");
     }
     RandInit(0);
@@ -225,6 +244,25 @@ int main() {
     cop.subtype = 1;
     peds.dress(cop, 0);
     check(cop.male && cop.body.palUpper == 0x12, "cop subtypes use their uniform palette");
+    {   // cPed::HandlePreDead: the player's kill counts a gang kill when the ped's record has the gang flag (type 0 here)
+        const int32_t from[3] = {0, 4096, 0};
+        const uint16_t gangs = g.stats.data().gangKills, killed = g.stats.data().peopleKilled;
+        Pedestrians::Ped gangster, civilian;
+        gangster.type = 0;
+        civilian.type = 1;
+        shoot(g, gangster, 200, 1, true);
+        shoot(g, civilian, 200, 1, true);
+        check(gangster.body.dead && civilian.body.dead, "fatal player shots kill a gang member and a civilian");
+        check(g.stats.data().peopleKilled == killed + 2 && g.stats.data().gangKills == gangs + 1,
+              "a gang-flagged record counts a gang kill, a civilian's record does not");
+        Pedestrians::Ped gangsterByNpc;
+        gangsterByNpc.type = 0;
+        shoot(g, gangsterByNpc, 200, 1, false);
+        // cPed::HandlePreDead compares the player's vehicle with the source's vehicle: a source that is no vehicle gives
+        // none, so with the player on foot (no vehicle either) the kill counts
+        check(g.playerCar < 0 && g.stats.data().gangKills == gangs + 2,
+              "a kill by a source that is no vehicle counts while the player is on foot");
+    }
 
     // Vehicle contact and damage have different thresholds in the original.
     g.vehicleInfos.resize(1);
@@ -461,6 +499,54 @@ int main() {
     check(offNetwork.wander.phase == Pedestrians::Ped::Wander::Walk && !offNetwork.wander.joining &&
           offNetwork.prev.index == 0 && offNetwork.cur.index == 1 && offNetwork.movementPrepared,
           "completing link rejoin retains the onward path and prepares a normal physics slice");
+    {   // cWorld::Inc, Dec and IsOff: what a script area switches off in its sectors
+        const WorldSectors::OffKind kPed = WorldSectors::kPedNodesOff, kCar = WorldSectors::kCarSpawnersOff;
+        WorldSectors grid;
+        const int lo[2] = {10, 10}, hi[2] = {12, 11};   // sectors (10, 10) and (11, 10)
+        grid.incOff(kPed, lo, hi);
+        check(grid.isOff(kPed, 10, 10) && grid.isOff(kPed, 11, 10) && !grid.isOff(kPed, 12, 10) && !grid.isOff(kPed, 10, 11),
+              "an area's count covers its sectors up to, not including, the far corner's");
+        check(grid.isOff(kCar, 5, 5) && !grid.isOff(kCar, 10, 10),
+              "the kinds share entries: ped nodes off in sector 1010 read as car spawners off in sector 505");
+        grid.incOff(kPed, lo, hi);
+        grid.decOff(kPed, lo, hi);
+        check(grid.isOff(kPed, 10, 10), "of two areas over a sector, one given back leaves it off");
+        grid.decOff(kPed, lo, hi);
+        check(!grid.isOff(kPed, 10, 10) && !grid.isOff(kPed, 11, 10) && !grid.isOff(kCar, 5, 5), "both given back: on again");
+        const int one[2] = {10, 10}, past[2] = {11, 11};
+        for (int i = 0; i < 4; ++i) grid.incOff(kPed, one, past);
+        check(!grid.isOff(kPed, 10, 10) && grid.isOff(kPed, 10, 11),
+              "a fourth count is not masked: it carries into the next sector's two bits");
+
+        // cLocalAreaKnowledge::AddPathingNodes leaves out a sector whose ped nodes are off
+        const int32_t watcher[3] = {-3070 * 4096, -1975 * 4096, 0};   // 90 and 120 units from sector (10, 10)'s nodes
+        PedsTestAccess::addPavement(g.localArea, g, watcher);
+        const size_t links = g.localArea.pavement().size();
+        check(links > 0, "the held sector's pavement link crosses the circle around the watcher");
+        g.sectors.incOff(kPed, one, past);
+        PedsTestAccess::addPavement(g.localArea, g, watcher);
+        check(g.localArea.pavement().empty(), "a sector with its ped nodes switched off gives the pavement network nothing");
+        g.sectors.decOff(kPed, one, past);
+        PedsTestAccess::addPavement(g.localArea, g, watcher);
+        check(g.localArea.pavement().size() == links, "switched on again, its links are back");
+
+        // cCarGenManager::Process drops a waiting car whose sector has the car spawners off
+        Game town;
+        town.vehicleInfos.resize(1);
+        std::memset(town.vehicleInfos.data(), 0, sizeof(VehicleInfo));
+        const int32_t spot[3] = {1000 * 4096, 1000 * 4096, 0};   // sector (90, 70), far from the player
+        const int there[2] = {90, 70}, beyond[2] = {91, 71};
+        town.sectors.incOff(kCar, there, beyond);
+        PedsTestAccess::carGenSlot(town.carGens, spot);
+        town.carGens.update(town);
+        check(!PedsTestAccess::carGenSlotUsed(town.carGens) && town.cars.empty(),
+              "a generator's car in a sector with the car spawners off is dropped, not made");
+        town.sectors.decOff(kCar, there, beyond);
+        PedsTestAccess::carGenSlot(town.carGens, spot);
+        town.carGens.update(town);
+        check(town.cars.size() == 1 && town.cars[0].carGenerated && !PedsTestAccess::carGenSlotUsed(town.carGens),
+              "with the spawners on, the same slot makes its car");
+    }
     PedsTestAccess::pavement(g.localArea, {});
     PedsTestAccess::roads(g.roads, {{0, 4, -23920, -15800, 0, 0}, {1, 8, -23800, -15800, 0, 0},
                                   {3, 4, -23680, -15800, 0, 0}}, {1, 0, 2, 1});
@@ -567,6 +653,157 @@ int main() {
     peds.discardOccupants(g.cars[1]);
     check(peds.peds.size()+1==beforeRemoval && g.cars[1].seatUser[0]==-1,
           "offscreen car cleanup removes only its attached occupant and clears the seat handle");
+    // A mission ped under script orders (the people of kena01): in a car, the exit order is replaced by the goto that
+    // follows it, the goto clears the ped out of the car (cExitCar) and walks it to the point, where it stands.
+    peds.peds.clear();
+    g.cars.clear(); g.cars.resize(1); g.cars[0].uid = 500;
+    const int32_t base[3] = {-2900 * 4096, -1975 * 4096, 0};
+    std::copy(base, base + 3, g.cars[0].pos);
+    CollisionTestAccess::floor(g.collision, 12, 10, base);
+    const uint32_t scripted = peds.createMissionPed(g, 1, base), other = peds.createMissionPed(g, 1, base);
+    check(scripted && other && peds.find(scripted)->script.on && peds.find(scripted)->type == 1,
+          "a mission ped is made under script orders");
+    check(peds.warpIntoVehicle(g, *peds.find(scripted), g.cars[0], 0) && g.cars[0].seatUser[0] == (int)scripted &&
+          peds.find(scripted)->vehicle == 500 && peds.find(scripted)->body.hidden,
+          "WarpIntoVehicle seats the ped");
+    check(!peds.warpIntoVehicle(g, *peds.find(other), g.cars[0], 0) && !peds.warpIntoVehicle(g, *peds.find(other), g.cars[0], 1) &&
+          !peds.warpIntoVehicle(g, *peds.find(other), g.cars[0], -1),
+          "a seat in use, a seat the vehicle does not have and no free seat all fail");
+    Pedestrians::Ped& actor = *peds.find(scripted);
+    const int32_t goal[3] = {base[0] + 12 * 4096, base[1], 0};
+    check(peds.setExitVehicle(actor, true, true) && actor.script.pending.kind == Pedestrians::Ped::Script::Order::ExitVehicle &&
+          actor.script.pending.delayFrames < 0x32, "SetExitVehicle gives the ped a pending exit order with its delay rolled");
+    peds.setGoTo(actor, goal);
+    peds.setWalking(actor, true);
+    check(actor.script.pending.kind == Pedestrians::Ped::Script::Order::GoTo, "a later order replaces the pending one");
+    int outAt = -1;
+    int64_t farthest = 0;
+    for (int tick = 0; tick < 1500; ++tick) {
+        PedsTestAccess::order(peds, g, actor);
+        if (actor.vehicle) { PedsTestAccess::occupant(peds, g, actor); continue; }
+        if (outAt < 0) outAt = tick;
+        PedsTestAccess::script(peds, g, actor);
+        actor.body.advance(&g.collision, true);
+        farthest = std::max<int64_t>(farthest, std::llabs((int64_t)actor.body.pos[0] - base[0]));
+    }
+    check(outAt > 0 && g.cars[0].seatUser[0] == -1 && !actor.flee.on && !actor.body.attached && !actor.body.hidden,
+          "the goto got the ped out of the car, after its delay and the exit animation, and it does not flee");
+    check(actor.script.cur.kind == Pedestrians::Ped::Script::Order::None &&
+          std::llabs((int64_t)actor.body.pos[0] - goal[0]) <= 0x1000 && std::llabs((int64_t)actor.body.pos[1] - goal[1]) <= 0x1000,
+          "the goto ends within a unit of its point and the ped stands there");
+    check(farthest >= 8 * 4096 && farthest <= 14 * 4096, "the ped walked the route to the point and did not run past it");
+    {   // Ped::SetDive: the roll out of the car on thread 1, the goto waiting for it
+        peds.peds.clear();
+        g.cars[0].seatUser[0] = -1;
+        const uint32_t diverUid = peds.createMissionPed(g, 1, base);
+        Pedestrians::Ped& diver = *peds.find(diverUid);
+        g.cars[0].right[0] = 4096; g.cars[0].right[1] = 0;   // (the synthetic car faces +y)
+        peds.warpIntoVehicle(g, diver, g.cars[0], 0);
+        diver.body.health = 127;
+        check(peds.setDive(diver, 0x20000000) && !peds.setDive(diver, 0x20080000), "SetDive is taken in a vehicle");
+        peds.setGoTo(diver, goal);
+        PedsTestAccess::order(peds, g, diver);
+        check(diver.vehicle == 500 && diver.script.cur.kind == Pedestrians::Ped::Script::Order::None,
+              "the hub gives thread 0 its frame before thread 1 takes over");
+        PedsTestAccess::order(peds, g, diver);
+        const int64_t side = (int64_t)diver.rollVel[0] * g.cars[0].right[0] + (int64_t)diver.rollVel[1] * g.cars[0].right[1];
+        check(!diver.vehicle && g.cars[0].seatUser[0] == -1 && !diver.body.hidden && diver.body.health == 117 &&
+              diver.rollFrames >= 0 && side < 0 && diver.script.cur.kind == Pedestrians::Ped::Script::Order::None,
+              "HandleCarJump puts the ped out of its seat, takes 10 of its health and rolls it off the driver's side");
+        int rolled = 0;
+        while (diver.rollFrames >= 0 && rolled < 200) {
+            PedsTestAccess::order(peds, g, diver);
+            PedsTestAccess::script(peds, g, diver);
+            diver.body.advance(&g.collision, true);
+            ++rolled;
+        }
+        PedsTestAccess::order(peds, g, diver);
+        check(rolled >= 1 && rolled < 200 && diver.script.cur.kind == Pedestrians::Ped::Script::Order::GoTo,
+              "the goto begins once the roll is over");
+    }
+    // The yoke's rates (ConstrainWalkSpeed): a goto runs at most (Constrain(least, 2)); SetWalking holds it to a walk.
+    peds.peds.clear();
+    const int32_t far[3] = {base[0] + 20 * 4096, base[1], 0};
+    const uint32_t scriptRunner = peds.createMissionPed(g, 1, base), walker2 = peds.createMissionPed(g, 1, base);
+    peds.setGoTo(*peds.find(scriptRunner), far);
+    peds.setGoTo(*peds.find(walker2), far);
+    peds.setWalking(*peds.find(walker2), true);
+    for (int tick = 0; tick < 90; ++tick)
+        for (uint32_t id : {scriptRunner, walker2}) {
+            Pedestrians::Ped& q = *peds.find(id);
+            PedsTestAccess::order(peds, g, q);
+            PedsTestAccess::script(peds, g, q);
+            q.body.advance(&g.collision, true);
+        }
+    const int32_t ranTo = peds.find(scriptRunner)->body.pos[0] - base[0], walkedTo = peds.find(walker2)->body.pos[0] - base[0];
+    check(walkedTo > 2 * 4096 && ranTo > walkedTo, "a goto runs, and Ped::SetWalking holds the ped to a walk");
+    // cPed +0x366: a shot ambient ped reacts; a mission ped (cleared by WorldImpl::CreatePed) does not.
+    peds.peds.clear();
+    PedsTestAccess::records(peds, {{1, 0, 0, 0, 0, 0, {{100, 1, 9}}}}, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+    const uint32_t heldUid = peds.createMissionPed(g, 1, base);
+    Pedestrians::Ped ambient;
+    ambient.uid = heldUid + 1;
+    ambient.type = 1;
+    ambient.body.bodySet = 1;
+    ambient.body.playerControlled = false;
+    ambient.body.health = 127;
+    peds.peds.push_back(std::move(ambient));
+    shoot(g, *peds.find(heldUid), 10, 1, true);
+    shoot(g, *peds.find(heldUid + 1), 10, 1, true);
+    check(peds.find(heldUid)->body.health < 127 && !peds.find(heldUid)->flee.on, "a mission ped takes the hit and does not flee");
+    check(peds.find(heldUid + 1)->flee.on, "an ambient ped flees from the same hit");
+    {   // The on-foot goto's cSimpleMover::ApplyDynamicAvoidance: a parked car on the way to the point. A ped in view
+        // walks round it; out of view (cEntity +0x77 bit 1 clear) it walks straight at it.
+        const int32_t start[3] = {base[0], base[1] - 10 * 4096, 0};
+        const int32_t point[3] = {base[0], base[1] + 10 * 4096, 0};
+        auto walk = [&](bool inView, int32_t& reachedY) {
+            peds.peds.clear();
+            g.cars.clear(); g.cars.resize(1);
+            const VehicleInfo info{};
+            const int32_t carAt[3] = {base[0], base[1], 0};
+            g.cars[0].init(info, 0, carAt, 0, 0);
+            g.cars[0].uid = 700; g.cars[0].hx = 4096; g.cars[0].hy = 8192; g.cars[0].hz = 4096;
+            g.playerCar = -1;
+            const int32_t playerAt[3] = {base[0], base[1] - 30 * 4096, 0};
+            std::copy(playerAt, playerAt + 3, g.player.pos);
+            g.view = CameraView{};   // looking down from above the car, or up from under it
+            const int32_t eye[3] = {base[0], base[1], (inView ? 40 : -40) * 4096};
+            std::copy(eye, eye + 3, g.view.pos);
+            g.view.tanH = g.view.tanV = 0x1000; g.view.invCos = 0x1000;
+            g.scheduler.reset(); g.localArea.reset(g.scheduler); g.traffic.avoidance().reset();
+            Pedestrians::Ped& walker = *peds.find(peds.createMissionPed(g, 1, start));
+            bool cached = false;   // the local-area schedule's entity rebuild takes the ped and the car in
+            for (int tick = 0; tick < 64 && !cached; ++tick) {
+                ++g.frame;
+                g.localArea.update(g);
+                g.traffic.avoidance().update(g);
+                cached = g.localArea.rebuiltEntities();
+            }
+            check(cached, "the local-area schedule reaches an entity rebuild");
+            peds.setGoTo(walker, point);
+            int32_t wide = 0;
+            reachedY = walker.body.pos[1];
+            // (SetGoTo leaves the order pending: the hub's next process, scriptOrders, makes it the current one)
+            for (int tick = 0; tick < 240 && (walker.script.cur.kind != Pedestrians::Ped::Script::Order::None ||
+                                              walker.script.pending.kind != Pedestrians::Ped::Script::Order::None); ++tick) {
+                ++g.frame;
+                g.localArea.update(g);
+                g.traffic.avoidance().update(g);
+                PedsTestAccess::order(peds, g, walker);
+                PedsTestAccess::script(peds, g, walker);
+                walker.body.advance(&g.collision, true);
+                if (walker.body.pos[1] < base[1]) wide = std::max(wide, std::abs(walker.body.pos[0] - base[0]));
+                reachedY = walker.body.pos[1];
+            }
+            return wide;
+        };
+        int32_t reachedSeen = 0, reachedUnseen = 0;
+        const int32_t aside = walk(true, reachedSeen), straight = walk(false, reachedUnseen);
+        check(aside >= 0x1800, "a ped in view steps aside of the parked car on its way to the point");
+        check(straight < 0x100, "out of view the ped walks straight at the car");
+        check(reachedSeen > base[1] && reachedUnseen > base[1], "both walk on towards the point");
+        g.cars.clear();
+    }
     peds.peds.clear();
     SDL_Quit();
     return failures ? 1 : 0;

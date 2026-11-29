@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "watercannon.h"
+#include "damage.h"
 #include "game.h"
 #include "plugins.h"
 #include "sound.h"
@@ -117,6 +118,56 @@ Fountain::Fountain(const int32_t p[3], const int16_t v[3]) {
     jet_.colour = 0x7F39;
 }
 
+bool WaterCannon::currentPoint(int index, int32_t out[3]) const {   // CWaterCannon::GetCurrentPoint
+    if (index < 0 || index >= 16) return false;
+    const int slot = (head_ - 1 - index) & 15;
+    if (!age_[slot]) return false;
+    for (int k = 0; k < 3; ++k) out[k] = pos_[slot][k];
+    return true;
+}
+
+// cFireTruck::KnockOverPeds: samples points 0, 2, 4, 6, 8, 10, 12, 14; any live on-foot non-player ped within
+// 20 units (0x14000) of the truck and 2 units XY ((dx^2 + dy^2) >> 12 < 0x4000) of a point takes type-13 effect-2
+// 0-damage knockdown from the truck (xmmword_46AC00 = {13, 2, 2, 29}).
+void WaterCannon::knockOverPeds(Game& g, const Vehicle& truck) const {
+    constexpr int64_t kTruckRange2 = (int64_t)0x14000 * 0x14000;
+    for (int i = 0; i < 16; i += 2) {
+        int32_t pt[3];
+        if (!currentPoint(i, pt)) continue;
+        for (Pedestrians::Ped& p : g.peds.peds) {
+            if (p.vehicle || p.body.dead || p.deadFrames >= 0 || p.puppet.on) continue;
+            const int64_t tdx = (int64_t)p.body.pos[0] - truck.pos[0];
+            const int64_t tdy = (int64_t)p.body.pos[1] - truck.pos[1];
+            if (tdx * tdx + tdy * tdy > kTruckRange2) continue;
+            const int64_t dx = (int64_t)p.body.pos[0] - pt[0];
+            const int64_t dy = (int64_t)p.body.pos[1] - pt[1];
+            if (((dx * dx + dy * dy) >> 12) >= 0x4000) continue;
+            DamageInfo info = DamageInfo::from(DamageInfo::CarSource, truck.uid, 0, 13);
+            for (int k = 0; k < 3; ++k) info.dir[k] = pt[k] - truck.pos[k];
+            info.effect = info.fatalEffect = 2;
+            info.weaponType = 0x1D;
+            DamageTarget target;
+            target.ped = &p;
+            Damage(g, target, info);
+        }
+    }
+}
+
+// cFireTruck::Act (water cannon): upright (up.z >= 0x801), nozzle at (pos.x, pos.y, pos.z + 0x3800), velocity along
+// truck forward at 0x1800 (1.5 units/frame), PutOutFires(false) and KnockOverPeds.
+void WaterCannon::fireTruckAct(Game& g, const Vehicle& truck, bool fire) {
+    if (!fire || truck.dead() || truck.up[2] < 0x801) return;
+    const int32_t at[3] = {truck.pos[0], truck.pos[1], truck.pos[2] + 0x3800};
+    const int32_t vel[3] = {
+        (int32_t)(((int64_t)truck.fwd[0] * 0x1800) >> 12),
+        (int32_t)(((int64_t)truck.fwd[1] * 0x1800) >> 12),
+        0,
+    };
+    input(at, vel, g.frame);
+    putOutFires(g, false);
+    knockOverPeds(g, truck);
+}
+
 void WaterCannon::putOutFires(Game& g, bool strong) {   // CWaterCannon::PutOutFires
     const int32_t* head = pos_[head_];
     maxPoints = 0x11;
@@ -185,7 +236,6 @@ void Fountain::process(Game& g) {
     jet_.putOutFires(g, true);
 
     // cFountainStream::OnCollision
-    std::vector<uint32_t> knockedDown;
     auto push = [&](Player& body, Pedestrians::Ped* ped) {   // cPed / cPlayer (ClassId 0x35, 0x36)
         const int32_t centre[3] = {body.pos[0], body.pos[1], body.pos[2] + Player::kSphere};
         if (body.hidden || body.attached || !touches(centre, Player::kRadius)) return;
@@ -196,14 +246,15 @@ void Fountain::process(Game& g) {
         else if ((int64_t)body.vel[0] * body.vel[0] + (int64_t)body.vel[1] * body.vel[1] +
                  (int64_t)body.vel[2] * body.vel[2] >= 0x32000001LL) std::copy(body.vel, body.vel + 3, velocity);
         else { velocity[0] = velocity[1] = 0x7000; velocity[2] = water[2]; }   // the reference's fixed diagonal
-        // cPed::Damage(sDamageInfo{this, 0, velocity, type 13, eEffect 3}): no health is lost
-        const bool knocked = body.waterHit(velocity);
-        if (ped && knocked) {
-            ped->deadFrames = 0;
-            ped->rollFrames = -1;
-        }
-        if (ped && !body.dead) g.peds.react(g, *ped, 0, pos_, 0);   // ReactToDamage: GetAction(13) is action 0
-        if (ped && knocked) knockedDown.push_back(ped->uid);
+        // cPed::Damage(sDamageInfo{this, 0, velocity, type 13, eEffect 3}): no health is lost. The source is the stream,
+        // which is neither a ped, a player nor a vehicle, so ReactToDamage does nothing.
+        DamageInfo jet = DamageInfo::from(DamageInfo::NoSource, 0, 0, 13);
+        for (int k = 0; k < 3; ++k) jet.dir[k] = velocity[k];
+        jet.effect = 3;
+        DamageTarget target;
+        target.ped = ped;
+        target.player = !ped;
+        Damage(g, target, jet);   // (it starts the knockdown and sends the ped-knocked-down event)
         std::copy(velocity, velocity + 3, body.vel);   // SetVelocity
     };
     if (g.playerCar < 0) push(g.player, nullptr);
@@ -223,6 +274,4 @@ void Fountain::process(Game& g) {
     g.propDynamics.waterJet(g, *this);   // dynamic props (ClassId 0x23..0x27): 4 x jet
 
     jet_.step();   // CWaterCannons::Process -> Update_OncePerFrame
-    // mod callbacks may add or remove pedestrians: no body references are held here
-    for (uint32_t uid : knockedDown) Plugins_EmitEvent(CTW_EVENT_PED_KNOCKED_DOWN, 0, -1, (int)uid);
 }

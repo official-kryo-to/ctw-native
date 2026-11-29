@@ -37,10 +37,16 @@ public:
     void playHud(int sample, int volume);                          // resident HUD channel, independent of world pause
     void conversation(Game& game, uint32_t uid);                    // native comment type 5, on-foot civilian speech
     void bulletHitPed(Game& game, uint32_t uid);                    // cAudioManager::AddBulletHitPed: a pain comment
+    // cAudioManager::AddPedComment(type, uid, true, volume, radius): the ped speaks the comment of that type (the
+    // taser's shock scream, type 9, volume 0x46, radius 0x258)
+    void addPedComment(Game& game, uint32_t uid, int type, int volume, int radius);
     void copWantsArrest(Game& game, uint32_t uid);
     // cAudioManager::PedThrownBackSfx: the player lands after being thrown (event 0x82, volume 0x1E, radius 200),
     // at most every 55 frames
     void pedThrownBack(const int32_t pos[3]);
+    // cAudioManager::AddPropWeaponCollision: a melee weapon hits a prop; event 0x5D on the attacker (the player, or
+    // the ped uid at pos) with the gPropSfx sample and volume of the prop's smash effect, squared radius 0x12C
+    void propWeaponCollision(bool player, uint32_t uid, const int32_t pos[3], int smashEffect);
     void waterStream(uint32_t id, const int32_t pos[3], int volume); // cannon event 0x6C, refreshed each tick
     void playerEvent(int event, int volume, int radius);           // AddSoundEvent on the player ped (weapons)
     void pedEvent(uint32_t uid, const int32_t pos[3], int event, int volume, int radius);
@@ -54,13 +60,26 @@ public:
     void objectEvent(uint32_t id, const int32_t pos[3], int event, int volume, int radius);
     void objectTick(uint32_t id, const int32_t pos[3]);
     bool horn = false;                                           // the player holds the horn
+    // cAudioManager +0x30A5 (SetSplashSfxActive): off, PlayScriptSfx leaves out the splashes 0x313 and 0x14D
+    // (CheckScriptTurnedOffThisSfx); +0x30C5 (SoundImpl::PedCommentsActive): off, AddPedComment adds none
+    bool splashActive = true, pedCommentsActive = true;
     // cAudioManager::SoundHorn -> cHorn::SoundHorn: a traffic car honks (a pattern of beeps and blasts in one of
     // three channels); a police car with no wanted level gives its event 0x81 instead, at most every 5-10 s
     void soundHorn(Game& g, const Vehicle& v);
     // cAudioManager::DoFightGrunt: a ped grunts (event 0x71, radius 400) with one of ten samples for its sex, never
     // the same one twice running, at most once every 0.5 to 1.5 s unless forced; loud: full volume, else 30..109
     void fightGrunt(uint32_t uid, const int32_t pos[3], bool male, bool force, bool loud);
+    // cAudioManager::AddGibSound: a cooldown (+0x30A8, 0 from the constructor) counts down; below 0 it restarts at
+    // 3 + Rand32NonCritical(4) and one of four samples plays as event 0x7D (volume 0x7F, radius 0x12C) on the ped
+    void addGibSound(uint32_t uid, const int32_t pos[3]);
+    int8_t gibDelay = 0;
+    void takenDown(const Vehicle& v);      // cVehicle::SetTakenDown's AddSoundEvent(0x18, 0x7F, uid, 0xBB8, -1, 1)
+    void roofSpark(const Vehicle& v);      // cAudioManager::AddRoofSparkSfx: event 0x94/0x95, cooldown +0x30CC
+    void burstTyre(const Vehicle& v);      // cWheeledVehicle::BurstTyre: event 0x5B, volume 0x7F, radius 0xC8
+    void respray(const Vehicle& v);        // cVehicle::Respray: event 0x66, volume 0x7F, radius 0x7D0
     void startBurnout(const Vehicle& v);   // cAudioManager::StartBurnout: event 0x93 as the burnout launches
+    // cCar::UpdateAlarm's AddSoundEvent(event, 0x7F, uid, 0x12C, GetHornSfx(VehicleID), 1, no offset, false)
+    void alarmHorn(Game& g, const Vehicle& v, int event);
     bool ok() const { return !res_.data.empty(); }
     // SoundImpl::PlaySimpleSFX on a bank SoundImpl::LoadBankNow put in RAM bank 1 (cAudioManager::PlayScriptSimpleSfx
     // -> cAudioBaseOAL::PlaySfx): no position, volume 0..127, pan 0..127; the voice, or -1. PanSimpleSFX moves its
@@ -101,6 +120,7 @@ private:
     bool commentAt(Game& game,uint32_t uid,int type,int volume,int radius,uint32_t now);   // cPedComment::Add
     uint8_t bulletHitFrames_=0;      // cAudioManager +0x30A9
     uint8_t thrownBackFrames_=0;     // +0x30C8
+    int8_t roofSparkFrames_=0;       // +0x30CC
     void updatePedComments(Game& game);
     uint32_t ticks_ = 0;
     uint32_t lastCollision_ = 0;

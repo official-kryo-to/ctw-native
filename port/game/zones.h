@@ -36,10 +36,15 @@ public:
     std::string populationName(int32_t x, int32_t y) const;
     const NavigationInfo* navigationAt(int32_t x, int32_t y) const;
     uint16_t textKey(int32_t x, int32_t y) const;
+    // The player query preserves its own overlapping rectangle before consulting the shared query cache.
+    // player is the original local-player slot, 0 or 1.
+    bool playerInNewNavigationZone(int32_t x, int32_t y, unsigned player) const;
+    uint16_t currentNavigationText(int32_t x, int32_t y, unsigned player) const;
     int affluenceAt(int32_t x, int32_t y) const;
     bool populationBleedDisallowedAt(int32_t x, int32_t y) const;
     int islandAt(int32_t x, int32_t y) const;
 private:
+    friend struct NavigationTestAccess;
     struct Rectangle { std::string name; int16_t x0, y0, x1, y1; int info = -1; };
     struct Geometry {
         std::vector<Rectangle> rectangles;
@@ -47,6 +52,7 @@ private:
         mutable int next = 2;   // native slots 0 and 1 are reserved for the two players
         bool load(const std::vector<uint8_t>& bytes);
         int at(int32_t x, int32_t y) const;
+        int playerAt(int32_t x, int32_t y, unsigned player) const;
     } navigation_, islands_, population_;
     std::vector<NavigationInfo> navigationInfo_;
     std::vector<uint8_t> islandInfo_;

@@ -99,7 +99,10 @@ typedef struct CtwCharacterPose {
     float one_shot_seconds;
     /* v9 tail. Native right/forward/up, column-major, each axis three floats;
        native upper-body rider anchor. Valid only with ATTACHMENT_FRAME.
-       Bone choice/fitting belongs to the replacement mod, not the game. */
+       Bone choice/fitting belongs to the replacement mod, not the game.
+       At a car's door (animations 6 and 8 opening it, 0xC getting in, 0xE getting out) the basis is the car's own
+       and the anchor is where a body stands beside the car for the whole clip: the door's spawn point, or where
+       the ped ends up getting out. position still follows CTW's slide between the door and the seat. */
     float attachment_basis[9], attachment_anchor[3];
     int32_t reaction_state; /* -1 locomotion; 7/14 impact, 2 fallen, 5 rising, 1 recovery */
     float reaction_seconds; /* elapsed since impact, survives reaction-state transitions */

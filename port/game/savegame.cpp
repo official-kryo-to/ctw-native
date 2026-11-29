@@ -164,7 +164,9 @@ void SaveGame::writeCode(Game& game) {
         data_[0xF6 + i] = (uint8_t)w->type;
         put<int16_t>(data_, 0x62 + 2 * i, (int16_t)w->ammoCount());
     }
-    // (cHotWire::Save: the port has no cHotWire state, so +0x101 and +0x154 keep what they hold)
+    // cHotWire::Save: the hotwires per class (+0x101, four bytes) and the vehicle types hotwired (+0x154, 128 bits)
+    std::memcpy(data_ + 0x101, game.hotwireAttempts, 4);
+    std::memcpy(data_ + 0x154, game.hotwireLearnt, 16);
     // the clock six hours on, into the next day past midnight
     const TimeCycle& tc = game.world.timeCycle();
     int32_t time = (int32_t)tc.time() + (6 << 12);
@@ -187,10 +189,16 @@ void SaveGame::restore(Game& game) {
         const int16_t ammo = get<int16_t>(data_, 0x62 + 2 * i);
         if (ammo) game.giveWeapon(type, ammo, false);
     }
+    std::memcpy(game.hotwireLearnt, data_ + 0x154, 16);   // cHotWire::Load
+    std::memcpy(game.hotwireAttempts, data_ + 0x101, 4);
     TimeCycle& tc = game.world.timeCycle();
     tc.setTime((uint32_t)get<int32_t>(data_, 0x44));   // cTimeCycle::SetTime(t, false)
     tc.day = get<int32_t>(data_, 0x48);                // SetDay
-    // (the settings' auto drive-by, control mode and weapon switching have no counterpart in the port)
+    // the settings: cWeaponManager::DontSwitchToWeaponOnPickup(!bit 30, false). (Bit 17 and AutoDriveByOn are the
+    // drive-by's, and bit 29 cControlWrapper::Mode's touch control scheme with bits 33-37: the port has neither.)
+    const uint64_t settings = get<uint64_t>(data_, 0x50);
+    game.playerWeapons.noSwitchPrimary = !(settings >> 30 & 1);
+    game.playerWeapons.noSwitchSecondary = false;
 }
 
 bool SaveGame::saveCurrent(Game& game, int slot, bool inPda, bool skipCode) {
@@ -256,6 +264,53 @@ bool SaveGame::deleteSlot(int slot) { return OS_FileDelete(OS_AREA_DOCUMENTS, fi
 void SaveGame::setMissionPassed(int mission, int status) {
     const int at = kScript + (mission >> 4) * 4, shift = (mission & 15) * 2;
     put<uint32_t>(data_, at, (get<uint32_t>(data_, at) & ~(3u << shift)) | (uint32_t)(status & 3) << shift);
+}
+
+// SaveGameImpl::SafehouseOwned: store the script bit, then check the live completion state.
+void SaveGame::setSafehouseOwned(int i, bool owned, StatsData& stats) {
+    setSafehouseOwned(i,owned);
+    checkFor100PercentComplete(stats);
+}
+
+// SaveGameImpl::SetMissionPassed: store the masked status before the live completion check.
+void SaveGame::setMissionPassed(int mission, int status, StatsData& stats) {
+    setMissionPassed(mission,status);
+    checkFor100PercentComplete(stats);
+}
+
+// cSaveGameMgr::SumUpPercentageComplete: script fields plus the actual live stats section.
+int32_t SaveGame::percentageComplete(const StatsData& stats) const {
+    uint32_t score = 0;
+    for (unsigned mission=0x25;mission<0x63;++mission)
+        if ((get<uint32_t>(data_,kScript+(mission>>4)*4) >> ((mission&15)*2) & 3u) == 3u) score += 10;
+    for (unsigned item=0;item<100;++item)
+        score += get<uint32_t>(data_,0x4B0+(item>>5)*4) >> (item&31) & 1u;
+    for (unsigned jump=0;jump<30;++jump)
+        if (get<uint32_t>(data_,0x4C0) >> jump & 1u) score += 2;
+    for (unsigned mission=0;mission<0x55;++mission)
+        if (get<uint32_t>(data_,0x4C4+(mission>>4)*4) >> ((mission&15)*2) & 3u) score += 4;
+    for (unsigned achievement=0;achievement<8;++achievement)
+        if (data_[0xC26+achievement]) score += 10;
+    for (unsigned encounter=0;encounter<8;++encounter) {
+        const uint8_t stage = data_[0xC1D+encounter];
+        if (stage != 0x80) score += (uint32_t)stage*10;
+    }
+    for (unsigned item=0;item<80;++item) score += data_[0xC5E + item];
+    for (unsigned house=0;house<21;++house)
+        if (get<uint32_t>(data_,0x4AC) >> house & 1u) score += 3;
+    score += stats.lionsCollected;
+    // Preserve the original shifted signed high multiply and both subsequent truncations.
+    const int64_t shifted = (int64_t)((uint64_t)score << 44);
+    const int64_t high = (int64_t)(((__int128)shifted*0x0165E032538713BFLL) >> 64);
+    uint64_t scaled = (uint64_t)(high >> 15) + ((uint64_t)high >> 63);
+    scaled >>= 20;
+    return (int32_t)((scaled*0x64000u) >> 12);
+}
+
+// cSaveGameMgr::CheckFor100PercentComplete: preserve the first recorded completion time.
+void SaveGame::checkFor100PercentComplete(StatsData& stats) const {
+    if (percentageComplete(stats) == 0x64000 && !stats.unknown08)
+        stats.unknown08 = stats.totalPlayingTime;
 }
 
 bool SaveGame::isMissionPassed(int mission) const {

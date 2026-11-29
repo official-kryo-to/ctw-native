@@ -29,6 +29,11 @@ public:
     void step();                                                              // Update_OncePerFrame
     void render(const WorldCamera& cam, uint32_t ambientRGB) const;           // Render
     void putOutFires(Game& g, bool strong);                                   // PutOutFires
+    bool currentPoint(int index, int32_t out[3]) const;                       // CWaterCannon::GetCurrentPoint
+    // cFireTruck::KnockOverPeds: 8 sample points (0, 2..14), type-13 effect-2 0-damage knockdown on nearby peds
+    void knockOverPeds(Game& g, const class Vehicle& truck) const;
+    // cFireTruck::Act: fires the roof water cannon (pos.z + 0x3800, vel = fwd * 0x1800 >> 12), puts out fires, knocks peds
+    void fireTruckAct(Game& g, const class Vehicle& truck, bool fire);
 private:
     int32_t pos_[16][3] = {}, vel_[16][3] = {};
     uint8_t age_[16] = {};

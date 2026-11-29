@@ -25,6 +25,7 @@
 #include <string>
 #include <vector>
 #include "ctw_types.h"
+#include "events.h"
 
 class Collision;
 struct Model;
@@ -42,6 +43,7 @@ struct VehicleInfo {   // one record of resource 1994
     int32_t s32(int off) const { return (int32_t)(raw[off] | raw[off + 1] << 8 | raw[off + 2] << 16 | (uint32_t)raw[off + 3] << 24); }
 };
 bool LoadVehicleInfos(std::vector<VehicleInfo>& out);   // needs Assets_Open
+bool LoadVehiclePalettes(std::vector<uint8_t>& out);    // gGameDir[5] (cVehicleInfoManager::Init's +0x18)
 
 class Vehicle {
 public:
@@ -56,7 +58,8 @@ public:
     void init(const VehicleInfo& info, int infoId, const int32_t pos[3], int16_t heading, int palette);
     void act(const Controls& c, bool playerDriving, Collision* col);   // cVehicle::Process / cWheeledVehicle::Act
     void integrate(Collision* col);                                      // cPhysicalIntegrator::Process (this car)
-    void processAlways(bool remote = false); // remote doors follow snapshots rather than autonomous animations
+    // frame: gGameFrameCounter, time: gTimeCycle's clock (+0x1DBC, 20.12 hours) for the head lights
+    void processAlways(uint32_t frame, uint32_t time, bool remote = false); // remote doors follow snapshots rather than autonomous animations
     void render(const Model* model) const;
     // cPhysicalIntegrator::PhysicalToPhysicalProcess for the cars (before their integrate): moving cars against
     // every other car (sphere pairs -> ResolvePhysicalCollision -> CalcImpactCar). Wakes up parked cars it hits.
@@ -72,6 +75,8 @@ public:
     void localToWorld(const int32_t local[3], int32_t out[3]) const;   // TransformCoords with the entity matrix
     int numSeats() const { return numSeats_; }
     bool hasSiren() const { return infoFlags8e_ & 1; }   // info +0x8E bit 0
+    bool openTop() const { return infoFlags8e_ >> 2 & 1; }   // cVehicle::IsOpenTop: info +0x8E bit 2
+    int sinkingStyle() const { return (infoFlags8e_ >> 13) & 7; }   // eSinkingVehicleStyle: info +0x8E bits 13-15
     bool siren = false;                                  // +0x98A: the siren is sounding
     bool pursuing = false;                              // +0x948 bit 27: a police vehicle pursuing the player
 
@@ -91,6 +96,11 @@ public:
     uint32_t lastDamagedBy = 0;   // cEntity::LastDamagedBy (0 nobody, Game::kPlayerOnFoot, else a vehicle uid)
     bool playerDriving() const { return playerDriving_; }   // the player holds it (cEntity +0x77 bit 0)
     void damage(int amount);                      // cVehicle::Damage (collision damage)
+    // cVehicle::Damage's DamageDoors and health for a hit that is not a collision: with the car stamped, through the
+    // takedown bookkeeping (takeDownHealthDamage). True when it signals a takedown.
+    bool damageForTakeDown(uint32_t amount, bool counts, bool direct, int type);
+    void loseHealth(int amount, bool bypassPlayerHold = false);   // ... its health (the player's car only catches fire unless type 14)
+    void setHealth(unsigned health, bool adjustTakeDown);   // cVehicle::SetHealth
     // SetHealth(health, false) below full health: at 31 or more the burn timer restarts (190 or more would also
     // release the smoke, 255 close the flaps and 0 kill the vehicle; no caller needs those yet)
     void setHealthBelowSmoke(unsigned health);
@@ -101,23 +111,52 @@ public:
     uint32_t visualFrame(uint32_t frame) const { return frame + visualFrameOffset_; }
     uint32_t visualSource() const { return visualSource_ ? visualSource_ : uid; }
     void setReplicatedDestruction(uint32_t flags, const Model* model);
-    void explosionHit(const struct ExplosionBlast& blast, bool occupiedByPlayer);
+    struct ExplosionHit { bool reached = false; int damage = 0; int32_t force[3] = {0, 0, 0}; };
+    void explosionHit(const struct ExplosionBlast& blast, bool occupiedByPlayer, ExplosionHit* hit = nullptr);
     bool repair();                               // mod API: restore a living vehicle, without resurrecting wrecks
+    // cVehicle::Respray: repairs vehicle (SetHealth 0xFF), cycles palette 0..24, plays sound event 0x66
+    void respray();
+    // GarageHandler::IsValidResprayCar: bitmask 0x3FFFBFE2F for ids 0..0x22, true above 0x22
+    static bool isValidResprayCar(int vehicleId);
+    // cWheeledVehicle::BurstTyre(ETyreType): pops front (0) or rear (1) tyre; returns true if newly burst (sfx 0x5B)
+    bool burstTyre(int tyre);
+    bool tyreBurst(int tyre) const { return (unsigned)tyre < 2 && tyre_[tyre].burst; }
     void teleport(const int32_t pos[3], int16_t heading); // rebuild the physics transform, upright and stationary
     // PC (multiplayer mods): any rotation (quaternion x, y, z, w) and motion, left under physics
     void setPose(const int32_t pos[3], const float q[4], const int32_t velocity[3]);
     void orientation(float q[4]) const { for (int k = 0; k < 4; ++k) q[k] = q_[k]; }
     void processDamage(uint32_t frame, bool authoritative = true); // replicas render effects without advancing death
+    // cVehicle::IsOnRoof and cVehicle::Process's inverted-car work: every other frame, 1 point of type-8 roof damage
+    // and (at speed^2 <= 0xFFFFFFF) SignalPossibleTakeDown ("Takedown by inversion"); sliding at speed^2 >= 0xA000001
+    // returns true with the spark's world position and Q4.12 half-direction for AddSpark / AddRoofSparkSfx.
+    bool isOnRoof(Collision* col) const;
+    bool processRoof(uint32_t frame, Collision* col, bool authoritative, int32_t sparkPos[3], int16_t sparkDir[3]);
     void checkForDriverFallingOut();              // cVehicle::CheckForDriverFallingOut
     void processDebris(const Model* model);
     void explosionDebris(const Model* model);
     bool justDied = false;
+    bool inWater = false;                         // cEntity +0x64 bit 1 (cEntity::SetInWater)
+    bool waterSplashed = false;                   // pending type-8 water splash on water entry (cWheeledVehicle::UpdatePhysics)
+    bool waterKillPending = false;                // pending type-14 drowning kill after 601 submerged frames (cWheeledVehicle::UpdateIsInWater)
+    bool diedInWater = false;                     // cVehicle::Damage type 14 skips debris and explosion
+    int16_t waterTimer() const { return waterTimer_; }   // cWheeledVehicle +0xB4C
+    bool isCarInWater(int32_t& waterZ, Collision* col) const;   // cWheeledVehicle::IsCarInWater
+    bool isCarInWater(int32_t& waterZ, int32_t groundZ, bool isLake) const;
+    void setInWater(bool on);                     // cEntity::SetInWater
+    void updateIsInWater(int32_t waterZ);         // cWheeledVehicle::UpdateIsInWater
     void releaseEffects();
     // what the sound code reads (CTyre +0x50 burst / +0x52 wheel spin / +0x53 on the ground, CEngine rpm, the
     // driver's gas input, the last acceleration)
     struct SoundState { bool rearSpin, frontSpin, frontGround, rearGround, burst; int32_t rpm, maxRpm; bool gas, reverseGear; int32_t accel[3]; };
     SoundState soundState() const;
+    // Not ported: cWheeledVehicle::TurnEngine's HeadLightsOn(on, and the clock outside 07:00 .. 20:00) when it is
+    // called with the engine off (the port's callers set engineOn directly); updateHeadLights catches up at its next
+    // check, one frame in 128
     bool engineOn = false;                        // cWheeledVehicle::TurnEngine
+    // the head lights: +0x94C bit 6, which the render reads (cCar::RenderHeadlights)
+    bool headLights() const { return headLights_; }
+    void setHeadLights(bool on);                              // HeadLightsOn (vtable +0x448)
+    void updateHeadLights(uint32_t frame, uint32_t time);     // UpdateHeadLights (vtable +0x468)
     // lights (cCar::RenderHeadlights, cWheeledVehicle::RenderBrakeLights / RenderIndicators)
     bool railBraking = false;                     // a traffic car slowing down (its yoke brake)
     uint8_t indicators = 0;                       // +0x948 bits 7 / 8: 1 left, 2 right
@@ -128,7 +167,7 @@ public:
         indicators = (uint8_t)((left ? 1 : 0) | (right ? 2 : 0));
         if (hazards) indicators = 3;
     }
-    void renderLights(const struct WorldCamera& cam, uint32_t frame, bool night, Collision* col) const;                        // the car is being removed: let its smoke fade out                        // set on the frame it blew up (the game ejects / kills occupants)
+    void renderLights(const struct WorldCamera& cam, uint32_t frame, Collision* col) const;                       // the car is being removed: let its smoke fade out                        // set on the frame it blew up (the game ejects / kills occupants)
     int seatUser[4] = {-1, -1, -1, -1};
     bool generated = false;   // cVehicle::SetIsGeneratedCar
     // hotwiring (cVehicle +0x944): the class (bits 12-13, eHotWireClass, from the info +0x8E bits 3-4 or
@@ -137,6 +176,17 @@ public:
     bool carGenerated = false, immobiliserFired = false;
     bool needsHotwiring() const { return hotwireClass != 0 && carGenerated; }   // cVehicle::NeedsHotwiring
     void setHotWireMode(int c) { if (c) carGenerated = true; hotwireClass = c & 3; }   // Vehicle::SetHotWireMode
+    // the alarm: +0x96C its countdown, +0x94C bit 1 Vehicle::SetAlarmOnlyTriggersFromHotWire, and the alarm list of the
+    // vehicle's listener (+0x5E, Vehicle::WhenAlarmTriggers) that cEventManager::Event queues when it goes off
+    bool alarmOnlyFromHotwire = false;
+    uint8_t alarmTimer = 0;
+    CallBackList alarmCallbacks;
+    void whenAlarmTriggers(const CallBack& cb) { alarmCallbacks.add(cb); }   // cVehicle::WhenAlarmTriggers
+    void tryToTriggerAlarm(bool fromHotwire);   // cVehicle::TryToTriggerAlarm
+    // cCar::UpdateAlarm (vtable +0x470, after UpdateHeadLights in ProcessAlways): the horn event this frame for the
+    // caller to sound (0x46 or 0x50; 0 for none)
+    int updateAlarm();
+    void stopAlarm();                           // StopAlarm (vtable +0x438): cCar's, or cVehicle's for a bike
     uint8_t screenTimer = 0xFF;   // +0x99C: 255 while on screen, counting down off screen (cVehicle::ProcessAlways)
     uint32_t uid = 0;         // stable id (the game's entity id byte +0x63 = uid & 0xFF)
     int radioStation = -1;    // station selection stays with the vehicle
@@ -158,12 +208,45 @@ public:
     // are at the back
     bool rearEngine() const { return bootReverse_; }
     bool keep = false;        // not removed when far away (the player's car)   // cSeats: who sits where (-2 = the player)
+    // what the last physics step told this car's driving task, until it next acts: hit from behind its centre
+    // (cGotoTargetInVehicleStraightLine::OnCollision, +0x26), hit head on by the player's car (DoOnCollisionWorking,
+    // cVehicle +0x962)
+    bool hitBehind = false, headOnBump = false;
+    // cGotoTargetInVehicleOnNetwork::OnCollision: a collision with more than 400 in cPhysical +0x110
+    bool hardHit = false;
+    int8_t avoidanceFat = 1;                  // +0x958: Vehicle::SetFatForAvoidancePurposes
+    bool playerDamageOnly = false;            // +0x6E bit 4: Entity::SetPlayerDamageStatus(1), cEntity::CanBeHit
+    int32_t collisionDamageScale = 0x1000;    // +0x948 bits 17-19 through xmmword_10807A0
+    bool copDriver = false;                   // the driver the port made is a cop (+0x34C of the seat's ped)
+    bool driverIsCop() const { return copDriver && seatUser[0] >= 0; }   // GetDriverPedType == 0xA
+    bool doorsLocked = false;                 // cSeats +0x23 (cSeats::LockDoors)
+    // takedowns (cTakeDownProperties): a cop car that closed in on the wanted player is stamped (+0x9A0 its timer,
+    // +0x9A1 its health then); taking it down from there (+0x948 bit 14) is cWantedManager::OnTakeDown. The port's
+    // one player is gPlayers[0], so the stamp's +0x948 bits 29-30 (the player's +0x1134) are always 0.
+    uint8_t takeDownTimer = 0;
+    uint8_t pursuitCourse = 0;   // the pursuing cop's cAggressiveDriving +0x42 (Traffic::enforce copies it each frame)
+    void propagateTakeDownTimer(const Vehicle& from);   // cVehicle::PropogateTakeDownTimer
+    uint8_t takeDownHealth = 0;
+    bool takenDown = false;
+    void stampTakeDownInfo();                 // cVehicle::StampTakeDownInfo
+    void processTakeDownTimer();              // cVehicle::ProcessAlways' first part (last frame's on-screen bit)
+    void setTakenDown(bool on);               // cVehicle::SetTakenDown
+    static uint32_t takedownDamage(uint32_t amount);   // cTakeDownProperties::TakedownDamage
+    // cVehicle::Damage's health for a stamped car (+0x9A0 set), in place of its SetHealth: `counts` (the player did
+    // it, or something moving ran into it), `direct` (the player's own weapon types, 0x1C87), the type and, for type
+    // 8, the hit before TakedownDamage. True when the damage signals a takedown.
+    bool takeDownHealthDamage(uint32_t amount, bool counts, bool direct, int type, uint32_t finalHit);
+    // cVehicle::SignalPossibleTakeDown from inside the car's own damage (a collision has no Game): the game installs
+    // it around its collision passes (TakeDownSignal). True when the car was taken down.
+    static bool (*signalTakeDown)(Vehicle& car, bool force, void* context);
+    static void* signalTakeDownContext;
 
     // entity matrix (cEntity +0x3C): rows right, forward, up (Q12), position +0x50
     int16_t right[3], fwd[3], up[3];
     int32_t pos[3];
     int32_t vel[3] = {0, 0, 0}, angVel[3] = {0, 0, 0};   // +0xB8 (units/s), +0xEC
     int infoId = 0, palette = 26;
+    uint16_t shrapnelColour = 0xFFFF;   // +0x9AA: 0xFFFF = the palette's (cVehicle::cVehicle)
     int32_t hx = 0, hy = 0, hz = 0;   // collision box half size (+0xC4)
 
     int16_t heading() const;
@@ -248,6 +331,8 @@ private:
     int32_t force_[3] = {0, 0, 0}, torque_[3] = {0, 0, 0};   // +0x104, +0x110
     bool physics_ = false;                    // +0x1DA
     bool simple_ = false;                     // +0x956
+    int16_t sideRock_ = 0;                    // +0xB52: the rocking of a car on its side (+-0x1E a steer, 0x47 pushes)
+    int16_t sideFrames_ = 0;                  // +0xB54: frames on its side (11: a takedown)
     bool collided_ = false, collidedPrev_ = false;   // +0x1DF, +0x1E0
     bool meshNear_ = false;                   // +0x1DE
     bool playerDriving_ = false;              // +0x1E7
@@ -296,7 +381,15 @@ private:
     void damageWobble();   // cWheeledVehicle::DamageWobble
     friend void Vehicles_AddSkidmarks(class Game& game, const Vehicle& car);
     void modelMatrix(float out[16]) const;
-    void onCollision(const int32_t force[3], const Vehicle* other);   // OnCollision + DoOnCollisionWorking
+    // OnCollision + DoOnCollisionWorking; contact: the record's +8, where it was hit (nullptr: not reported)
+    // fromEntity: what hit it moves (sCollisionRecord +0x31 clear: sDamageInfo +0x2B), when `other` is not a vehicle
+    void onCollision(const int32_t force[3], const Vehicle* other, const int32_t* contact = nullptr,
+                     bool fromEntity = false);
+    void releaseFlap(int slot);   // cVehicle::SetFlap(slot, false)
+    bool onItsSide(Collision* col) const;   // cVehicle::IsVehicleOnItsSide
+    void staticGeometryTakeDown(const int32_t n[3]);   // cAggressiveDriving::OnCollision against the world
+    void aggressiveCollision(const Vehicle& other);    // ... against another vehicle
+    void rockOnSide(const Controls& y, Collision* col);   // cWheeledVehicle::Act's car on its side
     void setDead();
     uint8_t health_ = 0xFF;
     bool dead_ = false;
@@ -328,6 +421,8 @@ private:
     int32_t doorOff_[4][2] = {};                   // info +0x98 (local x, y)
     int32_t seatOff_[4][3] = {};                   // info +0xDC
     uint16_t infoFlags8e_ = 0;                     // info +0x8E
+    bool headLights_ = false;                      // +0x94C bit 6
+    uint32_t lampResource_ = 0xFFFF;               // +0x608: the head lamp model's resource
     int32_t info_[6] = {};                         // info +0xC4 (rear lamps x, y, z), +0xD0 (headlamps x, y, z)
     int32_t roof_[3] = {};                         // info +0xB8: the roof light
     void renderRoofLights(const struct WorldCamera& cam, uint32_t frame) const;
@@ -335,12 +430,34 @@ private:
     int numSeats_ = 1;                             // info +0x10C
     void updateDoors(uint32_t mask = 31);
     uint32_t localDoors_ = 0; // locally initiated enter/exit animations retain ownership through closing
+    int16_t waterTimer_ = 0;                      // cWheeledVehicle +0xB4C (submerged frames until type-14 kill at 0x259)
+    void onEnteringWater();                       // cVehicle::OnEnteringWater
     void setDoorClosed(int seat);
     friend struct VehicleTestAccess;
     friend class PropDynamics;
     friend class AIDriving;
     friend class Fountain;   // cFountainStream::OnCollision applies its jet as a world force
 };
+
+// Installs Vehicle::signalTakeDown for the collisions run while it lives (Vehicle::collideCars, the props' hits)
+struct TakeDownSignal {
+    TakeDownSignal(bool (*f)(Vehicle&, bool, void*), void* context)
+        : prevF_(Vehicle::signalTakeDown), prevC_(Vehicle::signalTakeDownContext) {
+        Vehicle::signalTakeDown = f;
+        Vehicle::signalTakeDownContext = context;
+    }
+    ~TakeDownSignal() { Vehicle::signalTakeDown = prevF_; Vehicle::signalTakeDownContext = prevC_; }
+    TakeDownSignal(const TakeDownSignal&) = delete;
+    TakeDownSignal& operator=(const TakeDownSignal&) = delete;
+private:
+    bool (*prevF_)(Vehicle&, bool, void*);
+    void* prevC_;
+};
+
+// A head light pool's matrix rows 0 and 1 from the hit's normal (HELPERGetRayCollision, after its line collision)
+void HeadlightPoolMatrix(const int16_t normal[3], int32_t row0[3], int32_t row1[3]);
+// The pool's lift off the hit and its unit axes (rows 0 and 1 normalised) from Collision::Ground's normal
+void HeadlightPoolAxes(const float normal[3], float lift[3], float ax[3], float ay[3]);
 
 // cWheeledVehicle::AddSkidmarks / cBike::AddSkidmarks (vehicleskids.cpp)
 void Vehicles_AddSkidmarks(class Game& game, const Vehicle& car);

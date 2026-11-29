@@ -7,6 +7,7 @@
 #include "particles.h"
 #include "sound.h"
 #include "gfx/assets.h"
+#include <algorithm>
 #include <cstddef>
 #include <glad/gl.h>
 #include <cmath>
@@ -27,10 +28,15 @@ private:
 };
 
 int32_t mul12(int32_t a, int32_t b) { return (int32_t)(((int64_t)a * b) >> 12); }
+int32_t add32(int32_t a, int32_t b) { return (int32_t)((uint32_t)a + (uint32_t)b); }
+int32_t sub32(int32_t a, int32_t b) { return (int32_t)((uint32_t)a - (uint32_t)b); }
+int16_t halfDimension(int32_t value) { return (int16_t)((uint32_t)(int32_t)(int16_t)value >> 1); }
+int16_t sine(int angle) { return (int16_t)(sinf((float)angle * 9.587378e-05f) * 4096.f); }
 }
 
 std::shared_ptr<DoorProp> DoorProp::create(const int32_t pos[3], int heading, int32_t width, int32_t height, uint8_t hold,
                                            bool open) {
+    // Not ported: shared dynamic-prop pool allocation/type checks (native typed shared storage owns script doors).
     auto door = std::make_shared<DoorProp>(pos, heading, width, height, hold);
     TheParticles().add<PropEffectRenderable>(std::weak_ptr<const DoorProp>(door));
     if (open) door->open(true);
@@ -38,12 +44,12 @@ std::shared_ptr<DoorProp> DoorProp::create(const int32_t pos[3], int heading, in
 }
 
 DoorProp::DoorProp(const int32_t p[3], int heading, int32_t width, int32_t height, uint8_t hold)
-    : halfWidth_((int16_t)((uint16_t)width >> 1)), height_((int16_t)((uint16_t)height >> 1)), hold_(hold) {
+    : halfWidth_(halfDimension(width)), height_(halfDimension(height)), hold_(hold) {
     for (int k = 0; k < 3; ++k) pos[k] = p[k];
-    // SimpleMover::SetHeading(degrees x 0xB6); the matrix's right, forward (as Player::setHeading) and up
-    const float a = (int16_t)(heading * 0xB6) * 9.587378e-05f;
-    fwd[0] = (int16_t)(sinf(a) * 4096.f);
-    fwd[1] = (int16_t)(cosf(a) * 4096.f);
+    // The horizontal SetHeading path calls fastsin twice; the cosine argument stays 32 bits after the add.
+    const int a = (int16_t)((uint32_t)heading * 0xB6);
+    fwd[0] = sine(a);
+    fwd[1] = sine(a + 0x4000);
     fwd[2] = 0;
     right[0] = fwd[1];
     right[1] = (int16_t)-fwd[0];
@@ -52,9 +58,11 @@ DoorProp::DoorProp(const int32_t p[3], int heading, int32_t width, int32_t heigh
 
 void DoorProp::offsetInWorld(const int32_t l[3], int32_t out[3]) const {
     // the right / forward / up rows, each product >> 12 on its own (up is +z here)
-    out[0] = pos[0] + mul12(l[0], right[0]) + mul12(l[1], fwd[0]);
-    out[1] = pos[1] + mul12(l[0], right[1]) + mul12(l[1], fwd[1]);
-    out[2] = pos[2] + mul12(l[2], 0x1000);
+    const int32_t x = l[0], y = l[1], z = l[2]; // the original loads every component before storing the result
+    const int32_t px = pos[0], py = pos[1], pz = pos[2];
+    out[0] = add32(px, add32(mul12(x, right[0]), mul12(y, fwd[0])));
+    out[1] = add32(py, add32(mul12(x, right[1]), mul12(y, fwd[1])));
+    out[2] = add32(pz, z);
 }
 
 void DoorProp::open(bool autoClose) {
@@ -70,6 +78,7 @@ void DoorProp::close(bool autoClose) {
 }
 
 void DoorProp::process() {
+    // Not ported: generic prop activation, world-view/time-slice updates and removal flags (native script ownership).
     const uint8_t c = progress_;
     if (c == 0xFF) return;
     if (c == 0) {
@@ -90,14 +99,18 @@ void DoorProp::process() {
     progress_ = c > speed_ ? (uint8_t)(c - speed_) : 0;
 }
 
-void DoorProp::render() const {
+int32_t DoorProp::openFraction() const {
     const unsigned c = progress_;
-    if (c == 0 || c == 100) return;
-    // how far it is open, 0 .. 0x1000: (c - 50) / 50 closed from 100 to 50, c / 25 from 25 down to 0
-    int32_t open;
-    if (c >= 0x33) open = 0x1000 - (int32_t)(((uint64_t)((c << 12) - 0x32000) * 0x51EB851Fu) >> 36);
-    else open = (int32_t)((((uint64_t)(c << 12) * 0x51EB852u) >> 32) << 1);
-    open = std::min((int32_t)(int16_t)open, 0x1000);
+    // Both reciprocal-multiply branches join before LSL 1, SXTH and the signed upper clamp.
+    uint32_t fraction;
+    if (c >= 0x33) fraction = 0x1000u - (uint32_t)(((uint64_t)((c << 12) - 0x32000) * 0x51EB851Fu) >> 36);
+    else fraction = (uint32_t)(((uint64_t)(c << 12) * 0x51EB852u) >> 32);
+    return std::min((int32_t)(int16_t)(fraction << 1), 0x1000);
+}
+
+void DoorProp::render() const {
+    if (progress_ == 0 || progress_ == 100) return;
+    const int32_t open = openFraction();
     int32_t d[3] = {fwd[0], fwd[1], fwd[2]};
     Normalise3(d);
     const int32_t w = halfWidth_, h = height_;
@@ -151,6 +164,7 @@ void DoorHandler::start(Game& g, const int32_t pos[3], int heading, Action actio
 // area of the enter/leave radius (0x2000 entering, 0x1000 leaving), walk the player to it, and either turn now
 // (Location::Contains) or when he next enters a 1-unit vicinity of it.
 void DoorHandler::doMainStuff(Game& g, Action action, bool placeInside) {
+    // Not ported: DoMainStuff's full SetGoTo/SetIdle AI-order machinery (scriptWalk is the existing native movement path).
     Player& p = g.player;
     static const int32_t kFront[3] = {0, 0x2000, 0}, kBehind[3] = {0, -0x2000, 0};   // qword_479EF8, qword_47CAB8
     static const int32_t kOut[3] = {0, 0x3000, 0}, kIn[3] = {0, -0x3000, 0};        // qword_478B50, qword_479B00
@@ -172,8 +186,11 @@ void DoorHandler::doMainStuff(Game& g, Action action, bool placeInside) {
     g.scriptWalk.target[2] = to[2];
     g.scriptWalk.walking = true;
     if (action == kLeave) p.collisionProof = true;
-    const int32_t dx = p.pos[0] - to[0], dy = p.pos[1] - to[1];
-    if ((int64_t)dx * dx + (int64_t)dy * dy <= (int64_t)mul12(area, 0x1000) * area) {
+    const int32_t dx = sub32(p.pos[0], to[0]), dy = sub32(p.pos[1], to[1]);
+    const int64_t squared = (int64_t)((uint64_t)((int64_t)dx * dx) + (uint64_t)((int64_t)dy * dy));
+    const bool contains = squared <= (int64_t)mul12(area, 0x1000) * area;
+    // Entry's TBNZ and leave's TBZ both reach DoTurn when contained; leave's taken TBZ goes to the vicinity wait.
+    if (contains) {
         stop();
         doTurn(g);
     } else {
@@ -194,16 +211,21 @@ void DoorHandler::whenNear(const int32_t at[3], int32_t radius, State s) {
 }
 
 void DoorHandler::tick(Game& g) {
+    // Timed events use an absolute frame deadline. A vicinity callback runs before that frame's timer pass,
+    // so a wait it creates must keep its full duration. Stop also invalidates the previous timed callback.
+    const bool timed = waitState_ && --waitFrames_ <= 0;
     // cVicinityCallback::Update: inside once r^2 (r x r >> 12, << 12) is at least the 2D distance squared
     if (nearState_) {
-        const int64_t dx = g.player.pos[0] - near_[0], dy = g.player.pos[1] - near_[1];
-        if (((int64_t)(int32_t)(((int64_t)nearR_ * nearR_) >> 12) << 12) >= dx * dx + dy * dy) {
+        const int64_t dx = sub32(g.player.pos[0], near_[0]), dy = sub32(g.player.pos[1], near_[1]);
+        const int64_t squared = (int64_t)((uint64_t)(dx * dx) + (uint64_t)(dy * dy));
+        if ((int64_t)(int32_t)(((int64_t)nearR_ * nearR_) >> 12) * 0x1000 >= squared) {
             State s = nearState_;
             nearState_ = nullptr;
             (this->*s)(g);
+            return;
         }
     }
-    if (waitState_ && --waitFrames_ <= 0) {
+    if (timed) {
         State s = waitState_;
         waitState_ = nullptr;
         (this->*s)(g);
@@ -211,8 +233,9 @@ void DoorHandler::tick(Game& g) {
 }
 
 void DoorHandler::turnTo(Game& g, const int32_t at[3]) {   // heading -ATan2(x - tx, ty - y)
-    const float dx = (float)(at[0] - g.player.pos[0]), dy = (float)(at[1] - g.player.pos[1]);
-    g.player.setHeading((int16_t)(atan2f(dx, dy) * 10430.378f));
+    const int32_t dx = sub32(g.player.pos[0], at[0]), dy = sub32(at[1], g.player.pos[1]);
+    const int angle = std::clamp((int)(atan2f((float)dx, (float)dy) * 10430.f), -32768, 32767);
+    g.player.setHeading((int16_t)-angle);
 }
 
 void DoorHandler::doTurn(Game& g) {   // cDoorHandler::DoTurn: Ped::SetIdle, a frame

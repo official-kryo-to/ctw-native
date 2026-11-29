@@ -100,6 +100,47 @@ int main() {
     save(path, bytes);
     check(!game.load(path.string()), "invalid top ratio rejected");
 
+    // vehicle_tables.bin: 54 vehicle ids, then their 54 shrapnel colours
+    bytes.clear();
+    append(bytes, "CTWVEH01", 8);
+    uint8_t ids[54] = {};
+    uint16_t colours[54] = {};
+    ids[3] = 40; colours[3] = 0x1234; ids[53] = 102; colours[53] = 0x7FFF;
+    append(bytes, ids, sizeof ids);
+    append(bytes, colours, sizeof colours);
+    save(path, bytes);
+    VehicleTables vehicles;
+    check(vehicles.load(path.string()) && vehicles.loaded && vehicles.shrapnelVehicle[3] == 40 &&
+          vehicles.shrapnelColour[3] == 0x1234 && vehicles.shrapnelVehicle[53] == 102 && vehicles.shrapnelColour[53] == 0x7FFF,
+          "vehicle shrapnel table decodes");
+    bytes.push_back(0);
+    save(path, bytes);
+    check(!vehicles.load(path.string()) && !vehicles.loaded, "vehicle table with trailing bytes rejected");
+
+    // dumpster_tables.bin: the layouts block (0x485224, 492 bytes), then the sprite block (0x485430, 636 bytes)
+    bytes.clear();
+    append(bytes, "CTWDUMP1", 8);
+    {
+        int32_t layouts[123] = {}, sprites[159] = {};
+        layouts[0] = 3; layouts[10] = 17; layouts[13] = 16; layouts[23 + 49] = 18; layouts[73 + 49] = 48;
+        sprites[5] = 42; sprites[36 + 20] = 15; sprites[72] = 18; sprites[101 + 4] = 7; sprites[130 + 28] = 44;
+        append(bytes, layouts, sizeof layouts);
+        append(bytes, sprites, sizeof sprites);
+    }
+    save(path, bytes);
+    DumpsterTables dumpsters;
+    check(dumpsters.load(path.string()) && dumpsters.loaded && dumpsters.stuffPalette[0] == 3 &&
+          dumpsters.trashSprite[0] == 17 && dumpsters.pickupX[0] == 16 && dumpsters.itemX[9][4] == 18 &&
+          dumpsters.itemY[9][4] == 48 && dumpsters.pickupSprite[5] == 42 && dumpsters.pickupPalette[20] == 15 &&
+          dumpsters.outlineSprite[0] == 18 && dumpsters.stuffType[4] == 7 && dumpsters.stuffOutline[28] == 44,
+          "dumpster layout and sprite tables decode in order");
+    bytes.push_back(0);
+    save(path, bytes);
+    check(!dumpsters.load(path.string()) && !dumpsters.loaded, "dumpster table with trailing bytes rejected");
+    bytes.resize(bytes.size() - 5);
+    save(path, bytes);
+    check(!dumpsters.load(path.string()) && !dumpsters.loaded, "short dumpster table rejected");
+
     RenderTables renderFixture;
     renderFixture.renderList[0] = 3;
     renderFixture.layerSlot[0][0] = 5;
@@ -118,7 +159,7 @@ int main() {
     save(path, bytes);
     check(!render.load(path.string()), "out-of-range palette slot rejected");
     bytes.clear();
-    append(bytes, "CTWRAD2", 8);
+    append(bytes, "CTWRAD3", 8);
     append(bytes, counts, sizeof counts);
     const uint8_t volumeSprites[10] = {1,2,3,4,5,6,7,8,9,10};
     append(bytes, volumeSprites, sizeof volumeSprites);
@@ -126,10 +167,14 @@ int main() {
     append(bytes, &station, sizeof station);
     char stream[40] = "synthetic.mp3";
     append(bytes, stream, sizeof stream);
+    int32_t fades[33 + 11] = {};
+    fades[22] = 1;
+    fades[33] = 4;
+    append(bytes, fades, sizeof fades);
     save(path, bytes);
     RadioTables radio;
-    check(radio.load(path.string()) && radio.stations[0].icon == 3 && radio.streams[0] == "synthetic.mp3",
-          "radio mappings and stream names decode");
+    check(radio.load(path.string()) && radio.stations[0].icon == 3 && radio.streams[0] == "synthetic.mp3" &&
+          radio.fadeUp[22] == 1 && radio.fadeOut[0] == 4, "radio mappings, stream names and fade speeds decode");
     bytes[26 + 4] = 1;
     save(path, bytes);
     check(!radio.load(path.string()) && radio.stations.empty(), "invalid radio stream index rejected");

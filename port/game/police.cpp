@@ -87,7 +87,9 @@ bool Pedestrians::policeStep(Game& g, Ped& p) {
         task.state = 0; task.arrestTimer = 20; task.animation = false;
         // The arrest task selects fists at one star, and a pistol for the ordinary armed response.
         // Subtype-specific weapons and the remaining cKill tactical subtasks are not invented here.
-        const int weapon = level == 1 ? 0 : 5;
+        // SetPedType gives cop subtypes 2 and 3 the Uzi (GiveWeapon(8, -1, false)), subtype 1 the AK47 (GiveWeapon(13,
+        // -1, false)) and neither a pistol, so cArrestOnFoot's SetUseWeapon(5) leaves them holding it.
+        const int weapon = level == 1 ? 0 : p.subtype == 2 || p.subtype == 3 ? 8 : p.subtype == 1 ? 13 : 5;
         if (task.weapon.type != weapon) {
             task.weapon = Weapon(weapon);
             task.weapon.ammo = -1;

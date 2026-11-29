@@ -18,8 +18,10 @@ compatibility with the original.
 - **The first mission (KEN_A01, "Arrival in Liberty"):** the prologue on the plane, the landing, the port, the intro
   movie, Huang on the jetty, getting a car, Uncle Kenny's restaurant and the conversation there, and the apartment
   and its tour, with the mission's objectives and radar blips, and the plane over the sea and landing with its
-  shadow, and the clouds, contrails and wingtip vapour of the prologue's sky. the ambush at the port (the escort, the ambushers' cars and the shooting) and the talk in the car over the intro movie, and the police chase past Huang on the way to Kenny's. Not yet: the sinking car and its minigame,
-  swimming to the jetty, hotwiring and the GPS route.
+  shadow, and the clouds, contrails and wingtip vapour of the prologue's sky. the ambush at the port (the escort, the ambushers' cars and the shooting) and the talk in the car over the intro movie, and the police chase past Huang on the way to Kenny's. The GPS routes on the radar to
+  the restaurant and the apartment (cGPS: the A* route over the road network, following the player and planning
+  again when he leaves it, drawn as the original's strip). The sinking car and its minigame (Gui::cSinkingCar),
+  swimming to the shore and the car to steal with its alarm are in.
 - **The city:** streets and buildings with their textures, water, animated signs, weather, day and night,
   street furniture, street lights, steam vents and fountains.
 - **On foot:** the player character with movement, sprinting and collision. The follow camera counts consecutive
@@ -35,6 +37,14 @@ compatibility with the original.
   now agree; a failed font replacement preserves the loaded font.
 - **Vehicles:** cars and bikes with the game's handling, getting in and out, damage, lights, skidmarks and sounds.
   Bikes are mounted from the nearer side, as the seat plans' ops 9 and 10 do.
+  Hotwiring (Gui::cHotWiringApp) has all three of the original's minigames: easy, hard (drag the cable, a scanner
+  reveals a four-digit code, tap each spinning digit as it holds) and medium (unscrew four screws, the panel
+  falls, drag two wires into place, the engine starts, twist them four times). A generated car's alarm
+  (cCar::UpdateAlarm) counts down from 255: class 1 honks and turns the hazards on every 16 frames, class 2
+  flashes the head lights, class 3 honks every frame and flashes them. The head lights are the original's state
+  (UpdateHeadLights: on at night with a driver and the engine running, read one frame in 128), not the clock
+  at render time. Bullets and melee hits on a car throw a spark and a shrapnel flake towards the shooter, in
+  the vehicle's own shrapnel colour or its palette's (cVehicle::Damage, cParticleEmitterShrapnel).
   Skid marks follow cWheeledVehicle / cBike::AddSkidmarks: both back wheels of a car (one track for a bike),
   front marks only while those wheels spin, traffic marking on alternate frames, tyre smoke
   (cParticleEmitterSkidSmoke) and sparks from a burst tyre's rim above 10 units a second. Burnouts work as in the
@@ -99,17 +109,20 @@ compatibility with the original.
   burning, running over or killing peds and cops, damaging cop cars, jacking, and explosions from the player's
   weapons are crimes with the original points and instant-star rules. One lit star decays while no cop car is on
   screen (faster further from where a cop last saw him); two or more need cop cars taken down; a lost star stays
-  dimmed through the 300-frame no-crime probation. The HUD shows the six stars (lit, half-alpha when taken down,
-  probation sprite, flashing and popping in as cMiniHud does). The population answers it: WantedModifier puts
+  dimmed through the 300-frame no-crime probation. A pursuing cop car that stays within twenty units of the player, or that his car
+  hits, is stamped for a takedown; from then it is held at 80 health, and losing more than 75 since the stamp, being
+  left on its side, flipped onto its roof (`cVehicle::IsOnRoof` / `cVehicle::Process`, which also damages and sparks inverted cars), smashed into a hotdog cart or petrol pump (`cDynamicProp::Smash2` / `Smash3`), driven into water (`cWheeledVehicle::IsCarInWater` / `cVehicle::OnEnteringWater`, with buoyancy, water drag, splash and 601-frame drowning via `cWheeledVehicle::UpdateIsInWater`), or running head on into a wall at speed takes it down in full view (siren off, panels thrown off).
+  Not yet: PIT spins, and takedowns by explosions. The HUD shows the six stars (lit, half-alpha when taken down,
+  probation sprite, flashing and popping in as cMiniHud does) and the takedown car icons underneath (`Gui::cTakedownHud` / `Gui::cTdElemtent`: the red cross pops over the taken-down cop car, shrinks, flies into the next car icon, crosses it out and flashes it while keeping the star lit until the animation completes). The population answers it: WantedModifier puts
   more cop cars in the mix per star (capped per level, fewer while a star is dimmed), from two stars on every
   vehicle spawned is a cop (freeing the car off screen the longest when full), and the cop unit and vehicle come
   from GetCopSubType / GetCopsVehicleId. Cop cars give chase (cAggressiveDriving's target sides, rams and
   hold-offs, straight at the player: the road-network route search is not ported), stop within 20 units once the
   player is slow, wrecked or overturned, and the cops get out. On foot they close in, punch at one star and shoot
-  pistols from two (cArrestOnFoot's AbortKillingOrder rule: an arrest needs the player below 21 health, and from two
+  pistols from two (subtypes 2 and 3 carry Uzis, subtype 1 at six stars carries the AK47; cArrestOnFoot's AbortKillingOrder rule: an arrest needs the player below 21 health, and from two
   stars standing still or already held). The arresting cop's countdown ends in the "Busted" screen; a cop at the
   driver's door of a slow car (any speed at one star) makes the player get out. Wanted cops spawn at the usual places, not on the original's ring around the
-  player; helicopters and the higher levels' units are not ported (road blocks are, below).
+  player; from three stars on while driving, police road blocks (`cRoadBlocks::AddRoadBlock`: cop cars across each lane backed by armed pistol cops) and stinger traps (`cRoadBlocks::AddStingerTrap` / `cStinger::OnCollision` bursting both front and rear tyres via `cWheeledVehicle::BurstTyre`) spawn ahead of the player every 128 frames by the wanted table's chances. Helicopters and the higher levels' units are not ported.
 - **Pedestrians:** civilians and cops walk the pavement network of each world sector, using the original zone
   population, spawn schedule, spawn ring, cleanup distance and `pedinfo.bin` looks (gender, body, colours).
   Joggers run, and everyone hurries in the rain. Nearby player vehicles retain the task's run-speed limit;
@@ -137,7 +150,7 @@ compatibility with the original.
   weapon of its kind (ShouldWeAutoPickupThisWeapon); otherwise it waits for the phone's swap box, which the port does
   not have. Peds carry money by the zone's affluence ($10 to $60) and gang members their pedinfo weapon
   (GetAssignedWeapon); a dead ped drops the weapon, or else the money, once the body is still, for about 17 seconds
-  while five of the 30 pickup slots are free. Dumpsters, luck lions and mission pickups are not ported.
+  while five of the 30 pickup slots are free. Dead bodies lie in their fallen pose for 600 frames, then go. The luck lions the map places swirl with trails and sparkles; the one the save names stands as a statue with its energy glow, and collecting it shrinks it away with the storm, the sound, the stats and the help text (its lightning bolt is drawn by nothing, as in the original). The map's dumpsters stand with their contents and show the search help once mission 0x3B2 is passed; touching the help opens the dumpster search minigame (`Gui::cDumpsterWeaponStashApp`: lid, trash bags, taking or swapping the pickup). Mission pickups are not ported yet.
 - **Random numbers:** the original four-stream generator and seed.
 - **Radio:** the original radio app (**Tab** in a car): the station carousel (the original's quarter-step scrolling,
   swipe sound and "Music Player" heading), the equaliser driven by the music, favourite stars and the volume meter,
@@ -206,12 +219,11 @@ compatibility with the original.
 
 ## Not there yet
 
-- Missions after the first, the PDA's save screen and the in-world wiring of its apps and minigames, full combat, the
-  rest of the police response (helicopters, SWAT and the higher levels' units, route-finding pursuit) and the rest of
-  the original gameplay HUD.
-- Radar GPS routes, mission/location blips, a control for the rotating-map setting (the rotation itself is ported), HUD fades,
+- Missions after the first, the PDA (its save screen among its apps), full combat, the rest of the police response (road blocks, helicopters, SWAT and the
+  higher levels' units, route-finding pursuit) and the rest of the original gameplay HUD.
+- The GPS's world markers along the road and the PDA map's route, mission/location blips, a control for the rotating-map setting (the rotation itself is ported), HUD fades,
   the stats screen and the full pause/PDA layout. The radar work is a subset of the HUD, not complete UI parity.
-- Pedestrians do not talk, fight, or use building doors or attractors.
+- Pedestrians do not talk, or use building doors or attractors; armed peds (such as gang members carrying Uzis) whose `cPed::HandleReaction` rolls `Attack` now fight back against the player with `cKill` instead of fleeing, while unarmed `Attack` reactions still flee.
   Traffic is cars only.
 - Pedestrian physics still needs the full collision-cache ordering/limits, collision flags that stop AI movement,
   pinned-body crush-damage behavior, sprite pose-height interpolation and other combat damage/reaction types.
@@ -223,16 +235,16 @@ compatibility with the original.
   adaptation pending the native entity scheduler. Prop health resets at the port's existing cleanup distance,
   not the native sector/entity lifetime. Other specialised explosions, and the original shared particle-pool capacity/update ordering remain
   incomplete. Secondary smoke currently uses one emitter per burst.
-- Buoyancy, people and vehicles going into water (drowning, sinking cars) and other debris. Gate slats retain the original zero-height
+- Driving a closed car into water in free roam now auto-starts the sinking-car escape minigame (`Gui::cSinkingCarApp`, with `PullPlayerOutOfCar` on escape), while open-top vehicles and bikes knock the player off (`cPlayer::Process`); driving an alarming car in front of a cop at wanted level 0 registers crime `0xC` every 8 frames. Gate slats retain the original zero-height
   floor test; this does not fix the remaining waterfront mesh/collision clipping reports.
-  Specialised prop smash branches, the fire truck's water cannon, the shared vehicle-fragment pool,
-  complete carjacking reactions and specialised traffic/task branches remain incomplete.
+  Specialised prop smash branches, the shared vehicle-fragment pool,
+  complete carjacking reactions and specialised traffic/task branches remain incomplete. The Fire Truck's roof water cannon (`cFireTruck::Act` / `KnockOverPeds` / `CWaterCannon::PutOutFires`) sprays when pressing Fire while driving, and Pay 'n' Spray garages (`cVehicle::Respray`, `GarageHandler::IsValidResprayCar` / `DoneRespray`) repair, respray and clear wanted levels for $200.
 - Scripted, aiming and specialised cameras, shake through camera-mode/death transitions, and the hidden-player
   visibility aid.
 - Boats, the jet ski, helicopters and the tank.
 - The SDK covers what is ported (v10 adds giving the player weapons, v11 switching them, v13 multiplayer); wanted
   levels, money, missions, saves and custom audio remain unavailable to mods.
-- Weapons: the weapon table, cWeaponManager (slots, switching, ammo and clips, reloads), the weapon wheel and HUD button, and firing for the pistols, SMGs, shotguns, rifles and the minigun (accuracy spread, wall hits, peds and vehicles hit, damage and deaths, bullet traces, fire sounds); fists, nightstick, bat and chainsaw hits; the original auto-aim (cPlayerSensorCone: target priorities and distance bands, the 45-degree fire cone, the turning fire direction and the target marker); the RPG, grenades, molotovs, flash bangs and proximity mines (cBaseProjectile physics, bounces, fuses, the throw power and its arc, explosion types 0 to 3); the sword's delayed swing hit; cMuzzleFlashes (per-weapon flash type, size and jitter, drawn additively); wall ricochet sounds (AddRicochet); armour absorption and the radar's armour arc; blood drops (cParticleEmitterBlood) for bullet, minigun, melee and run-over damage; the flamethrower (its pilot light, flame particles, smoke and setting people and vehicles on fire); burning (cFire: burning people take damage until they die, vehicle fires, molotov ground fires and petrol flames that ignite whoever walks into them, sliding fires that stop at walls, and the looping fire sound); the taser (its dart, wire, electric arc, sparks and steam, shocks that end with the victim on fire, and its charge); the sniper rifle's scope (the top-down scope camera and model, zoom, and shots that hit whoever is under the crosshair). Not yet: the sword's prop hits, the chainsaw's blood spray, the flash bang's daze, water splashes, the gamepad lock-on and target cycling, hit reactions and AI peds using their guns. Muzzle flashes stay up for one simulation tick (the original clears them after one 30 Hz draw).
+- Weapons: the weapon table, cWeaponManager (slots, switching, ammo and clips, reloads), the weapon wheel and HUD button, and firing for the pistols, SMGs, shotguns, rifles and the minigun (accuracy spread, wall hits, peds and vehicles hit, damage and deaths, bullet traces, fire sounds); fists, nightstick, bat and chainsaw hits; the original auto-aim (cPlayerSensorCone: target priorities and distance bands, the 45-degree fire cone, the turning fire direction and the target marker); the RPG, grenades, molotovs, flash bangs and proximity mines (cBaseProjectile physics, bounces, fuses, the throw power and its arc, explosion types 0 to 3); the sword's delayed swing hit; cMuzzleFlashes (per-weapon flash type, size and jitter, drawn additively); wall ricochet sounds (AddRicochet); armour absorption and the radar's armour arc; blood drops (cParticleEmitterBlood) for bullet, minigun, melee and run-over damage; the flamethrower (its pilot light, flame particles, smoke and setting people and vehicles on fire); burning (cFire: burning people take damage until they die, vehicle fires, molotov ground fires and petrol flames that ignite whoever walks into them, sliding fires that stop at walls, and the looping fire sound); the taser (its dart, wire, electric arc, sparks and steam, shocks that end with the victim on fire, and its charge); the sniper rifle's scope (the top-down scope camera and model, zoom, and shots that hit whoever is under the crosshair). Every melee weapon also hits street furniture, with one hit sound per thing hit. The chainsaw holds a ped at 10 health with his blood spraying and the gib sound, and letting go makes the cut that kills him; chainsaw and blast kills throw the ped back and can sever his limbs, which fly, land and lie as long as the body does. A flash bang whites out the player's screen and dazes the people near it, mission peds included (their orders wait for the daze); burning peds stagger and run about. Not yet: the cut body's two halves drawn apart, the other weapons' water splashes, the gamepad lock-on and target cycling, hit reactions and AI peds using their guns. Grenades and molotovs splash when they land in water, and a grenade that goes off in water makes the water explosion (a push with no damage, a ring, droplets, plumes and black smoke). Muzzle flashes stay up for one simulation tick (the original clears them after one 30 Hz draw).
   Character model overrides work for mobile DFF/ANPK/PVR assets; general model/material/shader interfaces and
   rigid object spawning are still missing.
 - The DS/PSP multiplayer modes (Single and Season Race, Stash Dash, Defend the Base, Liberty City Survivor, Gang

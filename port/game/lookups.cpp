@@ -24,6 +24,8 @@ std::istringstream openTable(const std::string& path) {
 
 // The supported host is little-endian x64. Assert the disk record layout used by setup.
 static_assert(sizeof(ZoneSetup) == 40 && sizeof(EventInfo) == 16 && sizeof(GearSound) == 48 && sizeof(SoundTables::PropSfx) == 4);
+static_assert(sizeof(DumpsterTables::stuffPalette) + sizeof(DumpsterTables::trashSprite) + sizeof(DumpsterTables::pickupX) +
+              sizeof(DumpsterTables::itemX) + sizeof(DumpsterTables::itemY) == 492);
 
 bool PopulationTables::load(const std::string& path) {
     zones.clear();
@@ -114,12 +116,62 @@ namespace { GameplayTables g_gameplayTables; }
 const GameplayTables& TheGameplayTables() { return g_gameplayTables; }
 bool LoadGameplayTables(const std::string& dataDir) { return g_gameplayTables.load(dataDir + "/gameplay_tables.bin"); }
 
+bool VehicleTables::load(const std::string& path) {
+    *this = VehicleTables{};
+    std::istringstream file = openTable(path);
+    VehicleTables next;
+    if (!magic(file, "CTWVEH01") || !read(file, next.shrapnelVehicle, sizeof next.shrapnelVehicle) ||
+            !read(file, next.shrapnelColour, sizeof next.shrapnelColour) || !end(file)) return false;
+    next.loaded = true;
+    *this = next;
+    return true;
+}
+
+bool ChainsawTables::load(const std::string& path) {
+    *this = ChainsawTables{};
+    std::istringstream file = openTable(path);
+    ChainsawTables next;
+    if (!magic(file, "CTWSAW01") || !read(file, next.gibSamples, sizeof next.gibSamples) || !end(file)) return false;
+    next.loaded = true;
+    *this = next;
+    return true;
+}
+
+namespace { ChainsawTables g_chainsawTables; }
+const ChainsawTables& TheChainsawTables() { return g_chainsawTables; }
+bool LoadChainsawTables(const std::string& dataDir) { return g_chainsawTables.load(dataDir + "/chainsaw_tables.bin"); }
+
+bool DumpsterTables::load(const std::string& path) {
+    *this = DumpsterTables{};
+    std::istringstream file = openTable(path);
+    DumpsterTables next;
+    if (!magic(file, "CTWDUMP1") || !read(file, next.stuffPalette, sizeof next.stuffPalette) ||
+            !read(file, next.trashSprite, sizeof next.trashSprite) || !read(file, next.pickupX, sizeof next.pickupX) ||
+            !read(file, next.itemX, sizeof next.itemX) || !read(file, next.itemY, sizeof next.itemY) ||
+            !read(file, next.pickupSprite, sizeof next.pickupSprite) ||
+            !read(file, next.pickupPalette, sizeof next.pickupPalette) ||
+            !read(file, next.outlineSprite, sizeof next.outlineSprite) ||
+            !read(file, next.stuffType, sizeof next.stuffType) ||
+            !read(file, next.stuffOutline, sizeof next.stuffOutline) || !end(file)) return false;
+    next.loaded = true;
+    *this = next;
+    return true;
+}
+
+namespace { DumpsterTables g_dumpsterTables; }
+const DumpsterTables& TheDumpsterTables() { return g_dumpsterTables; }
+bool LoadDumpsterTables(const std::string& dataDir) { return g_dumpsterTables.load(dataDir + "/dumpster_tables.bin"); }
+
+namespace { VehicleTables g_vehicleTables; }
+const VehicleTables& TheVehicleTables() { return g_vehicleTables; }
+bool LoadVehicleTables(const std::string& dataDir) { return g_vehicleTables.load(dataDir + "/vehicle_tables.bin"); }
+
 bool RadioTables::load(const std::string& path) {
     *this = RadioTables{};
     auto file = openTable(path);
     RadioTables next;
     uint32_t stationCount = 0, streamCount = 0;
-    if (!magic(file, "CTWRAD2") || !read(file, &stationCount, 4) || !read(file, &streamCount, 4) ||
+    if (!magic(file, "CTWRAD3") || !read(file, &stationCount, 4) || !read(file, &streamCount, 4) ||
         !stationCount || stationCount > 16 || !streamCount || streamCount > 64 ||
         !read(file, next.volumeSprites, 10)) return false;
     next.stations.resize(stationCount);
@@ -135,7 +187,8 @@ bool RadioTables::load(const std::string& path) {
         if (value.find_first_of("/\\:") != std::string::npos || value == "..") return false;
         next.streams.push_back(value);
     }
-    if (!end(file)) return false;
+    if (!read(file, next.fadeUp, sizeof next.fadeUp) || !read(file, next.fadeOut, sizeof next.fadeOut) || !end(file))
+        return false;
     *this = std::move(next);
     return true;
 }

@@ -35,6 +35,10 @@ public:
     void tick(Game& g);                             // rain and lightning, once per game frame
     void force(Game& g, int weather);               // ForceWeather(w, true); 8 = let it change again
     int forced = 8;                                 // +0x1DD8
+    // a luck lion collected (the lion's ManagedRender): +0x1DE4 = 1 and +0x1E09 = 1, a strike from the start
+    void lionStrike() { state_ = 1; flashing_ = true; }
+    int lightningState() const { return state_; }   // +0x1DE4
+    bool flashing() const { return flashing_; }     // +0x1E09: a flash is on this frame
     bool ok() const { return ok_; }
     RainEmitter* rain = nullptr;
 private:
@@ -49,5 +53,4 @@ private:
     uint32_t flash_[3] = {};                        // +0x1DF8
     uint8_t sound_[3] = {}, flashes_ = 0;           // +0x1E04, +0x1E07
     bool hourToggle_ = false, flashing_ = false;    // +0x1E08, +0x1E09
-    int savedWeather_ = 0, savedNext_ = 0;          // +0x1DD0
 };

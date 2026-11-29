@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "multiplayerworld.h"
+#include "damage.h"
 #include "game.h"
 #include "skidmarks.h"
 #include "os/os.h"
@@ -345,7 +346,12 @@ int MultiplayerWorld::damagePed(Game& g, uint32_t id, int amount) {
     auto* p = g.peds.find(id);
     if (role_ != CTW_MULTIPLAYER_HOST || !p || p->puppet.on || p->body.dead || amount <= 0 || amount > 255) return 0;
     const int32_t direction[3] = {0, 0, 4096};
-    g.peds.bulletHit(g, *p, amount, direction, 0, g.player.pos);
+    DamageInfo hit = DamageInfo::from(DamageInfo::LocalPlayer, 0, (uint32_t)amount, 1);   // PC: a bullet with no weapon
+    for (int k = 0; k < 3; ++k) hit.dir[k] = direction[k];
+    hit.weaponType = 0x1D;
+    DamageTarget target;
+    target.ped = p;
+    Damage(g, target, hit);
     return 1;
 }
 

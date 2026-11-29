@@ -76,6 +76,11 @@ public:
     }
     ~KenA02() override { if (g_) cleanup(); }   // dev-menu "Stop the mission" resets us without a pass
 
+    // cMission +0x18 mission id. The concrete KEN_A02 id is not resolved from the binary, and this dev-launched
+    // tutorial passes without the reward / level-lock path (the only consumer of id()), so a placeholder is
+    // returned rather than inventing an id. (kena01 returns SaveGame::kKenA01Id = 0x3B1.)
+    int id() const override { return -1; }
+
 private:
     Game* g_ = nullptr;
     MeleeActionTracker melee_;   // the player combat-action detector cKEN_A02 reads (CountPunches/Roundhouse/FlyKicks)

@@ -136,6 +136,7 @@ void DevMenu::build(Game& g) {
             open_ = false;
             g.hotwiring.playSfx = [](int sample, int volume) { TheSound().playHud(sample, volume); };
             g.hotwiring.timedOut = nullptr;
+            g.hotwiring.engineStarted = nullptr;
             const bool started = g.hotwiring.start(g.dataDir, 1, timerRun_, [this, &g](bool success, bool quit) {
                 status_ = success ? "Hotwired." : quit ? "Hotwiring given up." : "Hotwiring failed.";
                 g.restoreCam();   // (no car to get out of here)

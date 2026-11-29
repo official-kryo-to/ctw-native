@@ -24,13 +24,13 @@ public:
     int weather() const { return weather_; }
     int nextWeather() const { return next_; }
     // SetExtraColours / ClearExtraColours: evaluate hour `time >> 12` of weather 7 (no blending) instead of the clock
-    void setExtraColours(bool on, uint32_t time = 0) { extra_ = on; extraTime_ = time; }
+    void setExtraColours(bool on, uint32_t time = 0);
     bool extraColours() const { return extra_; }
     int32_t brightness = 4096;                        // +0x130: lightning brightens ColourLightning, 4096 = none
     void setTime(uint32_t hours20_12) { time_ = hours20_12 % (24u << 12); }
     int32_t day = 0;   // +0x1DB8 (eDay, 0..6): ProcessEndOfDay moves it on at midnight, SetDay
     uint32_t time() const { return time_; }
-    void advanceFrames(int frames) { setTime(time_ + 2u * (uint32_t)frames); }   // cTimeCycle::Process: +2 per frame
+    void advanceFrames(int frames);                   // running clock and its per-frame interpolator increments
     void evaluate();                                  // recompute v[] for the current time
     uint32_t colour(int i) const;                     // cTimeCycle::Colour: 0xAABBGGRR, alpha 0xFF
     uint32_t colourLightning(int i) const;            // ColourLightning: Colour() moved towards white by brightness
@@ -41,7 +41,9 @@ public:
 private:
     uint8_t tab_[8][38][24] = {};
     float v_[38] = {};
+    float rate_[38] = {}; // the second float of each original eight-byte interpolator
     int weather_ = 0, next_ = 0;
+    int savedWeather_ = 0, savedNext_ = 0; // +0x1DD0/+0x1DD4: shared by interiors and lightning
     bool extra_ = false;
     uint32_t extraTime_ = 0;
     uint32_t time_ = 12u << 12;

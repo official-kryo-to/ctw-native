@@ -327,13 +327,18 @@ bool Player::takeDamage(int damage, bool bypassArmour) {
     if (dead || attached || hidden || invulnerable) return false;
     if (damage <= 0) return false;
     if (!bypassArmour) damage = (int)fixDamageForArmour((unsigned)damage);
-    health = std::max(0, health - damage);
-    dead = health == 0;
-    if (!dead || reacting()) return dead;
+    setHealth((unsigned)std::max(0, health - damage));
+    return dead;
+}
+
+void Player::setHealth(unsigned amount) {
+    health = (int)std::min(amount, 127u);   // cPed::SetHealth stores the byte, 127 at most
+    if (amount != 0 || dead) return;        // zero health is cPed::SetDead, once
+    dead = true;
+    if (reacting()) return;                 // ApplyDamageResponse(4): FindTask(cAnimation) refuses a second one
     reactionAge_ = 0;
-    reactionForward_ = false;   // SetDead: ApplyDamageResponse(4) against the facing
+    reactionForward_ = false;               // SetDead: ApplyDamageResponse(4) against the facing
     reactionPose(2);
-    return true;
 }
 
 bool Player::explosionHit(int damage, const int32_t direction[3]) {
@@ -342,29 +347,12 @@ bool Player::explosionHit(int damage, const int32_t direction[3]) {
     takeDamage(damage);
     if (hadReaction) return false;
     if (dead) return true; // SetDead's effect-4 task takes priority over the blast response
-    reactionAge_ = 0;
-    reactionForward_ = (int64_t)direction[0]*fwd[0] + (int64_t)direction[1]*fwd[1] + (int64_t)direction[2]*fwd[2] > 0;
-    // ApplyPhysicalEffect(3) uses the animation's heading, not the length or height of the damage vector.
-    const int16_t angle = atan2q(direction[0], direction[1]);
-    vel[0] = fastsin(angle) * 40;
-    vel[1] = fastsin(angle + 0x4000) * 40;
-    vel[2] = 20 * 4096;
-    onGround_ = false; airFrames_ = 1;
-    reactionPose(7);
-    return true;
+    return applyDamageResponse(2, direction, false, 20);
 }
 
 bool Player::waterHit(const int32_t direction[3]) {
-    if (dead || attached || hidden || invulnerable || reacting()) return false;   // FindTask(cAnimation) refuses a second one
-    reactionAge_ = 0;
-    // ApplyDamageResponse: +0x348 bit 4 is set when the jet points along the facing
-    reactionForward_ = (int64_t)direction[0]*fwd[0] + (int64_t)direction[1]*fwd[1] + (int64_t)direction[2]*fwd[2] > 0;
-    // eEffect 3 resolves to state 14 (cAnimation's qword_481F40), the low knockdown of a slow vehicle hit:
-    // its physical effect lifts the body two units without setting a velocity
-    pos[2] += 2 * 4096;
-    onGround_ = false; airFrames_ = 1;
-    reactionPose(14);
-    return true;
+    if (dead || attached || hidden || invulnerable) return false;
+    return applyDamageResponse(3, direction, false, 20);
 }
 
 bool Player::knockedOff(const int32_t direction[3]) {
@@ -373,20 +361,47 @@ bool Player::knockedOff(const int32_t direction[3]) {
     takeDamage(1);
     if (hadReaction) return false;   // FindTask(cAnimation) refuses a second one
     if (dead) return true;           // SetDead's effect-4 task instead
+    return applyDamageResponse(1, direction, false, 20);
+}
+
+bool Player::applyDamageResponse(int effect, const int32_t direction[3], bool force, uint8_t strength) {
+    // cAnimation::cAnimation turns the eEffect into a state through the table at qword_481F40 (1: 6, 2: 7, 3: 14,
+    // 4: 2, 5: 15, 6: 16, 7: 23, 8: 24, 9: 29, 10: 28, 11: 30, otherwise 6).
+    // Not ported: the states 15, 16, 23 and 24 (the port has no sprites or physics for them), effect 4, which setHealth(0)
+    // starts itself, and the effects 9, 10 and 11 here (createAnimation has their states 29, 28 and 30, for cDazed).
+    if (effect < 1 || effect > 3) return false;
+    if (!force && reacting()) return false;   // FindTask(cAnimation) refuses a second one
     reactionAge_ = 0;
+    // +0x348 bit 4 is set when the damage direction points along the facing
     reactionForward_ = (int64_t)direction[0]*fwd[0] + (int64_t)direction[1]*fwd[1] + (int64_t)direction[2]*fwd[2] > 0;
-    // eEffect 1 resolves to state 6; its SetupForState applies physical effect 1 along the animation's heading
-    const int16_t angle = atan2q(direction[0], direction[1]);
-    vel[0] = fastsin(angle) * 20;
-    vel[1] = fastsin(angle + 0x4000) * 20;
-    vel[2] = Rand16Critical(8) == 0 ? (int32_t)(Rand16Critical(15) << 12) : 0;
-    onGround_ = false; airFrames_ = 1;
-    reactionPose(6);
+    // (cAnimation::ApplyPhysicalEffect: (strength << 12) x sin >> 12, then x cPed::PhysicalReactionPercentage's 0x1000)
+    if (effect == 1) {   // state 6: its SetupForState applies physical effect 1 along the animation's heading
+        const int16_t angle = atan2q(direction[0], direction[1]);
+        vel[0] = fastsin(angle) * strength;
+        vel[1] = fastsin(angle + 0x4000) * strength;
+        vel[2] = Rand16Critical(8) == 0 ? (int32_t)(Rand16Critical(15) << 12) : 0;
+        onGround_ = false; airFrames_ = 1;
+        reactionPose(6);
+    } else if (effect == 2) {   // state 7: ApplyPhysicalEffect(3) uses the animation's heading, not the length or height of the vector
+        const int16_t angle = atan2q(direction[0], direction[1]);
+        vel[0] = fastsin(angle) * 2 * strength;   // (strength << 13)
+        vel[1] = fastsin(angle + 0x4000) * 2 * strength;
+        vel[2] = strength * 4096;
+        onGround_ = false; airFrames_ = 1;
+        reactionPose(7);
+    } else {   // state 14, the low knockdown of a slow vehicle hit: its physical effect lifts the body two units, no velocity
+        pos[2] += 2 * 4096;
+        onGround_ = false; airFrames_ = 1;
+        reactionPose(14);
+    }
     return true;
 }
 
 void Player::reactionPose(int state) {
     reaction_ = state; reactionTicks_ = 0;
+    // cAnimation::SetupForState's poses (+0x24 from, +0x25 to) for state 2: 0x303, the fallen pose 3 (Not ported: the
+    // other states' poses here)
+    if (state == 2) poseFrom_ = poseTo_ = 3;
     if (state == 5) recoveryAge_ = 0;
     // cAnimation::SetupForState: direction relative to the existing facing
     // selects front/back variants; the ped does not snap to face the car.
@@ -402,11 +417,12 @@ void Player::reactionPose(int state) {
     playOneShot(upper, upper + 1, false);
 }
 
-bool Player::actReaction(const PedSprites* sprites, bool vehicleAbove) {
+bool Player::actReaction(const PedSprites* sprites, bool vehicleAbove, bool onFire, const int32_t* camera) {
     if (!reacting()) return false;
     ++reactionTicks_;
     if (reactionAge_ < UINT32_MAX) ++reactionAge_;
     if ((reaction_ == 5 || reaction_ == 1) && recoveryAge_ < UINT32_MAX) ++recoveryAge_;
+    if (reaction_ >= 27) return actDaze(sprites, onFire, camera);
     const bool done = stepOneShot(sprites);
     // cAnimation::HandleFrameResets, state 7: while the thrown ped is in the air its sprite does not get past frame
     // 7 (thrown forwards, 0x2C: back four frames) or 5 (backwards, 0x2E: held there); once it is down again the
@@ -423,6 +439,11 @@ bool Player::actReaction(const PedSprites* sprites, bool vehicleAbove) {
     else if (reaction_ == 2 && reactionTicks_ >= 30 && !dead && onGround_ && vel[2] <= 0 && !vehicleAbove) reactionPose(5);
     else if (reaction_ == 5 && done) reactionPose(dead ? 2 : 1);
     else if (reaction_ == 1 && done) { if (dead) reactionPose(2); else { resetReaction(); return landed; } }
+    dragReaction();
+    return landed;
+}
+
+void Player::dragReaction() {
     // cAnimation::ApplyPhysics: low fallen sprites use flat drag. Airborne
     // impacts use quadratic drag (4 in the air, 40 on the ground).
     const int64_t v2 = (int64_t)vel[0]*vel[0] + (int64_t)vel[1]*vel[1];
@@ -435,15 +456,177 @@ bool Player::actReaction(const PedSprites* sprites, bool vehicleAbove) {
         const int64_t k = std::clamp((((s * 17) >> 9) * (onGround_ ? 40 : 4)) >> 12, (int64_t)0x28, (int64_t)0xFAE);
         for (int i = 0; i < 2; ++i) vel[i] = mulq(vel[i], 4096 - k);
     }
-    return landed;
 }
 
 void Player::resetReaction() {
     reaction_ = -1; reactionTicks_ = 0; reactionAge_ = recoveryAge_ = 0; oneShotTicks_ = 0;
     animUpper_ = animLegs_ = -1; level_ = counter_ = 0;
+    animTurn_ = 0; animFlip_ = false; poseFrom_ = poseTo_ = 0; setupPending_ = false;
+}
+
+// cAnimation::cAnimation (the eEffect, direction and strength one) for cDazed's eEffects: the state from qword_481F40
+// (9: 29, 10: 28, 11: 30), +0x1E the heading of the direction, +0x21 the strength; the flip (+0x2C), the hold (+0x20) and
+// the poses (+0x24) clear, +0x26 1. Its state is set up when the task first runs (cAnimation::Process).
+void Player::createAnimation(int effect, const int32_t direction[3], uint8_t strength) {
+    static const int kState[3] = {29, 28, 30};
+    if (effect < 9 || effect > 11) return;
+    reaction_ = kState[effect - 9];
+    reactionTicks_ = 0;
+    reactionAge_ = 0;
+    animHeading_ = (int16_t)-atan2q(-direction[0], direction[1]);
+    animStrength_ = strength;
+    animTurn_ = 1;
+    animFlip_ = false;
+    poseFrom_ = poseTo_ = 0;
+    setupPending_ = true;
+}
+
+// cAnimation::SetupForState for the states of cDazed's animations: ApplyPhysicalEffect(0) first, then the state's one-shot
+// pair, turn mode (+0x26) and poses (+0x24 from, +0x25 to). 28 and 29 pick their pair by Rand16Critical(2) and
+// cPed::IsOnFire (vtable +0x1E0); 29 also flips its one-shots when Rand16Critical(0), the generator's whole word, is odd.
+// The side and quadrant SetupForState's DetermineQuadrants gives are read by none of these states.
+void Player::dazePose(int state, bool onFire) {
+    // cAnimation::ApplyPhysicalEffect(0): +0x21 units a second along +0x1E, times cPed::PhysicalReactionPercentage
+    // ((+0x35E & 7) x 20: cPed::Reset's 5, so 100%; nothing in the port calls Ped::SetPhysicalReactionPercentage), z 0.
+    // Its cPed::IsZImpulseEnabled test sets z to 0 again.
+    const int64_t percent = 5 * 20;
+    const int32_t scale = (int32_t)((uint64_t)((percent << 32) / 100) >> 20);
+    const int64_t strength = (int64_t)animStrength_ << 12;
+    const int32_t along[2] = {fastsin(animHeading_), fastsin(animHeading_ + 0x4000)};
+    for (int i = 0; i < 2; ++i) vel[i] = (int32_t)(((int64_t)(int32_t)((strength * along[i]) >> 12) * scale) >> 12);
+    vel[2] = 0;
+    int upper = 0x38, legs = 0x39;   // 30: from pose 0 to pose 4 (+0x24 = 0x400)
+    poseFrom_ = 0;
+    poseTo_ = 4;
+    animTurn_ = 1;
+    if (state == 27) {   // +0x24 = 0x404
+        upper = 0xB2;
+        legs = 0xB3;
+        poseFrom_ = 4;
+    } else if (state == 28) {
+        const uint32_t pick = Rand16Critical(2) & 0xFFFF;
+        upper = pick == 1 ? (onFire ? 0x108 : 0x106) : (onFire ? 0x109 : 0x107);
+        legs = 3;
+        poseTo_ = 0;
+    } else if (state == 29) {
+        animTurn_ = 2;
+        const uint32_t pick = Rand16Critical(2) & 0xFFFF;
+        upper = pick == 1 ? (onFire ? 0xB8 : 0xAE) : (onFire ? 0xBA : 0xB4);
+        legs = pick == 1 ? (onFire ? 0xB9 : 0xAF) : (onFire ? 0xBB : 0xB5);
+        poseTo_ = 0;
+        if (Rand16Critical(0) & 1) animFlip_ = true;
+    }
+    reaction_ = state;
+    reactionTicks_ = 0;
+    // cAnimation::Process: the state's cOneShotAnimationTask (not held: +0x20 is 0), flipped (SetAnimFlipped) by +0x2C
+    playOneShot(upper, legs, animFlip_);
+}
+
+// cAnimation::Process for the states 27 to 30. The one-shot steps (ProcessSubTask); a finished one calls
+// cAnimation::NextState: 29 ends the task, 28 ends it for a living ped (+0x77 bit 2) and becomes 2 for a dead one, 30
+// becomes 27 and 27 begins again (2 when dead); a new state is set up and its one-shot stepped in the same frame. Then
+// cAnimation::ApplyPhysics, and cPed::Act on the yoke the task leaves: a living ped faces +0x1E (turn mode 1) or
+// +0x1E + 0x7FFF (2) at once (+0xAF with +0x84: cEntity::TurnTo(short) through UpdateForSimpleMovement), its velocity
+// left to the task (+0x85), its walk rate 0 (ConstrainWalkSpeed(0, 0)). The end of the task shows as reacting() false.
+// cAnimation::HandleFrameResets acts on the states 0, 2 and 7 only.
+// Not ported: the yoke's +0x81..+0x83, +0x87, +0x98 (+0x2D), +0xB0 / +0x22 and +0xC1 / +0xC2 (the port's Player::Input
+// has none of them).
+bool Player::actDaze(const PedSprites* sprites, bool onFire, const int32_t* camera) {
+    if (setupPending_) {
+        setupPending_ = false;
+        dazePose(reaction_, onFire);
+    }
+    bool ended = false;
+    while (stepOneShot(sprites)) {
+        if (reaction_ == 29 || (reaction_ == 28 && !dead)) {   // NextState returns 0
+            ended = true;
+            break;
+        }
+        if (dead) {   // the port's state 2 from here (its ApplyPhysics is dragReaction's)
+            // SetupForState(2), DetermineQuadrants: the front variant when +0x1E points along the facing
+            reactionForward_ = fastsin(animHeading_) * fwd[0] + fastsin(animHeading_ + 0x4000) * fwd[1] > 0;
+            reactionPose(2);
+            stepOneShot(sprites);
+            dragReaction();
+            return false;
+        }
+        dazePose(27, onFire);
+        // (without sprite data the port's one-shot ends at once each time: one new state a frame)
+        if (!sprites || !sprites->ok()) break;
+    }
+    dazePhysics(sprites, camera);
+    if (!dead) setHeading(animTurn_ == 2 ? (int16_t)(animHeading_ + 0x7FFF) : animHeading_);
+    if (ended) resetReaction();
+    return false;
+}
+
+// cAnimation::ApplyPhysics for the states 27 to 30: a push along the facing each frame ((f x 5) << 7 >> 16 for 27, 28
+// and 30, f x 0xCC0 >> 16 for 29), then the drag: none below 0x400 squared (Q12), the velocity is stopped; flat (at
+// most 0xAA0, against the motion) while half the upper sprite's top (cPedSprite::Z, at most 0x1000) is 0x3FF or less;
+// quadratic (17 v^2 / 512 x 4 in the air, x 40 on the ground, 0x28 to 0xFAE of 0x1000) above that. z keeps the push.
+void Player::dazePhysics(const PedSprites* sprites, const int32_t* camera) {
+    int32_t v[3] = {vel[0], vel[1], vel[2]};
+    for (int i = 0; i < 3; ++i) v[i] += reaction_ == 29 ? (fwd[i] * 0xCC0) >> 16 : (fwd[i] * 5 * 128) >> 16;
+    int32_t half = dazeZ(0, sprites, camera) >> 1;
+    if (half >= 0x1000) half = 0x1000;
+    if (half < 0) half = 0;
+    const int64_t v2 = (int64_t)v[0] * v[0] + (int64_t)v[1] * v[1];
+    int32_t out[2] = {0, 0};
+    if (v2 < 0x400000) {
+    } else if (half <= 0x3FF) {
+        const uint32_t speed = (uint32_t)std::sqrt((double)(uint64_t)v2);
+        const int32_t drag = (int32_t)speed < 0xAA0 ? (int32_t)speed : 0xAA0;
+        for (int i = 0; i < 2; ++i) {
+            const int32_t against = (int32_t)((int64_t)((uint64_t)(0u - (uint32_t)v[i]) << 32) / (int32_t)speed >> 20);
+            out[i] = (int32_t)((uint32_t)v[i] + (uint32_t)(((int64_t)against * drag) >> 12));
+        }
+    } else {
+        const int64_t s = (int32_t)(v2 >> 12);
+        const int32_t square = (int32_t)((s * 17) >> 9);
+        int32_t k = (int32_t)(((int64_t)(onGround_ ? 40 : 4) * square) >> 12);
+        if (k >= 0xFAE) k = 0xFAE;
+        if (k <= 0x28) k = 0x28;
+        for (int i = 0; i < 2; ++i) out[i] = (int32_t)(((int64_t)v[i] * (0x1000 - k)) >> 12);
+    }
+    vel[0] = out[0];
+    vel[1] = out[1];
+    vel[2] = v[2];
+}
+
+// cPedSprite::Z(eZ, position) for the pose the cAnimation set (cPedSprite's mZPositions: per pose the upper body's top
+// and bottom, then the legs'). One pose: its height, divided by 1..2 (2 - clamp((6400 - d^2) / 2800, 0, 1)) for a ped more
+// than 60 units from the active camera. Two poses: from one to the other by the upper sprite's progress through its
+// frames (Q12, to a multiple of 16).
+int32_t Player::dazeZ(int eZ, const PedSprites* sprites, const int32_t* camera) const {
+    static const int32_t kZ[24] = {0x2000, 0x1800, 0x1000, 0x800, 0x1000, 0xC00, 0x800, 0x4CC, 0x1000, 0x800, 0x199, 0xCC,
+                                   0x733, 0x733, 0x733, 0x733, 0x999, 0x4CC, 0x999, 0x4CC, 0x1B33, 0x1800, 0x1800, 0x1800};
+    const int32_t from = kZ[poseFrom_ * 4 + eZ], to = kZ[poseTo_ * 4 + eZ];
+    if (poseFrom_ == poseTo_) {
+        if (!camera) return from;
+        int64_t d2 = 0;
+        for (int k = 0; k < 3; ++k) {
+            const int64_t d = (int32_t)((uint32_t)camera[k] - (uint32_t)pos[k]);
+            d2 += d * d;
+        }
+        const int32_t squared = (int32_t)(uint32_t)((uint64_t)d2 >> 12);
+        if (squared <= 0xE10000) return from;
+        const float f = ((float)squared * -0.000244140625f + 6400.f) / 2800.f;
+        const float clamped = f < 0.f ? 0.f : (f > 1.f ? 1.f : f);
+        const int32_t divisor = (int32_t)((1.0 - (double)clamped + 1.0) * 4096.0);
+        return (int32_t)(uint32_t)((uint64_t)(((int64_t)from << 32) / divisor) >> 20);
+    }
+    // (without sprite data the port has no frame count: the first pose)
+    const int frames = sprites && sprites->ok() ? sprites->numFrames(animUpper_) : 0;
+    int32_t t = 0;
+    if (frames > 0)
+        t = ((int32_t)(uint32_t)((uint64_t)((int64_t)((uint64_t)(uint16_t)frameUpper_ << 48) / (int32_t)(frames << 12)) >> 20) >> 12) & ~0xF;
+    return (int32_t)(uint32_t)((uint64_t)((int64_t)to * t + (int64_t)from * (0x1000 - t)) >> 12);
 }
 
 void Player::integrate(Collision* col) {
+    // Not ported: Integrate's vehicle-handle/high-altitude recovery, configurable collide masks and virtual
+    // movement/standing callbacks (the existing native movement path lacks those object/dispatch interfaces).
+    // The force-ground consumer below covers the supported unattached collision-proof movement path.
     int32_t speed = (int32_t)std::sqrt((double)vel[0] * vel[0] + (double)vel[1] * vel[1] + (double)vel[2] * vel[2]);
     int32_t moveLen = (int32_t)(((int64_t)speed * 0x11) >> 9);
     int32_t vz0 = vel[2], z0 = pos[2];
@@ -462,8 +645,17 @@ void Player::integrate(Collision* col) {
         bool walkable = false, hit = false;
         aheadValid_ = inWater;
         if (inWater) climbAhead();
-        if (collisionProof) freeMove();   // cSimpleMover::Integrate only (not cEntity::IsCollidable)
-        else constrainByCollision(col, moveLen, walkable, hit);
+        if (collisionProof) {
+            freeMove(); // cSimpleMover::Integrate only (not cEntity::IsCollidable)
+            // Integrate's +338 bit29 consumer follows this move, before the ordinary ground classification.
+            // The attached +6C branch skips it. This is a 2.5-unit probe, not an immediate grounding command.
+            if (!attached && forceGround_) {
+                const int32_t probeZ = (int32_t)((uint32_t)pos[2] + 0x2800u);
+                const Collision::Ground ground = col->ground(pos[0]/4096.f,pos[1]/4096.f,probeZ/4096.f);
+                const int32_t groundZ = (int32_t)lroundf(ground.z*4096.f);
+                if (groundZ >= (int32_t)0xFFFF8801u) pos[2] = groundZ;
+            }
+        } else constrainByCollision(col, moveLen, walkable, hit);
         // cPed::Integrate's vertical/full path applies gravity after the
         // constrained move. Being within 0.6 units of ground does not cancel
         // it: that distance marks standing, it is not a vertical impulse.
@@ -868,15 +1060,17 @@ void Player::renderRiding(const PedSprites* sprites, const PedLight* light, cons
     float h = -spriteAngle * 3.14159265f / 32768.f;
     float pl[3] = {legs[0] / 4096.f, legs[1] / 4096.f, legs[2] / 4096.f}, pu[3] = {upper[0] / 4096.f, upper[1] / 4096.f, upper[2] / 4096.f};
     sprites->draw(pl, h, animLegs_, frameLegs_, palUpper, palLegs, 0.5f, 0.2998f, light, flip_);
-    sprites->draw(pu, h, animUpper_, frameUpper_, palUpper, palUpper, 1.0f, 0.75f, light, flip_);
+    sprites->draw(pu, h, animUpper_, frameUpper_, palUpper, palUpper, 1.0f, 0.75f, light, flip_, upperParts);
     glDisable(GL_ALPHA_TEST);
     glDisable(GL_BLEND);
     glDisable(GL_TEXTURE_2D);
 }
 
 void Player::setHeading(int16_t h) {
-    fwd[0] = (int16_t)(sinf(h * 9.587378e-05f) * 4096.f);
-    fwd[1] = (int16_t)(cosf(h * 9.587378e-05f) * 4096.f);
+    // Not ported: SetHeading's tilted-matrix orthonormalization and ped cached-forward copy
+    // (native Player stores the upright forward vector without those matrix/cache fields).
+    fwd[0] = (int16_t)fastsin(h);
+    fwd[1] = (int16_t)fastsin((int)h+0x4000);
     fwd[2] = 0;
 }
 
@@ -904,7 +1098,17 @@ bool Player::stepOneShot(const PedSprites* sprites) {   // cOneShotAnimationTask
     return false;
 }
 
-void Player::render(const PedSprites* sprites, const PedLight* light) const {
+// The sprites' heights for the cAnimation poses the port keeps (cPedSprite::Z through dazeZ): state 2's 0x303 and the
+// states 27 to 30. A dead body's are cPed::RenderDead's (uncut): the upper body's Z(0) + 0x333 for its first layers
+// and Z(1) + 0x800 for the rest, the legs' Z(2) + 0x333 and Z(3) + 0x800; a living ped's are cPed::Render's, Z(0) to
+// Z(3) as they are. camera: the active camera's position (nullptr: no camera, no distance scaling).
+bool Player::poseHeights(const PedSprites* sprites, const int32_t* camera, int32_t z[4]) const {
+    if (reaction_ != 2 && reaction_ < 27) return false;
+    for (int i = 0; i < 4; ++i) z[i] = dazeZ(i, sprites, camera) + (dead ? (i & 1 ? 0x800 : 0x333) : 0);
+    return true;
+}
+
+void Player::render(const PedSprites* sprites, const PedLight* light, const int32_t* camera) const {
     if (!sprites || !sprites->ok() || animUpper_ < 0 || hidden) return;
     glEnable(GL_TEXTURE_2D);
     glDisable(GL_LIGHTING);
@@ -924,20 +1128,70 @@ void Player::render(const PedSprites* sprites, const PedLight* light) const {
     const bool lowUpper = fallen || reaction_ == 1;
     const bool lowLegs = fallen || reaction_ == 7 || reaction_ == 14;
     const float low = 0x733 / 4096.f;
-    if (inWater && !reacting()) {   // AnimateSwimCycle's SetPose(5, 5): cPedSprite::mZPositions pose 5
-        sprites->draw(p, h, animLegs_, frameLegs_, palUpper, palLegs, 0x1800 / 4096.f, 0x1800 / 4096.f, light, flip_);
-        sprites->draw(p, h, animUpper_, frameUpper_, palUpper, palUpper, 0x1B33 / 4096.f, 0x1800 / 4096.f, light, flip_);
+    int32_t posed[4];
+    // cPed::Render hands a dead ped (+0x77 bit 2 clear) to cPed::RenderDead: the upper sprite, then the legs, both at
+    // the ped's position along its facing (the sprite's rotation applied as for any sprite), each with the fade the
+    // timer gives (Pedestrians::spriteFades). Not ported: the heights of a dead body in a cAnimation state whose poses
+    // the port does not keep (it draws those as a living ped). (Its state, the still body's bleeding and the cut's legs
+    // and velocity, is Player::deadBodyStill's and Pedestrians::spriteFades'.)
+    // A cut body (bit 21, out of the water: +0x64 bit 1 skips the test) draws no legs once they are off (bit 23). The
+    // upper sprite draws by its +0x3A (upperParts) wherever it is drawn (cPedSprite's render reads it).
+    // Not ported: where the cut body's halves are drawn: apart at angles from the ped's slot in gGamePoolManager's
+    // ped pool, (slot & 31) << 9 and << 11 (the port's peds are a vector whose order is not the pool's).
+    const bool noLegs = dead && !inWater && cut && legsOff;
+    if (dead && poseHeights(sprites, camera, posed)) {
+        sprites->draw(p, h, animUpper_, frameUpper_, palUpper, palUpper, posed[0] / 4096.f, posed[1] / 4096.f, light, flip_,
+                      upperParts);
+        if (!noLegs)
+            sprites->draw(p, h, animLegs_, frameLegs_, palUpper, palLegs, posed[2] / 4096.f, posed[3] / 4096.f, light, flip_);
         glDisable(GL_ALPHA_TEST);
         glDisable(GL_BLEND);
         glDisable(GL_TEXTURE_2D);
         return;
     }
-    sprites->draw(p, h, animLegs_, frameLegs_, palUpper, palLegs, lowLegs ? low : 1.0f, lowLegs ? low : 0.5f, light, flip_);
+    if (inWater && !reacting()) {   // AnimateSwimCycle's SetPose(5, 5): cPedSprite's mZPositions pose 5
+        sprites->draw(p, h, animLegs_, frameLegs_, palUpper, palLegs, 0x1800 / 4096.f, 0x1800 / 4096.f, light, flip_);
+        sprites->draw(p, h, animUpper_, frameUpper_, palUpper, palUpper, 0x1B33 / 4096.f, 0x1800 / 4096.f, light, flip_,
+                      upperParts);
+        glDisable(GL_ALPHA_TEST);
+        glDisable(GL_BLEND);
+        glDisable(GL_TEXTURE_2D);
+        return;
+    }
+    float z[4] = {lowUpper ? low : 2.0f, lowUpper ? low : 1.5f, lowLegs ? low : 1.0f, lowLegs ? low : 0.5f};
+    // state 2 and the states 27 to 30: the cAnimation's poses
+    if (poseHeights(sprites, camera, posed))
+        for (int i = 0; i < 4; ++i) z[i] = posed[i] / 4096.f;
+    if (!noLegs) sprites->draw(p, h, animLegs_, frameLegs_, palUpper, palLegs, z[2], z[3], light, flip_);
     const float hu = upperAim && !lowUpper ? atan2f((float)-fireDir[0], (float)fireDir[1]) : h;
-    sprites->draw(p, hu, animUpper_, frameUpper_, palUpper, palUpper, lowUpper ? low : 2.0f, lowUpper ? low : 1.5f, light, flip_);
+    sprites->draw(p, hu, animUpper_, frameUpper_, palUpper, palUpper, z[0], z[1], light, flip_, upperParts);
     glDisable(GL_ALPHA_TEST);
     glDisable(GL_BLEND);
     glDisable(GL_TEXTURE_2D);
+}
+
+void Player::stepSpriteFade(int sprite, bool fading) {   // the sprite render's +0x3F step (the counter, not the drawing)
+    uint8_t& a = spriteFade[sprite];
+    if (fading) { if (a >= 2) a = a - 2 > 1 ? (uint8_t)(a - 2) : 1; }   // SUBS / B.CC, CSINC ..., HI
+    else if (a <= 0x1E) a = (uint8_t)((a < 0x1D ? a : 0x1D) + 2);
+}
+
+// cPed::RenderDead, before it draws: a body out of the water (cEntity +0x64 bit 1) on the ground (+0x338 bit 9), its
+// speed squared >> 12 under 0x3FE66, its upper palette (+0x2AA) not 0xF and its upper sprite's animation (+0x38, the one
+// cPedSprite::Animate and SetFrame step: animUpper_) one of
+// the body set's (+0x220 x 0x113) + 24, 26, 134, 136 or 0xB0, lies still; at speed 0 (that shifted square 0 or less) it
+// stops bleeding (+0x338 bit 10 cleared).
+// Not ported: +0x391, which it sets for such a body, for cPed::ManagedRender's immsprite3d 0xFF080068 (the port does not
+// draw it); +0x31B, which lets a body off the ground pass the test too (the port has no field for it).
+void Player::deadBodyStill() {
+    if (inWater || !onGround_) return;
+    const int64_t square = (int64_t)vel[0] * vel[0] + (int64_t)vel[1] * vel[1] + (int64_t)vel[2] * vel[2];
+    const int32_t speed = (int32_t)((uint64_t)square >> 12);
+    if (speed >= 0x3FE66 || palUpper == 0xF) return;
+    const int base = bodySet * 0x113;
+    const int anim = animUpper_ & 0xFFFF;
+    if (anim != base + 24 && anim != base + 26 && anim != base + 134 && anim != base + 136 && anim != base + 0xB0) return;
+    if (speed <= 0) bleeding = false;
 }
 
 CtwCharacterPose Player::renderPose(const PedSprites* sprites, uint32_t id, int type, uint32_t flags, float alpha) const {

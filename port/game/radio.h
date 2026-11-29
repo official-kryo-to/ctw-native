@@ -28,6 +28,16 @@ public:
     void openApp(bool open, Game& game);
     void renderApp(int width, int height, Game& game);
     bool appKey(int scancode, Game& game);
+    // cWavStream::EnableRadio (+0x60): off, no station plays in a car (WhichAmbienceAmINear, DoRadio) and none is
+    // changed to (StationForward / StationBack)
+    void enableRadio(bool on) { radioEnabled_ = on; }
+    // SoundImpl::DisableAmbientTrack (cWavStream +0xC2): GetFadeVol gives the city, rain and airport loops 0
+    void disableAmbientTrack(bool off) { ambientDisabled_ = off; }
+    // SoundImpl::StartCutsceneMusic / EndCutsceneMusic: cWavStream's pause stream (+0x64, its flag +0x66, which
+    // StartStreamedWav is given and the port does not use), played over the radio and the ambience
+    void playPauseStream(int stream, bool flag);
+    void stopPauseStream();
+    int pauseStream() const { return pauseStream_; }
 private:
     struct Station {
         int icon = 14, stream = -1;
@@ -46,12 +56,18 @@ private:
     bool loadPdaSprite(GameFs& fs, const std::string& dir, const char* bin, const char* png, int index, PdaSprite& out);
     static void drawPdaSprite(const PdaSprite& s, float x, float y);
     int selected_ = 0, playing_ = -1, volume_ = 8;
+    bool radioEnabled_ = true, ambientDisabled_ = false;
     uint32_t carUid_ = 0;
     // cWavStream ambience: the city / rain / airport loop on the music stream when no station plays
     std::string dir_;
     int ambience_ = -1;          // stream table index playing, -1 none
-    int ambienceLevel_ = 0;      // cSoundStream volume, 0..127, fading towards the target
+    int ambienceLevel_ = 0;      // cSoundStream::mVolume, 0..127
+    int fadeTo_ = 0, fadeSpeed_ = 10;   // cSoundStream::mVolumeToReach, its +0xC
+    int pauseStream_ = -1;       // cWavStream +0x64
+    bool pauseFlag_ = false;     // +0x66
     void ambience(Game& game);
+    int whichAmbience(Game& game) const;            // cWavStream::WhichAmbienceAmINear (without the stations)
+    int fadeVol(int stream, bool quiet) const;     // cWavStream::GetFadeVol
     // radio app state (cRadioApp +0x183C scroll position, +0x1848 icon offsets, +0x1860 volume icon alpha)
     bool app_ = false;
     bool appTuning_ = false;

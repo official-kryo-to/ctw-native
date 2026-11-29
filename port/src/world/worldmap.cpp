@@ -95,10 +95,11 @@ bool WorldMap::build(int c, int r, const std::map<WorldObjectKey, int>& skip, in
         for (int k = 0; k < nInst; ++k) {
             size_t io = inst0 + (size_t)k * 16;
             uint16_t slot;
-            uint8_t listIdx;
+            uint8_t listIdx, swappable = 0;
             uint32_t modelId, off;
             if (!rd(b, io, &slot) || !rd(b, io + 2, &listIdx) || !rd(b, io + 4, &modelId) || !rd(b, io + 8, &off)) return false;
             ++out.instances;
+            rd(b, io + 3, &swappable);
             if (off + 0x30 > b.size() || b[off] != 'M' || b[off + 1] != 'G') continue;
             int32_t bb[6];
             memcpy(bb, &b[off + 0x10], sizeof bb);
@@ -144,23 +145,26 @@ bool WorldMap::build(int c, int r, const std::map<WorldObjectKey, int>& skip, in
             }
             uint8_t list = listIdx < 9 ? static_cast<uint8_t>(Assets_RenderTables().renderList[listIdx]) : 0;
             const float s = m.scale;
+            // animated and swappable models keep runs of their own (their batches come and go on their own)
+            const bool own = anim >= 0 || swappable;
             for (const ModelBatch& mb : m.batches) {
                 if (!mb.mask) continue;
                 uint8_t dl = (mb.flags & 0x08) ? list : 0;   // opaque materials always go to list 0
                 uint32_t alpha5 = mb.alpha >> 3;              // world: Draw(..., alpha >> 3)
                 uint32_t mat = (uint32_t)mb.flags | (uint32_t)dl << 8 | alpha5 << 16;
                 auto key2 = std::make_pair(mb.texture, mat);
-                auto it = anim >= 0 ? drawIndex.end() : drawIndex.find(key2);
+                auto it = own ? drawIndex.end() : drawIndex.find(key2);
                 if (it == drawIndex.end()) {
                     size_t di = out.draws.size();
-                    if (anim < 0) it = drawIndex.emplace(key2, di).first;
+                    if (!own) it = drawIndex.emplace(key2, di).first;
                     WorldDraw d{mb.texture, mb.flags, dl, alpha5 / 31.f, 0, 0};
                     if (anim >= 0) { d.anim = anim; d.mask = mb.mask; }
+                    if (swappable) d.swapModel = mid16;
                     out.draws.push_back(d);
                     drawVerts.emplace_back();
-                    if (anim >= 0) it = drawIndex.end();
+                    if (own) it = drawIndex.end();
                 }
-                std::vector<WorldVertex>& dv = drawVerts[anim >= 0 ? drawVerts.size() - 1 : it->second];
+                std::vector<WorldVertex>& dv = drawVerts[own ? drawVerts.size() - 1 : it->second];
                 const NodeMatrix& nm = m.world[mb.node];
                 for (uint32_t i = 2; i < mb.count; ++i) {
                     const ModelVertex* v[3] = {&m.verts[mb.firstVertex + i - 2], &m.verts[mb.firstVertex + i - 1],

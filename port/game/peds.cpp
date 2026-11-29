@@ -4,10 +4,13 @@
 #include "peds.h"
 #include "game.h"
 #include "explosions.h"
+#include "damage.h"
 #include "plugins.h"
 #include "random.h"
 #include "sound.h"
+#include "straightline.h"
 #include "fixedmath.h"
+#include "fire.h"
 #include "gfx/pedsprites.h"
 #include "os/gamefs.h"
 #include <algorithm>
@@ -23,6 +26,7 @@ constexpr int32_t kNearPlayer = 0x19000;             // HandleEvasiveManeuvers: 
 constexpr int kSectorColumns = 140;                  // cNodeId / cWorld sector grid
 
 int16_t padAngle(int64_t x, int64_t y) { return (int16_t)(atan2f((float)x, (float)y) * 10430.f); }
+int fastsinq(int a) { return (int)(sinf((float)a * 9.587378e-05f) * 4096.f); }   // fastsin
 int64_t dist2(const int32_t a[2], const int32_t b[2]) {
     const int64_t dx = (int64_t)a[0] - b[0], dy = (int64_t)a[1] - b[1];
     return dx * dx + dy * dy;
@@ -119,6 +123,8 @@ bool Pedestrians::init(const std::string& dataDir) {
     for (size_t o = recOffset; o + 32 <= d.size(); o += 32) {
         Record r{d[o + 0xD], d[o + 0xE], d[o + 0x19], d[o + 0x1A], d[o + 0x1B], d[o + 0x1C], {}, {}, {},
                  {d[o + 0x14], d[o + 0x15]}, {d[o + 0x16], d[o + 0x17]}, d[o + 0x1D] != 0};
+        r.burst = d[o + 0x18];
+        r.fireChance = d[o + 0x1E];
         uint32_t enemies, friends;
         memcpy(&enemies,&d[o],4);memcpy(&friends,&d[o+4],4);
         if ((size_t)enemies+7<=d.size()) std::copy_n(d.data()+enemies,7,r.enemies.begin());
@@ -428,6 +434,21 @@ void Pedestrians::spawn(Game& g, int type, const Traffic::ZoneInfo& z) {
     peds.push_back(std::move(p));
 }
 
+uint32_t Pedestrians::spawnRoadBlockCop(Game& g, const int32_t pos[3], int16_t heading) {
+    // cRoadBlocks::CreateCop: CreateRandomPed(10, 0), SetForward, GiveWeapon(5, -1, false), SetPos
+    const uint32_t t = g.world.timeCycle().time();
+    const Traffic::ZoneInfo& z = g.traffic.zoneOrDefault(pos[0], pos[1], t - 0x14000u < 0xFFFF3000u);
+    Ped p;
+    if (!appearance(g, p, 10, z, 0)) return 0;
+    std::copy(pos, pos + 3, p.body.pos);
+    p.body.placeOnGround(&g.collision);
+    p.body.setHeading(heading);
+    giveWeapon(p, 5, -1, false);
+    const uint32_t id = p.uid;
+    peds.push_back(std::move(p));
+    return id;
+}
+
 bool Pedestrians::appearance(Game& g, Ped& p, int type, const Traffic::ZoneInfo& z, int subtype) {
     p.uid = nextUid_++;
     p.type = type;
@@ -473,6 +494,7 @@ bool Pedestrians::createDriver(Game& g, Vehicle& car, int type, const Traffic::Z
     p.body.setHeading(car.heading());
     p.body.hidden=p.body.attached=true;
     car.seatUser[0]=(int)p.uid;
+    car.copDriver=type==10;
     peds.push_back(std::move(p));
     return true;
 }
@@ -527,6 +549,8 @@ void Pedestrians::updateOccupant(Game& g, Ped& p) {
                 p.exitFlee.set=false;
                 const int32_t from[3]={p.exitFlee.from[0],p.exitFlee.from[1],p.exitFlee.from[2]};
                 react(g,p,-1,from,p.exitFlee.fromCar);
+            } else if (p.script.on) {
+                // a mission ped's exit is its order (scriptOrders): it does not flee
             } else if (p.enforcer.leavingVehicle) {
                 p.enforcer.leavingVehicle = false;
                 p.flee = {};
@@ -604,7 +628,7 @@ void Pedestrians::runOver(Game& g, Ped& p) {
         if (!wasDead && p.body.dead) {
             TheSound().pedDeath(p.body.pos, p.male, false);
             // cPed::HandlePreDead: a kill by the player's vehicle counts as the player's
-            if (g.playerCar >= 0 && &v == &g.cars[g.playerCar]) Stats_PedKilledByPlayer(g, p.subtype, p.type);
+            if (g.playerCar >= 0 && &v == &g.cars[g.playerCar]) Stats_PedKilledByPlayer(g, p.type, p.subtype);
         }
     }
 }
@@ -713,7 +737,21 @@ void Pedestrians::react(Game& g, Ped& p, int action, const int32_t from[3], uint
         startRoll(p, dir);
         return;
     }
-    if (r != Flee && r != FleeOrGetIn && r != Attack) return;   // (attacking is not ported: the ped flees)
+    if (r == Attack && fromPlayer && !g.player.dead && !g.arrested() &&
+        (p.weapon == 5 || p.weapon == 8 || p.weapon == 13)) {
+        // cPed::HandleReaction(2, entity): AddPedComment(3, uid, true, 100, 600), then cKill(target, 0x0204041B, false)
+        TheSound().addPedComment(g, p.uid, 3, 100, 0x258);
+        if (!p.script.weapons) giveWeapon(p, p.weapon, 999, true);
+        p.script.on = true;
+        p.script.reactiveAttack = true;
+        Ped::Script::Order o;
+        o.kind = Ped::Script::Order::Kill;
+        o.target = kPlayerTarget;
+        o.flags = 0x0204041Bu;
+        p.script.pending = o;
+        return;
+    }
+    if (r != Flee && r != FleeOrGetIn && r != Attack) return;   // unarmed Attack still flees (melee cKill not ported)
     // cFleeOnFoot::SetupFlee: on the pavement network, follow it from whichever end of its link leads away;
     // without one, run straight away
     p.flee = {};
@@ -765,7 +803,7 @@ void Pedestrians::meleeHit(Game& g, Ped& p, int damage, int type, const int32_t 
         p.deadFrames = 0;
         p.rollFrames = -1;
         TheSound().pedDeath(p.body.pos, p.male, false);
-        if (fromPlayer) Stats_PedKilledByPlayer(g, p.subtype, p.type);   // cPed::HandlePreDead
+        if (fromPlayer) Stats_PedKilledByPlayer(g, p.type, p.subtype);   // cPed::HandlePreDead
         if (type == 0) Rand32Critical(100);
         if (fromPlayer) Stats_PlayerDamage(g, 0, type, effect);
         Plugins_EmitEvent(CTW_EVENT_PED_KNOCKED_DOWN, 0, -1, (int)p.uid);
@@ -777,64 +815,26 @@ void Pedestrians::meleeHit(Game& g, Ped& p, int damage, int type, const int32_t 
     if (fromPlayer) Stats_PlayerDamage(g, p.body.health, type, effect);
 }
 
-void Pedestrians::bulletHit(Game& g, Ped& p, int damage, const int32_t dir[3], int effect, const int32_t from[3],
-                            int type, bool fromPlayer) {
-    (void)dir;
-    (void)effect;   // ApplyDamageResponse for the weapon's effect (+0x30) is not ported yet
-    if (p.vehicle || p.deadFrames >= 0 || p.body.dead) return;   // CanBeHit: alive, not in a closed vehicle
-    if (p.puppet.on) {   // another player: their own game takes the damage the player does
-        if (fromPlayer) { g.stats.incBulletsThatHit(); p.puppet.damage += damage; g.addBlood(p.body.pos, 5); }
-        else if (!p.puppet.world && g.multiplayerWorld.role() == CTW_MULTIPLAYER_HOST && damage > 0)
-            p.puppet.worldDamage += std::min(damage, 65535 - p.puppet.worldDamage);
-        return;
-    }
-    if (fromPlayer) g.stats.incBulletsThatHit();   // the player's bullets (types 1 and 2)
-    TheSound().bulletHitPed(g, p.uid);   // cPed::Damage: cAudioManager::AddBulletHitPed
-    const int d = damage && 100 * damage < 100 ? 1 : 100 * damage / 100;   // FixDamageForArmour (cPed::Reset: 100)
-    const bool killed = p.body.takeDamage(d);
-    g.addBlood(p.body.pos, bloodDrops(type, d, effect));
-    if (killed) {
-        p.deadFrames = 0;
-        p.rollFrames = -1;
-        TheSound().pedDeath(p.body.pos, p.male, false);   // cPed::SetDead -> PlayDeathSound
-        if (fromPlayer) Stats_PedKilledByPlayer(g, p.subtype, p.type);   // cPed::HandlePreDead
-        if (fromPlayer) Stats_PlayerDamage(g, 0, type, effect);
-        Plugins_EmitEvent(CTW_EVENT_PED_KNOCKED_DOWN, 0, -1, (int)p.uid);
-        return;
-    }
-    react(g, p, 0, from, 0, fromPlayer);
-    if (fromPlayer) Stats_PlayerDamage(g, p.body.health, type, effect);
-}
-
-void Pedestrians::fireHit(Game& g, Ped& p, int damage, const int32_t from[3]) {
-    if (p.vehicle || p.deadFrames >= 0 || p.body.dead || p.puppet.on) return;
-    const int d = damage && 100 * damage < 100 ? 1 : 100 * damage / 100;   // FixDamageForArmour (cPed::Reset: 100)
-    if (p.body.takeDamage(d)) {
-        p.deadFrames = 0;
-        p.rollFrames = -1;
-        TheSound().pedDeath(p.body.pos, p.male, false);
-        Plugins_EmitEvent(CTW_EVENT_PED_KNOCKED_DOWN, 0, -1, (int)p.uid);
-        return;
-    }
-    react(g, p, 0, from, 0);
-}
-
+// cBaseExplosion::AffectEntities for the peds: one that can be hit (CanBeHit, inside Damage), alive and visible, within
+// reach, takes the blast's damage through its Damage (vtable +0x130) with the way from the blast as its direction.
 void Pedestrians::explosion(Game& g, const ExplosionBlast& blast) {
-    (void)g; // source-entity reaction tasks are a separate, still unported path
-    std::vector<uint32_t> knockedDown;
-    for (Ped& p : peds) {
+    // Damage's mod callbacks may remove pedestrians or spawn new ones: the hits are gathered first, by uid
+    struct Hit { uint32_t uid; int damage; int32_t direction[3]; };
+    std::vector<Hit> hits;
+    for (const Ped& p : peds) {
         int damage;
-        if (p.vehicle || p.body.dead || !blast.pedHit(p.body.pos, false, damage)) continue;
-        int32_t direction[3]; for (int k = 0; k < 3; ++k) direction[k] = p.body.pos[k] - blast.pos[k];
-        const bool response = p.body.explosionHit(damage, direction);
-        if (p.body.dead) TheSound().pedDeath(p.body.pos, p.male, false);
-        if (response || p.body.dead) {
-            p.deadFrames = 0; p.rollFrames = -1;
-            knockedDown.push_back(p.uid);
-        }
+        if (p.vehicle || p.body.dead || p.body.hidden || !blast.pedHit(p.body.pos, false, damage)) continue;
+        Hit h{p.uid, damage, {0, 0, 0}};
+        for (int k = 0; k < 3; ++k) h.direction[k] = p.body.pos[k] - blast.pos[k];
+        hits.push_back(h);
     }
-    // Mod callbacks may remove pedestrians or spawn new ones. Do not dispatch while holding a body reference.
-    for (uint32_t uid : knockedDown) Plugins_EmitEvent(CTW_EVENT_PED_KNOCKED_DOWN, 0, -1, (int)uid);
+    for (const Hit& h : hits) {
+        Ped* p = find(h.uid);
+        if (!p) continue;
+        DamageTarget target;
+        target.ped = p;
+        Damage(g, target, blast.damageInfo((uint32_t)h.damage, h.direction));
+    }
 }
 
 // cFleeOnFoot::Process: sprint (ConstrainWalkSpeed(3, 3)); at each node GetNextNode takes the link whose direction
@@ -1060,6 +1060,29 @@ void Pedestrians::update(Game& g) {
         if (c.vel[0] || c.vel[1] || c.vel[2] || c.up[2] < 0xFD8) continue;
         still.push_back({c.pos[0], c.pos[1], c.pos[2] + c.hz, c.hx, c.hy, c.hz, (int16_t)-c.heading(), 0});
     }
+    // cPed::Process's dead-body timer (+0x34A), ahead of the ped's think (here for all the peds before the first one
+    // thinks). A living ped (health +0x35F) keeps 0x258. A dead one the script does not hold (cEntity +0x77 bit 0, set by
+    // cEntity::OnReferenced) counts down by 1 << time slice (0) to 0, and at 0 is held at 1 while its upper sprite has
+    // not faded (cPedSprite +0x3F >= 2; the fade starts once the timer is under 2): the legs' sprite (+0x2C0) in place of
+    // the upper one (+0x2B8) once the arms are off (+0x338 bit 22). At 0 the ped is destroyed:
+    // cPed::OnPreDestroyFromDespawn (nothing for a ped on foot), then the vtable +0x48 Destroy, the erase here.
+    // (Before the count, cPed::SetDead, vtable +0x1F0, returns at once: +0x77 bit 2 is already clear for a dead ped.)
+    // After it (and cEntity::Process, sVirtYoke), a bleeding ped (+0x338 bit 10) bleeds a drop
+    // (cGeneralParticleController::AddBlood). Not ported: the destruction of a dead ped in a vehicle (cPed::OnPreDestroyFromDespawn warps the driver out
+    // and destroys the vehicle with it: the port keeps both).
+    // (Its other removal, a timer not 0, out of view, 0x1C39000000 or more from the player, is ShouldBeDestroyed's below.)
+    for (Ped& p : peds) {
+        if (p.puppet.on) continue;
+        if (p.body.health) p.deadTimer = 0x258;
+        else if (!p.script.on) {
+            p.deadTimer = p.deadTimer < 1 ? 0 : (uint16_t)(p.deadTimer - 1);
+            if (!p.deadTimer && p.body.spriteFade[p.body.armsOff ? 1 : 0] >= 2) p.deadTimer = 1;
+        }
+        if (p.body.bleeding) g.addBlood(p.body.pos, 1);
+    }
+    peds.erase(std::remove_if(peds.begin(), peds.end(), [](const Ped& p) {
+        return !p.puppet.on && !p.deadTimer && !p.vehicle;
+    }), peds.end());
     for (Ped& p : peds) {
         p.body.playerControlled = false;
         if (p.talkingCooldown) --p.talkingCooldown; // native 0x8576ac, time slice zero
@@ -1068,11 +1091,26 @@ void Pedestrians::update(Game& g) {
         p.movementPrepared = false;
         p.wantsMovement = false;
         if (p.puppet.on) { p.body.obstacles = still; puppetStep(g, p); continue; }
+        // (cAITaskHub::Process runs the hub's current thread: while thread 2's cDazed is it, the orders' threads 0 and 1
+        // wait, their pending orders too)
+        if (p.script.on && !p.dazed.on) scriptOrders(g, p);
         if(p.vehicle) { updateOccupant(g,p); continue; }
         p.body.obstacles = still;
-        if (p.body.reacting()) { p.body.actReaction(&g.pedSprites,vehicleAbove(g,p.body)); p.movementPrepared = true; }
+        bool beginDazed = false;
+        if ((p.dazed.on || p.dazed.pending) && dazedThread(g, p, beginDazed)) {}
+        else if (p.body.reacting()) {
+            p.body.actReaction(&g.pedSprites, vehicleAbove(g, p.body), Fires_PedOnFire(g, p.uid), g.view.pos);
+            p.movementPrepared = true;
+        }
         else if (p.deadFrames >= 0) { p.body.stepOneShot(&g.pedSprites); p.movementPrepared = true; }
+        else if (p.script.on) scriptStep(g, p);
         else if (!policeStep(g, p)) wander(g, p);
+        if (beginDazed) {   // cAITaskThread::OnSleep for thread 0, then BeginPending on thread 2
+            if (p.script.on) scriptSleep(p);
+            p.dazed.cur = p.dazed.next;
+            p.dazed.on = true;
+            p.dazed.pending = false;
+        }
         updateSocialSensor(g,p);
         if (!p.body.reacting() && !p.body.dead && p.deadFrames >= 0) p.deadFrames = -1;
     }
@@ -1102,10 +1140,14 @@ void Pedestrians::update(Game& g) {
     int32_t f[3];
     g.focus(f);
     peds.erase(std::remove_if(peds.begin(), peds.end(), [&](const Ped& p) {
-        return !p.vehicle && !p.puppet.on && dist2(p.body.pos, f) >= kRemoveDist2 &&
+        return !p.vehicle && !p.puppet.on && !p.script.on && dist2(p.body.pos, f) >= kRemoveDist2 &&
                !(g.multiplayerWorld.role() == CTW_MULTIPLAYER_HOST && g.multiplayerWorld.nearPlayer(g, p.body.pos, 100 * 4096)) &&
                !g.view.canSee(p.body.pos, 0x2000) && !g.multiplayerWorld.seenByOthers(g, p.body.pos, 0x2000);
     }), peds.end());
+    // cSegregatedLimb::Process: cProcessManager::Process walks its lists in order, the peds' (cPed's cSimpleMover, list
+    // 0) before the limbs' (cEntity::cEntity(2)): a limb thrown this frame moves this frame, and reads its ped's timer as
+    // the ped's process left it
+    limbs.process(g);
 }
 
 bool Pedestrians::touching(const Player& a, const Player& b) {
@@ -1144,11 +1186,67 @@ bool Pedestrians::vehicleAbove(const Game& g, const Player& body) {
     return false;
 }
 
-void Pedestrians::render(const PedSprites* sprites, const PedLight* light, float alpha) const {
+void Pedestrians::render(const PedSprites* sprites, const PedLight* light, float alpha,
+                         const std::vector<Vehicle>* cars, const int32_t* camera) const {
+    // the limbs (cSegregatedLimb::ManagedRender, cEffectManager::Render's alpha pass), after the port's other effects
+    // (Game::render draws TheParticles, the fires and the pickups just before) and with the depth test on
+    limbs.render();
     for (const Ped& p : peds) {
         if (p.body.hidden) continue;
         auto pose=p.body.renderPose(sprites,p.uid,p.type,p.body.dead ? CTW_CHARACTER_DEAD : 0,alpha);
-        if (!Plugins_RenderCharacter(pose)) p.body.render(sprites, light);
+        if (cars && p.vehicle && p.body.attached)   // getting out: the vehicle's frame, as the player's has it
+            for (const Vehicle& car : *cars) {
+                if (car.uid != p.vehicle) continue;
+                for (int i = 0; i < 3; ++i) {
+                    pose.attachment_basis[i] = car.right[i] / 4096.f;
+                    pose.attachment_basis[3 + i] = car.fwd[i] / 4096.f;
+                    pose.attachment_basis[6 + i] = car.up[i] / 4096.f;
+                    pose.attachment_anchor[i] = pose.position[i];
+                }
+                if (p.exiting && !car.isBike()) {   // (where it ends up beside the car)
+                    int32_t at[3];
+                    car.localToWorld(p.exitTarget, at);
+                    for (int i = 0; i < 3; ++i) pose.attachment_anchor[i] = at[i] / 4096.f;
+                }
+                pose.flags |= CTW_CHARACTER_ATTACHMENT_FRAME;
+                pose.attachment_vehicle = car.uid;
+                break;
+            }
+        if (!Plugins_RenderCharacter(pose)) p.body.render(sprites, light, camera);
+    }
+}
+
+// The frame's sprite fade counters (Player::spriteFade, stepped by the sprite's render), after the frame's camera, as the original draws
+// after its processes: each sprite the port draws (Pedestrians::render's peds, a puppet on its bike, the player on foot
+// or riding) that the camera sees, cBaseCam::CanSee(the point it is drawn at, 0x2000). The fading argument is
+// the dead body's drawing's, for a dead ped, its timer (+0x34A) under 2; cPed::Render passes false.
+// cPed::RenderDead for a cut body (+0x338 bit 21): with the legs off (bit 23) it draws no legs but sets their sprite's
+// +0x3F to 1, and with the arms off too (bits 22 and 23) it stops the body (cSimpleMover::SetVelocity(0)).
+// Not ported: where it draws the cut body's halves, apart at angles from the ped's slot in gGamePoolManager's ped pool
+// (the port's peds keep no pool slots), the points the camera test takes here (the port tests the ped's position).
+void Pedestrians::spriteFades(Game& g) {
+    auto step = [&](Player& b, const int32_t upper[3], const int32_t legs[3], bool fading) {
+        if (g.view.canSee(upper, 0x2000)) b.stepSpriteFade(0, fading);
+        if (g.view.canSee(legs, 0x2000)) b.stepSpriteFade(1, fading);
+    };
+    int32_t up[3], legs[3];
+    for (Ped& p : peds) {
+        if (!p.body.hidden && p.body.dead) p.body.deadBodyStill();
+        if (!p.body.hidden && p.body.dead && !p.body.inWater && p.body.cut && p.body.legsOff) {
+            if (g.view.canSee(p.body.pos, 0x2000)) p.body.stepSpriteFade(0, p.deadTimer < 2);
+            p.body.spriteFade[1] = 1;
+            if (p.body.armsOff) p.body.deadStop();   // (SetVelocity: the three words, as DeadStop clears them)
+            continue;
+        }
+        if (!p.body.hidden) { step(p.body, p.body.pos, p.body.pos, p.body.dead && p.deadTimer < 2); continue; }
+        if (!p.puppet.on || !p.vehicle) continue;
+        for (const Vehicle& c : g.cars)
+            if (c.uid == p.vehicle && c.isBike()) { c.riderRenderPos(up, legs); step(p.body, up, legs, false); }
+    }
+    if (!g.player.hidden) step(g.player, g.player.pos, g.player.pos, false);
+    else if (g.playerCar >= 0 && g.cars[g.playerCar].isBike()) {
+        g.cars[g.playerCar].riderRenderPos(up, legs);
+        step(g.player, up, legs, false);
     }
 }
 
@@ -1195,6 +1293,553 @@ bool Pedestrians::removePuppet(Game& g, uint32_t uid) {
         return true;
     }
     return false;
+}
+
+// ---- mission peds under script orders ---------------------------------------------------------------------------------
+// WorldImpl::CreatePed(type, player) -> cPopulationManager::CreateMissionPed, cPed::SetPedType(type, 0), cIdle. The ped is
+// made where the script says, as Ped::Create would be (the script sets its position or warps it into a vehicle next).
+// Not ported: cPed::SetUmbrella, ClearAllEnemies and ClearAllFriends (the port's peds hold no umbrella and no threat or
+// friend lists) and cPed::cPed's ownership by the script's reference count (+0x38): the ped stays until removeMissionPed.
+uint32_t Pedestrians::createMissionPed(Game& g, int type, const int32_t pos[3]) {
+    Ped p;
+    p.uid = nextUid_++;
+    p.type = type;
+    p.subtype = 0;
+    dress(p, 0);   // cPed::cPed and cPed::SetPedType (the looks and the rolls they make)
+    p.body.playerControlled = false;
+    p.ambientDisabled = true;   // WorldImpl::CreatePed clears cPed +0xE6 (IsAmbientBehaviourAllowed): cWanderPath's chats
+                                // (HasTalkingOpportunity, CanBeMasterSlave) skip it, and it runs no wander path
+    p.script.on = true;
+    // cPed::SetPedType: the assigned weapon (GiveWeapon(weapon, 999, false), rolled by dress), the record's fire chance
+    // and burst length (a burst longer than it is cut to it)
+    p.script.weapons = std::make_shared<WeaponManager>();
+    if (p.weapon) p.script.weapons->give(p.weapon, 0x3E7, false);
+    if (const Record* info = record(p.type, p.subtype)) {
+        p.script.fire.chance = info->fireChance;
+        p.script.fire.burstLength = info->burst;
+        if (p.script.fire.burst > info->burst) p.script.fire.burst = info->burst;
+    }
+    std::copy(pos, pos + 3, p.body.pos);
+    p.body.placeOnGround(&g.collision);
+    peds.push_back(std::move(p));
+    return peds.back().uid;
+}
+
+// Ped::GiveWeapon: types 1 to 27 go to cPed::GiveWeapon -> cWeaponManager::GiveWeapon(type, ammo, replace)
+bool Pedestrians::giveWeapon(Ped& p, int type, int ammo, bool replace) {
+    if ((uint32_t)(type - 1) > 0x1A) return false;
+    if (!p.script.weapons) p.script.weapons = std::make_shared<WeaponManager>();
+    return p.script.weapons->give(type, ammo, replace);
+}
+
+void Pedestrians::setFireChance(Ped& p, unsigned chance) { p.script.fire.chance = (uint8_t)chance; }   // cPed::SetFireChance
+
+// Entity::SetProofs: each flag sets its bit of cEntity +0x6E or clears it (cEntity::ClearProof)
+void Pedestrians::setProofs(Ped& p, bool a1, bool a2, bool a3, bool a4, bool a5, bool a6, bool a7, bool a8, bool a9) {
+    const auto set = [&](bool on, uint16_t bit) { p.proofs = on ? (uint16_t)(p.proofs | bit) : (uint16_t)(p.proofs & ~bit); };
+    set(a1, 0x1);
+    set(a3, 0x2);
+    set(a4, 0x8);
+    set(a5, 0x40);
+    set(a6, 0x100);
+    set(a2, 0x400);
+    set(a7, 0x2000);
+    set(a8, 0x800);
+    set(a9, 0x8000);
+}
+
+// Ped::SetKill(target, flags): cKill(cTarget::Set(target), flags | 0x41B, false) for AddOrder(task, 0, true), the pending
+// order.
+// Not ported: cKill for flags without 0x10000000 (it then weighs cover: cKill::SecurePosition, cKill::IsUnderFire and
+// the cFindCover and CreateGoto sub-tasks) or without 0x400000 (iAITask::IsTargetBlocked then reads cWeaponManager +3,
+// which the port's manager does not keep): such an order is not taken. Nor is the player as the target (cKill asks
+// cPlayer::IsArrestedOrDead of him).
+bool Pedestrians::setKill(Ped& p, uint32_t target, uint32_t flags) {
+    flags |= 0x41B;
+    if ((flags & 0x10400000u) != 0x10400000u || !p.script.weapons || !find(target)) return false;
+    Ped::Script::Order o;
+    o.kind = Ped::Script::Order::Kill;
+    o.target = target;
+    o.flags = flags;
+    p.script.pending = o;
+    return true;
+}
+
+void Pedestrians::setMale(Ped& p, bool male) {   // cPed::SetMale
+    const Record* info = record(p.type, p.subtype);
+    if (info && info->maleOnly && male) return;
+    if (info && info->femaleOnly && !male) return;
+    if (p.type == 10 || p.subtype == 3 || p.subtype == 4) return;
+    p.male = male;
+    p.body.bodySet = male ? 1 : 0;
+    if (!male) {   // ChooseRandomFemalePalette
+        p.body.palUpper = 30 + (int)Rand16Critical(5);
+        p.body.palLegs = 30 + (int)Rand16Critical(5);
+    } else if ((unsigned)(p.body.palUpper - 30) <= 4) {   // ChooseRandomMalePalette: only a woman's palettes are replaced
+        p.body.palUpper = (int)Rand16Critical(5);
+        p.body.palLegs = (int)Rand16Critical(5);
+    }
+}
+
+void Pedestrians::setColour(Ped& p, int upper, int legs) {   // cPed::SetColour: ePedPal is the palette plus one
+    p.body.palUpper = upper - 1;
+    p.body.palLegs = legs - 1;
+}
+
+// Ped::WarpIntoVehicle(vehicle, seat, false) -> cSeats::WarpInto: seat -1 is the first free one; a seat in use, or past the
+// vehicle's seats, fails. The seat taken, the ped is in it (cSeats::WarpToSeat) as traffic's driver is.
+// Not ported: cVehicle::RemovePed's other work when the ped was in a vehicle already (beyond freeing its seat), and
+// cEntity::SetTimeSlice (the port steps every ped every frame).
+bool Pedestrians::warpIntoVehicle(Game& g, Ped& p, Vehicle& car, int seat) {
+    if (seat == -1) {
+        for (seat = 0; seat < 4 && (car.seatUser[seat] != -1 || seat >= car.numSeats()); ++seat) {}
+        if (seat == 4) return false;
+    } else if (seat < 0 || seat >= 4 || car.seatUser[seat] != -1 || seat >= car.numSeats()) return false;
+    if (p.vehicle)
+        for (Vehicle& was : g.cars)
+            if (was.uid == p.vehicle && p.seat >= 0 && p.seat < 4 && was.seatUser[p.seat] == (int)p.uid) was.seatUser[p.seat] = -1;
+    p.vehicle = car.uid;
+    p.seat = seat;
+    p.exiting = false;
+    car.seatOffset(seat, p.seatPosition);
+    car.localToWorld(p.seatPosition, p.body.pos);
+    p.body.setHeading(car.heading());
+    p.body.hidden = p.body.attached = true;
+    car.seatUser[seat] = (int)p.uid;
+    return true;
+}
+
+// Ped::SetExitVehicle(delay, false, closeDoor): a cExitCar order (cPed::Vehicle() must be set) for AddOrder(task, 0, true);
+// cAITaskThread::AddPending keeps one pending order and a later one replaces it. The constructor's roll is made now:
+// Rand16Critical(0x32) for the delay (+0x38).
+// Not ported: the middle argument (it picks the task flags 0x1B or 0x41B, which cExitCar's sub-tasks read), and
+// cAITaskHub::Add's refusal of orders when the hub's +0x35 is clear (cAITaskHub::cAITaskHub sets it to 1; the code that
+// clears it is not ported).
+bool Pedestrians::setExitVehicle(Ped& p, bool delay, bool closeDoor) {
+    if (!p.vehicle) return false;
+    Ped::Script::Order o;
+    o.kind = Ped::Script::Order::ExitVehicle;
+    o.delayFrames = delay ? (int)Rand16Critical(0x32) : 0;
+    o.closeDoor = closeDoor;
+    p.script.pending = o;
+    return true;
+}
+
+// Ped::SetGoTo(point, 0): cTargetHarness over cGotoTargetOnFootStraightLine(cTarget::Set(point)), the pending order.
+void Pedestrians::setGoTo(Ped& p, const int32_t point[3]) {
+    Ped::Script::Order o;
+    o.kind = Ped::Script::Order::GoTo;
+    std::copy(point, point + 3, o.point);
+    p.script.pending = o;
+}
+
+void Pedestrians::setWalking(Ped& p, bool walking) {   // Ped::SetWalking: +0x35B is 2, or 0 when it was 2
+    if (walking) p.script.moveRate = 2;
+    else if (p.script.moveRate == 2) p.script.moveRate = 0;
+}
+
+bool Pedestrians::removeMissionPed(Game& g, uint32_t uid) {
+    for (size_t i = 0; i < peds.size(); ++i) {
+        if (peds[i].uid != uid || !peds[i].script.on) continue;
+        for (Vehicle& car : g.cars)
+            for (int& user : car.seatUser) if (user == (int)uid) user = -1;
+        peds.erase(peds.begin() + (long)i);
+        return true;
+    }
+    return false;
+}
+
+// Ped::SetDive(direction, flags, entity) for a ped in a vehicle: cRollOutOfVehicle(direction, flags | 0x41B, entity,
+// false) for AddOrder(task, 1, true), thread 1's pending order. (Its constructor's heading from the direction is
+// replaced by HandleCarJump's before anything reads it.)
+// Not ported: Ped::SetDive on foot (a cAnimation of state 0xB along the direction at strength 0x1E), a target entity
+// (cRollOutOfVehicle::JumpLikeWoo then aims the yoke at it), and flag 0x80000 (state 1: the task ends with its
+// animation and the sub-task's result): such an order is not taken.
+bool Pedestrians::setDive(Ped& p, uint32_t flags) {
+    if (!p.script.on || !p.vehicle || (flags & 0x80000)) return false;
+    p.script.dive.state = Ped::Script::Dive::Pending;
+    return true;
+}
+
+// cRollOutOfVehicle::HandleCarJump: the ped leaves its seat where the seat is (cVehicle::GetSeatOffsetLocalSpace in the
+// world), unless that is 7.5 units or more under the sea level (then the task ends); it faces as the vehicle does
+// (cEntity::SetForward) and takes 10 from the vehicle as a type 8 hit that leaves it a point of health
+// (sDamageInfo +0x2C = 0x10). `dir` is the way out of the seat in the world: cVehicle::GetSeatExitDirection's x (to
+// the right of an odd seat, to the left of an even one) turned by the vehicle's matrix; the task rolls that way.
+// Not ported: cVehicle::JackSeat's work beyond freeing the seat and putting the ped there, the y of the exit direction
+// (GetSeatExitDirection writes x alone and the listing reads the rest of the vector off the stack: taken as 0), and
+// the boats' exemption from the damage (classes 0x29 to 0x2B, which the port does not have).
+bool Pedestrians::handleCarJump(Game& g, Ped& p, int32_t dir[2]) {
+    Vehicle* car = nullptr;
+    for (Vehicle& c : g.cars) if (c.uid == p.vehicle) car = &c;
+    if (!car || p.seat < 0 || p.seat >= 4) return false;
+    const int seat = p.seat;
+    const int32_t x = (seat & 1) ? 0x1000 : -0x1000;
+    dir[0] = (int16_t)((uint32_t)(x * car->right[0]) >> 12);
+    dir[1] = (int16_t)((uint32_t)(x * car->right[1]) >> 12);
+    int32_t local[3], at[3];
+    car->seatOffset(seat, local);
+    car->localToWorld(local, at);
+    if (at[2] < -0x7800) return false;
+    if (car->seatUser[seat] == (int)p.uid) car->seatUser[seat] = -1;
+    const uint32_t from = car->uid;
+    p.vehicle = 0;
+    p.seat = -1;
+    p.exiting = false;
+    p.body.hidden = p.body.attached = false;
+    p.body.setHeading(car->heading());
+    std::copy(at, at + 3, p.body.pos);
+    DamageInfo info = DamageInfo::from(DamageInfo::CarSource, from, 0xA, 8);
+    info.dir[0] = dir[0];
+    info.weaponType = 0x1D;
+    info.flags2C = 0x10;
+    DamageTarget target;
+    target.ped = &p;
+    Damage(g, target, info);
+    return true;
+}
+
+// The task hub's process for thread 0, and the exit task. With nothing running the pending order begins this frame
+// (cAITaskThread::BeginPending); with one running it is told to end and is deleted (the pending order begins on the next
+// frame). A cExitCar order, or the one ClearedVehicle gives a goto whose ped is in a vehicle, runs as cExitCar's process does:
+// state 1 counts its delay down by one a frame, then (cVehicle::IsLawVehicle apart) the ped gets out; once out the door is
+// closed when asked (state 5) and the task is done.
+// Not ported: cExitCar's operation planning (SetNextOperation, GetExitOffset, CheckExitValidity), its door opening, roll out
+// of a moving vehicle and AddExitCarAnimation / AddExitBikeAnimation sub-tasks, and a law vehicle's wait for a cop: the exit
+// is exitOccupant's (the door, the animation and the walk out of the seat); and cAITaskThread::UpdateDailyRoutine.
+void Pedestrians::scriptOrders(Game& g, Ped& p) {
+    auto& s = p.script;
+    if (p.body.dead) return;
+    // cAITaskHub::Process runs one thread a frame, the highest with an order pending taking over from a lower one:
+    // thread 1's cRollOutOfVehicle. Its Process: state 0 is HandleCarJump (false: the task is done), then state 2 with
+    // a cAnimation of state 0xB as its sub-task, along the way out of the seat at strength 0x14 (the roll); state 2 is
+    // JumpLikeWoo, which is done when the animation is.
+    // Not ported: the yoke's +0xC8 and +0xB2 (the animation the task asks of it), +0x62, +0x7D, +0x7E and +0x8E, and a
+    // bike's rider (a cAnimation of state 0xC along the bike's facing instead).
+    // Not ported: cRollOutOfVehicle::JumpLikeWoo's fire while rolling, the player's (cPlayer::ControlWrapper) or at a target entity
+    if (s.dive.state != Ped::Script::Dive::None) {
+        if (s.dive.state == Ped::Script::Dive::Pending) {
+            s.dive.state = Ped::Script::Dive::Begun;
+            return;
+        }
+        if (s.dive.state == Ped::Script::Dive::Begun) {
+            int32_t way[2] = {0, 0x1000};
+            if (!p.vehicle || !handleCarJump(g, p, way)) { s.dive = {}; return; }
+            if (p.body.dead) { s.dive = {}; return; }
+            const int16_t heading = padAngle(way[0], way[1]);
+            const int32_t dir[2] = {(int32_t)(sinf((float)heading * 9.587378e-05f) * 4096.f),                      // fastsin
+                                    (int32_t)(sinf((float)(int16_t)(heading + 0x4000) * 9.587378e-05f) * 4096.f)};
+            startRoll(p, dir);
+            s.dive.state = Ped::Script::Dive::Rolling;
+            return;
+        }
+        if (p.rollFrames >= 0) return;
+        s.dive = {};
+    }
+    if (s.pending.kind != Ped::Script::Order::None) {
+        if (s.cur.kind == Ped::Script::Order::None) {
+            s.cur = s.pending;
+            s.pending = {};
+            s.exit = {};
+            s.kill = {};
+            if (s.cur.kind == Ped::Script::Order::ExitVehicle) {
+                s.exit.on = true;
+                s.exit.delayFrames = s.cur.delayFrames;
+                s.exit.closeDoor = s.cur.closeDoor;
+            }
+        } else {
+            s.cur = {};
+            s.exit = {};
+            return;
+        }
+    }
+    if (s.cur.kind == Ped::Script::Order::Kill && killOver(g, p)) {   // the task is done
+        s.cur = {};
+        s.exit = {};
+        s.kill = {};
+        if (s.reactiveAttack && s.pending.kind == Ped::Script::Order::None) {
+            s.on = false;
+            s.reactiveAttack = false;
+        }
+    }
+    if ((s.cur.kind == Ped::Script::Order::GoTo || s.cur.kind == Ped::Script::Order::Kill) && !s.exit.on && p.vehicle) {
+        // the on-foot goto's process, and cKill's: a ped in a vehicle is cleared out of it first, iAITask::ClearedVehicle's
+        // cExitCar(vehicle, ped, ped type != 10, flags, true), its delay rolled as the constructor does
+        s.exit.on = true;
+        s.exit.delayFrames = p.type != 10 ? (int)Rand16Critical(0x32) : 0;
+        s.exit.closeDoor = true;
+    }
+    if (!s.exit.on) return;
+    auto& e = s.exit;
+    if (!e.started) {
+        if (!p.vehicle) {   // cExitCar's process: no vehicle before it is out - it ends
+            s.exit = {};
+            if (s.cur.kind == Ped::Script::Order::ExitVehicle) s.cur = {};
+            return;
+        }
+        if (e.delayFrames > 0) { --e.delayFrames; return; }
+        e.vehicle = p.vehicle;
+        e.seat = p.seat;
+        e.started = true;
+        for (Vehicle& car : g.cars)
+            if (car.uid == p.vehicle) exitOccupant(g, car, p.seat, false);
+        return;
+    }
+    if (p.vehicle) return;   // still on its way out (updateOccupant)
+    if (e.closeDoor)
+        for (Vehicle& car : g.cars)
+            if (car.uid == e.vehicle) car.closeDoor(e.seat);
+    s.exit = {};
+    if (s.cur.kind == Ped::Script::Order::ExitVehicle) s.cur = {};
+}
+
+// cAITaskThread::OnSleep for a mission ped's thread 0, when thread 2's cDazed takes the hub from it (cAITaskHub::Process:
+// thread 2 has the highest pending order, the running thread's task has its frame with the sleep request, sTaskIn +0x22,
+// which none of the orders' tasks reads). With an order pending, the running one is deleted. Otherwise the running
+// order is put back as the pending one, to begin again (cAITaskThread::BeginPending, processed that frame) once the
+// cDazed is done and deleted: the first task of its chain that is not auxiliary (IsAuxiliaryTask, vtable +0x50: true for
+// cTargetHarness alone) is Reset (vtable +0x20) and its sub-task deleted (iAITask::DeleteSubTask): the goto's
+// (cGotoTargetOnFootStraightLine::Reset does nothing; its sub-task is ClearedVehicle's cExitCar), cKill's (cKill::Reset:
+// +0x38 back to 2; cStandStillAndFire deleted, its OnDelete iAITask's) and cIdle's (cIdle::Reset does nothing). An order
+// the script gives meanwhile replaces the slept one (cAITaskThread::AddPending, replacing).
+// Not ported: cAITaskThread::OnSleep for thread 1 (daze refuses a ped rolling out of its vehicle) and the sleep of thread
+// 0 under a damage response's cAnimation (the port's mission peds keep their orders through a reaction).
+void Pedestrians::scriptSleep(Ped& p) {
+    auto& s = p.script;
+    if (s.pending.kind == Ped::Script::Order::None) s.pending = s.cur;
+    s.cur = {};
+    s.exit = {};
+    s.kill = {};
+}
+
+// sVirtYoke::ConstrainWalkSpeed(min, max) on the yoke's rate limits: +0xAE is the least rate, +0xAD the most (the port's
+// Player::Input.maxLevel; its level_ is the ePedMoveRate itself: 0 standing, 1 walk, 2 run, 3 sprint, as wander's walk
+// at 1 and a jogger's run at 2 have it). A least rate of 3 asks for the sprint (+0x6B).
+// Not ported: +0xAE as a floor (the on-foot controller has no least rate: it matters only to a ped told to move).
+namespace {
+struct YokeRates { int max, min; bool sprint; };
+
+// cSimpleMover::ApplyDynamicAvoidance(target, nullptr, true, true, ignore, side, &obstacle) for a ped on foot: nothing
+// for a ped standing still (its velocity, cSimpleMover +0xB8, all zero); otherwise cLocalAreaKnowledge::GetIntercept on
+// the player's knowledge (+0x438) for the ped's entry, against vehicles and peds both. An intercept nearer than the target
+// (the distances squared from the ped, the point of contact against the target) gives cDynamicAvoidance's course round
+// it (cDynamicAvoidance::Calculate(nullptr, side)) as the new target. `obstaclePed`: the obstacle is a cPed or the player
+// (class 0x35 or 0x36). The ignored entity is the goto's target entity (yoke +0xA6 bit 3 clear and cTarget +0x1E bit 5):
+// none for a point, so none here.
+bool pedDynamicAvoidance(Game& g, const Pedestrians::Ped& p, int32_t target[3], bool& obstaclePed) {
+    const int32_t* v = p.body.vel;
+    if ((int64_t)v[0] * v[0] + (int64_t)v[1] * v[1] + (int64_t)v[2] * v[2] == 0) return false;
+    TrafficAvoidance::Intercept hit;
+    if (!g.traffic.avoidance().interceptPed(g, p.uid, hit, true, true)) return false;
+    int64_t toHit = 0, toTarget = 0;
+    for (int k = 0; k < 3; ++k) {
+        const int64_t h = (int32_t)((uint32_t)hit.source[k] - (uint32_t)p.body.pos[k]);
+        const int64_t t = (int32_t)((uint32_t)target[k] - (uint32_t)p.body.pos[k]);
+        toHit += h * h;
+        toTarget += t * t;
+    }
+    if (toTarget < toHit) return false;
+    obstaclePed = hit.pedestrian;
+    bool side = false;
+    int32_t aim[3];
+    DynamicAvoidance(p.body.pos, hit, target).calculate(aim, side);
+    std::copy(aim, aim + 3, target);
+    return true;
+}
+}  // namespace
+
+// The on-foot goto's process (cGotoTargetOnFootStraightLine) between cTarget::WillComplete and the cPed +0x2F0 object:
+// the ped's way round what is in its path, on the target it heads for this frame (cTarget::GetWorldPos: the goto's
+// point). It is tried for a ped in view, alive and visible (cEntity +0x77 bits 1 to 3), and not while the player drives
+// faster than 0x13F21B79 (the speed squared) unless the ped is a cop (cPed +0x34C 10); a ped in a vehicle (sTaskIn +8)
+// never comes here. Going round a ped or the player, it says so (cAudioManager::AddPedComment(0x15, .., true, 0x46,
+// 0x258)). Then cSimpleMover::ApplyWallAvoidance, which leaves the target as it is.
+// In view: bit 1 is UpdateIsInViewStatus's copy of +0x64 bit 2, which the world sectors' UpdateObjectVisibility sets
+// when cBaseCam::CanSee(cEntity) sees its sphere: the ped constructor's +0x5C and +0x5E, centre one unit along the
+// entity's up row (+0x48: (0, 0, 1) for the port's peds, which stand upright) and radius two units; seen by the camera of
+// either player (gPlayers, the second as another player's view). The port tests the camera as it is this frame.
+void Pedestrians::pedAvoidance(Game& g, const Ped& p, int32_t target[3]) {
+    const int32_t centre[3] = {p.body.pos[0], p.body.pos[1], (int32_t)((uint32_t)p.body.pos[2] + 0x1000)};
+    const bool inView = g.view.canSee(centre, 0x2000) || g.multiplayerWorld.seenByOthers(g, centre, 0x2000);
+    if (!inView || p.body.dead || p.body.hidden) return;
+    if (g.playerCar >= 0 && g.playerCar < (int)g.cars.size() && p.type != 10) {
+        const int32_t* v = g.cars[g.playerCar].vel;
+        if ((int64_t)v[0] * v[0] + (int64_t)v[1] * v[1] + (int64_t)v[2] * v[2] > 0x13F21B79) return;
+    }
+    bool obstaclePed = false;
+    if (pedDynamicAvoidance(g, p, target, obstaclePed) && obstaclePed)
+        TheSound().addPedComment(g, p.uid, 0x15, 0x46, 0x258);
+}
+
+namespace {
+void constrainWalkSpeed(YokeRates& y, int least, int most) {
+    if ((least | most) == 0) { y.max = y.min = 0; return; }
+    const int oldMin = y.min, oldMax = y.max;
+    int now = oldMin;
+    if (oldMin < least && oldMax >= least) {
+        y.min = now = least;
+        if (least == 3) y.sprint = true;
+    }
+    if (oldMax > most && now <= most) y.max = most;
+}
+}  // namespace
+
+// The on-foot half of the current order: the on-foot goto's process once the ped is alive (Entity::IsAlive, +0x77 bit 2,
+// is the gate at its start: scriptStep returns for a dead ped) and out of any vehicle. cTarget::WillComplete ends the
+// order when the ped is within the target's radius of it in x and y (a circle: dx^2 + dy^2 against the radius squared; a
+// point target has no radius, so the 1 unit it is clamped to) and the ped stands (cIdle). Otherwise the yoke's rates
+// start at the ped's own most (cPed +0x35C: 2, written by cPed::OnReferenced when WorldImpl::CreatePed takes the script's
+// reference; the least is 0) and the goto applies, in its order:
+//  - the sensor-cone flag (task flag 0x40000, clear in 0x41B), then in+0x24 (0 in every task's input, so no Constrain(2, 3));
+//    Constrain(least, 2) is skipped: cEntity::OnReferenced sets Entity +0x77 bit 0 on a ped the script holds;
+//  - cPed +0x35B (Ped::SetWalking): 3 and 4 give Constrain(2, 3), any other nonzero v gives Constrain(v - 1, v - 1);
+//  - the slow-down near the target (radius * 100 / distance above 0x32) cannot fire: cTarget::GetRadius is 0 for a point
+//    (its flag bit 0 is clear), and every goto here is to a point;
+//  - the sprint request of the branch at loc_710AE0 needs the most rate 3: the script's reference leaves it at 2.
+// Before that, the way round what is in its path (pedAvoidance): the point it heads for may be moved past an obstacle.
+// The ped then goes for the point at those rates by gotoTarget (heading to the target, its stuck detour).
+// Not ported: iAITask::IsTargetBlocked and StandardSlice, the stuck/blocked timers (+0x42, +0x44, +0x45), the wall-jump
+// and jump animations (task flags 0x1000000 and 0x2000000, clear in a goto's 0x41B), yoke +0x84 (set within 3 units of
+// the target), SetFacing (the task may always finish) and the cPed +0x2F0 object.
+void Pedestrians::scriptStep(Game& g, Ped& p) {
+    auto& s = p.script;
+    if (p.body.dead) return;
+    bool fire = false, acted = false;
+    if (s.dive.state == Ped::Script::Dive::Rolling) {   // thread 1 has the ped: the roll's cAnimation
+        roll(g, p);
+        acted = true;
+    } else if (s.cur.kind == Ped::Script::Order::Kill && !s.exit.on) {
+        fire = killStep(g, p);
+        acted = true;
+    } else if (s.cur.kind == Ped::Script::Order::GoTo && !s.exit.on) {
+        if (dist2(p.body.pos, s.cur.point) > (int64_t)kArrive * kArrive) {
+            YokeRates y{2, 0, false};
+            if (s.moveRate) {
+                if (s.moveRate == 3 || s.moveRate == 4) constrainWalkSpeed(y, 2, 3);
+                else constrainWalkSpeed(y, s.moveRate - 1, s.moveRate - 1);
+            }
+            int32_t aim[3] = {s.cur.point[0], s.cur.point[1], s.cur.point[2]};
+            pedAvoidance(g, p, aim);
+            gotoTarget(g, p, aim, y.max, y.sprint);
+            acted = true;
+        } else s.cur = {};
+    }
+    if (!acted) {
+        Player::Input in;   // cIdle
+        p.body.act(in, &g.pedSprites);
+        p.movementPrepared = true;
+    }
+    if (!s.weapons) return;
+    // cPed::HandleWeapons (sWeaponYoke::SetFire with the yoke's fire) and, every frame, cPed::HandleWeaponsAlways
+    s.fire.yoke.setFire(fire);
+    Weapons_PedFrame(g, p.body, *s.weapons, s.fire, false, p.uid);
+    // (the upper body along the fire direction while a gun fires, as Weapons_NpcFrame has it for the police)
+    p.body.upperAim = s.fire.yoke.held && s.weapons->current()->type >= 5;
+}
+
+// cKill::Process's tests before anything else: the task is done when its target is gone or no longer alive. (With a
+// collective it would ask for a new target; the port's peds have none.)
+// Not ported: the test of the target's cPed +0x348 bits 0 and 1 (cPed::SetIgnoredBy: nothing in the port clears them,
+// cPed::Reset sets both), which ends the task for a target the ped is to ignore.
+bool Pedestrians::killOver(const Game& g, const Ped& p) const {
+    if (p.script.cur.target == kPlayerTarget) return g.player.dead || g.arrested();
+    const Ped* t = find(p.script.cur.target);
+    return !t || t->body.dead;
+}
+
+// cKill::Process once the ped is out of any vehicle, for the orders setKill takes (flags 0x10000000 and 0x400000), then
+// what cPed::Act makes of the yoke it leaves (cPed::HandleAiming).
+// The task: in the water the ped puts its weapon away (cWeaponManager::SetUseWeapon(0, false)). Without a sub-task,
+// state 2 becomes 4 (6 while attached); state 4 makes cStandStillAndFire its sub-task; state 6 makes it while attached and else returns to 2; state 3 returns to 2. With
+// the sub-task, cStandStillAndFire::Process first: the yoke's target is the task's (+0x58), the ped stands turned to
+// it (ConstrainWalkSpeed(0, 0)), or, on the very spot of the target, runs off in a direction Rand16Critical(0xFFFF)
+// picks (ConstrainWalkSpeed(3, 3)). Then state 4 says its piece (cAudioManager::AddPedComment(3, .., 100, 600)) and
+// stays; state 6 turns to 2 off the attachment, and a state that changed drops the sub-task
+// (iAITask::HandleStdTaskRequests).
+// The aim (cPed::HandleAimAtExplicitTarget, as the yoke has a target): the fire direction is the normalised way to the
+// target (on its very spot a second Rand16Critical(0xFFFF) heading), and the fire is held while the target is within
+// cSensorCone::WeaponRangeForTargetDetection (40 units, or cPed +0x367) and the weapon has ammunition.
+// Not ported: cKill's timer at +0x3C and its +0x3F (read only where the target is blocked or the task was made with
+// its last argument set, neither of which these orders reach), the yoke's +0xA6 (cEntity::HandleAvoidanceSettings) and
+// +0xB6, cKill::OutOfRange's +0xBA,
+// iAITask::StandardSlice, the special sensor cone (cPed +0x348 bit 8, Ped::SetSpecialSensorCone), the yoke's aim
+// heading (+0x22, +0xB0) apart from the fire direction, and cPed::HandleAiming's sensor cone when the yoke has no
+// target (the fire direction is then the facing, as its last branch has it).
+bool Pedestrians::killStep(Game& g, Ped& p) {
+    auto& s = p.script;
+    auto& k = s.kill;
+    int32_t targetPos[3];
+    if (s.cur.target == kPlayerTarget) {
+        if (g.player.dead || g.arrested()) return false;
+        g.focus(targetPos);
+    } else {
+        const Ped* t = find(s.cur.target);
+        if (!t) return false;
+        std::copy(t->body.pos, t->body.pos + 3, targetPos);
+    }
+    if (!s.weapons) return false;
+    if (p.body.inWater) s.weapons->setUse(0, false);
+    const int32_t d[3] = {(int32_t)((uint32_t)targetPos[0] - (uint32_t)p.body.pos[0]),
+                          (int32_t)((uint32_t)targetPos[1] - (uint32_t)p.body.pos[1]),
+                          (int32_t)((uint32_t)targetPos[2] - (uint32_t)p.body.pos[2])};
+    const int64_t d2 = (int64_t)d[0] * d[0] + (int64_t)d[1] * d[1] + (int64_t)d[2] * d[2];
+    bool target = false, scatter = false;
+    int16_t heading = 0;
+    if (k.standing) {
+        target = true;
+        if (d2 == 0) {
+            heading = (int16_t)Rand16Critical(0xFFFF);
+            scatter = true;
+        } else heading = padAngle(d[0], d[1]);
+        int next = k.state;
+        if (k.state == 4) TheSound().addPedComment(g, p.uid, 3, 100, 0x258);
+        else if (k.state == 6) {
+            if (!p.body.attached) k.state = 2;
+            next = 6;
+        }
+        if (k.state != next) {
+            k.state = next;
+            k.standing = false;
+        }
+    } else {
+        switch (k.state) {
+            case 2: k.state = p.body.attached ? 6 : 4; break;
+            case 4: k.standing = true; break;
+            case 6:
+                if (p.body.attached) k.standing = true;
+                else k.state = 2;
+                break;
+            default: k.state = 2; break;
+        }
+    }
+    bool fire = false;
+    if (target) {
+        if (d2 == 0) {
+            const int16_t aim = (int16_t)Rand16Critical(0xFFFF);
+            p.body.fireDir[0] = (int16_t)(sinf((float)aim * 9.587378e-05f) * 4096.f);                       // fastsin
+            p.body.fireDir[1] = (int16_t)(sinf((float)(int16_t)(aim + 0x4000) * 9.587378e-05f) * 4096.f);
+            p.body.fireDir[2] = 0;
+        } else {
+            int32_t n[3] = {d[0], d[1], d[2]};
+            Normalise3(n);
+            for (int i = 0; i < 3; ++i) p.body.fireDir[i] = (int16_t)n[i];
+        }
+        const int32_t range = s.rangeOverride ? (int32_t)((uint32_t)s.rangeOverride << 12) : 0x28000;
+        const int64_t r2 = ((int64_t)((uint64_t)((int64_t)range * range) << 20) >> 20) & ~(int64_t)0xFFF;
+        fire = r2 >= d2 && s.weapons->current()->ammoCount() != 0;
+    } else {
+        for (int i = 0; i < 3; ++i) p.body.fireDir[i] = (int16_t)p.body.fwd[i];
+    }
+    Player::Input in;
+    if (target) {
+        in.moving = true;
+        in.heading = heading;
+        in.maxLevel = scatter ? 3 : 0;
+    }
+    p.body.act(in, &g.pedSprites);
+    p.movementPrepared = true;
+    if (scatter) p.wantsMovement = true;
+    return fire;
 }
 
 void Pedestrians::puppetStep(Game& g, Ped& p) {
@@ -1295,4 +1940,183 @@ void Pedestrians::puppetStep(Game& g, Ped& p) {
     }
     p.body.act(in, &g.pedSprites);
     p.movementPrepared = true;
+}
+
+// cPed::Daze: a cDazed(0x41B, ped, damage, source) ordered through cSimpleMover::AddOrder(thread 2, replace)
+// (cAITaskHub::Add, cAITaskThread::AddPending: with an order already pending the new one replaces it, or is refused).
+// cDazed::cDazed: +0x1C the ped's heading (-ATan2(-x, y) of its facing), +0x1E the damage (a halfword), +0x18 1 (its entity
+// is the ped, ClassId 0x35, so cDazed::Process never calls ChooseVehicleDriverReaction), +0x21 cPed::IsOnFire (vtable
+// +0x1E0). Its source (+0x28) is read by nothing. A mission ped takes it as an ambient one does: thread 2 is above its
+// orders' threads 0 and 1 (scriptSleep).
+// Not ported: cPed::Daze for a puppet (moved by its mod) and for a mission ped rolling out of its vehicle (thread 1's
+// cRollOutOfVehicle: its sleep deletes the roll's cAnimation, which the port's roll is not, and JumpLikeWoo then ends
+// the task). For a dead ped (a lethal fire point), cPed::Daze's order replaces the death's cAnimation
+// and the cDazed it begins ends at once: the original then draws the body by cPed::RenderDead, which the port does not
+// have, so the port keeps the fall.
+bool Pedestrians::daze(Game& g, Ped& p, uint32_t damage, bool replace) {
+    if (p.puppet.on || p.vehicle || p.body.dead || p.script.dive.state != Ped::Script::Dive::None) return false;
+    auto& d = p.dazed;
+    if (d.pending && !replace) return false;
+    d.next = {};
+    d.next.heading = p.body.heading();
+    d.next.timer = (uint16_t)damage;
+    d.next.burning = Fires_PedOnFire(g, p.uid);
+    d.overReaction = d.pending ? d.overReaction : p.body.reacting() && !(d.on && d.cur.sub == Ped::Dazed::Animation);
+    d.pending = true;
+    return true;
+}
+
+// cAITaskHub::Process for a ped with a cDazed on thread 2. A pending cDazed: the running task has this frame, the
+// stopped one with the stop request (sTaskIn +0x20: a cDazed it replaces, or a cAnimation of thread 2) and then deleted,
+// the sleeping one (thread 0: the wander, the police) as it is, a mission ped's order by scriptSleep; the new cDazed is processed from the next frame
+// (BeginPending). Then cDazed::Process each frame until it is done; thread 0's task comes back the frame after.
+// A damage response (cPed::ApplyDamageResponse orders its cAnimation on thread 2, replacing) ends the cDazed, unless
+// iAITask::FindTask finds the cDazed's own cAnimation, which refuses it (Player::applyDamageResponse sees it
+// reacting).
+// Not ported: the frame the original gives the replaced cDazed (its last process with the stop request) and the one
+// before the response's cAnimation begins (the port's responses start at once); a response in the frame between
+// cDazed::ChoosePedReaction and its cAnimation's first process (FindTask finds that cAnimation, the port's body is not
+// reacting yet); cAITaskThread::OnSleep's hook of the sleeping task (vtable +0x20) and the sleep request (sTaskIn +0x22)
+// the wander gets on its last frame.
+bool Pedestrians::dazedThread(Game& g, Ped& p, bool& begin) {
+    auto& d = p.dazed;
+    begin = false;
+    const bool own = d.on && d.cur.sub == Ped::Dazed::Animation && d.cur.subBegun;
+    if (p.body.reacting() && !own && !(d.pending && !d.on && d.overReaction)) {
+        if (d.on) d.on = false;
+        else d.pending = false;
+        return false;
+    }
+    if (d.pending) {
+        if (d.on) dazedStep(g, p, true);
+        else if (p.body.reacting()) {
+            p.body.actReaction(&g.pedSprites, vehicleAbove(g, p.body), Fires_PedOnFire(g, p.uid), g.view.pos);
+            p.body.resetReaction();
+            p.movementPrepared = true;
+            // (thread 0 slept when the cAnimation took the hub; the port's mission ped kept its orders through the
+            // reaction, so they sleep here)
+            if (p.script.on) scriptSleep(p);
+        } else {
+            begin = true;
+            return false;
+        }
+        d.cur = d.next;
+        d.on = true;
+        d.pending = false;
+        return true;
+    }
+    if (!dazedStep(g, p, false)) return true;
+    // done: the hub deletes thread 2's tasks; a ped standing this frame
+    d.on = false;
+    // Not ported: cAITaskHub's deletion of the cDazed's cAnimation when the ped has died (cDazed::Process ends before
+    // processing it) and cPed::RenderDead, which then draws the body: the port's cAnimation goes on to its fall (2).
+    if (p.body.reacting()) p.body.actReaction(&g.pedSprites, vehicleAbove(g, p.body), Fires_PedOnFire(g, p.uid), g.view.pos);
+    else p.body.act(Player::Input{}, &g.pedSprites);
+    p.movementPrepared = true;
+    return true;
+}
+
+// cDazed::Process (+0x18 1: the ped's reactions). Done when the ped is dead (+0x77 bit 2), when the timer (+0x1E, one a
+// frame) is out with no sub-task, or, with no sub-task, when the ped was burning (+0x21, set once cPed::IsOnFire is) and
+// no longer is. With no sub-task it makes one, processed from the next frame: first a cAnimation of eEffect 9 along
+// -facing (strength 1, +0x20 set), then cDazed::ChoosePedReaction's each time the last has ended. With one, the sub-task
+// runs (iAITask::ProcessSubTask), then sVirtYoke::ConstrainWalkSpeed(3, 3) for a burning ped, (1, 1) otherwise, which
+// change none of the rates the sub-tasks leave (cAnimation's 0 and 0, the run's 2 and 2), and
+// iAITask::HandleStdTaskRequests deletes it once it has ended, when the timer is out (sTaskIn +0x20) or on the hub's stop
+// request.
+bool Pedestrians::dazedStep(Game& g, Ped& p, bool stop) {
+    Ped::Dazed::Task& t = p.dazed.cur;
+    if (p.body.dead) return true;
+    const bool onFire = Fires_PedOnFire(g, p.uid);   // cPed::IsOnFire (vtable +0x1E0)
+    if (onFire) t.burning = true;
+    const bool counting = t.timer != 0;
+    if (counting) --t.timer;
+    if (t.sub == Ped::Dazed::None) {
+        if (!counting || t.timer == 0 || (t.burning && !onFire)) return true;
+        if (!t.started) {   // cAnimation(ped, 9, -facing, 1)
+            t.sub = Ped::Dazed::Animation;
+            t.subBegun = false;
+            t.effect = 9;
+            for (int k = 0; k < 3; ++k) t.dir[k] = -p.body.fwd[k];
+            t.flip = false;
+            t.started = true;
+        } else chooseDazedReaction(g, p);
+        p.body.act(Player::Input{}, &g.pedSprites);   // (the sub-task's first process is the next frame's)
+        p.movementPrepared = true;
+        return false;
+    }
+    bool ended;
+    if (t.sub == Ped::Dazed::Animation) {
+        if (!t.subBegun) {
+            t.subBegun = true;
+            p.body.createAnimation(t.effect, t.dir, 1);
+            if (t.flip) p.body.setAnimationFlipped();
+        }
+        p.body.actReaction(&g.pedSprites, vehicleAbove(g, p.body), onFire, g.view.pos);
+        p.movementPrepared = true;
+        ended = !p.body.reacting();
+    } else ended = dazedRun(g, p);
+    if (ended || stop || t.timer == 0) {
+        if (!ended && t.sub == Ped::Dazed::Animation) p.body.resetReaction();
+        t.sub = Ped::Dazed::None;
+    }
+    return false;
+}
+
+// cDazed::ChoosePedReaction: +0x1C turns by Rand16Critical(0x4000) - 0x2000; Rand16Critical(6) picks, rolled again as
+// Rand16Critical(2) when it is 2 to 5 and the ped is not on fire (cPed::IsOnFire). 2 to 5: the run, a cTargetHarness over
+// cGotoTargetOnFootStraightLine to six units along the facing turned by +0x1C (cTarget::Set(tv2d, 0x1000)); 0: a
+// cAnimation of eEffect 10 along the facing (strength 1), flipped when Rand16Critical(2) is 1; 1: one of eEffect 11.
+void Pedestrians::chooseDazedReaction(Game& g, Ped& p) {
+    Ped::Dazed::Task& t = p.dazed.cur;
+    t.heading = (int16_t)((uint32_t)(uint16_t)t.heading + Rand16Critical(0x4000) - 0x2000);
+    uint32_t pick = Rand16Critical(6);
+    if (!Fires_PedOnFire(g, p.uid) && (uint16_t)(pick - 6) >= 0xFFFC) pick = Rand16Critical(2);
+    pick &= 0xFFFF;
+    const int16_t* f = p.body.fwd;
+    t.subBegun = false;
+    if (pick - 2 < 4) {
+        const int32_t c = fastsinq(t.heading + 0x4000), s = fastsinq(t.heading);
+        const int32_t x = (int32_t)(((int64_t)f[0] * c + (int64_t)f[1] * s) >> 12);
+        const int32_t y = (int32_t)(((int64_t)f[1] * c - (int64_t)f[0] * s) >> 12);
+        t.target[0] = (int32_t)((uint32_t)p.body.pos[0] + (uint32_t)(x * 6));
+        t.target[1] = (int32_t)((uint32_t)p.body.pos[1] + (uint32_t)(y * 6));
+        t.sub = Ped::Dazed::Run;
+        return;
+    }
+    if (pick > 1) return;   // (Rand16Critical(6) gives 0 to 5)
+    t.sub = Ped::Dazed::Animation;
+    t.effect = pick == 0 ? 10 : 11;
+    for (int k = 0; k < 3; ++k) t.dir[k] = f[k];
+    t.flip = pick == 0 && (Rand16Critical(2) & 0xFFFF) == 1;
+}
+
+// cDazed's run: cTargetHarness::Process over cGotoTargetOnFootStraightLine(target, 0x20800000, true, false), done (both) when
+// the target is reached (cTarget::WillComplete: within a unit; its z is 0, a tv2d). Its first process (+0x44) heads for
+// a point 10 units off in a direction (int16)(Rand32Critical(0xFFFF) - 0x7FFF) picks (the avoidance target, +0x42 0x3C
+// frames, which the next process clears: flag 0x800000 with +0x44 clear), and from then on it makes no detour. The
+// rates: ProcessSubTask's ConstrainWalkSpeed(2, 3) (flag 0x20000000) on the hub's maximum of 2, which cDazed's (3, 3) or
+// (1, 1) cannot move: the ped runs. On its way, the goto's pedAvoidance, as a mission ped's goto has it. At the target,
+// cGotoTargetOnFootStraightLine::Complete's SetFacing leaves the facing (+0x43 0) and the ped stands.
+bool Pedestrians::dazedRun(Game& g, Ped& p) {
+    Ped::Dazed::Task& t = p.dazed.cur;
+    int32_t aim[3] = {t.target[0], t.target[1], 0};
+    if (!t.subBegun) {
+        t.subBegun = true;
+        const int16_t angle = (int16_t)(Rand32Critical(0xFFFF) - 0x7FFF);
+        aim[0] = (int32_t)((uint32_t)p.body.pos[0] + (uint32_t)(((int64_t)fastsinq(angle) * 0xA000) >> 12));
+        aim[1] = (int32_t)((uint32_t)p.body.pos[1] + (uint32_t)(((int64_t)fastsinq(angle + 0x4000) * 0xA000) >> 12));
+    } else if (dist2(p.body.pos, t.target) <= (int64_t)kArrive * kArrive) {
+        p.body.act(Player::Input{}, &g.pedSprites);
+        p.movementPrepared = true;
+        return true;
+    }
+    pedAvoidance(g, p, aim);
+    Player::Input in;
+    in.moving = true;
+    in.heading = padAngle(aim[0] - p.body.pos[0], aim[1] - p.body.pos[1]);
+    in.maxLevel = 2;
+    p.body.act(in, &g.pedSprites);
+    p.wantsMovement = p.movementPrepared = true;
+    return false;
 }

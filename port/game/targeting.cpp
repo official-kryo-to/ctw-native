@@ -111,9 +111,16 @@ int32_t dist2q(const int32_t a[3], const int32_t b[3]) {
 // cSensorCone::GetSensorPriority (lower is more important). The ped (5/7), vehicle (6/8/9) and null (100) bands,
 // and the wanted-level gate on cop targets, match the binary; the binary additionally ranks entities that recently
 // damaged or are attacking the player into the higher bands 1-4, which is not modelled here.
+// Not ported: priorities 0..4, which the listing decides before the ped and vehicle split (cEntity::LastDamagedBy of
+// the player, the virtuals at vtable +0x150 and +0x158 on the entity, and the script flag at cEntity +0x38). The
+// virtuals are not identified in the port. Not ported: cVehicle::GetDriverPedType reads the seat-0 ped from the peds
+// list here; the original goes through cSeats::Get(0) or the vehicle's cached driver type. cSeats::IsAbbandoned: the
+// `anyone` test below stands in for its seat walk.
 int priority(const Game& g, const Ent* e) {
     if (!e) return 100;
-    const bool wanted = g.wanted.level() > 0;   // cPlayer::WantedLevel (GetAssociatedPlayer()->WantedLevel() != 0)
+    // cEntity::GetAssociatedPlayer of the cone's owner, which is the local player here, so his wanted level: the
+    // virtual at vtable +0x2F8 (cPlayer::WantedLevel) is cWantedRating::WantedLevel, 0 on probation
+    const bool wanted = g.wanted.level() != 0;
     if (e->kind == 1) return e->pedType == 10 && !wanted ? 7 : 5;
     // vehicles: the driver's ped type, or abandoned
     int driverType = -1;

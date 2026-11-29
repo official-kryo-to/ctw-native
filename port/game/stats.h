@@ -13,13 +13,14 @@
 // CalcCriminalRating and CalcMediaValue return e_main.gxt text ids.
 //
 // Where the port triggers them (the callers in brackets):
-//   people killed / criminals killed / gang kills / fishes fed (cPed::HandlePreDead), melee kills (cPed::Damage), weapon kills
-//   (cSimpleMover::UpdateWeaponKills), bullets that hit (cPed::Damage, cVehicle::Damage), cars and bikes / boats
+//   people killed / criminals killed / gang kills / fishes fed (cPed::HandlePreDead), melee kills (cPed::Damage),
+//   weapon kills (cSimpleMover::UpdateWeaponKills), bullets that hit (cPed::Damage, cVehicle::Damage), cars and bikes / boats
 //   destroyed (cVehicle::HandlePreDeathEvent), explosions (Explosion::AddExplosion), playing time, hours and days
 //   (cTimeCycle::Process), distances and the longest time in a vehicle (cPlayer::Process), times wasted
 //   (cDeathArrestWatcher::PlayerWasted), weapons picked up (cPlayer::GiveWeapon).
-// Not triggered yet (their systems are not ported): the wanted level counters, trading, missions, pickups, radio
-// time, stunt records, cheats, saves and the money counters.
+// Gang kills read the pedinfo record's gang flag (Pedestrians::Record::gangFlag).
+// Not triggered yet (their systems are not ported): the wanted level counters, trading, missions, pickups, radio time,
+// stunt records, cheats and the money counters.
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -29,7 +30,7 @@ class Game;
 struct StatsData {                     // the save game's stats section (0xFC bytes used)
     int32_t criminalRating = 0;        // +0x00 (CalcCriminalRating)
     uint32_t totalPlayingTime = 0;     // +0x04 in game minutes
-    uint32_t unknown08 = 0;            // +0x08
+    uint32_t unknown08 = 0;            // +0x08 first total-playing-time stamp at exactly 100 percent
     uint32_t unknown0C = 0;            // +0x0C (the top criminal rating needs it set)
     uint32_t mediaValue = 0;           // +0x10 the sum of each hour's highest wanted level
     uint32_t distance[5] = {};         // +0x14 on foot, swum, by car, by bike, by boat (1/16 units)
@@ -84,7 +85,7 @@ public:
     StatsData& data() { return data_; }                 // GetStatsData
     const StatsData& data() const { return data_; }
 
-    void updateTime(int minutes);                       // UpdateTime (also cPlayer::UpdateChaseTime: no police yet)
+    void updateTime(int minutes);                       // UpdateTime (its chase step is WantedManager::updateChaseTime)
     void addTotalPlayingTime(uint32_t minutes) { data_.totalPlayingTime += minutes; }
     void addCurrentPlayingTime(uint32_t minutes) { currentPlayingTime_ += minutes; }
     uint32_t currentPlayingTime() const { return currentPlayingTime_; }
@@ -217,9 +218,10 @@ private:
 // and MaxLongestTimeSpentInAVehicle with the frames spent in it (30 a second)
 void Stats_PlayerProcess(Game& g);
 // cPed::HandlePreDead for a ped killed by the player or the player's vehicle: people killed, criminals killed for
-// subtype 1, and gang kills when the ped type/subtype's pedinfo record has the flag at record +0x25 set (ePedType in
-// `type`; a negative type skips the gang lookup for callers that do not know it).
-void Stats_PedKilledByPlayer(Game& g, int subtype, int type = -1);
+// subtype 1, and gang kills for a type whose pedinfo record has the gang flag
+// MERGE-FLAG: our fork declared this (Game&, int subtype, int type = -1) with a defaulted type; upstream (preferred,
+// and matched by the production callers in damage.cpp / peds.cpp) uses (Game&, int type, int subtype) with no default.
+void Stats_PedKilledByPlayer(Game& g, int type, int subtype);
 // cPed::Damage's tail for damage the player did: melee kills (types 0, 11 and 12 that killed) and
 // cSimpleMover::UpdateWeaponKills (a kill, or any taser hit (type 3), by the weapon in effect; not burning, 0x1D)
 void Stats_PlayerDamage(Game& g, int healthAfter, int type, int effect);

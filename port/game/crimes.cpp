@@ -5,6 +5,7 @@
 // cVehicle::HandlePlayerCrime, cNewGetInVehicle::HandleJackCrime, the cop part of cVehicle::ProcessAlways and the
 // player's call of cWantedManager::Process.
 #include "game.h"
+#include "roadblocks.h"
 
 namespace {
 bool isCopCar(const Game& g, const Vehicle& car) {   // its driver is a cop (cVehicle::GetDriverPedType == 10)
@@ -20,12 +21,17 @@ void Game::updateWanted() {
     int32_t at[3];
     focus(at);
     for (Vehicle& car : cars) {
+        car.processTakeDownTimer();   // ProcessAlways reads +0x77 bit 1 before the frame sets it again
         const bool onScreen = view.canSee(car.pos, car.boundRadius());
         const bool seen = onScreen || multiplayerWorld.seenByOthers(*this, car.pos, car.boundRadius());
         car.screenTimer = seen ? 0xFF : car.screenTimer ? (uint8_t)(car.screenTimer - 1) : 0;   // +0x99C
         if (!car.dead() && onScreen && isCopCar(*this, car)) wanted.setCopInView(frame, at, car.pursuing);
     }
     wanted.process(frame, at, playerCar >= 0);   // cPlayer::Process -> cWantedManager::Process
+    if (wanted.takeRoadBlockRequest()) RoadBlocks_Add(*this);      // cWantedManager::Process -> cRoadBlocks::AddRoadBlock
+    if (wanted.takeStingerRequest()) RoadBlocks_AddStinger(*this); // cWantedManager::Process -> cRoadBlocks::AddStingerTrap
+    RoadBlocks_ProcessStingers(*this);                             // cStinger::OnCollision tyre puncture check
+    wanted.recordLongestChase(stats);            // cPlayer::Process -> cPlayer::CalcLongestPoliceChaseStat (inline there)
 }
 
 void Game::pedCrime(const Pedestrians::Ped& p, int type) {   // cPed::HelperForRegisteringCrimesDoneToThisPed

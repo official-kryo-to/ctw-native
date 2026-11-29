@@ -8,6 +8,7 @@
 #include "gfx/assets.h"
 #include "os/datafile.h"
 #include "os/gamefs.h"
+#include "os/os.h"
 #include "os/pak.h"
 #include <glad/gl.h>
 #include <stb_image.h>
@@ -43,6 +44,26 @@ void meterArc(float x, float y, float inner, float outer, int value, float side)
 int wantedFlashStyle(const WantedManager& w, uint32_t frame) {
     if (!w.ok() || w.onProbation() || !w.actualLevel()) return 0;
     return w.starsLit() > 1 || w.showCopIndicator(frame) ? 5 : 1;
+}
+float wantedStarsPosX(int width, int height, int& virtualWidth) {   // WANTED_STARS_POS_X from cMiniHud::Init
+    virtualWidth = height ? 3 * width * 256 / height : 1024;
+    const int extra = (virtualWidth - 0x400) >> 1;
+    return (float)(extra + 0x37C) - 0.125f * (float)(extra + extra + 0x400);
+}
+TakedownHud::ProjectResult projectTakedownVehicle(uint32_t uid, int& sx, int& sy, void* ctx) {
+    const Game& g = *static_cast<const Game*>(ctx);
+    for (const Vehicle& v : g.cars) {
+        if (v.uid != uid) continue;
+        const int w = (int)OS_ScreenGetWidth(), h = (int)OS_ScreenGetHeight();
+        const int virtualWidth = h ? 3 * w * 256 / h : 1024;
+        const float p[3] = {v.pos[0] / 4096.f, v.pos[1] / 4096.f, v.pos[2] / 4096.f};
+        float out[2];
+        if (!g.worldToScreen(p, virtualWidth, 768, out)) return TakedownHud::ProjectResult::OffScreen;
+        sx = (int)out[0];
+        sy = (int)out[1];
+        return TakedownHud::ProjectResult::Projected;
+    }
+    return TakedownHud::ProjectResult::Missing;
 }
 }
 
@@ -103,9 +124,10 @@ void GameplayHud::sprite(int index, float x, float y, float scale, float angle, 
 // cHudApp::Process's steps, once per game frame (whether or not a frame is drawn): the radar's flashing
 // (cRadar::Render / RenderRadar), the wanted stars (cMiniHud::ProcessWantedRating, cSprite::RefreshSprite) and the
 // money (cCashMeter::Process)
-void GameplayHud::process(const Game& game) {
+void GameplayHud::process(Game& game) {
     if (game.frame == flashFrame_) return;
     flashFrame_ = starFrame_ = cashFrame_ = game.frame;
+    processBlips(game);
     flash_.setStyle(wantedFlashStyle(game.wanted, game.frame), 0xC);
     flash_.process();
     flash_.stepTint();
@@ -125,6 +147,15 @@ void GameplayHud::process(const Game& game) {
         if (flashing && !wasFlashing_) { flashCount_ = 0; flashOn_ = true; }   // SetFlashing(true)
         else if (flashing && flashCount_++ > 5) { flashCount_ = 0; flashOn_ = !flashOn_; }
         wasFlashing_ = flashing;
+        // cMiniHud::Process: cTakedownHud::ProcessAfterMiniHud, Show(star0 visible or flashing), then cSprite::RefreshSprite
+        int virtualWidth = 1024;
+        const float x0 = wantedStarsPosX((int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight(), virtualWidth);
+        const int litCount = w.starsLit() + (takedown_.shouldOneMoreStarBeLit() ? 1 : 0);
+        const bool star0Hidden = takedown_.shouldLastStarBeInvisibleDueToFlashing() && litCount == 1;
+        const bool star0Active = !game.cutscene && w.actualLevel() > 0 && !star0Hidden;
+        takedown_.processAfterMiniHud(game.wanted, x0, virtualWidth, projectTakedownVehicle, &game, game.cutscene);
+        takedown_.show(star0Active);
+        takedown_.refreshSprites();
     }
     if (cash_.step(game.money)) TheSound().playHud(0x193, 0x14);
 }
@@ -198,6 +229,17 @@ void GameplayHud::render(const Game& game, int width, int height) const {
         }
     }
     glDisable(GL_TEXTURE_2D);
+    {   // RenderMapTexturedAndGPS: cGPS::Render, in the 768-high screen with y up, inside the radar's mask
+        std::vector<std::vector<GpsRoute::Vertex>> strips;
+        float rgba[4];
+        game.gps.render(strips, rgba);
+        if (!strips.empty()) glColor4f(rgba[0], rgba[1], rgba[2], rgba[3]);
+        for (const auto& strip : strips) {   // cGlInterface::DrawTristrip
+            glBegin(GL_TRIANGLE_STRIP);
+            for (const GpsRoute::Vertex& v : strip) glVertex2f(v[0] * k, (768 - v[1]) * k);
+            glEnd();
+        }
+    }
     glDisable(GL_STENCIL_TEST);
     const int16_t heading = game.playerCar >= 0 ? game.cars[game.playerCar].heading() : game.player.heading();
     sprite(108, cx, cy, k, (int16_t)(heading - yaw) * (2.f * pi / 65536.f));
@@ -208,16 +250,17 @@ void GameplayHud::render(const Game& game, int width, int height) const {
     glDisable(GL_TEXTURE_2D);
     for (const RadarBlip& b : game.blips) {   // a plugin's blip: a dot in its colour, at the edge when far
         if (!b.onRadar) continue;
-        if (b.sprite >= 0) {   // iPosition::DrawBlip -> cRadar::DrawBlipToRadar
-            if (b.spriteScale == 0) continue;
-            float bx, by;   // GetRadarSpaceFromWorldSpace: long range ones stay at RADAR_GRAPHIC_RADIUS (75)
-            projection.worldOffset(b.pos, pos, bx, by, b.longRange ? diameter * .5f : 0.f);
-            if (!b.longRange && bx * bx + by * by > diameter * diameter * .25f) continue;
+        if (b.sprite >= 0) {   // iPosition::DrawBlip's sprites, placed by processBlips (in the 1024 wide screen)
             const uint16_t c = game.markers.paletteColour(b.palette);   // ColourSpriteBlips: alpha 0xF8
             const uint32_t tint = (uint32_t)((c & 0x1F) << 3) << 24 | (uint32_t)((c >> 5 & 0x1F) << 3) << 16 |
                                   (uint32_t)((c >> 10 & 0x1F) << 3) << 8 | 0xF8u;
-            sprite(b.sprite, cx + std::floor(bx) * k, cy + std::floor(by) * k, k * b.spriteScale / 4096.f, 0.f, 1.f,
-                   tint);
+            const int extra = RadarProjection::kLeft - RadarProjection::radarLeft(width, height);
+            if (b.radarShown && b.spriteScale != 0)
+                sprite(b.sprite, (float)((b.radarAt[0] >> 12) + extra) * k, (float)(b.radarAt[1] >> 12) * k,
+                       k * b.spriteScale / 4096.f, 0.f, 1.f, tint);
+            if (b.topShown && b.spriteScaleTop != 0)
+                sprite(b.sprite, (float)((b.topAt[0] >> 12) + extra) * k, (float)(b.topAt[1] >> 12) * k,
+                       k * b.spriteScaleTop / 4096.f, 0.f, 1.f, tint);
             continue;
         }
         float bx, by;
@@ -238,25 +281,137 @@ void GameplayHud::render(const Game& game, int width, int height) const {
         }
     }
     renderWantedStars(game, k, width, height);
+    renderTakedownHud(k);
     renderCash(game, k);
     glPopAttrib();
+}
+
+namespace {
+// iPosition::DrawBlip's pop-in, for the radar sprite (+0x40) and again for the top-screen one (+0x42): `appear`
+// moves towards the target (+0x44), and the sprite's scale is set from it in every case but one
+void animateBlip(int16_t& appear, int16_t& scale, int16_t target) {
+    if (appear == target) return;
+    int32_t w = appear;
+    if (w <= -0x2001) {   // waiting its turn: not shown
+        scale = 0;
+        w = (uint32_t)w > 0xFFFFDE66u ? 0 : w + 0x199;
+    } else if (w <= 0) {   // growing: 0.7, 1.4 ..
+        const int32_t t = (int32_t)((uint32_t)w - 0xB33u);
+        if ((uint32_t)t > 0xFFFFDFFFu) {
+            scale = (int16_t)(0xB33 - w);
+            w = t;
+        } else {
+            scale = (int16_t)(w = 0x2000);
+        }
+    } else {   // shrinking back from 2 to the target
+        if (target >= w) return;
+        const int32_t t = w - 0x333;
+        scale = (int16_t)(w = t > target ? t : target);
+    }
+    appear = (int16_t)w;
+}
+}   // namespace
+
+// cAreaManager::RenderRadarBlips (from cRadar::Render, radar mode 0): every iPosition with its blip on (+0x12) that is
+// not in the 30 frames after leaving the radar is drawn - iPosition::DrawBlip, here for the blips with a sprite
+// Not ported: iPosition::DrawBlip's second sprite (+0x47, +0x30 and +0x38, which follows the first: the port's blips have one)
+// Not ported: cRadar::DrawBlipToRadar's click on a blip (Gui::cMapApp::PlotRouteFromDoubleClick, the PDA's map) and its radar modes other than 0
+// Not ported: cMiniHud::OverideHudOffInCutscene (with it a cutscene keeps its top-screen blips; the port's cutscenes never set it)
+void GameplayHud::processBlips(Game& game) {
+    const int screenWidth = (int)OS_ScreenGetWidth(), screenHeight = (int)OS_ScreenGetHeight();
+    const bool topSetting = (game.saveGame.codeSection()[0xE] >> 6 & 1) != 0;   // the settings' bit 22
+    const RadarProjection projection(rotation_ ? game.cameraYaw() : 0);
+    const int left = RadarProjection::radarLeft(screenWidth, screenHeight);
+    int32_t focus[3];
+    game.focus(focus);
+    int32_t reference[2] = {0, 0};
+    bool sniper = false;
+    int16_t fov = 0;
+    const bool camera = game.topScreenCamera(reference, sniper, fov);
+    for (RadarBlip& b : game.blips) {
+        if (b.sprite < 0) continue;   // (a plugin's dot is not an iPosition)
+        if (!b.onRadar) {   // iPosition::RemoveBlip / SetBlip(false): the sprites go
+            b.spritesMade = b.radarShown = b.topShown = false;
+            continue;
+        }
+        if (b.cooldown > 0) {
+            --b.cooldown;
+            continue;
+        }
+        if (!b.spritesMade) {   // iPosition::SetupSprites: the sprites start at the target scale
+            b.spritesMade = true;
+            b.spriteScale = b.spriteScaleTop = b.scaleTarget;
+        }
+        animateBlip(b.appear, b.spriteScale, b.scaleTarget);
+        // cRadar::DrawBlipToRadar(sprite, pos, longRange, false): with the top-screen setting on and the normal
+        // radar the blip is not drawn on it
+        bool result = false;
+        b.radarShown = false;
+        if (!topSetting) {
+            int32_t at[2];
+            result = projection.blipSpace(b.pos, focus, b.longRange, at);
+            if (result) {
+                RadarProjection::screenSpace(at, left);
+                b.radarAt[0] = at[0];
+                b.radarAt[1] = at[1];
+                b.radarShown = true;
+            }
+        }
+        if (!result && !b.longRange) {   // off the radar: the sprites go and it is not tried again for 30 frames
+            b.cooldown = 0x1E;
+            b.spritesMade = b.radarShown = b.topShown = false;
+            continue;
+        }
+        b.topShown = false;
+        if (!b.topScreen) continue;   // (+0x11 | cRadar +0xC39, which cHudApp::Init's mode 0 start leaves clear)
+        animateBlip(b.appearTop, b.spriteScaleTop, b.scaleTarget);
+        // cRadar::DrawBlipToTopScreen(sprite, pos, true): only with the setting on, and not in a cutscene; the camera
+        // answers where the point is and the widescreen bars hide it
+        if (!topSetting || game.cutscene || !camera) continue;
+        const SpriteDef* def = (size_t)b.sprite < sprites_.sprites().size() ? &sprites_.sprites()[b.sprite] : nullptr;
+        const int32_t size[2] = {def ? (int32_t)((uint32_t)def->w << 12) : 0,
+                                 def ? (int32_t)((uint32_t)def->h << 12) : 0};
+        int32_t at[2];
+        const bool onScreen = projection.topScreenSpace(b.pos, reference, game.view.canSee(b.pos, 0x800), sniper, fov,
+                                                        size, true, at);
+        if (game.widescreen.amount > 0.f && game.widescreen.dir >= 0) continue;
+        if (!onScreen) continue;
+        b.topAt[0] = at[0];
+        b.topAt[1] = at[1];
+        b.topShown = true;
+    }
 }
 
 void GameplayHud::renderWantedStars(const Game& game, float k, int width, int height) const {
     const WantedManager& w = game.wanted;
     if (!w.ok()) return;
-    // WANTED_STARS_POS_X from cMiniHud::Init, in the 768-high HUD space; 22 apart at y 12
-    const int virtualWidth = height ? 3 * width * 256 / height : 1024;
-    const int extra = (virtualWidth - 0x400) >> 1;
-    const float x0 = (float)(extra + 0x37C) - 0.125f * (float)(extra + extra + 0x400);
-    const bool lit = !w.onProbation();   // (cTakedownHud's extra lit star is not ported)
-    const int litCount = w.starsLit(), display = w.actualLevel();
+    // cMiniHud::UpdateWantedStars: WANTED_STARS_POS_X from cMiniHud::Init, in the 768-high HUD space; 22 apart at y 12
+    int virtualWidth = 1024;
+    const float x0 = wantedStarsPosX(width, height, virtualWidth);
+    const bool oneMore = takedown_.shouldOneMoreStarBeLit();
+    const bool lastInvisible = takedown_.shouldLastStarBeInvisibleDueToFlashing();
+    const bool lit = !w.onProbation() || oneMore;
+    const int litCount = w.starsLit() + (oneMore ? 1 : 0);
+    const int display = w.actualLevel();
     for (int i = 0; i < 6; ++i) {
         if (i >= display) continue;
+        if (lastInvisible && i == litCount - 1) continue;
         if (w.starsFlashing() && !flashOn_) continue;
         const float alpha = lit && i >= litCount && i != 0 ? 0.5f : 1.f;   // stars taken down are dimmed
         sprite(lit ? 124 : 125, (x0 + 22.f * i) * k, 12.f * k, k * starScale_[i], 0.f, alpha);
     }
+}
+
+void GameplayHud::renderTakedownHud(float k) const {
+    // Gui::cTdElemtent sprites (0x7A cop car icon at layer 0xD, 0x79 red cross on top at layer 1)
+    for (int i = 0; i < 6; ++i) {
+        const TakedownHud::Element& e = takedown_.element(i);
+        if (e.car.shown) sprite(0x7A, e.car.x * k, e.car.y * k, k);
+        if (e.carCrossed.shown) sprite(0x7A, e.carCrossed.x * k, e.carCrossed.y * k, k);
+        if (e.cross.shown) sprite(0x79, e.cross.x * k, e.cross.y * k, k * (e.cross.scale / 4096.f));
+    }
+    const TakedownHud::Sprite& fc = takedown_.flyCross();
+    if (fc.shown) sprite(0x79, fc.x * k, fc.y * k, k * (fc.scale / 4096.f));
 }
 
 bool CashMeter::step(int32_t money, bool titleShown) {   // cHudApp::UpdateCash

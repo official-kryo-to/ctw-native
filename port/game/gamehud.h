@@ -3,6 +3,7 @@
 // See LICENSE in the repository root.
 #pragma once
 #include "radar.h"
+#include "takedownhud.h"
 #include "gfx/spriteset.h"
 #include <string>
 
@@ -38,10 +39,13 @@ public:
     GameplayHud& operator=(const GameplayHud&) = delete;
     bool init(const std::string& dataDir);
     void shutdown();
-    void process(const Game& game);   // once per game frame
+    void process(Game& game);   // once per game frame
     void render(const Game& game, int width, int height) const;
     void setRotation(bool enabled) { rotation_ = enabled; }
     bool rotation() const { return rotation_; }
+    void onTakedown(uint32_t vehicleUid) { takedown_.pop(vehicleUid); }   // cMiniHud::OnTakedown
+    TakedownHud& takedownHud() { return takedown_; }
+    const TakedownHud& takedownHud() const { return takedown_; }
     // SS_AlwaysLoaded (cTaskBar's always-loaded sheet): its definitions, texture and the PNG's size
     const SpriteSet& alwaysLoaded() const { return sprites_; }
     unsigned alwaysLoadedTexture() const { return texture_; }
@@ -49,11 +53,15 @@ public:
     int alwaysLoadedHeight() const { return textureHeight_; }
     const RadarMap& radarMap() const { return map_; }   // the radar overview tiles, reused by the full-screen map
 private:
+    // cRadar::Render's cAreaManager::RenderRadarBlips: iPosition::DrawBlip for each blip with a sprite
+    void processBlips(Game& game);
     void sprite(int index, float x, float y, float scale, float angle = 0.f, float alpha = 1.f,
                 uint32_t tint = 0xFFFFFFFFu) const;   // tint 0xRRGGBBAA (cSprite +0x74)
     // cMiniHud::UpdateWantedStars / ProcessWantedRating: six SS_AlwaysLoaded stars (124 lit, 125 on probation)
     void renderWantedStars(const Game& game, float k, int width, int height) const;
+    void renderTakedownHud(float k) const;
     void renderCash(const Game& game, float k) const;
+    TakedownHud takedown_;
     mutable CashMeter cash_;
     mutable uint32_t cashFrame_ = 0;                     // the game frame the money last stepped
     mutable float starScale_[6] = {1, 1, 1, 1, 1, 1};   // cSprite scale: new stars pop in from 2 and shrink to 1

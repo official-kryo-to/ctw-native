@@ -22,4 +22,11 @@ struct ExplosionBlast {
     int32_t force(int64_t distanceSquared) const;
     // the sDamageInfo type AffectEntities hands out (qword_481768): 6 for types 4 and 6 to 11, otherwise 7
     int damageKind() const { return type >= 4 && type <= 11 && type != 5 ? 6 : 7; }
+    // the sDamageInfo weapon (dword_482C5C) for types 0 to 5, otherwise none (0x1D)
+    int weaponType() const {
+        static const int kWeapon[6] = {20, 23, 21, 17, 29, 22};
+        return type >= 0 && type <= 5 ? kWeapon[type] : 0x1D;
+    }
+    // the sDamageInfo AffectEntities gives an entity's Damage: its type and weapon, effect 2 for a hit and for a kill
+    struct DamageInfo damageInfo(uint32_t damage, const int32_t direction[3]) const;
 };

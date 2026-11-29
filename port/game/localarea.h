@@ -51,6 +51,7 @@ struct CameraView {
     // fov: cBaseCam::SetFov's vertical half-angle (the default 0x1555, 30 degrees)
     void set(const int32_t eye[3], uint16_t yaw, uint16_t pitch, int screenWidth, int screenHeight, int16_t fov = 0x1555);
     bool canSee(const int32_t p[3], int32_t radius) const;   // cBaseCam::CanSee
+    int canSeeAll(const int32_t p[3], int32_t radius) const;   // cBaseCam::CanSeeAll: 0 out, 1 partly, 3 wholly in
 };
 
 class WorldSectors {
@@ -71,7 +72,17 @@ public:
     // `radius` around `centre`?
     static bool inBox(const int32_t centre[3], int32_t radius, int32_t x, int32_t y);
     const std::vector<uint16_t>& list() const { return list_; }   // sx * 100 + sy, in load order
+    // cWorld::Inc, cWorld::Dec and cWorld::IsOff (cWorld +0x1EC38): two-bit counts of what is switched off in a
+    // sector, kind 0 the ped nodes and kind 1 the car spawners. Sector s = sx * 100 + sy keeps its count for kind k
+    // in entry s * (k + 1), so the two kinds share entries, and a count stepped past its two bits runs into the bits
+    // beside it: both as the original has them. lo and hi are {sx, sy} (wv2d::Set), hi not included.
+    enum OffKind { kPedNodesOff = 0, kCarSpawnersOff = 1 };
+    void incOff(OffKind kind, const int lo[2], const int hi[2]);
+    void decOff(OffKind kind, const int lo[2], const int hi[2]);
+    bool isOff(OffKind kind, int sx, int sy) const;
 private:
+    void stepOff(OffKind kind, const int lo[2], const int hi[2], uint32_t step);
+    uint8_t off_[7000] = {};
     void area(int sx, int sy, int delta);
     uint8_t refs_[kColumns * kRows] = {};
     bool loaded_[kColumns * kRows] = {};
@@ -93,8 +104,10 @@ public:
     // link crosses the circle of `radius` around `centre`. a / b: the link, walked from a to b.
     bool createPosition(Game& g, const int32_t centre[3], int32_t radius, int32_t out[3], NodeRef& a, NodeRef& b);
     // GetNearestNodePosition (pavement, no constraints): the nearest point within `range` on a link; t = Q12 ratio.
+    // Road links (network 0) keep to land (z >= -2) and leave out restricted roads unless `allowRestricted`
+    // (cPositionConstraints +0xB, which the GPS sets).
     bool nearestNodePosition(Game& g, const int32_t p[3], int32_t range, NodeRef& a, NodeRef& b, int32_t point[3],
-                             int32_t& t, int network = 1) const;
+                             int32_t& t, int network = 1, bool allowRestricted = false, bool landOnly = true) const;
     const std::vector<Link>& pavement() const { return links_; }
     const std::vector<Link>& roads() const { return roadLinks_; }
     bool rebuiltEntities() const { return rebuiltEntities_; } // Update rebuilt the entity-cache half this frame

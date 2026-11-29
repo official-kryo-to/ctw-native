@@ -32,6 +32,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -42,7 +43,7 @@ public:
     bool init(const std::string& dataDir);
     bool ok() const { return !world_.empty(); }
 
-    struct Ground { float z; int surface; float normal[3]; };   // surface: 0 = solid, 2 = water (CCollision)
+    struct Ground { float z; int surface; float normal[3]; bool lake = false; };   // surface: 0 = solid, 2 = water; lake: sCollisionRecord +0x30
     // CCollision::GetGround: highest surface at (x, y) that is not more than 0.5 above z.
     Ground ground(float x, float y, float z);
 
@@ -58,6 +59,8 @@ public:
     static void cellOfPos(int32_t x, int32_t y, int& cx, int& cy);
 
     struct Prop { uint16_t prop, kind; int16_t heading; uint16_t state; int32_t x, y, z; };   // sPackedPropData; kind 1 uses the garage controller
+    // Visit cached placements without loading distant cells (streamed script controllers use their stable IDs).
+    void visitLoadedProps(const std::function<void(int,int,int,const Prop&)>& visitor) const;
     static_assert(sizeof(Prop) == 20, "sPackedPropData");
     const std::vector<Prop>* props(int cx, int cy);        // the props of a 50-unit cell (nullptr: none)
     struct CityEmitter { uint8_t type, pad[3]; int32_t x, y, z; };                     // sSectorEmitterData
@@ -133,6 +136,10 @@ public:
 
     struct Mesh { int32_t minX, minY, maxX, maxY; std::vector<int32_t> verts; std::vector<Tri> tris; };
     static void finishTriangle(Tri& t, const std::vector<int32_t>& verts);
+    // Shapes of script-created, immovable props. Owners replace them after moving a prop and erase them on Delete.
+    struct RuntimeShapes { std::vector<Box> boxes; std::vector<Cyl> cyls; std::vector<Mesh> meshes; };
+    void setRuntimeShapes(uint32_t owner, RuntimeShapes shapes) { runtimeShapes_[owner] = std::move(shapes); }
+    void removeRuntimeShapes(uint32_t owner) { runtimeShapes_.erase(owner); }
 private:
     struct Cell {
         std::vector<Box> boxes;
@@ -156,5 +163,6 @@ private:
     std::vector<uint8_t> world_;
     std::map<int, std::unique_ptr<Cell>> cells_;
     const class PropLibrary* propLibrary_ = nullptr;
+    std::map<uint32_t, RuntimeShapes> runtimeShapes_;
     friend struct CollisionTestAccess;
 };

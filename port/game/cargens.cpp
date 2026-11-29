@@ -111,9 +111,10 @@ void CarGenManager::update(Game& g) {
     for (Slot& s : slots_) {
         if (!s.used) continue;
         if (++s.age == 0xFF) { s.used = false; continue; }   // "car gen too old, get rid of it!"
+        // cWorld::IsOff(1, the spot's sector): a script area has the car spawners there switched off, and the slot goes
         int sx, sy;
-        Collision::cellOfPos(s.pos[0], s.pos[1], sx, sy);
-        if (!sectors_.count(sx * 100 + sy)) { s.used = false; continue; }   // cWorld::IsOff
+        WorldSectors::sectorOf(s.pos[0], s.pos[1], sx, sy);   // wv2d::Set
+        if (g.sectors.isOff(WorldSectors::kCarSpawnersOff, sx, sy)) { s.used = false; continue; }
         if (spotTaken(g, s.pos)) { s.used = false; continue; }
         if (s.unseenOnly && s.chance != 100 && sphereVisible(cam, s.pos, 5.0f /* VEHICLE_AVERAGE_LENGTH (0x5000) */, 16.f / 9.f)) {
             s.used = false;

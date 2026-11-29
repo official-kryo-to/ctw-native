@@ -92,11 +92,14 @@ int main(int argc, char** argv) {
     bool playMovie = false;
     bool newGame = false;   // --newgame: the newer save, else a new game (Game::newGameOrLoad)
     int teleportFrame = -1;   // --teleport F:X:Y
+    int swapGroup = -1, swapState = 0;   // --swap G:S: a building swap group's state (WorldImpl::SetSwapState)
     float teleportX = 0, teleportY = 0;
     const char* missionName = nullptr;   // --mission NAME: start this mission (kena01) at the start
     const char* sequenceName = nullptr;   // --seq NAME: play this cutscene sequence (CSS_*.seq) at the start
     const char* giveWeapons = nullptr;
     int fireFrom = -1, throwFrom = -1, throwTo = -1;
+    float freeCam[5] = {0, 0, 0, 0, 0}, renderDistance = -1.f;
+    bool freeCamSet = false;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--collision")) { TheGame().showDebug = TheGame().showCollision = true; continue; }
         if (!strcmp(argv[i], "--trace")) { trace = true; continue; }
@@ -107,11 +110,13 @@ int main(int argc, char** argv) {
         if (!strcmp(option, "--walk") || !strcmp(option, "--drive") || !strcmp(option, "--pos")) values = 2;
         else if (!strcmp(option, "--car")) values = 3;
         else if (!strcmp(option, "--veh")) values = 4;
+        else if (!strcmp(option, "--freecam")) values = 5;
         else if (strcmp(option, "--data") && strcmp(option, "--mods") && strcmp(option, "--shot") &&
                  strcmp(option, "--frames") && strcmp(option, "--keys") && strcmp(option, "--export-textures") && strcmp(option, "--loading-shot") && strcmp(option, "--movie-shot") && strcmp(option, "--ui") && strcmp(option, "--state") &&
                  strcmp(option, "--enter") && strcmp(option, "--handbrake") && strcmp(option, "--burnout") && strcmp(option, "--hour") &&
-                 strcmp(option, "--weather") && strcmp(option, "--weapon") && strcmp(option, "--fire") && strcmp(option, "--throw") && strcmp(option, "--wanted") && strcmp(option, "--die") && strcmp(option, "--money") && strcmp(option, "--seq") && strcmp(option, "--mission") && strcmp(option, "--teleport") &&
-                 strcmp(option, "--shot-every") && strcmp(option, "--capture") && strcmp(option, "--capture-from")) {
+                 strcmp(option, "--weather") && strcmp(option, "--weapon") && strcmp(option, "--fire") && strcmp(option, "--throw") && strcmp(option, "--wanted") && strcmp(option, "--die") && strcmp(option, "--money") && strcmp(option, "--seq") && strcmp(option, "--mission") && strcmp(option, "--teleport") && strcmp(option, "--swap") &&
+                 strcmp(option, "--shot-every") && strcmp(option, "--capture") && strcmp(option, "--capture-from") &&
+                 strcmp(option, "--render-distance")) {
             fprintf(stderr, "Unknown option: %s\n", option);
             return 4;
         }
@@ -163,6 +168,7 @@ int main(int argc, char** argv) {
         if (!strcmp(argv[i], "--money")) startMoney = atoi(argv[i + 1]);
         if (!strcmp(argv[i], "--seq")) sequenceName = argv[i + 1];
         if (!strcmp(argv[i], "--mission")) missionName = argv[i + 1];
+        if (!strcmp(argv[i], "--swap")) sscanf(argv[i + 1], "%d:%d", &swapGroup, &swapState);
         if (!strcmp(argv[i], "--teleport"))   // shot mode: put the player (or his car) at X Y on frame F
             sscanf(argv[i + 1], "%d:%f:%f", &teleportFrame, &teleportX, &teleportY);
         if (!strcmp(argv[i], "--weapon")) giveWeapons = argv[i + 1];   // testing: give these weapon types (comma-separated)
@@ -174,6 +180,11 @@ int main(int argc, char** argv) {
             fireFrom = atoi(argv[i + 1]);
             TheGame().scriptedInput = true;
         }
+        if (!strcmp(argv[i], "--freecam") && i + 5 < argc) {    // testing: a fixed camera (x y z yaw pitch), as a mod sets one
+            for (int k = 0; k < 5; ++k) freeCam[k] = (float)atof(argv[i + 1 + k]);
+            freeCamSet = true;
+        }
+        if (!strcmp(argv[i], "--render-distance")) renderDistance = (float)atof(argv[i + 1]);   // testing: units of city drawn
         if (!strcmp(argv[i], "--pos") && i + 2 < argc) {        // start position (testing)
             TheGame().player.pos[0] = (int32_t)(atof(argv[i + 1]) * 4096.0);
             TheGame().player.pos[1] = (int32_t)(atof(argv[i + 2]) * 4096.0);
@@ -246,11 +257,21 @@ int main(int argc, char** argv) {
         game.world.timeCycle().evaluate();
     }
     if (forceWeather >= 0) game.weather.force(game, forceWeather & 7);
+    if (renderDistance > 0.f) game.setRenderDistance(renderDistance);
+    if (freeCamSet) {   // (the game camera's lens, then the given place and direction: Plugins' set_free_camera)
+        WorldCamera lens;
+        game.viewCamera(lens);
+        game.freeCam.cam = lens;
+        game.freeCam.on = true;
+        for (int k = 0; k < 3; ++k) game.freeCam.cam.eye[k] = freeCam[k];
+        game.freeCam.cam.setYawPitch(freeCam[3], freeCam[4]);
+    }
     if (forceWanted >= 0) game.wanted.setLevel(forceWanted, false, false);
     if (startMoney >= 0) game.giveMoney((uint32_t)startMoney);
     if (sequenceName) game.startSequence(sequenceName);
     if (missionName) game.startMission(missionName);   // (it reports a missing file itself)
     else if (newGame) game.newGameOrLoad();
+    if (swapGroup >= 0) game.world.swaps().setState(swapGroup, swapState);
     for (const char* p = giveWeapons; p && *p;) {
         const int type = atoi(p);
         game.playerWeapons.give(type, Weapons_DefaultAmmo(type), true);
@@ -312,6 +333,9 @@ int main(int argc, char** argv) {
                             }
                         }
                         else if (!strcmp(what, "die")) game.player.takeDamage(0x7FFF, true);   // (die=0,0: a death)
+                        else if (!strcmp(what, "garage")) { // headless QA: garage=id,1 opens; garage=id,0 closes
+                            if (y) game.garages.open(x); else game.garages.close(x);
+                        }
                         else if (!strcmp(what, "goto")) {   // walk or swim (running) to whole units x, y
                             game.scriptWalk.on = true;
                             game.scriptWalk.target[0] = x * 4096; game.scriptWalk.target[1] = y * 4096;

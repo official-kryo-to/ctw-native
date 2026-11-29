@@ -158,8 +158,8 @@ colours `0xRRGGBBAA`, screen coordinates pixels from the top left.
 | Saved settings (v5) | `get_setting`, `set_setting`: numbers kept in the mod's own `settings.ini` between sessions |
 | Events | `on_tick` (30 per second), `on_frame_begin` (every drawn frame, before the world: cameras), `on_draw_hud` (every drawn frame), `on_key` (return 1 to take the key) |
 | Drawing | `draw_text`, `draw_rect`, `text_width`, `line_height`, `screen_width`, `screen_height`, `set_clip`, `draw_vehicle` |
-| Keyboard | `key_down`, `key_pressed`, `set_game_input` (0: the player ignores the keyboard, for your own text fields) |
-| Mouse | `get_mouse`, `mouse_down`, `mouse_clicked`, `mouse_wheel`, `set_mouse_captured`, `mouse_delta` |
+| Keyboard | `key_down`, `key_pressed`, `set_game_input` (0: the player ignores the keyboard, for your own text fields), `set_player_control` (v17, 0: the player stands still while your camera or tool has the controls; the mouse stays captured) |
+| Mouse | `get_mouse`, `mouse_down`, `mouse_clicked`, `mouse_wheel`, `set_mouse_captured`, `mouse_delta`, `mouse_is_captured` (v17) |
 | Text | `text_input` (typed text this frame, `\b` = backspace) |
 | Time, weather | `get/set_time_of_day`, `get/set_clock_running`, `get/set_weather` |
 | Player | `get/set_player_position`, `get_player_heading`, `get/set_speed_scale` |
@@ -239,7 +239,22 @@ camera the player walks with (third person, over the shoulder), also call `set_c
 relative to it, and `world_line(target, eye, &fraction)` to pull the camera in front of walls. Undo all three, the
 field of view and mouse capture when your camera stops and in `on_enabled_changed`; when the plugin system shuts
 down the game resets them itself. Hand the view back while the player is dead so the game's death camera runs.
-Two mods driving the free camera at once fight over it: the one later in folder order wins.
+Several mods can ask for the free camera: the one that asked last has the view (a fly-around camera started over a
+third-person view), and the others get it back when it lets go. Keep calling `set_free_camera` every frame while
+your camera is on; while another mod has the view your calls wait, and `mouse_delta` and `mouse_wheel` give you
+nothing.
+
+**Sharing the keyboard and the mouse.** Each mod has its own `set_game_input`, `set_player_control` and
+`set_mouse_captured` request: the keyboard is the game's while no enabled mod has taken it, the player moves while
+none has taken the controls, and the mouse is captured while any of them wants mouse look. A capture request is
+not granted while something needs the cursor: the game's pause screen, radio, weapon wheel, developer menu (F3)
+and touch minigames, the mod menu, or a window drawn with `ctw_ui_panel` (`claim_mouse_rect`). Ask
+`mouse_is_captured()` (v17) before you turn or zoom a camera, and use `set_player_control(0)` rather than
+`set_game_input(0)` to stop the player for a camera: the second is for typing and frees the cursor.
+
+**Door clips for 3D characters.** At a car's door the pose's frame is the car's own and its anchor is where a body
+stands beside the car for the whole clip, while `position` follows CTW's overhead slide into the seat.
+`draw_character_model_root_motion` (v17) draws a clip from that anchor with the clip's own steps.
 
 For explosion shake, check `CTW_MOD_HAS(api, get_camera_shake)`, read its world-space offset in `on_frame_begin`
 and add it once to the camera eye after wall/ground checks. Reading does not advance simulation or random numbers.

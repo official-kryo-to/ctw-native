@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "fire.h"
+#include "damage.h"
 #include "game.h"
 #include "particles.h"
 #include "projectiles.h"
@@ -57,6 +58,12 @@ Fires::Fire* Fires::start(Game& g, const int32_t pos[3], Attach attach, uint32_t
         case 5: f.sx = 0x4CC; f.sy = 0x666; break;
         case 6: f.sx = 0x4CC; f.sy = 0x800; break;
         default: break;
+    }
+    // style 5: unless the running fires (this one counted) have bit 0 or 3 set, a smoke 2 units above the fire,
+    // life 5, colour 1 (cSmoke::CreateSmoke with the fire's owner)
+    if (style == 5 && (((int)fires_.size() + 1) & 9) == 0) {
+        const int32_t above[3] = {pos[0], pos[1], pos[2] + 0x2000};
+        g.smokes.create(above, 5, 1);
     }
     f.emitterWanted = emitter;
     if (emitter) {   // cParticleEmitterFire::CreateFireEmitter and its first flame
@@ -280,19 +287,28 @@ void Fires::process(Game& g) {
         if (f.attach == Player) {
             if (g.player.dead) { f.out = true; continue; }   // cPed::SetDead -> Extinguish
             if ((g.frame & 1) || (g.frame & 3)) continue;
-            if (g.player.takeDamage(1)) f.out = true;
+            DamageInfo burn = DamageInfo::from(f.byPlayer ? DamageInfo::LocalPlayer : DamageInfo::NoSource, 0, 1, 5);
+            burn.weaponType = 0x1D;
+            DamageTarget target;
+            target.player = true;
+            Damage(g, target, burn);
+            if (g.player.dead) f.out = true;
         } else if (f.attach == Ped) {
             for (Pedestrians::Ped& p : g.peds.peds) {
                 if (p.uid != f.uid) continue;
                 if (p.body.dead || p.deadFrames >= 0) { f.out = true; break; }
                 if (g.frame & 1) break;
-                const int32_t from[3] = {f.pos[0], f.pos[1], f.pos[2]};
-                const int subtype = p.subtype;
-                g.peds.fireHit(g, p, 1, f.byPlayer ? g.player.pos : from);
-                if (p.body.dead || p.deadFrames >= 0) {
-                    f.out = true;
-                    if (f.byPlayer) Stats_PedKilledByPlayer(g, subtype, p.type);   // cPed::HandlePreDead: the fire's owner
-                }
+                // MERGE-FLAG: our fork applied the burn point through peds.fireHit plus an explicit
+                // Stats_PedKilledByPlayer credit; upstream routes it through Damage() (type 5). Taking upstream keeps
+                // both sides' features: Damage() still credits the player kill (source LocalPlayer -> damage.cpp's
+                // Stats_PedKilledByPlayer) and additionally drives the burning-ped panic daze that fireHit bypassed.
+                // type 5, one point, weapon 0x1D, no direction and no effects; the source is the fire's owner
+                DamageInfo burn = DamageInfo::from(f.byPlayer ? DamageInfo::LocalPlayer : DamageInfo::NoSource, 0, 1, 5);
+                burn.weaponType = 0x1D;
+                DamageTarget target;
+                target.ped = &p;
+                Damage(g, target, burn);   // (cPed::HandlePreDead counts the kill)
+                if (p.body.dead || p.deadFrames >= 0) f.out = true;
                 break;
             }
         }
@@ -354,6 +370,34 @@ void Fires::clear() {
         if (s.fire) TheSound().stopScriptSfx(s.handle);
         s = FireSfx{};
     }
+}
+
+void Fires::attachVehicle(Game& g, Vehicle& car, bool atEngine, int life) {   // cVehicle::AttachFire(bool, int)
+    const int type = car.infoId >= 0 && car.infoId < (int)g.vehicleInfos.size() ? g.vehicleInfos[car.infoId].type() : 0;
+    const int style = (type & 0xFFFE) == 4 ? 4 : 2;
+    // the engine-end fire: 0.45 x the half length (cVehicle +0xC8) towards the engine (+0x94C bit 4: at the back),
+    // computed as a 64-bit product shifted logically; the centre fire is 0.25 up only
+    int32_t offset[3] = {0, 0, 0x400};
+    if (atEngine) {
+        const uint32_t d = (uint32_t)((uint64_t)((int64_t)car.hy * 0x733) >> 12);
+        offset[1] = (int32_t)(car.rearEngine() ? 0u - d : d);
+    }
+    // cFire::cFire(the car's position, the car, life, style, emitter = atEngine, not petrol). Not ported: the
+    // cFire pool's Allocate (the fire list is a vector capped at 30 in start), cSimpleMover's collision setup in the
+    // constructor, and cEntity::AssociateWithPlayer (the car's player byte: only a ped fire's source reads it).
+    Fire* fire = start(g, car.pos, Car, car.uid, (int16_t)life, style, atEngine, false, offset);
+    // the slot's old fire: cFire::Extinguish(0) for a fire still burning (health 0, life -1, SetDead). A fire over the
+    // cap is destroyed at once, and the slot then holds it (IsOnFire stays true); the port keeps no such fire.
+    const int8_t slot = atEngine ? 0 : 1;
+    for (Fire& f : fires_) {
+        if (f.attach != Car || f.uid != car.uid || f.carSlot != slot || f.out || !f.health) continue;
+        f.health = 0;
+        f.life = -1;
+        f.out = true;
+    }
+    if (fire) fire->carSlot = slot;
+    // cEntity::AttachToWithOwner(car, offset, false): the link table (cAttachedManager::AddLink) is not ported. The fire
+    // stays on its car through Fire::attach, uid and offset, as cVehicle::SetOnFire's fire always has.
 }
 
 bool Fires_PedOnFire(const Game& g, uint32_t uid) { return g.fires.burning(Fires::Ped, uid); }

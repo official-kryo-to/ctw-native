@@ -6,6 +6,10 @@
 #include <algorithm>
 #include <cmath>
 
+namespace {
+int32_t add32(int32_t a, int32_t b) { return (int32_t)((uint32_t)a + (uint32_t)b); }
+}
+
 void CameraObstruction::count(const int32_t target[3], const int32_t camera[3], bool onFoot, Collision* col) {
     int32_t from[3] = {target[0], target[1], target[2] + (onFoot ? 0x2000 : 0)};
     if (col && col->ok() && col->staticLine(from, camera, 0x80000A00)) {
@@ -32,7 +36,8 @@ void CameraObstruction::aboveTarget(const int32_t t[3], int32_t camera[3], Colli
 void CameraObstruction::recover(const int32_t t[3], int32_t camera[3], Collision* col) const {
     if (blockedFrames_ < 6 || !col || !col->ok()) return;
     const int32_t margin = 0x14CD + 40; // CameraRadius plus the original fixed-point clearance
-    int32_t from[3] = {t[0], t[1], t[2] + 40}, to[3] = {t[0], t[1], camera[2] + 40};
+    const int32_t cameraHeight = add32(camera[2], 40);
+    int32_t from[3] = {t[0], t[1], add32(t[2], 40)}, to[3] = {t[0], t[1], cameraHeight};
     const double dx = (double)t[0] - camera[0], dy = (double)t[1] - camera[1];
     const int32_t distance = (int32_t)std::sqrt(dx*dx + dy*dy);
     Collision::LineHit hit;
@@ -42,6 +47,8 @@ void CameraObstruction::recover(const int32_t t[3], int32_t camera[3], Collision
             if (col->staticLine(from, view, 0x80002200)) aboveTarget(t, camera, *col);
             return;
         }
+        // The escape line is horizontal at the target's raised height; it does not rise to the camera.
+        to[2] = from[2];
         // HandleStuckCam chooses the nearest box face in world XY, even for a rotated box.
         const int32_t offset[2] = {t[0] - hit.box.cx, t[1] - hit.box.cy};
         const int32_t half[2] = {hit.box.hx, hit.box.hy};
@@ -51,10 +58,10 @@ void CameraObstruction::recover(const int32_t t[3], int32_t camera[3], Collision
         to[axis] += sign * (gap[axis] + margin);
         if (col->staticLine(from, to, 0x80000200)) to[axis] -= sign * 2 * (half[axis] + margin);
         if (col->staticLine(from, to, 0x80000200)) return;
-        int32_t sky[3] = {to[0], to[1], to[2] + 0x64000};
+        int32_t sky[3] = {to[0], to[1], add32(to[2], 0x64000)};
         if (col->staticLine(to, sky, 0x80000200)) return;
-        // The reference retains the old camera height, not the line endpoint's +40 offset.
-        camera[0] = to[0]; camera[1] = to[1];
+        // The successful escape stores the saved camera height after its original +40 clearance.
+        camera[0] = to[0]; camera[1] = to[1]; camera[2] = cameraHeight;
     } else if (col->staticLine(from, to, 0x2200)) {
         aboveTarget(t, camera, *col);
     } else if (!col->staticLine(from, to, 0x200) && distance > 0x12000) {

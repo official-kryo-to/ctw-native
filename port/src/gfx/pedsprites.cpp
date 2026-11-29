@@ -88,7 +88,7 @@ bool PedSprites::advanceOneShot(int anim, int& frame, int step) const {
 }
 
 void PedSprites::draw(const float pos[3], float heading, int anim, int frame, int palA, int palB, float zA, float zB,
-                      const PedLight* light, bool flip) const {
+                      const PedLight* light, bool flip, int parts) const {
     const uint8_t* a = animData(anim);
     if (!a) return;
     uint16_t nFrames, angleAdj;
@@ -110,8 +110,12 @@ void PedSprites::draw(const float pos[3], float heading, int anim, int frame, in
     }
     float rx = -fy, ry = fx;   // side vector
     int split = anim > 0x112 ? 2 : 1;   // layers below this index use palette A and height zA
+    // the cPedSprite's render, by its +0x3A: 1 skips its first loop (the layers from the top down to split, +0x3D's palette) and
+    // draws them all in its second (+0x3E's palette and height); 0 leaves the second loop out
+    if (parts == 1) split = nc;
+    const int last = parts == 0 ? split : 0;
 
-    for (int c = nc - 1; c >= 0; --c) {
+    for (int c = nc - 1; c >= last; --c) {
         const uint8_t* L = a + 8 + ((size_t)f * nc + c) * 12;
         uint16_t tex, u, v, w, h;
         memcpy(&tex, L, 2);

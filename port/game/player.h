@@ -64,6 +64,11 @@ public:
     // Entity::Set(eScriptCollisionFlags) 1: cEntity +0x6D set with +0x6E bit 2, so cEntity::IsCollidable is false and
     // cPed::Integrate moves the ped without ConstrainByCollision (through walls) and stops its fall; 0 clears it
     bool collisionProof = false;
+    // cPed::ForcePedOnGround changes +338 bit29; its Integrate consumer applies only to an unattached
+    // ped moved without static collision. Construction enables it; Reset does not overwrite it.
+    void forcePedOnGround(bool enabled) { forceGround_ = enabled; }
+    // cSimpleMover::DeadStop: the base entity hook returns without effects, then all three velocity words clear.
+    void deadStop() { vel[0] = vel[1] = vel[2] = 0; }
     // Ped::StartOpenDoorAnim (cPed +0xEB = 0xCA): cPed::AnimateReactionAnims puts the one-shot 275 x body set + 0xF5
     // on the upper body from its first frame until it has played through
     void startOpenDoorAnim() { doorReaction_ = 0xCA; }
@@ -88,6 +93,12 @@ public:
     // cPed::Damage / cPlayer::FixDamageForArmour, then SetHealth. Run-over damage (native kinds 8/9)
     // bypasses the scale and armour; vehicleImpact has its own matching path. True if it killed.
     bool takeDamage(int damage, bool bypassArmour = false);
+    // cPed::SetHealth: the byte (127 at most); zero is cPed::SetDead (once), which starts the fall (ApplyDamageResponse 4)
+    void setHealth(unsigned amount);
+    // cPed::ApplyDamageResponse for the eEffects whose states the port has (1: state 6, 2: state 7, 3: state 14),
+    // `force` being its last argument (it skips the FindTask(cAnimation) test) and `strength` the cAnimation's +0x21 (the
+    // speed of the states 6 and 7). True when it started a reaction.
+    bool applyDamageResponse(int effect, const int32_t direction[3], bool force, uint8_t strength);
     void setArmour(unsigned amount);
     void giveArmour(unsigned amount);
     unsigned reduceArmour(unsigned damage); // unabsorbed damage, including double-armour adjustment
@@ -104,9 +115,16 @@ public:
     // units a second along direction (one time in eight with a hop of up to 14 units a second). True when it started.
     bool knockedOff(const int32_t direction[3]);
     bool reacting() const { return reaction_ >= 0; }
+    // cAnimation::cAnimation(ped, eEffect, direction, strength) for the eEffects 9, 10 and 11 (states 29, 28 and 30), the
+    // sub-task cDazed gives a ped: +0x1E the heading of the direction (-ATan2(-x, y)), +0x21 the strength, +0x2C (flip)
+    // clear. Its SetupForState is the first actReaction's (cAnimation::Process sets the state up when it first runs).
+    void createAnimation(int effect, const int32_t direction[3], uint8_t strength);
+    void setAnimationFlipped() { animFlip_ = true; }   // cAnimation +0x2C: the one-shots are drawn mirrored
     // true while a thrown ped (state 7) is on the ground past its held frame: cAnimation::HandleFrameResets calls
-    // cAudioManager::PedThrownBackSfx then
-    bool actReaction(const PedSprites* sprites, bool vehicleAbove = false);
+    // cAudioManager::PedThrownBackSfx then. onFire (cPed::IsOnFire) and camera (cBaseCam's msActiveCamera's position,
+    // nullptr: none) are read by the states 27 to 30 only.
+    bool actReaction(const PedSprites* sprites, bool vehicleAbove = false, bool onFire = false,
+                     const int32_t* camera = nullptr);
     void resetReaction();
     int health = 127, armour = 0; // cPed::Reset / cPlayer::Reset; each bar has a maximum of 127
     // the current weapon as cPed::AnimateWalkRunCycleWeapons sees it (cWeapon Type / +0xC state / +0x10 flags)
@@ -121,12 +139,32 @@ public:
     bool playerControlled = true; // cPlayer's extra static slide/grace behavior
     // cPed::ConstrainByCollision (player): still, upright vehicles nearby act as extra boxes (set by the game)
     std::vector<Collision::Box> obstacles;
-    void render(const PedSprites* sprites, const PedLight* light) const;
+    // camera: the active camera's position (cPedSprite::Z's distance scaling), nullptr for none
+    void render(const PedSprites* sprites, const PedLight* light, const int32_t* camera = nullptr) const;
+    bool poseHeights(const PedSprites* sprites, const int32_t* camera, int32_t z[4]) const;   // false: pose not kept
+    // cPedSprite +0x3F of the upper body (cPed +0x2B8) and of the legs (+0x2C0): the sprite's fade, 1 from the
+    // cPedSprite constructor. Each frame the sprite is drawn where the camera sees it, its render steps it: fading (the
+    // dead body's drawing passes it for a body whose timer is under 2) by -2 down to 1, otherwise by +2 up to 0x1F.
+    // The render turns it into the colour's top byte ((counter << 12) x (0x8420000 + 0x1085) >> 32 = a, then a x 0xFF000
+    // & 0xFF000000), but no alpha reaches the screen: cPedSprite::DrawPedPrim ORs 0xFF000000 into every vertex colour.
+    uint8_t spriteFade[2] = {1, 1};
+    void stepSpriteFade(int sprite, bool fading);
 
     // Attached to a vehicle (cAttachedManager, while getting in or out): the game places the ped every frame and
     // plays one-shot animations (cOneShotAnimationTask: upper body + legs, optionally flipped).
     bool attached = false;
     bool hidden = false;   // inside a vehicle
+    bool sawn = false;     // cPed +0x338 bit 26 (+0x33B bit 2): held by a chainsaw (cChainsaw::GetDamageEffect)
+    // cPed +0x338 bit 20: a kill may cut the ped in half (cPed::CutPedInHalf). cPed::cPed sets it; Ped::SetAllowCutInHalf
+    // clears it, called by cAmbDealer::Create and hesa04's cLeader::MakeLeader only, which the port does not have.
+    bool cuttable = true;
+    // cPed::CutPedInHalf's +0x338 bits: 21 the cut (only cPed::RenderDead reads it), 22 the arms thrown off and 23 the
+    // legs too (nLimbs::CreateLimbs), 10 bleeding (a drop a frame in cPed::Process)
+    bool cut = false, armsOff = false, legsOff = false, bleeding = false;
+    // the upper cPedSprite's +0x3A: 0xFF from cPedSprite::cPedSprite; CutPedInHalf sets 1 once the arms are off
+    uint8_t upperParts = 0xFF;
+    void deadBodyStill();   // cPed::RenderDead's test of a body lying still: it stops bleeding at speed 0
+    class BloodSprayEmitter* bloodSpray = nullptr;   // cPed +0x388: its cParticleEmitterBloodSpray (a weak pointer)
     bool dead = false;
     bool invulnerable = false;   // PC: a mod's puppet (another player's character) ignores damage and knockdowns here
     void setHeading(int16_t h);
@@ -157,6 +195,7 @@ public:
     static constexpr int32_t kSphere = (int32_t)((0x1400LL * 0xB33) >> 12);   // GetStaticCollsiionRadius
 
 private:
+    bool forceGround_ = true;
     void updateSpeed(const Input& in);
     void turnTo(int16_t target, int16_t maxStep);
     void integrate(Collision* col);
@@ -167,6 +206,11 @@ private:
     void animate(const PedSprites* sprites);
     bool fightIdle(int& upper, int& legs);
     void reactionPose(int state);
+    void dragReaction();                                   // the port's ApplyPhysics of the other states
+    void dazePose(int state, bool onFire);                 // cAnimation::SetupForState, states 27 to 30
+    bool actDaze(const PedSprites* sprites, bool onFire, const int32_t* camera);
+    void dazePhysics(const PedSprites* sprites, const int32_t* camera);
+    int32_t dazeZ(int eZ, const PedSprites* sprites, const int32_t* camera) const;   // cPedSprite::Z
 
     uint8_t level_ = 0, counter_ = 0, exhaustion_ = 0;   // cPed +0x357, +0x35A, +0x365
     bool swims_ = false;                                  // advance without avoidWater: may enter the water
@@ -189,6 +233,12 @@ private:
     uint32_t reactionAge_ = 0;
     uint32_t recoveryAge_ = 0;
     bool reactionForward_ = false;
+    int16_t animHeading_ = 0;             // cAnimation +0x1E
+    uint8_t animStrength_ = 0;            // +0x21
+    uint8_t animTurn_ = 0;                // +0x26: 1 the ped faces +0x1E, 2 it faces +0x1E + 0x7FFF
+    bool animFlip_ = false;               // +0x2C
+    uint8_t poseFrom_ = 0, poseTo_ = 0;   // +0x24 / +0x25: cPedSprite::SetPose of both halves
+    bool setupPending_ = false;           // created, not processed yet
     uint8_t damagePercentScale_ = 100;
     bool doubleArmour_ = false, armourHalfTick_ = false;
     friend struct PlayerTestAccess;

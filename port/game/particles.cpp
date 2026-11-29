@@ -3,6 +3,7 @@
 // See LICENSE in the repository root.
 #include "particles.h"
 #include "trails.h"
+#include "lightning.h"
 #include <array>
 #include "random.h"
 #include "gfx/assets.h"
@@ -670,6 +671,10 @@ void Emitter::render(const WorldCamera& cam) const {   // cParticleEmitterBase::
     int tw = 256, th = 256;
     if (sprite_ != 255) Assets_TextureSize(texture, &tw, &th);
     float u0 = r[0] / (float)tw, v0 = r[1] / (float)th, u1 = (r[0] + r[2]) / (float)tw, v1 = (r[1] + r[3]) / (float)th;
+    if (centreTexel_) {   // +0xD8 null: x + w / 2 and y + h / 2 of sprite 0 for all four corners
+        u0 = u1 = (r[0] + (r[2] >> 1)) / (float)tw;
+        v0 = v1 = (r[1] + (r[3] >> 1)) / (float)th;
+    }
     if (tex) { glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, tex); } else glDisable(GL_TEXTURE_2D);
     float R = range_ / 4096.f;
     glBegin(GL_QUADS);
@@ -843,6 +848,7 @@ void Particles::update(uint32_t frame, uint32_t hours, const int32_t* playerPos)
     emitters_.erase(std::remove_if(emitters_.begin(), emitters_.end(), [](const std::unique_ptr<Emitter>& e) { return e->finished(); }),
                     emitters_.end());
     TheTrails().process();   // cTrailManager::Process
+    TheLightning().process();   // cGame::Process: gLightningMngr after the trails
 }
 
 void RainEmitter::addDrops(unsigned n, uint16_t cameraYaw) {   // cParticleEmitterRain::AddParticle(uint)
@@ -996,6 +1002,57 @@ void SparksEmitter::updateParticle(Particle& q) {   // cParticleEmitterSparks::U
         q.colour = (uint16_t)((g & 0x7C00) == 0x7C00 ? g : g + 0x400);
 }
 
+// ============================================================================================== shrapnel
+
+static int16_t shrapnelATan2(int32_t a, int32_t b) {   // ATan2(cFixed, cFixed): atan2f(a, b) x 10430, clamped
+    const int v = (int)(atan2f((float)a, (float)b) * 10430.f);
+    return (int16_t)std::clamp(v, -32768, 32767);
+}
+
+// cParticleEmitterShrapnel::AddParticle(pos, dir, colour, life, size)
+void ShrapnelEmitter::addParticle(const int32_t at[3], const int16_t dir[3], uint16_t colour, uint8_t life,
+                                  int16_t size) {
+    if (!init_) {   // +0x104 bit 6: the template's constant part, once
+        tmpl_.spin = 0;
+        tmpl_.grow = 0;
+        tmpl_.alpha = 0x1D;
+        tmpl_.size = (int16_t)((uint32_t)(inv_ * 0x19A) >> 12);
+        tmpl_.v[2] = (int16_t)((uint32_t)(inv_ * 0x666) >> 12);
+        init_ = true;
+    }
+    tmpl_.life = life;   // SetStandardDataLifeTime
+    tmpl_.v[0] = (int16_t)(randNC(0x334) + (uint16_t)dir[0] - 0x19A);
+    tmpl_.v[1] = (int16_t)(randNC(0x334) + (uint16_t)dir[1] - 0x19A);
+    const uint32_t rz = randNC(0x333);
+    tmpl_.colour = colour;
+    tmpl_.v[2] = (int16_t)(rz + (uint16_t)dir[2] + 0x333);
+    const int32_t x = dir[0];                                   // LDRSH
+    const int16_t y = (int16_t)(0u - (uint16_t)dir[1]);         // NEG, SXTH
+    tmpl_.angle = (uint16_t)(0 - shrapnelATan2(-x, y));
+    int16_t s = size;
+    if (!size) {   // the throw's horizontal length: 0.1 + 0.1 x |dir|^2, at most 1 (the sheet has no texture: x 1)
+        const int64_t l2 = (int64_t)x * x + (int64_t)y * y;
+        const uint64_t k = (uint64_t)(uint32_t)(l2 >> 12) * 0x19A + (0x19AULL << 12);
+        const uint32_t w = (uint32_t)(k >> 12);
+        s = (int16_t)(w < 0x1000 ? w : 0x1000);
+    }
+    for (int k = 0; k < 3; ++k) tmpl_.v[k] = (int16_t)((uint32_t)(tmpl_.v[k] * inv_) >> 12);
+    tmpl_.size = (int16_t)((uint32_t)(s * inv_) >> 12);
+    tmpl_.grow = (int16_t)((uint32_t)(tmpl_.grow * inv_) >> 12);
+    int32_t rel[3];
+    for (int k = 0; k < 3; ++k)
+        rel[k] = (int32_t)(((int64_t)inv_ * (int32_t)((uint32_t)at[k] - (uint32_t)pos[k])) >> 12);
+    for (int k = 0; k < 3; ++k)   // DoesV3dOverflowV3d16
+        if (std::abs((rel[k] + tmpl_.size) >> 12) > 6) return;
+    for (int k = 0; k < 3; ++k) tmpl_.p[k] = (int16_t)rel[k];
+    addFromData(tmpl_);
+}
+
+void ShrapnelEmitter::updateParticle(Particle& q) {   // cParticleEmitterShrapnel::UpdateParticle
+    Emitter::updateParticle(q);
+    if (flicker_) q.colour = Rand16NonCritical(3) ? tmpl_.colour : 0x7FFF;
+}
+
 void SteamEmitter::addCloud(const int32_t at[3], uint16_t colour, int16_t scale) {   // AddParticle(pos, colour, scale)
     if (!init_) { tmpl_.spin = 0; tmpl_.active = 1; tmpl_.alphaStep = 0; init_ = true; }
     tmpl_.colour = colour;
@@ -1048,6 +1105,18 @@ void BloodEmitter::addParticle(const int32_t victim[3]) {   // cParticleEmitterB
     addFromData(tmpl_);
 }
 
+// RenderWorldScaleCamAligned's strip: R = -width x row 0 and U = height x row 1; the first vertex pos - U - R carries
+// the rect's (left, top), then pos + U - R (left, bottom), pos - U + R (right, top), pos + U + R (right, bottom)
+void SheetSpriteCorners(const float p[3], const float ax[3], const float ay[3], float sx, float sy, float out[4][3]) {
+    for (int k = 0; k < 3; ++k) {
+        const float r = -ax[k] * sx, u = ay[k] * sy;
+        out[0][k] = p[k] - u - r;
+        out[1][k] = p[k] + u - r;
+        out[2][k] = p[k] - u + r;
+        out[3][k] = p[k] + u + r;
+    }
+}
+
 void DrawSheetSprite(int sprite, uint32_t c, const float p[3], const float ax[3], const float ay[3], float sx, float sy,
                      bool additive) {
     int texture; uint16_t r[4];
@@ -1063,11 +1132,11 @@ void DrawSheetSprite(int sprite, uint32_t c, const float p[3], const float ax[3]
     glDisable(GL_LIGHTING);
     glDisable(GL_CULL_FACE);
     glColor4ub((GLubyte)(c & 0xFF), (GLubyte)(c >> 8 & 0xFF), (GLubyte)(c >> 16 & 0xFF), (GLubyte)(c >> 24));
-    glBegin(GL_QUADS);
-    glTexCoord2f(u0, v0); glVertex3f(p[0] - ax[0] * sx - ay[0] * sy, p[1] - ax[1] * sx - ay[1] * sy, p[2] - ax[2] * sx - ay[2] * sy);
-    glTexCoord2f(u1, v0); glVertex3f(p[0] + ax[0] * sx - ay[0] * sy, p[1] + ax[1] * sx - ay[1] * sy, p[2] + ax[2] * sx - ay[2] * sy);
-    glTexCoord2f(u1, v1); glVertex3f(p[0] + ax[0] * sx + ay[0] * sy, p[1] + ax[1] * sx + ay[1] * sy, p[2] + ax[2] * sx + ay[2] * sy);
-    glTexCoord2f(u0, v1); glVertex3f(p[0] - ax[0] * sx + ay[0] * sy, p[1] - ax[1] * sx + ay[1] * sy, p[2] - ax[2] * sx + ay[2] * sy);
+    float q[4][3];
+    SheetSpriteCorners(p, ax, ay, sx, sy, q);
+    const float uv[4][2] = {{u0, v0}, {u0, v1}, {u1, v0}, {u1, v1}};
+    glBegin(GL_TRIANGLE_STRIP);   // (AllocateVerts' primitive 5)
+    for (int i = 0; i < 4; ++i) { glTexCoord2f(uv[i][0], uv[i][1]); glVertex3f(q[i][0], q[i][1], q[i][2]); }
     glEnd();
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
@@ -1163,7 +1232,141 @@ void Contrail::process(uint32_t frame) {
     wake_->addParticle(v);
 }
 
-void Contrail::render(const WorldCamera& cam) const {
-    const float p[3] = {pos_[0] / 4096.f, pos_[1] / 4096.f, pos_[2] / 4096.f};
-    DrawSheetSprite(0xE, 0xFFF8C8C8u, p, cam.right, cam.up, 6.f, 1.f, true);
+// cContrail::ManagedRender: blend 0x302 / 1 (additive), then immsprite3d::RenderWorldScaleCamAligned(0xE, 0xFFF8C8C8,
+// CMatrix43::MakeIdentity's matrix widened to tmtx4 (rows 0 and 1 world x and y: the glow lies flat), +0x50 (the
+// position), width 1.0, height 6.0 (long along world y), false: the effect sheet); then blend 0x302 / 0x303 again.
+// The camera plays no part (immsprite3d::gUseGlobal is set only inside cLightManager::Render).
+void Contrail::spriteFrame(float pos[3], float row0[3], float row1[3], float size[2]) const {
+    for (int k = 0; k < 3; ++k) {
+        pos[k] = pos_[k] / 4096.f;
+        row0[k] = k == 0 ? 1.f : 0.f;
+        row1[k] = k == 1 ? 1.f : 0.f;
+    }
+    size[0] = 0x1000 / 4096.f;
+    size[1] = 0x6000 / 4096.f;
+}
+
+void Contrail::render(const WorldCamera&) const {
+    float p[3], ax[3], ay[3], size[2];
+    spriteFrame(p, ax, ay, size);
+    DrawSheetSprite(0xE, 0xFFF8C8C8u, p, ax, ay, size[0], size[1], true);
+}
+
+// ============================================================================================== blood spray
+
+// cParticleEmitterBloodSpray::cParticleEmitterBloodSpray(pos, dir): cParticleEmitterBase(pos, 5, 0x4000, 0), sprite
+// +0x106 = 0xF and its texture (+0xD8), +0x108 = 1, the first drop, then +0x104 |= 0x20 (gone with its last drop)
+BloodSprayEmitter::BloodSprayEmitter(const int32_t pos[3], const int16_t dir[3]) : Emitter(pos, 5, 0x4000, 0xF, false) {
+    addParticle(dir);
+    dying = true;
+}
+
+void BloodSprayEmitter::addParticle(const int16_t dir[3]) {   // cParticleEmitterBloodSpray::AddParticle
+    if (!init_) {   // +0x104 bit 6: active, colour 0x40D, size 0x333, grow 0x147, SetStandardDataLifeTime(0xF), +0xB2 0
+        tmpl_.active = 1;
+        tmpl_.colour = 0x40D;
+        tmpl_.size = 0x333;
+        tmpl_.grow = 0x147;
+        tmpl_.life = 0xF;
+        tmpl_.alphaStep = 0;
+        tmpl_.flags = 0;
+        init_ = true;
+    }
+    Particle p = tmpl_;   // the template's position, angle and spin as they are
+    for (int k = 0; k < 3; ++k) p.v[k] = (int16_t)((uint32_t)(dir[k] * inv_) >> 12);
+    p.v[2] = (int16_t)(p.v[2] + 0x199);
+    p.alpha = 0x1E;
+    addFromData(p);
+}
+
+void BloodSprayEmitter::setDir(const int16_t dir[3]) {   // cParticleEmitterBloodSpray::SetDir
+    for (int k = 0; k < 3; ++k) tmpl_.v[k] = (int16_t)((uint32_t)(dir[k] * inv_) >> 12);
+    tmpl_.v[2] = (int16_t)(tmpl_.v[2] + 0x199);
+}
+
+void BloodSprayEmitter::updateParticle(Particle& q) {   // cParticleEmitterBloodSpray::UpdateParticle
+    for (int k = 0; k < 3; ++k) q.v[k] = (int16_t)((uint32_t)(q.v[k] * 0xF33) >> 12);
+    q.v[2] = (int16_t)(q.v[2] - 0x85);
+    Emitter::updateParticle(q);
+}
+
+// ============================================================================================== energy
+
+// cParticleEmitterEnergy::cParticleEmitterEnergy(pos): cParticleEmitterBase(pos, 8, 0xA000, 0), +0x10C clear, sprite
+// +0x106 = 5 and its texture (+0xD8, the global sheet's: gGlobalAssetMgr's id through NewTextures or gResMan). The
+// standard data (+0x104 bit 6 is clear in a new emitter): the base's (all zero, active, alpha 0x1F) with colour 0x3DEF,
+// alpha 1 stepping by 1 (+0xB1 = 0x101), z = +0xD0 x 10, velocity z = (+0xD0 x 0xFFFFE67) >> 12 and
+// SetStandardDataLifeTime(0x64); then +0x104 |= 0x40.
+EnergyEmitter::EnergyEmitter(const int32_t pos[3]) : Emitter(pos, 8, 0xA000, 5, false) {
+    tmpl_ = Particle{};
+    tmpl_.active = 1;
+    tmpl_.colour = 0x3DEF;
+    tmpl_.alpha = 1;
+    tmpl_.alphaStep = 1;
+    tmpl_.p[2] = (int16_t)((uint32_t)inv_ * 5u << 1);
+    tmpl_.v[2] = (int16_t)(((uint32_t)inv_ * 0xFFFFE67u) >> 12);
+    tmpl_.life = 0x64;
+}
+
+// cParticleEmitterEnergy::AddParticle(bool): +0x10C = collecting, the angle Rand16NonCritical(0x10000), the size
+// ((0x8000 - min(+0x108 >> 7, 4) << 12) x +0xD0) >> 12, the growth (+0xD0 x 0xFFFFD9A) >> 12, then AddParticleFromData.
+void EnergyEmitter::addParticle(bool collecting) {
+    collecting_ = collecting;
+    tmpl_.angle = (uint16_t)Rand16NonCritical(0x10000);
+    const uint32_t steps = std::min(counter_ >> 7, 4u);
+    tmpl_.size = (int16_t)(((0x8000u - (steps << 12)) * (uint32_t)inv_) >> 12);
+    tmpl_.grow = (int16_t)(((uint32_t)inv_ * 0xFFFFD9Au) >> 12);
+    addFromData(tmpl_);
+}
+
+// cParticleEmitterEnergy::Process: while collecting with a particle alive (+0xCD, a signed byte) +0x108 counts up,
+// otherwise it is 0; then the base Process.
+void EnergyEmitter::process(uint32_t hours) {
+    if ((int8_t)alive_ >= 1 && collecting_) ++counter_;
+    else counter_ = 0;
+    Emitter::process(hours);
+}
+
+// cParticleEmitterEnergy::UpdateParticle. Collecting: on even frames (gGameFrameCounter bit 0) the colour darkens, the
+// low five bits by one while bits 1..4 are set, the middle five by 0x20 while bits 6..9 are, the high five by 0x400
+// while bits 11..14 are (no change once all three are spent); the growth falls by (+0xD0 x 0x199) >> 12 while above
+// -+0xD0, the z velocity by (+0xD0 x 0xCC) >> 12 likewise; the caps alpha 15 and spin 0xB6. Otherwise alpha 10 and spin
+// 0x5B. In the last 32 life steps the alpha falls by 3 a step; else it stops rising at the cap (an unsigned compare
+// against the sign-extended alpha). The spin grows by min(+0x108 >> 3, cap). A particle shrunk to nothing goes (life 0,
+// inactive, one fewer alive); then the base UpdateParticle.
+void EnergyEmitter::updateParticle(Particle& q) {
+    uint32_t alphaCap, spinCap;
+    if (collecting_) {
+        if (!(frame_ & 1)) {
+            uint32_t c = q.colour;
+            const uint32_t low = c & 0x1E;
+            c -= low != 0;
+            const uint32_t mid = c & 0x3C0;
+            if (mid) c -= 0x20;
+            const uint32_t high = c & 0x7800;
+            if (low | mid | high) {
+                if (high) c -= 0x400;
+                q.colour = (uint16_t)c;
+            }
+        }
+        const int64_t floor = -((int64_t)inv_ << 12);
+        if (floor < ((int64_t)q.grow << 12))
+            q.grow = (int16_t)((uint32_t)(uint16_t)q.grow - (((uint32_t)inv_ * 0x199u) >> 12));
+        if (floor < ((int64_t)q.v[2] << 12))
+            q.v[2] = (int16_t)((uint32_t)(uint16_t)q.v[2] - (((uint32_t)inv_ * 0xCCu) >> 12));
+        alphaCap = 0xF;
+        spinCap = 0xB6;
+    } else {
+        alphaCap = 0xA;
+        spinCap = 0x5B;
+    }
+    if (q.life < 0x20) q.alphaStep = (int8_t)0xFD;
+    else if (!(alphaCap > (uint32_t)(int32_t)(int8_t)q.alpha)) q.alphaStep = 0;
+    q.spin = (int16_t)((uint16_t)q.spin + std::min(counter_ >> 3, spinCap));
+    if (q.size <= 0) {
+        q.life = 0;
+        q.active = 0;
+        --alive_;
+    }
+    Emitter::updateParticle(q);
 }

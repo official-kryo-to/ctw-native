@@ -23,6 +23,7 @@ static void check(bool ok, const char* why) {
 class TestMission : public Mission {
 public:
     void start(Game&) override {}
+    int id() const override { return 0; }   // Mission's pure-virtual mission id (cMission +0x18); any value for the test
     using Mission::startTimer;
     using Mission::stopTimer;
     using Mission::setObjectiveCount;

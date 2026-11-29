@@ -22,6 +22,8 @@
 #include "driving.h"
 #include "savegame.h"
 #include "safehouse.h"
+#include "scriptswaps.h"
+#include "gpsroute.h"
 #include "vehicle.h"
 #include "gfx/model.h"
 #include "gfx/pedsprites.h"
@@ -35,6 +37,7 @@
 #include "weapons.h"
 #include "particles.h"
 #include "fire.h"
+#include "smoke.h"
 #include "sniper.h"
 #include "stats.h"
 #include "projectiles.h"
@@ -43,18 +46,23 @@
 #include "sequence.h"
 #include "comicscreen.h"
 #include "sinkingcar.h"
+#include "dumpsterapp.h"
+#include "guitouch.h"
 #include "devmenu.h"
 #include "hotwiring.h"
 #include "safecrackingview.h"
 #include "drugvanslashview.h"
 #include "doors.h"
 #include "garages.h"
+#include "scriptgarages.h"
 #include "markers.h"
 #include "hudtext.h"
 #include "contexthelp.h"
 #include "minigamecam.h"
 #include "multiplayerworld.h"
 #include "mission.h"
+#include "actstructure.h"
+#include "globalfader.h"
 #include "world/worldrenderer.h"
 #include <cmath>
 #include <cstdint>
@@ -65,6 +73,7 @@
 
 class Game {
 public:
+    Game() { wanted.setTakedownListener(&gameplayHud.takedownHud()); }
     bool init(const std::string& dataDir, const std::string& modsDir);
     void run();
     void shutdown();
@@ -91,6 +100,7 @@ public:
     Collision collision;
     PropLibrary props;                       // street furniture (cDynamicPropManager)
     Garages garages;                         // cGarageManager: garages.dat and the doors (kind-1 props)
+    ScriptGarages scriptGarages;             // typed garage definitions and inactive safehouse locks
     Markers markers;                         // the mission markers in the world (iPosition's shapes)
     void stepBlips();                        // the radar blips' pop-in, once a frame
     int16_t blipStagger_ = 0;                // cAreaManager +8: how long the next new blip waits to pop in
@@ -104,8 +114,16 @@ public:
     void addSpark(const int32_t pos[3], const int16_t dir[3], uint8_t life, bool useAngle, int16_t angle, bool jitter,
                   uint16_t colour, uint16_t colourRand, int16_t scale);
     void addSteamCloud(const int32_t pos[3], uint16_t colour, int16_t scale);
+    // cGeneralParticleController::AddVehicleShrapnel: one flake of 20 frames in colour (its size from dir)
+    void addVehicleShrapnel(const int32_t pos[3], const int16_t dir[3], uint16_t colour);
+    // cVehicleModelInstance::GetShrapnelColour: colour 6 of the car's palette (resource gGameDir[5]), 0x7C1F without it
+    uint16_t shrapnelColour(const Vehicle& car) const;
+    std::vector<uint8_t> vehiclePalettes;    // cVehicleInfoManager +0x18: 16 RGB555 colours a palette
     std::map<int, std::vector<class Emitter*>> cityEmitters;   // cell key -> its emitters
     std::map<int, std::vector<std::unique_ptr<Fountain>>> fountains;   // cell key -> its fountains (type 1)
+    WaterCannon fireTruckCannon;             // cFireTruck's CWaterCannon (vehicle 6)
+    bool resprayPlayerCar(int cost = 200);   // GarageHandler::DoneRespray (Pay 'n' Spray)
+    int lastResprayGarage_ = -1;             // prevents re-triggering Pay 'n' Spray until leaving the garage
     PropDynamics propDynamics;               // street furniture knocked over by vehicles
     PedSprites pedSprites;
     FollowPedCam camera;
@@ -130,10 +148,12 @@ public:
     MuzzleFlashes muzzleFlashes;             // cMuzzleFlashes
     BloodEmitter* blood = nullptr;           // LocalGeneralParticles' cParticleEmitterBlood
     SparksEmitter* sparks = nullptr;         // its cParticleEmitterSparks
+    ShrapnelEmitter* shrapnel = nullptr;     // its cParticleEmitterShrapnel (AddVehicleShrapnel)
     SteamEmitter* steamClouds = nullptr;     // its cParticleEmitterSteam (AddSteamCloud)
     SkidSmokeEmitter* skidSmoke = nullptr;   // its cParticleEmitterSkidSmoke (AddSkidSmoke)
     void addSkidSmoke(const int32_t pos[3], const int16_t velocity[3], bool dark);   // AddSkidSmoke
     Fires fires;                             // cFire
+    Smokes smokes;                           // cSmoke (fire style 5, water explosions)
     SniperScope scope;                       // cPlayerAsSniper / cSniperCam
     Stats stats;                             // gStatsManager (cStatsManager)
     WantedManager wanted;                    // the player's wanted level (cPlayer +0x400, wanted.h)
@@ -160,6 +180,7 @@ public:
     bool damagePlayer(int amount);           // PC (multiplayer mods): a hit another player's game reports
     bool playerFiring = false;               // the fire button is held on foot this frame (multiplayer mods)
     Pickups pickups;                         // gPickupManager (pickups.h)
+    DumpsterManager dumpsters;               // gDumpsterManager (dumpsterapp.h)
     Projectiles projectiles;                 // grenades, molotovs, flashbangs, mines and rockets (projectiles.cpp)
     int weaponCycle = 0;                     // input: -1 previous / +1 next weapon this frame
     bool flyKickPressed = false;             // input: special-melee (fly-kick) pressed this frame
@@ -175,6 +196,7 @@ public:
     LocalArea localArea;
     FrameScheduler::Schedule pedSchedule, carSchedule;   // cPopulationManager +12 (peds) / +14 (vehicles)
     void updateView();                       // cBaseCam::RecalculateMatrix of the game camera
+    void processNavigationText();            // local zone transition and its misc caption, before physics
     void updateSectors();                    // the held sector and cPlayer::UpdateCriticalArea
     void updatePopulation();                 // cPopulationManager::Update
     void updatePopulationAtFocus();          // one bounded generation pass, selected host/client interest
@@ -241,9 +263,24 @@ public:
     // Explosion::AddExplosion for types 8 and 9: a cExplosionWaterSplashPed. sourceMass: the mass of the physical
     // entity that fell in (scale 4 x mass, at most 3), or -1 for none (scale 2 for type 8, 1 for type 9). Nothing
     // happens while ten splash emitters are alive.
-    void addWaterSplash(const int32_t pos[3], int type, const int32_t velocity[3], int32_t sourceMass);
-    // Explosion::AddExplosion for type 10: a cExplosionWaterExplosion, made when a grenade sinks (cGrenade::Destroy)
+    // projectileOwner: the splash's entity is a projectile (ClassId 0x13..0x21: a grenade 0x1B, a molotov 0x1C)
+    void addWaterSplash(const int32_t pos[3], int type, const int32_t velocity[3], int32_t sourceMass,
+                        bool projectileOwner = false);
+    // Explosion::AddExplosion(source, pos, 10, ...): a cExplosionWaterExplosion (a grenade going off in water)
     void addWaterExplosion(const int32_t pos[3]);
+    // cVehicle::KnockOffDriver(source, dir): the driver warped out at the vehicle and given its type-21 hit
+    void knockOffDriver(Vehicle& car, const int32_t dir[3]);
+    void pullPlayerOutOfCar();           // Gui::cSinkingCarApp::PullPlayerOutOfCar -> cVehicle::RemovePed
+    void processPlayerInVehicle();       // cPlayer::Process: alarming-car crime 0xC + free-roam sinking car trigger
+    bool allowSinkingCarAutoStart = true;   // cPda +0x1745 (PDAImpl::AllowSinkingCarMinigameAutoStart)
+    // cVehicle::SignalPossibleTakeDown: true when the car was taken down (cVehicle::SetTakenDown, cPlayer::OnTakeDown)
+    bool signalPossibleTakeDown(Vehicle& car, bool force);
+    static bool signalTakeDownHook(Vehicle& car, bool force, void* game) {
+        return static_cast<Game*>(game)->signalPossibleTakeDown(car, force);
+    }
+    void onTakeDown(uint32_t vehicleUid = 0);   // cPlayer::OnTakeDown (cMiniHud::OnTakedown + cWantedManager::OnTakeDown)
+    // cSmoke::CreateSmoke(owner, pos, life, colour): a cSmoke of its own (not a vehicle's) at pos
+    void createSmoke(const int32_t pos[3], int16_t life, int8_t colour);
     void enableExplosionRadiusCheck(bool enable) { explosionRadiusCheck_ = enable; } // native script switch; off at Reset
     struct FreeCamera { bool on = false; WorldCamera cam; } freeCam;   // mods: replaces the game camera
     // cutscenes (cutscene.cpp): the playing sequence (cSequenceManager), its camera and the comic overlay
@@ -264,11 +301,17 @@ public:
     void renderCutscene(int width, int height);
     void renderMissionHud(int width, int height);
     void gameCamera(int32_t eye[3], uint16_t& yaw, uint16_t& pitch) const;   // the camera updateView builds
+    // What cRadar::GetScreenSpaceFromWorldSpace asks the player's camera for the top-screen blips: the x and y it
+    // measures from (cBaseCam::GetTargetEntity's position, or the camera's own when ShouldTopScreenBlipsUseTarget is
+    // false, as the sniper's is), whether it is cSniperCam and its fov. False for the cameras whose follow entity
+    // (cBaseCam +0x120) the port does not hold.
+    bool topScreenCamera(int32_t reference[2], bool& sniper, int16_t& fov) const;
     bool cutsceneKey(int scancode);      // a tap moves on, Escape skips (the hold to skip)
     // missions (mission.h): the running script, the screen fade, its objective line and radar blips
     std::unique_ptr<Mission> mission;
     bool startMission(const std::string& name);   // false: no such mission
-    ScreenFade screenFade;
+    ScreenFade screenFade, secondaryFade; // player +114C/+1168; the Android game renders the first state
+    GlobalFader globalFader;
     // cCamera's widescreen bars (+0xD the way they are going, +0x10 how far): cCamera::SetWideScreeneffect from
     // CameraImpl::StartCutscene (bars on when asked) and EndCutscene (off); cCamera::Update moves them a tenth a
     // frame, and cCamera::DrawWideScreenBars draws them while they are out at all, black at that alpha
@@ -287,7 +330,10 @@ public:
     HudText::Hud hudText;                // HUDText: g_ObjectiveText and g_HelpText in g_DynamicHud
     ContextHelp contextHelp;             // gpContextHelp: the help box's owner
     SaveGame saveGame;                   // cSaveGameMgr / SaveGameImpl
+    GpsRoute gps;                        // cGPS (gRadar + 0xA0): the route on the radar
     Safehouses safehouses;               // cSafehouseManager and its handler (the save at the safehouse)
+    ScriptSwaps scriptSwaps;             // cScriptSwapManager
+    ActStructure actStructure;           // gpActStructure: the wanted cap and the defaults between missions
     // SaveGameImpl::HelpDisplayed(id[, set]): the bit for each help shown once a game (the save's script section)
     bool helpDisplayed(int id) const { return saveGame.helpDisplayed(id); }
     void setHelpDisplayed(int id, bool shown = true) { saveGame.setHelpDisplayed(id, shown); }
@@ -297,9 +343,22 @@ public:
     // HUDText::DisplayWinLose ("MISSION PASSED" / "MISSION FAILED") as the mission's end shows it
     void showWinLose(const std::u16string& text, int frames);
     SinkingCar sinkingCar;               // the sinking-car minigame (cSinkingCarApp), over everything while it runs
+    TouchScreen touchScreen;             // gTouchScreen: the left mouse button is its pointer 1
+    bool touchPointerDown = false;       // (the pointer's button as UpdateTouch saw it last frame)
     // cGenericPlayerMiniGameTask for the sinking car: the app with the game's sound, fade and splash; drowned, the
     // player dies (cSinkingCarApp::Process state 5). done(escaped) runs after SetFinished.
     bool startSinkingCar(int style, std::function<void(bool escaped)> done = nullptr);
+    // the dumpster search (dumpsterapp.h): cDumpsterManager::LaunchDumpster's ScriptPlayer::SetDumpsterStart gives the
+    // player the minigame task that runs the app (startDumpster); each frame the app on the PDA (processDumpsterApp).
+    // dumpsterSprites: SS_Dumpster.bin (read from the WAD the first time it is needed).
+    DumpsterApp dumpsterApp;
+    std::vector<SpriteDef> dumpsterSprites;
+    void initDumpsters();                                 // the manager's and the GUI's hooks (init)
+    void startDumpster(bool randomStuff, int16_t heading);
+    void processDumpsterApp();
+    // the running PDA app on the window layer: its container (cPda's input goes to it) and ortho mode (cPdaApp +0x128)
+    Gui::ContainerWnd* pdaWindow();
+    int pdaOrtho() const;
     // hotwiring (hotwiring.h): the app while the player sits in a car that needs it (cPlayerInVehicleHotwire);
     // cHotWire's record: the vehicle types learnt and the successes a class (at most 15); a mission's
     // ScriptPlayer::WhenSucceedsHotwire / WhenFailsHotwire (onHotwire) and SuppressHotwireTimelimit
@@ -369,6 +428,9 @@ public:
     void removeScriptProp(int id);
     void renderScriptProps();
     bool uiPaused = false;               // a full-screen app (the radio) has paused the game
+    // A panel of the game that is used with the pointer is up: the pause screen, the radio, the weapon wheel, the
+    // developer menu, the hotwiring and sinking-car minigames. A mod's mouse look gives the cursor back for it.
+    bool cursorNeeded() const;
     // The original HUD pause screen, opened by the PC binding Esc / controller Start.
     bool pauseOpen = false;
     PauseScreen pauseScreen;
@@ -427,6 +489,8 @@ private:
     void processVehicleReactions();      // the occupants' reactions to collision damage (Vehicle::hitBy)
     void affectExplosion(const Explosion& explosion);
     void affectBlast(const struct ExplosionBlast& blast);   // cBaseExplosion::AffectEntities
+    // cBaseExplosion::DazeEntities: the people within reach (a squared distance, Q12) take a daze of up to `strength`
+    void dazeEntities(const int32_t at[3], int32_t radius, int32_t reach, uint32_t strength);
     void processBigExplosion(Explosion& explosion);         // cExplosionBigVehicle::Process
     void processHotDogExplosion(Explosion& explosion);      // cExplosionHotDog::Process
 public:
@@ -437,6 +501,15 @@ public:
 private:
     void processSplashExplosion(Explosion& explosion);      // cExplosionWaterSplashPed::Process
     void processWaterExplosion(Explosion& explosion);       // cExplosionWaterExplosion::Process
+    struct Smoke {                       // a cSmoke made by CreateSmoke (vehicles keep their own)
+        SmokeEmitter* emitter = nullptr; // +0x98
+        int32_t pos[3];
+        int16_t life;                    // +0xA0 (negative: for ever)
+        int8_t colour;                   // +0xA2 (-1: no puffs)
+        bool dead = false;
+    };
+    std::vector<Smoke> smokes_;
+    void processSmokes();                // cSmoke::Process for each
     unsigned explosionParticleCount(const int32_t pos[3]) const;
     void finishShortFrame();             // the effects, sound and plugin updates of a frame that ends early
     void processTimeCycle();

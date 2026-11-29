@@ -43,6 +43,7 @@ void WorldCamera::lookAt(const float target[3]) {
 bool WorldRenderer::init(const std::string& dataDir) {
     ok_ = Assets_Open(dataDir) && map_.init();
     if (ok_) loadFxSprites();
+    if (ok_) swaps_.load();
     GameFs fs;
     std::vector<uint8_t> tc;
     if (fs.open(dataDir) && fs.read("timecycle.dat", tc)) tc_.load(tc);
@@ -330,6 +331,7 @@ void WorldRenderer::renderLights(const WorldCamera& cam) {
             uint64_t d2 = (uint64_t)(dx * dx + dy * dy);
             if (d2 <= 0x9C4000000ull) {   // type-0 lights: big faint glow + light streak when within range
                 int u4 = (int)std::sqrt((double)d2) - (int)((cz - l.z) >> 4);
+                if (freeView) u4 = std::min(u4, 0x800);   // (8 units: about the edge of the overhead picture)
                 int u6 = std::min(std::max(u4, 0), 0x2000);
                 int64_t u7 = u4 < 1 ? 0x800 : (((int64_t)(uint32_t)u4 * 0x800 + 0x800000) >> 12);
                 float s = (float)(((int64_t)cur * u7) >> 10) / 4096.f;
@@ -338,7 +340,15 @@ void WorldRenderer::renderLights(const WorldCamera& cam) {
                 fxSprite(14, lightColour(l.colour, streakAlpha), ps, u6 * 12 / 4096.f, (u6 >> 1) / 4096.f, cam.right, cam.up);
             }
             float pm[3] = {p[0], p[1], p[2] + 0x333 / 4096.f};
-            fxSprite(14, lightColour(l.colour, 0xF6), pm, 1.f, 1.f, cam.right, cam.up);
+            float core = 1.f;
+            uint32_t coreAlpha = 0xF6;
+            if (freeView) {   // a lamp too far to cover a pixel keeps a small point, dimmer the further it is
+                const float ex = pm[0] - cam.eye[0], ey = pm[1] - cam.eye[1], ez = pm[2] - cam.eye[2];
+                const float away = std::sqrt(ex * ex + ey * ey + ez * ez);
+                core = std::max(1.f, away * 0.0018f);
+                coreAlpha = (uint32_t)(0xF6 * std::clamp(1.f - (away - 250.f) / 600.f, 0.3f, 1.f));
+            }
+            fxSprite(14, lightColour(l.colour, coreAlpha), pm, core, core, cam.right, cam.up);
         }
     glEnd();
     glDepthMask(GL_TRUE);
@@ -437,6 +447,7 @@ void WorldRenderer::render(const WorldCamera& cam, int W, int H) {
             for (const WorldDraw& d : b.mesh.draws) {
                 if (d.list != list || !d.count) continue;
                 if (d.anim >= 0 && !(d.mask & b.mesh.anims[d.anim].current)) continue;   // animation frame
+                if (d.swapModel >= 0 && !swaps_.shown((uint16_t)d.swapModel)) continue;   // swapped out
                 if (onlyTex && atoi(onlyTex) != d.texture) continue;
                 if (!bound) {
                     glBindBuffer(GL_ARRAY_BUFFER, b.vbo);
@@ -496,6 +507,7 @@ void WorldRenderer::debugPick(int px, int py, int H) {
         for (size_t i = 0; i < b.mesh.draws.size(); ++i) {
             const WorldDraw& d = b.mesh.draws[i];
             if (d.anim >= 0 && !(d.mask & b.mesh.anims[d.anim].current)) continue;
+            if (d.swapModel >= 0 && !swaps_.shown((uint16_t)d.swapModel)) continue;
             ids.push_back({&b, i});
             size_t id = ids.size();
             glColor3ub((GLubyte)(id & 0xFF), (GLubyte)(id >> 8 & 0xFF), (GLubyte)(id >> 16 & 0xFF));

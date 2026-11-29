@@ -13,6 +13,18 @@
 #include <memory>
 #include "os/os.h"
 #include "skidmarks.h"
+#include "damage.h"
+
+// a bullet (sDamageInfo type `type`) from the player or from nobody, through the damage dispatch
+static void shoot(Game& g, Pedestrians::Ped& p, int damage, int type, bool fromPlayer) {
+    DamageInfo hit = DamageInfo::from(fromPlayer ? DamageInfo::LocalPlayer : DamageInfo::NoSource, 0, (uint32_t)damage, type);
+    hit.dir[1] = 4096;
+    hit.fatalEffect = 2;
+    hit.weaponType = 0x1D;
+    DamageTarget target;
+    target.ped = &p;
+    Damage(g, target, hit);
+}
 
 struct PedsTestAccess {
     static void drop(Game& g, Pedestrians::Ped& p) { g.peds.dropGoodies(g, p); }
@@ -173,7 +185,7 @@ int main() {
     check(api.set_world_ped(&npc), "host police NPC appears on the client");
     const auto npcHandle = g.peds.peds.back().uid;
     const int32_t testDirection[3] = {0, 4096, 0};
-    g.peds.bulletHit(g, *g.peds.find(npcHandle), 20, testDirection, 0, testDirection, 1, false);
+    shoot(g, *g.peds.find(npcHandle), 20, 1, false);
     check(!api.take_puppet_world_damage(npcHandle) && !g.peds.find(npcHandle)->puppet.worldDamage,
           "client NPC replicas never queue host NPC damage");
     npc.position[0] = 3.f;
@@ -280,7 +292,7 @@ int main() {
     const auto distantPlayer = g.peds.spawnPuppet(g, distant, 0, 1, 0, 0);
     const int32_t hitDirection[3] = {0, 4096, 0};
     auto* distantPuppet = g.peds.find(distantPlayer);
-    g.peds.bulletHit(g, *distantPuppet, 20, hitDirection, 0, distant, 1, false);
+    shoot(g, *distantPuppet, 20, 1, false);
     g.peds.meleeHit(g, *distantPuppet, 10, 0, distant, 0, false);
     check(api.take_puppet_world_damage(distantPlayer) == 30 && api.take_puppet_world_damage(distantPlayer) == 0 &&
           api.take_puppet_damage(distantPlayer) == 0, "host NPC hit queue drains exactly once independently of PvP");

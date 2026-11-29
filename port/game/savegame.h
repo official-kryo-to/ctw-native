@@ -7,6 +7,7 @@
 
 class Game;
 struct SaveProgress;   // stats.h: the decoded save sections the Stats app reads
+struct StatsData;
 
 // cSaveGameMgr and SaveGameImpl: the save game. Its data (cSaveGameMgr::mData, sSaveGameData) is 0xDB0 bytes kept
 // as the original lays them out, and a slot is that block as it is, in the documents area as "savegame<slot>"
@@ -31,6 +32,7 @@ public:
     static constexpr int kSlots = 2;
     // cActStructure's missions as InitaliseMissionStructure adds them: KEN_A01 is the 38th (id 0x3B1)
     static constexpr int kKenA01 = 37;
+    static constexpr int kKenA01Id = 0x3B1;   // its id (cMission +0x18)
     enum MissionStatus { kPassed = 3 };   // eMissionStatus
 
     // cSaveGameMgr::Init: the tables from setup (save_tables.bin), and cleared data
@@ -50,13 +52,20 @@ public:
     bool helpDisplayed(int id) const { return id >= 0 && id < kHelpBits && (word(kScript + 0x2C, id) >> (id & 31) & 1); }
     void setHelpDisplayed(int id, bool shown) { if (id >= 0 && id < kHelpBits) setBit(kScript + 0x2C, id, shown); }
     bool safehouseOwned(int i) const { return i >= 0 && (word(kScript + 0x34, i) >> (i & 31) & 1); }
+    // Raw script-bit adapters remain for constructing save data. Gameplay uses the live-stats overloads.
     void setSafehouseOwned(int i, bool owned) { if (i >= 0) setBit(kScript + 0x34, i, owned); }
+    void setSafehouseOwned(int i, bool owned, StatsData& stats);
     int currentSafehouse() const { return (int8_t)data_[kScript + 0x7A1]; }   // (-1: none)
     void setCurrentSafehouse(int i) { data_[kScript + 0x7A1] = (uint8_t)i; }
-    void setMissionPassed(int mission, int status);              // SetMissionPassed
+    void setMissionPassed(int mission, int status);
+    void setMissionPassed(int mission, int status, StatsData& stats);
+    int32_t percentageComplete(const StatsData& stats) const;
+    void checkFor100PercentComplete(StatsData& stats) const;
     bool isMissionPassed(int mission) const;                    // IsMissionPassed: status 3
 
     const uint8_t* data() const { return data_; }
+    uint8_t* codeSection() { return data_ + kCode; }   // cSaveGameMgr::GetCodeSectionOfSaveGame
+    const uint8_t* codeSection() const { return data_ + kCode; }
 
     // The SaveProgress sections the pause-menu / PDA Stats app reads (ambient medals, unique jumps, cameras,
     // safehouses, dealers, items, random encounters, best race times, tattoo score), decoded live from the loaded

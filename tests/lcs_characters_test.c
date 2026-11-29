@@ -35,6 +35,15 @@ static int attached(CtwCharacterModel model, const CtwCharacterPose* pose, float
     drawn_bone=bone;
     return draw(model,pose,scale,clip,phase,loop,0);
 }
+static int rooted_calls;
+static float rooted_anchor[3];
+static int rooted(CtwCharacterModel model, const CtwCharacterPose* pose, float scale,
+                  const char* clip, float phase, int loop) {
+    ++rooted_calls;
+    for (int i=0;i<3;++i) rooted_anchor[i]=pose->attachment_anchor[i];
+    return draw(model,pose,scale,clip,phase,loop,0);
+}
+static int ground_at(const float xyz[3], CtwGround* out) { (void)xyz; out->height=3.f; return 1; }
 int main(void) {
     CtwApi host = {0};
     CtwCharacterPose pose = {0};
@@ -71,8 +80,24 @@ int main(void) {
     pose.upper_animation=0x77;
     check(!render(&pose,0), "unsupported attached animations retain CTW sprites");
     pose.flags|=CTW_CHARACTER_ATTACHMENT_FRAME; pose.upper_animation=0xc;
-    check(render(&pose,0) && !strcmp(drawn_clip,"CAR_getin_LHS") && drawn_bone==-1,
-          "car entry uses the vehicle frame with a floor anchor and preserves clip height");
+    check(!render(&pose,0), "a game without the root-motion draw keeps CTW's sprites at a car door");
+    host.draw_character_model_root_motion=rooted; host.get_ground=ground_at;
+    pose.attachment_anchor[0]=10; pose.attachment_anchor[1]=20; pose.attachment_anchor[2]=7; pose.upper_phase=0;
+    check(render(&pose,0) && !strcmp(drawn_clip,"CAR_getin_LHS") && rooted_calls==1 && !drawn_loop &&
+          rooted_anchor[0]==10 && rooted_anchor[1]==20 && rooted_anchor[2]==3,
+          "getting in starts standing on the ground at the door's standing point, with the clip's own steps");
+    pose.upper_phase=1;
+    check(render(&pose,0) && rooted_anchor[2]==1, "by the end of getting in the body has ducked two units into the car");
+    pose.upper_animation=0xe; pose.upper_phase=0;
+    check(render(&pose,0) && !strcmp(drawn_clip,"CAR_getout_LHS") && rooted_anchor[2]==1,
+          "getting out starts ducked inside the car");
+    pose.upper_phase=1;
+    check(render(&pose,0) && rooted_anchor[2]==3, "and ends standing on the ground");
+    pose.upper_animation=6; pose.upper_phase=.5f; pose.flags|=CTW_CHARACTER_FLIPPED;
+    check(render(&pose,0) && !strcmp(drawn_clip,"CAR_open_RHS") && rooted_anchor[2]==3,
+          "opening the door stands on the ground, on the side the sprite is flipped to");
+    pose.flags&=~(uint32_t)CTW_CHARACTER_FLIPPED; pose.upper_phase=0;
+    host.draw_character_model_root_motion=0; host.get_ground=0;
     pose.flags=CTW_CHARACTER_PLAYER|CTW_CHARACTER_RIDING|CTW_CHARACTER_ATTACHMENT_FRAME; pose.upper_animation=0xa6;
     check(render(&pose,0) && !strcmp(drawn_clip,"BIKEv_Still") && drawn_scale==model_scale &&
           !drawn_ground && drawn_bone==1, "riders anchor their animated pelvis in the native frame");

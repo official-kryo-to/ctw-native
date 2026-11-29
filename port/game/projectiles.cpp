@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "projectiles.h"
+#include "damage.h"
 #include "taser.h"
 #include "fixedmath.h"
 #include "game.h"
@@ -262,9 +263,9 @@ void Projectiles::destroy(Game& g, Projectile& p) {   // the Destroy of each cla
     if (p.dead) return;
     p.dead = true;
     switch (p.kind) {
-        case Grenade:   // cGrenade::Destroy: a sunk grenade bursts as a water explosion (type 10), else a generic blast
-            if (p.inWater) g.addWaterExplosion(p.pos);
-            else g.addWeaponExplosion(p.pos, 0, 4096);
+        case Grenade:   // cGrenade::Destroy: in water (+0x64 bit 1) AddExplosion(this, pos, 10, 0x1000, no velocity)
+            if (!p.inWater) g.addWeaponExplosion(p.pos, 0, 4096);
+            else g.addWaterExplosion(p.pos);
             break;
         case Molotov:   // cMolotov::Destroy
             if (p.inWater) break;
@@ -278,7 +279,7 @@ void Projectiles::destroy(Game& g, Projectile& p) {   // the Destroy of each cla
 }
 
 // OnCollision of each class. entity: -1 statics, >= 0 a vehicle index, -2 a ped
-void Projectiles::onCollision(Game& g, Projectile& p, const int32_t n[3], int entity, bool water) {
+void Projectiles::onCollision(Game& g, Projectile& p, const int32_t n[3], int entity, bool water, uint32_t pedUid) {
     if (p.dead) return;
     auto bounce = [&](int keepNum, int keepShift) {
         const int32_t* v = p.vel;
@@ -290,35 +291,73 @@ void Projectiles::onCollision(Game& g, Projectile& p, const int32_t n[3], int en
             const int32_t s = v[k] - (int32_t)(((int64_t)n[k] * d2) >> 12);
             r[k] = keepShift ? (int32_t)(((int64_t)keepNum * s) >> keepShift) : s >> 1;
         }
+        // (cGrenade::OnCollision's bounce sound: AddSoundEvent(0x6B, 100, id, 0x190, 0xFFFFFFFF, 1) from 0x9000)
         if ((int)(uint32_t)std::sqrt((double)(uint64_t)((int64_t)r[0] * r[0] + (int64_t)r[1] * r[1] + (int64_t)r[2] * r[2])) >= 36864)
             TheSound().objectEvent(p.id, p.pos, 107, 100, 400);
         std::copy(r, r + 3, p.vel);
     };
     switch (p.kind) {
         case Grenade:
-            if (water) {   // the grenade's first water contact throws up a type-9 splash, then it sinks and dampens
-                if (!p.inWater) g.addWaterSplash(p.pos, 9, p.vel, -1);
+            // cGrenade::OnCollision with water (the record's surface 2): nothing once in water (+0x64 bit 1); else
+            // AddExplosion(this, pos, 9, 0x1000, no velocity), cEntity::SetInWater(true) (vtable +0x190; its
+            // cEntity::OnEnteringWater is empty and a projectile has no listener) and the velocity >> 5
+            // Not ported: cTrailManager::ReleaseTrail(+0x113) (the port's grenades have no trail) and
+            // cSimpleMover::SetCollidable(false) (vtable +0x180, +0x64 bit 3: nothing in the port reads it for a projectile)
+            if (water) {
+                if (p.inWater) return;
+                const int32_t still[3] = {0, 0, 0};
+                g.addWaterSplash(p.pos, 9, still, -1, true);
                 p.inWater = true;
                 for (int k = 0; k < 3; ++k) p.vel[k] >>= 5;
                 return;
             }
+            // Not ported: cGrenade::OnCollision's vehicle classes: ClassId 0x2D..0x34 less than 0x666 apart in z lets
+            // the grenade through, 0x29..0x2B destroys it (vtable +0x48, Destroy(false, false)); the port bounces off
+            // every vehicle
             bounce(0, 0);
             return;
         case FlashBang:
             bounce(3277, 12);
             return;
         case Molotov:
-            if (water) { p.inWater = true; p.lifetime = 0; return; }
-            if (entity >= 0) p.hitCar = true;   // cVehicle::AttachFire (the fire is not ported)
+            // cMolotov::OnCollision with water: cSimpleMover::OnCollision (empty), then as the grenade's once, and the
+            // timer +0x110 to 0 (not when it was in water already)
+            if (water) {
+                if (p.inWater) return;
+                const int32_t still[3] = {0, 0, 0};
+                g.addWaterSplash(p.pos, 9, still, -1, true);
+                p.inWater = true;
+                p.lifetime = 0;
+                return;
+            }
+            // a vehicle: cMolotov::OnCollision's AttachFire(true, 0x12C) and AttachFire(false, 0x12C)
+            if (entity >= 0) {
+                p.hitCar = true;
+                g.fires.attachVehicle(g, g.cars[entity], true, 300);
+                g.fires.attachVehicle(g, g.cars[entity], false, 300);
+            }
             p.vel[0] = p.vel[1] = p.vel[2] = 0;
             p.lifetime = 0;
             return;
         case Mine:
             destroy(g, p);
             return;
-        case Rocket:   // the direct hit's damage (sDamageInfo type 10) is not ported: the explosion follows
+        case Rocket: {   // cRocket::OnCollision: the direct hit's sDamageInfo (the launcher's damage, the rocket's velocity as
+                         // the direction, type 10, effects 2 and 2, weapon 17), then the explosion
+            DamageTarget target;
+            if (entity >= 0) target.car = &g.cars[entity];
+            else if (entity == -2) target.ped = g.peds.find(pedUid);
+            if (target.car || target.ped) {
+                DamageInfo hit = DamageInfo::from(DamageInfo::LocalPlayer, 0, (uint32_t)Weapons_Info(17).damage, 10);
+                for (int k = 0; k < 3; ++k) hit.dir[k] = p.vel[k];
+                hit.effect = hit.fatalEffect = 2;
+                hit.weaponType = 17;
+                Damage(g, target, hit);
+            }
+            // Not ported: cRocket::OnCollision's move of the rocket back along its velocity by the penetration depth
             destroy(g, p);
             return;
+        }
         case Tazer:    // cTazerCartridge::OnCollision: anything but a ped pulls the dart back
             tazerRetract(g, p);
             return;
@@ -413,7 +452,7 @@ void Projectiles::process(Game& g) {
                     break;
                 }
                 const int32_t up[3] = {0, 0, 0x1000};
-                onCollision(g, p, up, -2, false);
+                onCollision(g, p, up, -2, false, ped.uid);
                 break;
             }
         }

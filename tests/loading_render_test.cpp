@@ -169,10 +169,10 @@ struct LoadingScreenTestAccess {
         loading.shutdown();
         // Cancel between radio probes after one station has been built. Its
         // shutdown must neither save that partial list nor leak its textures.
-        std::vector<uint8_t> radioTable(8 + 8 + 10 + 2 * sizeof(RadioTables::Station) + 40);
-        std::memcpy(radioTable.data(), "CTWRAD2", 8);
+        std::vector<uint8_t> radioTable(8 + 8 + 10 + 2 * sizeof(RadioTables::Station) + 40 + (33 + 11) * 4);
+        std::memcpy(radioTable.data(), "CTWRAD3", 8);
         put(radioTable, 8, 2); put(radioTable, 12, 1);
-        std::memcpy(radioTable.data() + radioTable.size() - 40, "missing.mp3", 12);
+        std::memcpy(radioTable.data() + radioTable.size() - (33 + 11) * 4 - 40, "missing.mp3", 12);
         write(dir / "radio_tables.bin", radioTable);
         put(toc, 0, Wad::hashName("SS_Radio.bin"));
         write(dir / "rom.toc", toc); write(dir / "ss_radio.png", png(256, 256, 255, 0, 0));

@@ -4,6 +4,7 @@
 #include "game.h"
 #include "pdamap.h"
 #include "pdacontacts.h"
+#include "damage.h"
 #include "loadingscreen.h"
 #include "intro.h"
 #include "weaponhud.h"
@@ -13,11 +14,13 @@
 #include "fixedmath.h"
 #include "sound.h"
 #include "skidmarks.h"
+#include "lightning.h"
 #include "plugins.h"
 #include "os/os.h"
 #include "audio/audio.h"
 #include "padinput.h"
 #include "os/pak.h"
+#include "os/gamefs.h"
 #include "gfx/assets.h"
 #include <SDL.h>
 #include <glad/gl.h>
@@ -43,11 +46,25 @@ bool Game::init(const std::string& data, const std::string& mods) {
     };
     if (!loadingFrame()) return false;   // show and swap before the expensive game initialization
     RandInit(0); // Android cGame::Init seeds all four gameplay random streams with zero.
+    gEventManager().init();   // cEventManager::Init (the queued events and the delayed ones are dropped)
     explosionRadiusCheck_ = false; // Explosion::Reset clears the script-controlled duplicate check.
     dataDir = data;
     modsDir = mods;
     if (!LoadGameplayTables(dataDir)) {
         fprintf(stderr, "gameplay_tables.bin missing or invalid: run scripts/setup_game.py\n");
+        return false;
+    }
+    if (!LoadChainsawTables(dataDir)) {
+        fprintf(stderr, "chainsaw_tables.bin missing or invalid: run scripts/setup_game.py\n");
+        return false;
+    }
+    if (!LoadDumpsterTables(dataDir)) {
+        fprintf(stderr, "dumpster_tables.bin missing or invalid: run scripts/setup_game.py\n");
+        return false;
+    }
+    initDumpsters();
+    if (!LoadVehicleTables(dataDir)) {
+        fprintf(stderr, "vehicle_tables.bin missing or invalid: run scripts/setup_game.py\n");
         return false;
     }
     if (!loadingFrame()) return false;
@@ -57,6 +74,11 @@ bool Game::init(const std::string& data, const std::string& mods) {
     Hud_Init(dataDir);
     if (!GameText::Fonts().load(dataDir)) fprintf(stderr, "game fonts or font_tables.bin missing: no HUD text\n");
     if (!saveGame.init(dataDir)) fprintf(stderr, "save_tables.bin missing or invalid: run scripts/setup_game.py\n");
+    if (!scriptSwaps.tables.load(dataDir)) fprintf(stderr, "interior_tables.bin missing or invalid: run scripts/setup_game.py\n");
+    scriptSwaps.init(*this);   // CScriptMain::Setup: cScriptSwapManager::Init
+    if (!safehouses.load(dataDir)) fprintf(stderr, "safehouse_tables.bin missing or invalid: other safehouses unavailable\n");
+    if (!Gps::LoadTables(dataDir)) fprintf(stderr, "gps_tables.bin missing or invalid: run scripts/setup_game.py\n");
+    Gps::GenerateWorldPolyVerts();   // cRadar::StartupFromPDA -> cGPS::Init
     if (!comic.load(dataDir)) fprintf(stderr, "sequence image tables missing: no comic cutscenes\n");
     if (!pauseScreen.init(dataDir)) fprintf(stderr, "SS_Hud missing: pause-screen artwork unavailable\n");
     if (!gameplayHud.init(dataDir)) fprintf(stderr, "radar map / SS_AlwaysLoaded missing: no radar HUD\n");
@@ -117,19 +139,26 @@ bool Game::init(const std::string& data, const std::string& mods) {
         fprintf(stderr, "shard_tables.bin missing or invalid: death fades to black (run scripts/setup_game.py)\n");
     if (!wanted.init(dataDir))
         fprintf(stderr, "wanted_tables.bin missing or invalid: no wanted level (run scripts/setup_game.py)\n");
+    wanted.setTakedownListener(&gameplayHud.takedownHud());
+    gameplayHud.takedownHud().reset();
     if (!markers.load(dataDir)) fprintf(stderr, "marker_tables.bin missing or invalid: markers are white (run scripts/setup_game.py)\n");
     if (!garages.load(dataDir)) fprintf(stderr, "garages.dat missing: no garages\n");
+    if (!scriptGarages.load(dataDir,garages) || !safehouses.initializeGarageLocks(*this))
+        fprintf(stderr, "script garage definitions unavailable: safehouse garage operations stop at that boundary\n");
     if (!weather.init(dataDir))
         fprintf(stderr, "weather_tables.bin missing or invalid: the weather does not change (run scripts/setup_game.py)\n");
     weather.reset(*this, 0);
     weather.rain = TheParticles().add<RainEmitter>(player.pos);
     blood = TheParticles().add<BloodEmitter>(player.pos);   // cGeneralParticleController::Init
     sparks = TheParticles().add<SparksEmitter>(player.pos);
+    shrapnel = TheParticles().add<ShrapnelEmitter>(player.pos, 0x14, false);   // texture 0x1A
     steamClouds = TheParticles().add<SteamEmitter>(player.pos, false);
     skidSmoke = TheParticles().add<SkidSmokeEmitter>(player.pos);
     LoadVehicleInfos(vehicleInfos);   // parked cars come from the map's car generators (cargens.cpp)
+    if (!LoadVehiclePalettes(vehiclePalettes)) fprintf(stderr, "vehicle palettes missing: shrapnel is magenta\n");
     carGens.reset();
     pickups.reset();
+    dumpsters.reset();   // (cDumpsterManager's constructor; cGame::Shutdown's Reset)
     money = 0;
     // cPlayer::cPlayer: cPopulationManager's schedules (peds 64, vehicles 32), then cLocalAreaKnowledge's (16)
     scheduler.reset();
@@ -220,15 +249,15 @@ void Game::renderProps(const WorldCamera& cam, bool draw) {   // cDynamicPropMan
                 if (!draw) { props.lights(p, world.propLights); continue; }
                 const int32_t at[3] = {p.x, p.y, p.z};
                 const int garage = garages.doorOf(p);
-                if (garage >= 0) {   // a garage's door is where cGarage::Process puts it
-                    Collision::Prop door = p;
-                    door.z = garages.doorZ(garage);
-                    if (canSee(at, props.radius(p.prop))) props.draw(door);
+                if (garage >= 0 && garages.controls(garage,p)) { // the linked door uses Process's pre-step position
+                    if (canSee(at, props.radius(p.prop))) garages.draw(*this,garage);
                 } else if (canSee(at, props.radius(p.prop))) props.draw(p);
             }
         }
     if (draw) {
         propDynamics.render(*this);
+        scriptSwaps.render(*this);
+        safehouses.render(*this);
         glDisable(GL_LIGHTING);
         glDisable(GL_BLEND);
         glDisable(GL_ALPHA_TEST);
@@ -290,28 +319,24 @@ void Game::updateWorldObjects() {   // once per game frame, after the vehicles m
     traces.update();
     pickups.update(*this);
     fires.process(*this);
+    smokes.process(frame);
     if (blood) {   // the general particle controller follows the player, like the rain
         int32_t at[3];
         focus(at);
         blood->setPos(at);
         if (sparks) sparks->setPos(at);
+        if (shrapnel) shrapnel->setPos(at);
         if (steamClouds) steamClouds->setPos(at);
         if (skidSmoke) skidSmoke->setPos(at);
     }
     updateCityEmitters();
     for (auto& kv : fountains)
         for (auto& f : kv.second) f->process(*this);
+    fireTruckCannon.step();
     propDynamics.update(*this);
-    for (auto& d : doors) d->process();   // cDynDoorProp::Process
-    for (int i = 0; i < garages.count(); ++i) {   // cGarage::Process: a moving door sounds (event 0x58) where it is
-        const Garages::State st = garages.state(i);
-        Collision::Prop door;
-        if ((st == Garages::kOpening || st == Garages::kClosing) && garageDoor(i, door)) {
-            const int32_t at[3] = {door.x, door.y, garages.doorZ(i)};
-            TheSound().objectEvent(0x47000000u | (uint32_t)i, at, 0x58, 0x7F, 0x5DC);
-        }
-    }
-    garages.process();
+    processSmokes();
+    for (auto& d : doors) d->process();   // script-door animation; generic prop lifecycle: see doors-port.md
+    garages.process(*this);
 }
 
 void Game::addBlood(const int32_t pos[3], int count) {
@@ -322,6 +347,18 @@ void Game::addBlood(const int32_t pos[3], int count) {
 void Game::addSpark(const int32_t pos[3], const int16_t dir[3], uint8_t life, bool useAngle, int16_t angle, bool jitter,
                     uint16_t colour, uint16_t colourRand, int16_t scale) {
     if (sparks) sparks->addParticle(pos, dir, life, useAngle, angle, jitter, colour, colourRand, scale);
+}
+
+void Game::addVehicleShrapnel(const int32_t pos[3], const int16_t dir[3], uint16_t colour) {
+    if (shrapnel) shrapnel->addParticle(pos, dir, colour, 0x14, 0);
+}
+
+uint16_t Game::shrapnelColour(const Vehicle& car) const {
+    // cVehicleInfoManager::PaletteInMainRam(palette): the table + 32 bytes a palette; its colour 6 at +0xC. (The game
+    // always has the table; a palette past its end reads nothing here.)
+    const size_t at = (size_t)(uint32_t)car.palette * 32 + 0xC;
+    if (vehiclePalettes.empty() || at + 2 > vehiclePalettes.size()) return 0x7C1F;
+    return (uint16_t)(vehiclePalettes[at] | vehiclePalettes[at + 1] << 8);
 }
 
 void Game::addSkidSmoke(const int32_t pos[3], const int16_t velocity[3], bool dark) {
@@ -425,7 +462,11 @@ void Game::updateView() {   // the game camera (not a mod's free camera), as cBa
         yaw = seqCamera.yaw;
         pitch = seqCamera.pitch;
     } else gameCamera(eye, yaw, pitch);   // (cSniperCam's pitch is 0xC000)
-    const int16_t fov = !seqCamera.active && !player.dead && !arrested_ && minigameCam.active() ? minigameCam.fov() : 0x1555;
+    int16_t fov = 0x1555;
+    if (!seqCamera.active && !player.dead && !arrested_) {
+        if (minigameCam.active()) fov = minigameCam.fov();
+        else if (playerCar < 0 && scope.active) fov = scope.fov;
+    }
     view.set(eye, yaw, pitch, (int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight(), fov);
     ExplosionTwirls::setViewAxis(view.m[6], view.m[7]);
 }
@@ -648,6 +689,7 @@ void Game::startEnter(int target) {   // FindSuitableVehicles (within 10 units) 
     for (int i = 0; i < (int)cars.size(); ++i) {
         if (target >= 0 && i != target) continue;
         if (cars[i].dead()) continue;
+        if (cars[i].doorsLocked) continue;   // cVehicle::CheckSeatValidity: cSeats +0x23
         if (cars[i].seatUser[0] >= 0) {   // (another player's vehicle in a multiplayer game cannot be taken)
             const Pedestrians::Ped* driver = peds.find((uint32_t)cars[i].seatUser[0]);
             if (driver && driver->puppet.on && !driver->puppet.world) {
@@ -971,12 +1013,38 @@ void Game::processVehicleReactions() {
 }
 
 void Game::processKnockOffs() {
-    for (int i = 0; i < (int)cars.size(); ++i) {
-        Vehicle& car = cars[i];
+    for (Vehicle& car : cars) {
         if (!car.knockOff.pending) continue;
         car.knockOff.pending = false;
         const int32_t dir[3] = {car.knockOff.dir[0], car.knockOff.dir[1], car.knockOff.dir[2]};
-        if (i != playerCar) { peds.knockOffDriver(*this, car, dir); continue; }
+        knockOffDriver(car, dir);
+    }
+}
+
+// cVehicle::SignalPossibleTakeDown(force): only a stamped car (+0x9A0) not yet taken down, and unless forced only one
+// on screen (+0x77 bit 1: the port's screenTimer) that the player's camera sees whole (cBaseCam::CanSeeAll(position,
+// +0x68) & 2), with the player wanted (cPlayer::WantedLevel: the car is not IsFakedForPursuitPurposes, +0x9A4, which
+// only scripts set). (Boats, ClassId 0x29..0x2B, and a tank without +0x64 bit 1 never are: the port has neither.)
+bool Game::signalPossibleTakeDown(Vehicle& car, bool force) {
+    const bool unseen = !force && (car.screenTimer != 0xFF || !(view.canSeeAll(car.pos, car.boundRadius()) & 2));
+    if (car.takenDown || !car.takeDownTimer || unseen) return false;
+    if (!wanted.level()) return false;
+    car.setTakenDown(true);
+    onTakeDown(car.uid);
+    return true;
+}
+
+// cPlayer::OnTakeDown: cMiniHud::OnTakedown(car) before cWantedManager::OnTakeDown (the car is not
+// IsFakedForPursuitPurposes: see above)
+// Not ported: +0x123C = gGameFrameCounter (nothing the port has reads it), the script processes' takedown events
+void Game::onTakeDown(uint32_t vehicleUid) {
+    gameplayHud.onTakedown(vehicleUid);
+    wanted.onTakeDown();
+}
+
+void Game::knockOffDriver(Vehicle& car, const int32_t dir[3]) {   // cVehicle::KnockOffDriver
+    {
+        if (playerCar < 0 || &car != &cars[playerCar]) { peds.knockOffDriver(*this, car, dir); return; }
         // cSeats::HelperWarpOutOf: the player leaves the seat at once, at the vehicle's position
         for (int& occupant : car.seatUser) if (occupant == -2) occupant = -1;
         player.hidden = player.attached = false;
@@ -990,10 +1058,15 @@ void Game::processKnockOffs() {
         camera.reset(player.pos, player.heading());
         camera.inherit(previousView, viewYaw, viewPitch, blocked);
         radio.update(*this);
-        // cPed::Damage type 21: the fall grunt, one point, state 6 and one drop of blood
-        TheSound().playerEvent(0x82, 0x7F, 200);
-        player.knockedOff(dir);
-        addBlood(player.pos, 1);
+        // cVehicle::KnockOffDriver's damage: type 21, one point, effects 1 and 1, weapon 0x1D (the fall grunt, state 6
+        // and a drop of blood follow in cPed::Damage). Not ported: the aggressor that caused the knock-off as the source.
+        DamageInfo fall = DamageInfo::from(DamageInfo::NoSource, 0, 1, 21);
+        for (int k = 0; k < 3; ++k) fall.dir[k] = dir[k];
+        fall.effect = fall.fatalEffect = 1;
+        fall.weaponType = 0x1D;
+        DamageTarget target;
+        target.player = true;
+        Damage(*this, target, fall);
         if (player.dead) {
             leaveFootView(deathEye_, deathYaw_, deathPitch_);
             deathFrames_ = 0; deathCameraSettled_ = false;
@@ -1001,30 +1074,107 @@ void Game::processKnockOffs() {
     }
 }
 
+void Game::pullPlayerOutOfCar() {   // Gui::cSinkingCarApp::PullPlayerOutOfCar -> cVehicle::RemovePed(player, false, false)
+    if (playerCar < 0 || playerCar >= (int)cars.size()) return;
+    Vehicle& car = cars[playerCar];
+    for (int& occupant : car.seatUser) if (occupant == -2) occupant = -1;
+    player.hidden = player.attached = false;
+    std::copy(car.pos, car.pos + 3, player.pos);
+    player.vel[0] = player.vel[1] = player.vel[2] = 0;
+    player.placeOnGround(&collision);
+    Plugins_EmitEvent(CTW_EVENT_PLAYER_EXITED_VEHICLE, car.uid, car.infoId);
+    playerCar = -1; task = CarTask{}; enterPressed = false;
+    int32_t previousView[3]; uint16_t viewYaw, viewPitch; uint32_t blocked;
+    leaveCarView(previousView, viewYaw, viewPitch, blocked);
+    camera.reset(player.pos, player.heading());
+    camera.inherit(previousView, viewYaw, viewPitch, blocked);
+    radio.update(*this);
+}
+
+// cPlayer::Process (in-vehicle tail):
+// 1. Driving a vehicle whose alarm is sounding (+0x96C != 0) with 0 wanted level while a cop sees the player
+//    registers crime 0xC every 8 frames ((gGameFrameCounter & 7) == 0).
+// 2. When the vehicle is in water (+0x64 bit 1, not a boat) and AllowSinkingCarMinigameAutoStart (+0x1745) is on
+//    and the player is not exiting/rolling out or already in a minigame: if sinkingStyle == 4 (info +0x8E & 0xE000
+//    == 0x8000), or open-top (cVehicle::IsOpenTop), or another PDA app is open, KnockOffDriver along (-fwd.x, -fwd.y,
+//    0); otherwise auto-start Gui::cSinkingCarApp (app 0x55) for the vehicle's sinking style.
+void Game::processPlayerInVehicle() {
+    if (playerCar < 0 || playerCar >= (int)cars.size() || !player.hidden || player.dead) return;
+    Vehicle& me = cars[playerCar];
+    if (me.alarmTimer != 0 && wanted.level() == 0 && wanted.copInView(frame) && ((frame & 7u) == 0))
+        wanted.registerCrime(0xC, frame);
+    // Pay 'n' Spray (GarageHandler::DoneRespray): driving a valid car slowly into an unlocked type-2 garage resprays it
+    if (scriptGarages.ready()) {
+        const int gIdx = scriptGarages.closest(me.pos, true, false, 2, 0x24);
+        if (gIdx < 0) {
+            lastResprayGarage_ = -1;
+        } else if (gIdx != lastResprayGarage_ && me.speed() < (5 << 12)) {
+            if (resprayPlayerCar(200)) lastResprayGarage_ = gIdx;
+        }
+    }
+    if (!me.inWater || !allowSinkingCarAutoStart || sinkingCar.active() || task.op != CarTask::None) return;
+    const int style = me.sinkingStyle();
+    const bool otherPdaApp = hotwiring.active() || dumpsterApp.active() || radio.appOpen();
+    if (style == 4 || me.openTop() || otherPdaApp) {
+        const int32_t dir[3] = {-me.fwd[0], -me.fwd[1], 0};
+        knockOffDriver(me, dir);
+        return;
+    }
+    startSinkingCar(style, [this](bool escaped) {
+        hudText.clearHelp();
+        if (escaped) pullPlayerOutOfCar();
+        restoreCam();
+    });
+}
+
+// GarageHandler::DoneRespray + cVehicle::Respray: valid car + enough money -> repair, cycle palette 0..24,
+// sound event 0x66, +3h clock, clear wanted level, charge $200 and record spentOnPayNSpray.
+bool Game::resprayPlayerCar(int cost) {
+    if (playerCar < 0 || playerCar >= (int)cars.size()) return false;
+    Vehicle& me = cars[playerCar];
+    if (me.dead() || !Vehicle::isValidResprayCar(me.infoId) || money < cost) return false;
+    me.respray();
+    TheSound().respray(me);
+    money -= cost;
+    stats.addSpentOnPayNSpray((uint32_t)cost);
+    TimeCycle& tc = world.timeCycle();
+    const uint32_t oldTime = tc.time();
+    tc.setTime(oldTime + (3u << 12));
+    tc.evaluate();
+    if ((int32_t)tc.time() < (int32_t)oldTime) {
+        tc.day = tc.day + 1 == 7 ? 0 : tc.day + 1;
+        stats.incDaysPassedInGame();
+    }
+    wanted.scriptSetLevel(0, false, false, true);
+    return true;
+}
+
 void Game::processVehicleDeaths() {
     for (Vehicle& car : cars) {
         if (!car.justDied) continue;
         car.justDied = false;
         if (multiplayerWorld.client()) continue; // host health/destruction and explosion event own the outcome
-        car.explosionDebris(carModel(car.infoId));
+        if (!car.diedInWater) car.explosionDebris(carModel(car.infoId));
         peds.releaseOccupants(*this,car,true);
         Plugins_EmitEvent(CTW_EVENT_VEHICLE_DESTROYED, car.uid, car.infoId);
-        // cVehicle::Damage: vehicles 7, 15 and 53 blow up as a type-6 cExplosionBigVehicle, the rest as an
-        // ordinary type-4 generic explosion
-        bool queued;
-        if (car.infoId == 7 || car.infoId == 15 || car.infoId == 53) {
-            const int32_t still[3] = {0, 0, 0};
-            queued = addBigExplosion(car.pos, 6, 0x1000, still);
-        } else {
-            Explosion explosion{{car.pos[0],car.pos[1],car.pos[2]},3};
-            queued = queueExplosion(explosion);
-            if (queued) shakeNearExplosion(car.pos);
+        // cVehicle::Damage: type 14 (drowning in water) skips CreateDebris and AddExplosion. Otherwise vehicles 7, 15
+        // and 53 blow up as a type-6 cExplosionBigVehicle, the rest as an ordinary type-4 generic explosion.
+        if (!car.diedInWater) {
+            bool queued;
+            if (car.infoId == 7 || car.infoId == 15 || car.infoId == 53) {
+                const int32_t still[3] = {0, 0, 0};
+                queued = addBigExplosion(car.pos, 6, 0x1000, still);
+            } else {
+                Explosion explosion{{car.pos[0],car.pos[1],car.pos[2]},3};
+                queued = queueExplosion(explosion);
+                if (queued) shakeNearExplosion(car.pos);
+            }
+            // the culprit is the car's LastDamagedBy: when that is the player, AddExplosion registers the explosion as
+            // a crime (RegisterExplosionAsCrime for the generic blast, RegisterCrime(11) for the big one). A car he
+            // drives counts as him.
+            if (queued && (car.lastDamagedBy == kPlayerOnFoot || (playerCar >= 0 && car.lastDamagedBy == cars[playerCar].uid)))
+                wanted.registerCrime(WantedManager::Explosion, frame);
         }
-        // the culprit is the car's LastDamagedBy: when that is the player, AddExplosion registers the explosion as
-        // a crime (RegisterExplosionAsCrime for the generic blast, RegisterCrime(11) for the big one). A car he
-        // drives counts as him.
-        if (queued && (car.lastDamagedBy == kPlayerOnFoot || (playerCar >= 0 && car.lastDamagedBy == cars[playerCar].uid)))
-            wanted.registerCrime(WantedManager::Explosion, frame);
         if (playerCar >= 0 && &car == &cars[playerCar]) killInVehicle(car);
     }
     // Blast callbacks can smash explosive props and append to this queue. Copy the firing entry and defer
@@ -1058,9 +1208,11 @@ void Game::processVehicleDeaths() {
         else TheSound().explosion(*this, explosion.pos);
         TheParticles().add<ExplosionFlash>(explosion.pos,explosion.type,explosion.scale);
         if (explosion.type == 2) fires.molotov(*this, explosion.pos, true);   // the player threw it
-        if (explosion.type == 2) continue;   // cExplosionMolotov's blast is its next Process (above)
-        affectExplosion(explosion);   // cExplosionFlashBang::Process state 0 dazes the player (type 5); else the blast
-        if (explosion.type == 5) continue;   // the flash bang adds no debris or cloud, only the flash above
+        // cExplosionFlashBang::Process, state 0: DazeEntities(30 units, 900 squared, 250) after the flash
+        if (explosion.type == 5) dazeEntities(explosion.pos, 0x1E000, 0x384000, 0xFA);
+        // cExplosionMolotov's blast is the next Process (above)
+        if (explosion.type == 2 || explosion.type == 5) continue;
+        affectExplosion(explosion);
         if (explosion.type == 4) ExplosionDebris::create(explosion.pos, 4);
         TheParticles().add<ExplosionCloud>(explosion.pos,explosion.type,1,explosion.scale,0,0,explosionParticleCount(explosion.pos));
     }
@@ -1078,6 +1230,7 @@ bool Game::addBigExplosion(const int32_t at[3], int type, int16_t scale, const i
                (int64_t)velocity[2] * velocity[2] > 0x28000;
     // AddExplosion's duplicate check only applies to stationary explosions
     if (e.moving) {
+        if ((int)explosions_.size() >= GamePool_Count(GamePool::Explosion)) return false;   // the Explosion pool
         multiplayerWorld.captureExplosion(type, at, scale / 4096.f, velocity);
         explosions_.push_back(e); stats.incExplosions(); return true;
     }
@@ -1116,7 +1269,8 @@ void Game::processBigExplosion(Explosion& e) {   // cExplosionBigVehicle::Proces
     e.counter = 0;
 }
 
-void Game::addWaterSplash(const int32_t at[3], int type, const int32_t velocity[3], int32_t sourceMass) {
+void Game::addWaterSplash(const int32_t at[3], int type, const int32_t velocity[3], int32_t sourceMass,
+                          bool projectileOwner) {
     if (WaterSplashEmitter::aliveCount() > 9) return;   // sNumWaterSplashExplosions
     Explosion e{{at[0],at[1],at[2]},0,type,false,0x1000};
     // the splash's direction: the faller's velocity, a quarter of it (and upwards) once normalised when it is fast
@@ -1131,28 +1285,15 @@ void Game::addWaterSplash(const int32_t at[3], int type, const int32_t velocity[
         }
         d[0] = v[0]; d[1] = v[1]; d[2] = z >> 1;
         e.scale = (int16_t)std::min(sourceMass * 4, 0x3000);
+    } else if (projectileOwner) {
+        // cExplosionWaterSplashPed's constructor: an owner (cExplosionWaterSplashPed::Owner, the source) of ClassId 0x13..0x21 that is
+        // not a vehicle (0x22..0x34) splashes at 0x800; its velocity, zero from the projectiles, leaves the direction 0
+        // (a vehicle splashes at 4 x its mass up to 0x3000, any other at 0x2000 for type 8, else 0x1000)
+        for (int k = 0; k < 3; ++k) d[k] = 0;
+        e.scale = 0x800;
     } else e.scale = type == 8 ? 0x2000 : 0x1000;
     for (int k = 0; k < 3; ++k) e.dir[k] = (int16_t)d[k];
     queueExplosion(e);
-}
-
-void Game::addWaterExplosion(const int32_t at[3]) {   // Explosion::AddExplosion type 10 (cExplosionWaterExplosion)
-    // cGrenade::Destroy (0x0085cca8) makes this when a grenade sinks. A stationary class, so the normal duplicate
-    // check applies (its ClassId 16 is not among the 12/15/17 the suppression skips).
-    queueExplosion({{at[0],at[1],at[2]},0,10,false,0x1000});
-}
-
-void Game::processWaterExplosion(Explosion& e) {   // cExplosionWaterExplosion::Process (0x00740894)
-    e.counter += 2;
-    if (e.state == 0) { e.counter = 0; e.state = 1; return; }   // settle for one Process, then the surface effects
-    if (e.state == 1) { affectExplosion(e); e.counter = 0; e.state = 2; return; }   // SFX 0x1D5, surface splash, smoke
-    if (e.state == 2) {   // once counter >= 0x15, the underwater force pulse, SFX 0x1D6 and the two rising splashes
-        if (e.counter < 0x15) return;
-        affectExplosion(e);
-        e.counter = 0; e.state = 3;
-        return;
-    }
-    if (e.counter >= 0x15) { e.fired = true; e.delay = 11; }   // Destroy
 }
 
 void Game::processSplashExplosion(Explosion& e) {   // cExplosionWaterSplashPed::Process
@@ -1177,6 +1318,85 @@ void Game::processSplashExplosion(Explosion& e) {   // cExplosionWaterSplashPed:
     }
     ++e.state;
     e.counter = 0;
+}
+
+void Game::addWaterExplosion(const int32_t at[3]) {
+    // AddExplosion's type 10: a plain cBaseExplosion with cExplosionWaterExplosion's vtable (no ground test, which
+    // is types 8 and 9's), counted by cStatsManager::IncExplosions in queueExplosion
+    queueExplosion(Explosion{{at[0], at[1], at[2]}, 0, 10, false, 0x1000});
+}
+
+// cExplosionWaterExplosion::Process. The counter (+0xA0) gains 2 each call; the state is +0xA4.
+// 0: to 1. 1: the blast's sight of it (+0x77 bit 1): ShakePlayersCameras(false), PlayScriptSfx(0x1D5, 0x7F, pos,
+// 0x2BC), a ring (type 0, scale 0x4000, no emit) and cSmoke::CreateSmoke(Owner, pos, 0x32, 3); to 2 either way.
+// 2: after 0x15, AffectEntities(0, 0x7000, 0x140000, 0, 0, 0): a 7-unit push with no damage; in sight
+// PlayScriptSfx(0x1D6, ...) and droplets and plumes (types 1 and 2, emitting, scale 0x1800, 0x666 up) at the sea's
+// height (z -0x7800); to 3. 3: after 0x15, Destroy (vtable +0x48).
+// Not ported: +0x77 bit 1 (the explosion in the camera's view, which the port does not keep for explosions): the
+// port takes it as in view, as processSplashExplosion does.
+void Game::processWaterExplosion(Explosion& e) {
+    e.counter += 2;
+    const int16_t none[3] = {0, 0, 0}, up[3] = {0, 0, 0x666};
+    switch (e.state) {
+    case 0:
+        break;
+    case 1:
+        shakeNearExplosion(e.pos);   // cBaseExplosion::ShakePlayersCameras (its bool is not read)
+        TheSound().scriptSfx(e.pos, 0x1D5, 0x7F, 0x2BC);
+        TheParticles().add<WaterSplashEmitter>(e.pos, none, (int16_t)0x4000, 0, false, (uint16_t)0x7F39);
+        createSmoke(e.pos, 0x32, 3);
+        break;
+    case 2: {
+        if ((uint32_t)e.counter < 0x15) return;
+        affectBlast(ExplosionBlast(e.pos, e.type, 0, 0x7000, 0, 0));
+        TheSound().scriptSfx(e.pos, 0x1D6, 0x7F, 0x2BC);
+        const int32_t sea[3] = {e.pos[0], e.pos[1], (int32_t)0xFFFF8800};
+        TheParticles().add<WaterSplashEmitter>(sea, up, (int16_t)0x1800, 1, true, (uint16_t)0x7F39);
+        TheParticles().add<WaterSplashEmitter>(sea, up, (int16_t)0x1800, 2, true, (uint16_t)0x7F39);
+        break;
+    }
+    case 3:
+        if ((uint32_t)e.counter >= 0x15) { e.fired = true; e.delay = 11; }   // Destroy
+        return;
+    default:
+        return;
+    }
+    e.counter = 0;
+    ++e.state;
+}
+
+// cSmoke::cSmoke: +0xA0 the life, +0xA2 the colour, its velocity (+0xA4) zero, at pos with a 10-puff
+// cParticleEmitterSmoke. Not ported: the owner's +0x74 for the smoke's vtable +0xE8 (the port's emitters keep no
+// world-sector list) and the pool's limit (cGamePoolManager: "Cannot add any more Smoke").
+void Game::createSmoke(const int32_t at[3], int16_t life, int8_t colour) {
+    Smoke s;
+    std::copy(at, at + 3, s.pos);
+    s.life = life;
+    s.colour = colour;
+    s.emitter = TheParticles().add<SmokeEmitter>(at, 10);
+    smokes_.push_back(s);
+}
+
+// cSmoke::Process: a life of 0 or more loses 2 a frame (unsigned 16-bit); at 2 or below it ends (Destroy, as
+// +0x77 bit 0 is clear: life 0) but still puffs this frame. A puff every 8 frames (gGameFrameCounter's low byte
+// & 7) with its velocity and colour unless the colour is -1; the emitter is kept at the smoke's place.
+void Game::processSmokes() {
+    for (Smoke& s : smokes_) {
+        if (s.dead) continue;
+        if (s.life >= 0) {
+            const uint16_t before = (uint16_t)s.life;
+            s.life = (int16_t)(before - 2);
+            if (before <= 2) { s.life = 0; s.dead = true; }
+        }
+        if (!s.emitter) continue;
+        if ((frame & 7) == 0 && s.colour != -1) {
+            const int32_t still[3] = {0, 0, 0};
+            s.emitter->addParticle(still, s.colour);
+        }
+        s.emitter->setPos(s.pos);
+        if (s.dead) { TheParticles().remove(s.emitter); s.emitter = nullptr; }
+    }
+    smokes_.erase(std::remove_if(smokes_.begin(), smokes_.end(), [](const Smoke& s) { return s.dead; }), smokes_.end());
 }
 
 void Game::addHotDogExplosion(const int32_t at[3], const int32_t velocity[3]) {
@@ -1260,6 +1480,7 @@ void Game::shakeNearExplosion(const int32_t at[3]) {
 }
 
 void Game::processTimeCycle() {   // cTimeCycle::Process: the clock, the weather each hour, rain and lightning
+    // Not ported: Process RenderLightShadows toggles and email/PDA clock notifications (native shadow chains and phone/email systems are absent).
     TimeCycle& tc = world.timeCycle();
     if (clockRunning) {
         const uint32_t before = tc.time();
@@ -1275,8 +1496,11 @@ void Game::processTimeCycle() {   // cTimeCycle::Process: the clock, the weather
         }
         // the minute changed: cStatsManager::UpdateTime by the minutes passed
         const uint32_t m0 = (before & 0xFFF) * 60 >> 12, m1 = (now & 0xFFF) * 60 >> 12;
-        if (m1 != m0) stats.updateTime((int)(m1 > m0 ? m1 - m0 : m1 - m0 + 60));
-        tc.evaluate();
+        if (m1 != m0) {
+            const int minutes = (int)(m1 > m0 ? m1 - m0 : m1 - m0 + 60);
+            stats.updateTime(minutes);   // cStatsManager::UpdateTime, whose last step is the chase timers:
+            wanted.updateChaseTime(minutes);   // cPlayer::UpdateChaseTime (the local player is this Game's player)
+        }
     }
     weather.tick(*this);
 }
@@ -1315,6 +1539,7 @@ void Game::finishShortFrame() {
     updateView();
     updateSectors();
     updatePopulation();
+    peds.spriteFades(*this);   // the frame's sprite fade counters, as the frame's drawing steps them
     updateWorldObjects();
     TheParticles().update(frame, world.timeCycle().time(),playerCar >= 0 ? cars[playerCar].pos : player.pos);
     collectSectors();
@@ -1400,7 +1625,9 @@ void Game::processDeathWatcher() {
         takeMoney(fee);
         if (arrested_) stats.addSpentOnBribingCops(paid);
         else stats.addSpentOnHealthCare(paid);
-        wanted.reset();   // a new life starts unwanted
+        // cPlayer::ReBirth's cWantedManager::SetLevel(0, false, true): a new life starts unwanted, under the same cap
+        // and crime multiplier as the old one (the manager is only ever built with the player)
+        wanted.setLevel(0, false, true);
         arrestingCop = 0;
         arrested_ = arrestGrabbed = arrestStopVehicle = false;
         camera.reset(player.pos, player.heading());
@@ -1427,15 +1654,26 @@ void Game::processDeathWatcher() {
     }
 }
 
+void Game::processNavigationText() {
+    const auto& zones = traffic.zones();
+    if (zones.playerInNewNavigationZone(player.pos[0],player.pos[1],0) && !cutscene) {
+        const auto text = mainText(zones.currentNavigationText(player.pos[0],player.pos[1],0));
+        hudText.displayMisc(text,world.timeCycle().extraColours());
+    }
+    hudText.updateMisc(false,widescreen.amount,widescreen.dir);
+}
+
 void Game::tick() {
     stepBlips();
     snapshotPoses();
     multiplayerWorld.advanceVehicles(*this, OS_TimeAccurate());
     updateSequence();
+    globalFader.tick();
     screenFade.tick();
+    secondaryFade.tick();
     widescreen.update();   // cCamera::Update
-    contextHelp.tick(*this);
     safehouses.tick(*this);
+    scriptSwaps.tick(*this);
     {   // HUDText::UpdateText: g_DynamicHud's UpdateAndLayout, with this frame's press (cTouchScreen) for the boxes
         int touch[2], mx, my;
         const bool pressed = Plugins_HostApi().mouse_clicked(0) != 0;
@@ -1443,11 +1681,31 @@ void Game::tick() {
             Host_GetMouse(&mx, &my);
             HudText::ScreenToHud(mx, my, (int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight(), touch);
         }
-        hudText.update(false, pressed ? touch : nullptr);
+        const int appBottom = dumpsterApp.active() ? dumpsterApp.hudBottom() : sinkingCar.hudBottom();
+        hudText.update(false, pressed ? touch : nullptr,
+                       sinkingCar.active() || dumpsterApp.active() ? &appBottom : nullptr);
     }
     // RefreshSprite's typing: in a cutscene at cutSceneScale (2 on a screen 1501 or more wide), else 1.5
     HudText::UpdatePrinting(cutscene ? (OS_ScreenGetWidth() >= 0x5DD ? 2.f : 1.5f) : 1.5f);
+    {   // UpdateTouch: the left mouse button as pointer 1 (2 down this frame, or a click the host saw; 3 held; 0 up
+        // this frame; 1 up), at its place in the running app's space (TransformTouches); then cGame::Process's
+        // gFrontendFrameCounter and cTouchScreen::Update, and the PDA's touch step for the app on the window layer.
+        // Not ported: the skip of the update while cGame +0x10 is 2 (a game state the port has not)
+        // Not ported: the time demo's touch screen (gTimeDemoTouch) and cGestureManager::Update (no gestures here)
+        // Not ported: UseKeyboard's skip of the pointers (the mouse is always the touch here)
+        int mx, my;
+        Host_GetMouse(&mx, &my);
+        const bool down = Host_MouseDown(0) || Plugins_HostApi().mouse_clicked(0) != 0;
+        const int state = down ? (touchPointerDown ? 3 : 2) : (touchPointerDown ? 0 : 1);
+        touchPointerDown = down;
+        if (TransformTouch(pdaOrtho(), (int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight(), mx, my))
+            touchScreen.pointer(1, state, mx, my);
+        ++touchScreen.frontendFrame;
+        touchScreen.update();
+        Gui::PdaProcessInput(touchScreen, pdaWindow());
+    }
     sinkingCar.process(frame);
+    processDumpsterApp();
     updateHotwire();
     hotwiring.process(frame, world.timeCycle().time() / 4096.f);
     if (safeCrackOn_) safeCrack.game().process();   // dev-menu visual minigames step their headless logic each frame
@@ -1456,11 +1714,25 @@ void Game::tick() {
         if (drugVanSlash.game().isFinished()) { drugVanSlash.stop(); restoreCam(); }
     }
     gameplayHud.process(*this);   // (this frame's HUD state, as the game left it last frame)
+    gps.process(*this);           // cGame::Render: cGPS::Process
     for (auto& c : contrails) c->process(frame);
+    // cGame::Process: the frame counter counts, then cEventManager::Process delivers what was queued (the lists of
+    // the events raised since the last frame, then the waits that are due) before the mission's own process runs
+    gEventManager().frameCounter++;
+    gEventManager().process();
+    // CScriptMain::Run's cActStructure::Update. Where the main script runs among a frame's script processes is not
+    // established from the listing; here it is before the mission's, so a mission that ends this frame has its
+    // world defaults given back on the next.
+    actStructure.update(*this);
     if (mission) {
         mission->tick(*this);
-        if (mission && mission->finished()) { mission.reset(); if (!sequence) unloadSequence(); }   // (its sequences go)
+        if (mission && mission->finished()) {
+            mission.reset();
+            if (!sequence) unloadSequence();   // (its sequences go)
+            actStructure.setOnMission(*this, false);   // (UnloadCurrentMission: the script released, +1 cleared)
+        }
     }
+    processNavigationText();
     radio.update(*this);
     ++frame;
     muzzleFlashes.beginTick();
@@ -1493,10 +1765,11 @@ void Game::tick() {
         sprint = scriptedState == 3;
         walk = scriptedState == 1;
     }
-    if (arrested_ || arrestGrabbed || cutscene) { mx = my = 0; sprint = walk = false; }
+    // (the dumpster's minigame task on thread 0 holds the player: its cIdle, not the pad, gives his orders)
+    if (arrested_ || arrestGrabbed || cutscene || dumpsterApp.active()) { mx = my = 0; sprint = walk = false; }
     bool enter = enterPressed || std::find(scriptedEnterFrames.begin(), scriptedEnterFrames.end(), (int)frame) != scriptedEnterFrames.end();
     enterPressed = false;
-    if (cutscene) enter = false;   // ScriptPlayer::EnableControls(false)
+    if (cutscene || dumpsterApp.active()) enter = false;   // ScriptPlayer::EnableControls(false)
     if (enter && !player.dead && !arrested_ && !arrestGrabbed && !arrestStopVehicle) {
         if (task.op == CarTask::GotoDoor) task.op = CarTask::None;   // pressing again while walking there cancels
         else enterOrExit();
@@ -1560,32 +1833,76 @@ void Game::tick() {
         Weapons_PlayerFrame(*this, false, 0);   // the weapon timers keep running in a vehicle
         weaponCycle = 0;
         if (playerCar < 0) { // camera updates once after the exit task, as cPlayer::UpdateCamera does
-            camera.update(player.pos, player.heading(), player.vel, &collision);
+            camera.update(player.pos, player.heading(), player.vel, &collision, cutscene);
             finishShortFrame();
             return;
         }
         if (!multiplayerWorld.client()) traffic.update(*this);
-        for (int i = 0; i < (int)cars.size(); ++i) if (multiplayerWorld.simulatesVehicle(*this, i))
-            cars[i].act(i == playerCar ? dc : carControls(cars[i]), i == playerCar && playerSeat == 0, &collision);
+        {   // cWheeledVehicle::Act's car on its side and cVehicle::OnEnteringWater can signal a takedown
+            const TakeDownSignal takeDowns(&Game::signalTakeDownHook, this);
+            for (int i = 0; i < (int)cars.size(); ++i) if (multiplayerWorld.simulatesVehicle(*this, i)) {
+                cars[i].act(i == playerCar ? dc : carControls(cars[i]), i == playerCar && playerSeat == 0, &collision);
+                if (cars[i].waterSplashed) {
+                    cars[i].waterSplashed = false;
+                    addWaterSplash(cars[i].pos, 8, cars[i].vel, cars[i].mass());
+                }
+                if (cars[i].waterKillPending) {
+                    cars[i].waterKillPending = false;
+                    if (!multiplayerWorld.client()) {
+                        DamageTarget onCar;
+                        onCar.car = &cars[i];
+                        DamageInfo info = DamageInfo::from(DamageInfo::CarSource, cars[i].uid, 1000, 14);
+                        info.weaponType = 0x1D;
+                        Damage(*this, onCar, info);
+                    }
+                }
+            }
+        }
         peds.update(*this);
-        Vehicle::collideCars(cars, playerCar, frame);
-        multiplayerWorld.advanceVehicles(*this, OS_TimeAccurate());
-        propDynamics.checkImpacts(*this);
-        for (int i = 0; i < (int)cars.size(); ++i) {
-            Vehicle& c = cars[i];
-            if (multiplayerWorld.simulatesVehicle(*this, i)) c.integrate(&collision);
-            c.processAlways(!multiplayerWorld.simulatesVehicle(*this,i) && task.car != i); Vehicles_AddSkidmarks(*this, c); c.processDebris(carModel(c.infoId));
-            c.processDamage(frame, !multiplayerWorld.client());
-            if (!multiplayerWorld.client()) c.checkForDriverFallingOut();
+        {
+            const TakeDownSignal takeDowns(&Game::signalTakeDownHook, this);
+            Vehicle::collideCars(cars, playerCar, frame);
+            multiplayerWorld.advanceVehicles(*this, OS_TimeAccurate());
+            propDynamics.checkImpacts(*this);
+        }
+        {
+            const TakeDownSignal takeDowns(&Game::signalTakeDownHook, this);
+            for (int i = 0; i < (int)cars.size(); ++i) {
+                Vehicle& c = cars[i];
+                if (multiplayerWorld.simulatesVehicle(*this, i)) c.integrate(&collision);
+                c.processAlways(frame, world.timeCycle().time(), !multiplayerWorld.simulatesVehicle(*this,i) && task.car != i);
+                if (const int horn = c.updateAlarm()) TheSound().alarmHorn(*this, c, horn);
+                Vehicles_AddSkidmarks(*this, c); c.processDebris(carModel(c.infoId));
+                int32_t sparkPos[3]; int16_t sparkDir[3];
+                if (c.processRoof(frame, &collision, !multiplayerWorld.client(), sparkPos, sparkDir)) {
+                    addSpark(sparkPos, sparkDir, 0x10, false, 0, true, 0x11F, 0x2E0, 0x1000);
+                    TheSound().roofSpark(c);
+                }
+                c.processDamage(frame, !multiplayerWorld.client());
+                if (!multiplayerWorld.client()) c.checkForDriverFallingOut();
+            }
         }
         if (!multiplayerWorld.client()) traffic.afterPhysics(*this);
         projectiles.process(*this);
         processKnockOffs();
         processVehicleReactions();
         processVehicleDeaths();
+        if (!multiplayerWorld.client()) processPlayerInVehicle();
         if (playerCar < 0) {
             finishShortFrame();
             return;
+        }
+        if (playerSeat == 0 && cars[playerCar].infoId == 6) {
+            bool fire = false, throwing = false;
+            if (!cutscene && !scriptedInput) {
+                const uint8_t* ks = SDL_GetKeyboardState(nullptr);
+                const uint32_t mouse = SDL_GetMouseState(nullptr, nullptr);
+                fire = ks[SDL_SCANCODE_SPACE] || ((mouse & SDL_BUTTON(SDL_BUTTON_LEFT)) && !Plugins_MouseOnUi(0));
+                PadInput_Weapons(Host_Pad(), fire, throwing);
+            } else if (scriptedInput) {
+                fire = scriptedFire;
+            }
+            fireTruckCannon.fireTruckAct(*this, cars[playerCar], fire);
         }
         if (playerSeat == 0 && speedScale != 1.f && dc.throttle > 0) {   // mods: the speed changer nudges the driven vehicle's speed
             Vehicle& me = cars[playerCar];
@@ -1611,6 +1928,7 @@ void Game::tick() {
         updateView();
         updateSectors();
         updatePopulation();
+        peds.spriteFades(*this);
         sprintHeld_ = false;
         world.tick();
         Stats_PlayerProcess(*this);
@@ -1678,7 +1996,7 @@ void Game::tick() {
             PadInput_Weapons(Host_Pad(), fire, throwing);   // a controller: RT fires, LT throws (hold for power)
         }
         if (scriptedInput) { fire = scriptedFire; throwing = scriptedThrow; }
-        if (cutscene) fire = throwing = false;
+        if (cutscene || dumpsterApp.active()) fire = throwing = false;   // (the left button is the touch)
         if (player.inWater && playerCar < 0) fire = throwing = false;   // cPlayer::HandleAiming: not while swimming
         playerFiring = fire && !busy;
         Weapons_PlayerFrame(*this, fire && !busy, weaponCycle, throwing && !busy, flyKickPressed && !busy);
@@ -1691,8 +2009,26 @@ void Game::tick() {
     else if (player.reacting() && player.actReaction(&pedSprites,Pedestrians::vehicleAbove(*this,player)))
         TheSound().pedThrownBack(player.pos);   // cAnimation::HandleFrameResets
     if (!multiplayerWorld.client()) traffic.update(*this);
-    for (int i = 0; i < (int)cars.size(); ++i) if (multiplayerWorld.simulatesVehicle(*this, i))
-        cars[i].act(carControls(cars[i]), false, &collision);
+    {   // cWheeledVehicle::Act's car on its side and cVehicle::OnEnteringWater can signal a takedown
+        const TakeDownSignal takeDowns(&Game::signalTakeDownHook, this);
+        for (int i = 0; i < (int)cars.size(); ++i) if (multiplayerWorld.simulatesVehicle(*this, i)) {
+            cars[i].act(carControls(cars[i]), false, &collision);
+            if (cars[i].waterSplashed) {
+                cars[i].waterSplashed = false;
+                addWaterSplash(cars[i].pos, 8, cars[i].vel, cars[i].mass());
+            }
+            if (cars[i].waterKillPending) {
+                cars[i].waterKillPending = false;
+                if (!multiplayerWorld.client()) {
+                    DamageTarget onCar;
+                    onCar.car = &cars[i];
+                    DamageInfo info = DamageInfo::from(DamageInfo::CarSource, cars[i].uid, 1000, 14);
+                    info.weaponType = 0x1D;
+                    Damage(*this, onCar, info);
+                }
+            }
+        }
+    }
     const bool wasDead = player.dead;
     peds.update(*this);
     if (!wasDead && player.dead) {
@@ -1703,15 +2039,28 @@ void Game::tick() {
         player.advance(&collision, false);   // the player may swim
         if (player.splashed) addWaterSplash(player.pos, 9, player.vel, -1);   // cPed::Integrate: fell in
     }
-    Vehicle::collideCars(cars, -1, frame);
-    multiplayerWorld.advanceVehicles(*this, OS_TimeAccurate());
-    propDynamics.checkImpacts(*this);
-    for (int i = 0; i < (int)cars.size(); ++i) {
-        Vehicle& c = cars[i];
-        if (multiplayerWorld.simulatesVehicle(*this, i)) c.integrate(&collision);
-        c.processAlways(!multiplayerWorld.simulatesVehicle(*this,i) && task.car != i); Vehicles_AddSkidmarks(*this, c); c.processDebris(carModel(c.infoId));
-        c.processDamage(frame, !multiplayerWorld.client());
-        if (!multiplayerWorld.client()) c.checkForDriverFallingOut();
+    {
+        const TakeDownSignal takeDowns(&Game::signalTakeDownHook, this);
+        Vehicle::collideCars(cars, -1, frame);
+        multiplayerWorld.advanceVehicles(*this, OS_TimeAccurate());
+        propDynamics.checkImpacts(*this);
+    }
+    {
+        const TakeDownSignal takeDowns(&Game::signalTakeDownHook, this);
+        for (int i = 0; i < (int)cars.size(); ++i) {
+            Vehicle& c = cars[i];
+            if (multiplayerWorld.simulatesVehicle(*this, i)) c.integrate(&collision);
+            c.processAlways(frame, world.timeCycle().time(), !multiplayerWorld.simulatesVehicle(*this,i) && task.car != i);
+            if (const int horn = c.updateAlarm()) TheSound().alarmHorn(*this, c, horn);
+            Vehicles_AddSkidmarks(*this, c); c.processDebris(carModel(c.infoId));
+            int32_t sparkPos[3]; int16_t sparkDir[3];
+            if (c.processRoof(frame, &collision, !multiplayerWorld.client(), sparkPos, sparkDir)) {
+                addSpark(sparkPos, sparkDir, 0x10, false, 0, true, 0x11F, 0x2E0, 0x1000);
+                TheSound().roofSpark(c);
+            }
+            c.processDamage(frame, !multiplayerWorld.client());
+            if (!multiplayerWorld.client()) c.checkForDriverFallingOut();
+        }
     }
     if (!multiplayerWorld.client()) traffic.afterPhysics(*this);
     projectiles.process(*this);
@@ -1733,10 +2082,11 @@ void Game::tick() {
         else carCam.update(c, &collision); // entry switched the active camera during tickTask
     } else if (minigameCam.active()) {   // the minigame camera is the active one (cCamera::SwitchToCam)
         int32_t at[3]; playerFollowPoint(at); minigameCam.update(at, &collision);
-    } else camera.update(player.pos, player.heading(), player.vel, &collision);
+    } else camera.update(player.pos, player.heading(), player.vel, &collision, cutscene);
     updateView();
     updateSectors();
     updatePopulation();
+    peds.spriteFades(*this);
     world.tick();
     Stats_PlayerProcess(*this);
     processTimeCycle();
@@ -1766,6 +2116,7 @@ void Game::render(int W, int H) {
     if (freeCam.on && !gameCameraForced()) world.stream(cam.eye[0], cam.eye[1], 2);   // also while paused
     world.propLights.clear();
     world.lightPools = renderStyle.lightPools;
+    world.freeView = freeCam.on && !gameCameraForced();   // (a mod's camera: lights sized for any distance)
     renderProps(cam, false);   // their lights, drawn by the world renderer with its own
     world.drawBeforeLights = [&] { renderProps(cam, true); };
     world.render(cam, W, H);
@@ -1776,7 +2127,7 @@ void Game::render(int W, int H) {
     PedLight light = PedLight::fromTimeCycle(tc);
     for (const RadarBlip& b : blips) {   // the area manager's markers (cAreaManager::Render: those the camera can see)
         const int32_t size = b.markerSize ? b.markerSize : b.marker == 1 ? 0x3000 : 0x2000;
-        if ((b.marker != 1 && b.marker != 5) || !canSee(b.pos, size / 4096.f)) continue;
+        if (!b.inWorld || (b.marker != 1 && b.marker != 5) || !canSee(b.pos, size / 4096.f)) continue;
         if (b.marker == 1) markers.renderMarker3D(b.pos, b.markerColour, size, frame);
         else markers.renderChevrons(b.pos, b.markerColour, b.markerAngle, b.chevronType, size, frame);
     }
@@ -1784,14 +2135,13 @@ void Game::render(int W, int H) {
     for (const Vehicle& c : cars) c.render(carModel(c.infoId));   // (lit by the world renderer's lights)
     renderScriptProps();
     projectiles.render(*this);
-    {   // cCar::UpdateHeadLights: headlights on outside 07:00 .. 20:00
-        bool night = t - 0x7000u >= 0xD000u;
-        for (const Vehicle& c : cars) c.renderLights(cam, frame, night, &collision);
-        if (renderStyle.headlightPools > 0.f && night) {   // PC render style: the road lit ahead of the car
+    {   // the head lights as UpdateHeadLights and the alarm left them (Vehicle::headLights)
+        for (const Vehicle& c : cars) c.renderLights(cam, frame, &collision);
+        if (renderStyle.headlightPools > 0.f) {   // PC render style: the road lit ahead of a car with its lights on
             std::vector<WorldRenderer::GroundGlow> glows;
             const uint32_t alpha = (uint32_t)std::min(255.f, 75.f * renderStyle.headlightPools);
             for (const Vehicle& c : cars) {
-                if (c.dead() || !c.engineOn || !c.hasHeadlights()) continue;
+                if (c.dead() || !c.headLights()) continue;
                 const float f[2] = {c.fwd[0] / 4096.f, c.fwd[1] / 4096.f}, len = std::sqrt(f[0] * f[0] + f[1] * f[1]);
                 if (len < 0.5f) continue;
                 const float ax[2] = {f[0] / len, f[1] / len}, reach = c.hy / 4096.f + (c.isBike() ? 4.f : 6.5f);
@@ -1807,6 +2157,7 @@ void Game::render(int W, int H) {
         const uint32_t ambient = world.timeCycle().ok() ? world.timeCycle().colour(13) : 0x808080u;
         for (auto& kv : fountains)
             for (auto& f : kv.second) f->render(cam, ambient);
+        fireTruckCannon.render(cam, ambient);
         for (const auto& c : contrails) c->render(cam);
     }
     TheParticles().render(cam);
@@ -1820,7 +2171,7 @@ void Game::render(int W, int H) {
     targeting.render(*this);
     glEnable(GL_DEPTH_TEST);
     const float characterAlpha = interpolate && interp_.valid ? renderAlpha : 1.f;
-    peds.render(&pedSprites, &light, characterAlpha);
+    peds.render(&pedSprites, &light, characterAlpha, &cars, view.pos);
     for (const Pedestrians::Ped& p : peds.peds) {   // mods' puppets riding bikes, drawn as the player is below
         if (!p.puppet.on || !p.vehicle) continue;
         for (const Vehicle& c : cars) {
@@ -1833,19 +2184,26 @@ void Game::render(int W, int H) {
     if (!player.hidden) {
         auto pose=player.renderPose(&pedSprites,0,13,CTW_CHARACTER_PLAYER,characterAlpha);
         if (player.attached && task.car >= 0 && task.car < (int)cars.size()) {
+            // The vehicle's own right, forward and up. The ped's turn towards the door while it opens (task.heading)
+            // is in pose.heading: a replacement's door clips are made for a body lined up with the vehicle.
             const Vehicle& car = cars[task.car];
-            const float angle = task.heading * 3.14159265f / 32768.f;
-            const float s = std::sin(angle), c = std::cos(angle);
             for (int i=0;i<3;++i) {
-                pose.attachment_basis[i]=(car.right[i]*c-car.fwd[i]*s)/4096.f;
-                pose.attachment_basis[3+i]=(car.right[i]*s+car.fwd[i]*c)/4096.f;
+                pose.attachment_basis[i]=car.right[i]/4096.f;
+                pose.attachment_basis[3+i]=car.fwd[i]/4096.f;
                 pose.attachment_basis[6+i]=car.up[i]/4096.f;
                 pose.attachment_anchor[i]=pose.position[i];
+            }
+            if (!car.isBike()) {   // a car's door: where a body stands for the clip (getting out, where it ends up)
+                int32_t stand[3], at[3];
+                if (task.op == CarTask::ClimbOut) std::copy(task.end, task.end + 3, stand);
+                else car.doorSpawnPoint(task.door, stand);
+                car.localToWorld(stand, at);
+                for (int i=0;i<3;++i) pose.attachment_anchor[i]=at[i]/4096.f;
             }
             pose.flags |= CTW_CHARACTER_ATTACHMENT_FRAME;
             pose.attachment_vehicle = car.uid;
         }
-        if (!Plugins_RenderCharacter(pose)) player.render(&pedSprites, &light);
+        if (!Plugins_RenderCharacter(pose)) player.render(&pedSprites, &light, view.pos);
     }
     if (playerCar >= 0 && cars[playerCar].isBike() && player.hidden) {   // riding: drawn where the bike says
         int32_t up[3], legs[3];
@@ -1858,6 +2216,33 @@ void Game::render(int W, int H) {
         pose.flags |= CTW_CHARACTER_ATTACHMENT_FRAME;
         pose.attachment_vehicle = cars[playerCar].uid;
         if (!Plugins_RenderCharacter(pose)) player.renderRiding(&pedSprites, &light, up, legs, cars[playerCar].heading());
+    }
+    {   // cGame::Render's cGPS::Process, after the peds and the player: the GPS markers on the road, each its five
+        // strips (cGlInterface::DrawTristrip) under its LoadModelMatrix, without culling (Cull(0)). (The GL state cGame::Render has
+        // here is not read: the port blends by the vertices' alpha, the arrowhead's 0xD8 and the edges fading out.)
+        const auto& shapes = Gps::WorldPolyVerts();
+        glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_CURRENT_BIT);
+        glDisable(GL_TEXTURE_2D);
+        glDisable(GL_LIGHTING);
+        glDisable(GL_CULL_FACE);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glMatrixMode(GL_MODELVIEW);
+        for (const GpsRoute::WorldMarker& m : gps.worldMarkers()) {
+            glPushMatrix();
+            glMultMatrixf(m.matrix);
+            for (const auto& strip : shapes) {
+                glBegin(GL_TRIANGLE_STRIP);
+                for (const Gps::PolyVert& v : strip) {
+                    glColor4ub(v.rgba[0], v.rgba[1], v.rgba[2], v.rgba[3]);
+                    glVertex2s(v.x, v.y);
+                }
+                glEnd();
+            }
+            glPopMatrix();
+        }
+        glColor4f(1, 1, 1, 1);
+        glPopAttrib();
     }
     float p[3];
     player.posf(p);
@@ -1873,15 +2258,10 @@ void Game::render(int W, int H) {
         Host_GetMouse(&mx, &my);
         if (!pauseOpen) {
             hotwiring.touch(Host_MouseDown(0), mx, my, W, H);
-            if (Plugins_HostApi().mouse_clicked(0)) hotwiring.click(mx, my, W, H);
         }
     }
-    if (sinkingCar.active()) {   // the minigame's panel over the world; a tap is its OnPress
-        sinkingCar.render(W, H);
-        int mx, my;
-        Host_GetMouse(&mx, &my);
-        if (!pauseOpen && Plugins_HostApi().mouse_clicked(0)) sinkingCar.press((float)mx, (float)my, W, H);
-    }
+    if (sinkingCar.active()) sinkingCar.render(W, H);   // the minigame's panel over the world
+    if (dumpsterApp.active()) dumpsterApp.render(W, H);   // the dumpster search over the world (cPda::Render)
     if (safeCrackOn_) {   // dev-menu visual safe-cracking: the dial over the world, the mouse is the touch
         safeCrack.render(W, H);
         int mx, my;
@@ -1934,7 +2314,11 @@ void Game::render(int W, int H) {
 
 void Game::newGameOrLoad() {
     saveGame.tryAutoLoad(*this);
+    // CScriptMain::Setup: SetupOverlay's InitaliseMissionStructure (the structure's Reset: the four-star cap) comes
+    // after TryAutoLoad and before LoadSaveInfo
+    actStructure.reset(*this);
     if (saveGame.hasSaveGameLoaded() && saveGame.isMissionPassed(SaveGame::kKenA01)) {
+        scriptSwaps.missionPassed(*this, SaveGame::kKenA01Id);   // cActStructure::LoadSaveInfo
         saveGame.loadComplete();             // SaveGameImpl::LoadComplete
         safehouses.forcePlayerStart(*this);  // (cSafehouseManager::LoadSaveInfo: the current safehouse)
         return;
@@ -1966,6 +2350,10 @@ void Game::run() {
         render((int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight());
         OS_ScreenSwapBuffers();
     }
+}
+
+bool Game::cursorNeeded() const {
+    return uiPaused || pauseOpen || devMenu.open() || hotwiring.active() || sinkingCar.active() || dumpsterApp.active();
 }
 
 bool Game::gameKeyboard() const { return Plugins_GameInput() && !devMenu.open(); }
@@ -2109,7 +2497,8 @@ bool Game::key(int k) {
     // the mods first: a focused text field (chat, a search box) takes the key, and while a mod has the keyboard
     // nothing reaches the game (no cutscene skip, no weapon wheel, no Enter getting into a car)
     if (Plugins_Key(k)) return true;   // (an open mod menu closes on Esc here)
-    if (!Plugins_GameInput()) return true;
+    // (a camera or tool that has only the player's controls leaves Escape to the pause screen)
+    if (!Plugins_GameInput() && (Plugins_KeyboardTaken() || k != SDL_SCANCODE_ESCAPE)) return true;
     if (k == SDL_SCANCODE_M) { openMap(); return true; }   // open the full-screen cMapApp map
     if (k == SDL_SCANCODE_P) { openPda(); return true; }   // open the PDA (Stats app)
     if (cutsceneKey(k)) return true;
@@ -2143,8 +2532,7 @@ bool Game::key(int k) {
 // cPlayer::ApplyDefaultOrders: in the driver's seat of a car that needs hotwiring, the cPlayerInVehicleHotwire task
 // runs the app; cPlayerInVehicleHotwire::OnFinished: hotwired, cHotWire::OnHotwired (the type learnt, a success for
 // the class), ClearIsGeneratedCar and the engine on; given up, the immobiliser fires and the player gets out.
-// (The task's further conditions, vehicle +0x948 bit 5 and player +0x1184 bit 7, and the alarm, are not ported; nor
-// are medium and hard hotwiring: those cars start as before.)
+// (The task's further conditions, vehicle +0x948 bit 5 and player +0x1184 bit 7, are not ported.)
 void Game::updateHotwire() {
     if (hotwiring.active() || playerCar < 0 || playerSeat != 0 || task.op != CarTask::None || player.dead) return;
     Vehicle& c = cars[playerCar];
@@ -2152,13 +2540,18 @@ void Game::updateHotwire() {
     const int cls = c.hotwireClass;
     const uint32_t uid = c.uid;
     hotwiring.playSfx = [](int sample, int volume) { TheSound().playHud(sample, volume); };
-    hotwiring.timedOut = [this, uid] {   // (cVehicle::TryToTriggerAlarm is not ported) vtable +0x428(false): the engine off
-        for (Vehicle& v : cars) if (v.uid == uid) v.engineOn = false;
+    hotwiring.timedOut = [this, uid] {   // the hotwiring app's Process: TryToTriggerAlarm(true), then vtable +0x428(false): the engine off
+        for (Vehicle& v : cars) if (v.uid == uid) { v.tryToTriggerAlarm(true); v.engineOn = false; }
+    };
+    hotwiring.engineStarted = [this, uid] {   // Process_MediumMode, the wires in place: vtable +0x428(true), the engine on
+        for (Vehicle& v : cars) if (v.uid == uid) v.engineOn = true;
     };
     const bool showTimer = !suppressHotwireTimer && hotwireAttempts[cls] != 0;
+    hotwiring.hud = &hudText;   // the help text (HUDImpl::DisplayHelp: g_HelpText in g_DynamicHud)
     const bool started = hotwiring.start(dataDir, cls, showTimer, [this, uid, cls](bool success, bool quit) {
         Vehicle* car = nullptr;
         for (Vehicle& v : cars) if (v.uid == uid) car = &v;
+        if (quit && car) car->tryToTriggerAlarm(true);   // the hotwire task's Process: EventuallyStartCarAlarm, then he gets out
         if (success && car) {
             hotwireLearnt[car->infoId >> 5 & 3] |= 1u << (car->infoId & 31);
             if (hotwireAttempts[cls] <= 0xE) ++hotwireAttempts[cls];
@@ -2177,6 +2570,57 @@ void Game::updateHotwire() {
     });
     if (!started) { c.carGenerated = false; c.engineOn = true; return; }   // (a class not ported yet)
     startMinigameCam(cls == 2 ? -0xA000 : 0xA000);   // Init_MediumMode -10 (qword_47F010), Easy and Hard +10
+}
+
+// ---- the dumpster search (dumpsterapp.h) on the PDA ----
+
+void Game::initDumpsters() {
+    dumpsters.setDumpsterStart = [this](bool randomStuff, int16_t heading) { startDumpster(randomStuff, heading); };
+    Gui::PlayHudSfx = [](int sample, int volume) { TheSound().playHud(sample, volume); };   // cAudioManager::PlayHudSfx
+    Gui::PlaySfx = [](int sample, int volume) { TheSound().playResident(sample, volume); };   // cAudioManager::PlaySfx
+}
+
+// ScriptPlayer's SetDumpsterStart: cGenericPlayerMiniGameTask(app 0x41, status 1, the manager's callback, randomStuff, 1,
+// 0, 0, 0, 0) with its +0x56 set and the heading at +0x58, the player's order on thread 0. The task's iAppTask::Process
+// loads its app (cPda::LoadApp(0x41)): the app's constructor and Init with SS_Dumpster.bin and dumpster_tables.bin. The
+// app starts here, the frame the help box is touched; the original's starts at the task's first Process.
+// Not ported: cPda::Enable(false) (the port's PDA has no switch). The task's callback (+0x30, the manager's +8) is no
+// script's here: CallTaskCompleteCallback calls nothing.
+// Not ported: the task's cIdle(heading) subtask (cIdle::Process, which keeps the player standing to that heading; the
+//   launch has already turned him to the dumpster's) and the taser's cAnimation (+0x54, clear here): the player's
+//   controls are held instead while the app runs (tick).
+void Game::startDumpster(bool randomStuff, int16_t /*heading: the cIdle's*/) {
+    if (dumpsterSprites.empty()) {   // (Init's cSpriteDataSet; read once, the file does not change)
+        GameFs fs;
+        std::vector<uint8_t> bin;
+        SpriteSet set;
+        if (fs.open(dataDir) && fs.read("SS_Dumpster.bin", bin) && set.parse(bin)) dumpsterSprites = set.sprites();
+        else fprintf(stderr, "SS_Dumpster.bin missing or invalid: the dumpster's bags and pickup have no size\n");
+    }
+    dumpsterApp.hasTask = true;
+    dumpsterApp.unload = false;
+    dumpsterApp.taskComplete = nullptr;
+    dumpsterApp.start(*this, dumpsterSprites, TheDumpsterTables(), randomStuff);
+}
+
+// cPda's running app: ProcessIntro / Process. The task's Process (iAppTask's, state 2) sees the app finished: its
+// OnFinished and OnEndApp (cPda::LoadApp(0x10), the app ours) end it; with no minigame task the app goes too (its
+// Process's LoadApp(0x10)), and cPda::LoadApp unloads it: DeInit, Shutdown.
+void Game::processDumpsterApp() {
+    if (!dumpsterApp.active()) return;
+    dumpsterApp.process(*this);
+    if (dumpsterApp.isFinished()) dumpsterApp.hasTask = false;
+    if (!dumpsterApp.hasTask || dumpsterApp.unload) dumpsterApp.stop(*this);
+}
+
+Gui::ContainerWnd* Game::pdaWindow() {
+    if (Gui::ContainerWnd* app = sinkingCar.window()) return app;
+    if (Gui::ContainerWnd* app = dumpsterApp.window()) return app;
+    return hotwiring.window();
+}
+
+int Game::pdaOrtho() const {
+    return sinkingCar.active() || dumpsterApp.active() ? 4 : hotwiring.active() ? hotwiring.orthoMode() : -1;
 }
 
 void Game::playerFollowPoint(int32_t out[3]) const {   // cPed::ActThroughVehicle: a ped sits at its seat
@@ -2275,4 +2719,4 @@ bool Game::pauseKey(int k) {
 
 void Game::renderPause(int W, int H) { pauseScreen.render(*this, W, H); }
 
-void Game::shutdown() { deathScreen.shutdown(); pauseScreen.shutdown(); WeaponHud_Shutdown(); gameplayHud.shutdown(); radio.shutdown(); Plugins_Shutdown(); }
+void Game::shutdown() { TheLightning().reset(); deathScreen.shutdown(); pauseScreen.shutdown(); WeaponHud_Shutdown(); gameplayHud.shutdown(); radio.shutdown(); Plugins_Shutdown(); }

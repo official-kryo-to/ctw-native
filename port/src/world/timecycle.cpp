@@ -63,6 +63,20 @@ bool TimeCycle::load(const std::vector<uint8_t>& dat) {
     return true;
 }
 
+void TimeCycle::setExtraColours(bool on, uint32_t time) {
+    if (on) {
+        savedWeather_ = weather_; savedNext_ = next_;
+        weather_ = next_ = 7;
+        extraTime_ = time;
+        extra_ = true;
+    } else {
+        extra_ = false;
+        weather_ = savedWeather_; next_ = savedNext_;
+        // Not ported: cRenderWorld::RenderLightShadows on leaving extra colours (the renderer has no corresponding toggle).
+    }
+    evaluate(); // InitInterpolators immediately recomputes colours after either branch.
+}
+
 void TimeCycle::evaluate() {
     if (!ok_) return;
     const uint32_t time = extra_ ? extraTime_ : time_;
@@ -76,10 +90,22 @@ void TimeCycle::evaluate() {
             if (d <= -0x80) dd += 0x10000;
             if (d >= 0x80) dd -= 0x10000;
             v_[valueSlot(t)] = (float)(((int)(dd * (int)frac + 0x800) >> 12) + cur * 0x100);
+            rate_[valueSlot(t)] = (float)dd / 2048.f;
         } else {
             int dd = d * 0x800;
             v_[valueSlot(t)] = (float)(cur * 0x800 + ((int)(dd * (int)frac + 0x800) >> 12));
+            rate_[valueSlot(t)] = (float)dd / 2048.f;
         }
+    }
+}
+
+void TimeCycle::advanceFrames(int frames) {
+    for (int frame = 0; frame < frames; ++frame) {
+        const uint32_t before = time_;
+        setTime(time_ + 2u);
+        // Process performs one FADD per interpolator; rebuilding every frame loses fractional sun angles.
+        for (int i = 0; i < 38; ++i) v_[i] = v_[i] + rate_[i];
+        if ((before ^ time_) >= 0x1000) evaluate();
     }
 }
 

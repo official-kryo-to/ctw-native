@@ -45,6 +45,7 @@ public:
     bool pedIntercept(Game& g, uint32_t uid, TrafficAvoidance::Intercept& out) {
         return avoidance_.interceptPed(g,uid,out);
     }
+    TrafficAvoidance& avoidance() { return avoidance_; }
 
     using ZoneInfo = ZoneManager::PopulationInfo;   // sex: 1 male, 2 female
     const ZoneInfo* zoneAt(int32_t x, int32_t y, bool night) const;
@@ -56,6 +57,9 @@ public:
     void forget(uint32_t uid) { drivers_.erase(uid); }
     // cVehicle::HandleReaction for reaction 3: SetToPhysics, speed value 0x78, cWanderRoadsUnderPhysics
     bool driveAway(Game& g, Vehicle& v);
+    // Vehicle::SetWandering(true, flags, factor) on a car with a driver: under physics, a cWanderRoadsUnderPhysics as its
+    // order (its first subtask the rejoin); speed is its +0x955, recovery the vehicle's reversing counts
+    bool setWandering(Game& g, Vehicle& v, uint32_t flags, int32_t factor, int speed, const DrivingRecovery& recovery);
     bool drivingAway(uint32_t uid) const { const auto it = drivers_.find(uid); return it != drivers_.end() && it->second.underPhysics; }
     const DrivingProps& drivingProps() const { return drivingProps_; }
     // the vehicle part of cPopulationManager::Update (Game::updatePopulation): room = below the cap
@@ -92,6 +96,7 @@ private:
         struct Pursuit {
             bool active = false, leaving = false, initialized = false;
             uint8_t course = 8, offset = 8, timer = 0;
+            uint16_t hangAround = 0;   // the task's +0x40: frames within twenty units before the takedown stamp
         } pursuit;
         AISpline spline;
         int32_t speed = 6 << 12;   // +0xE8
@@ -104,7 +109,12 @@ private:
         uint8_t speedValue = 6;              // the vehicle's +0x955 (cVehicle constructor default)
         bool underPhysics = false;           // cWanderRoadsUnderPhysics
         bool reacting = false;               // ... from HandleReaction: its speed fixed (flag bit 29), a target
+        bool dynamicAvoidance = false;       // ... Vehicle::SetWandering's flag 1 (without its flag 4's queuing)
+        int32_t factor = 0x1000;             // ... +0xF0
+        uint32_t flags = 0;                  // ... the task's flags (iAITask +0xC): CopyInfoTo reads bit 17
         bool following = false;              // ... past its rejoin: driving at the spline's targets
+        bool noSlowing = false;              // ... the straight line's flags bit 29: no slowing for its target
+        bool lineActive = false;             // ... a straight line subtask is present (none: snap and AddGoto wait)
         Vehicle::Controls controls;
         DrivingRecovery recovery;
         int32_t beforePhysics[3]{}, stuckOrigin[2]{};
@@ -147,7 +157,9 @@ private:
     // cRoadBlocks::IsAreaClearForRoadBlock (0x8f6a5c): reject water ground (surface 2) or a cop ped / police car
     // (VehicleID 0x12) already within `side` units of the create position.
     bool isAreaClearForRoadBlock(Game& g, const int32_t centre[3], int32_t side);
-    void pursuitTarget(const Game& g, const Vehicle& v, Driver::Pursuit& state, int32_t out[3]);
+    // MERGE-FLAG: our fork declared this with `const Vehicle& v`; upstream (and the clean definition in
+    // policedriving.cpp) uses a non-const `Vehicle& v`, so the non-const upstream signature is kept.
+    void pursuitTarget(const Game& g, Vehicle& v, Driver::Pursuit& state, int32_t out[3]);
     int32_t roadSpeed(Game& g, const Vehicle& v, const Driver& d) const;   // iAITask::GetRoadSpeed
     friend struct TrafficTestAccess;
 };

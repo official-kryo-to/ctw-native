@@ -50,7 +50,8 @@ void Stats::reset() {   // cStatsManager::cStatsManager
 void Stats::updateTime(int minutes) {   // cStatsManager::UpdateTime
     data_.totalPlayingTime += (uint32_t)minutes;
     currentPlayingTime_ += (uint32_t)minutes;
-    // then cPlayer::UpdateChaseTime for the local player (the police chase timers are not ported)
+    // then cPlayer::UpdateChaseTime for the local player: WantedManager::updateChaseTime, called by Game::processTimeCycle
+    // with the same minutes (the wanted level lives in Game, not here)
 }
 
 void Stats::maxLongestTimeSpentInAVehicle(uint32_t seconds) {   // cStatsManager::MaxLongestTimeSpentInAVehicle
@@ -326,17 +327,18 @@ void Stats_PlayerProcess(Game& g) {   // cPlayer::Process
     }
 }
 
-void Stats_PedKilledByPlayer(Game& g, int subtype, int type) {   // cPed::HandlePreDead
+void Stats_PedKilledByPlayer(Game& g, int type, int subtype) {   // cPed::HandlePreDead
+    // Not ported: cStatsManager::IncFishesFed (cPed::HandlePreDead's first branch, taken for a ped whose virtual type
+    // query gives 0x36 and a damage effect 0xE). The attacker's virtual checks are not ported either: the callers
+    // pass fromPlayer instead.
     g.stats.incPeopleKilled();
     if (subtype == 1) g.stats.incCriminalsKilled();
-    // cPedInfoManager::GetInfo(type, subtype) then IncGangKills when the record's byte at +0x25 is set. In the
-    // original record (0x30 bytes, file +0xC.. copied to memory +0x18) that byte is file +0x19, which cPed::SetMale
-    // (0x878680) reads at +0x25 as the "male only" flag and the port stores as Record::maleOnly. HandlePreDead
-    // (0x881540) tests the same byte to count the kill as a gang kill.
-    if (type >= 0) {
-        const Pedestrians::Record* info = g.peds.record(type, subtype);
-        if (info && info->maleOnly) g.stats.incGangKills();
-    }
+    // cPedInfoManager::GetInfo(type, subtype)+0x25: a gang kill. Not ported: GetInfo does no bounds check, so a pair
+    // pedinfo.bin lacks reads a neighbouring record; here it counts no gang kill (CreateRandomPed gives a ped only
+    // records that exist, so this does not arise for the port's own peds).
+    // (Record::gangFlag() reads the same +0x25 byte our fork exposed as Record::maleOnly.)
+    const Pedestrians::Record* info = g.peds.record(type, subtype);
+    if (info && info->gangFlag()) g.stats.incGangKills();
 }
 
 void Stats_PlayerDamage(Game& g, int healthAfter, int type, int effect) {   // cPed::Damage

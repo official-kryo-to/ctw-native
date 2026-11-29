@@ -4,6 +4,7 @@
 #define SDL_MAIN_HANDLED
 #include "game.h"
 #include "driving.h"
+#include "gototask.h"
 #include "random.h"
 #include <SDL.h>
 #include <algorithm>
@@ -70,6 +71,28 @@ struct TrafficTestAccess {
         driver.lastFrame=g.frame;
         traffic.drivers_[vehicle.uid]=driver;
     }
+    // a car on a straight road with its spline's target six units ahead, under physics and following it
+    static Vehicle::Controls approach(Traffic& traffic,Game& game,Vehicle& vehicle,bool noSlowing) {
+        game.roads.nodes_={{0,4,0,0,0,0},{1,4,0,48,0,0},{2,4,0,96,0,0}};
+        game.roads.links_={1,2,0};
+        std::fill(vehicle.pos,vehicle.pos+3,0);
+        Traffic::Driver driver;
+        driver.spline.set(game.roads,0,1,0,0,1,false,vehicle.uid&255);
+        driver.underPhysics=driver.following=driver.aimValid=true;driver.noSlowing=noSlowing;
+        driver.lineActive=true;   // a straight line under way: its flags are the ones given (no AddGoto this frame)
+        driver.reacting=true;     // keeps the speed value given (no GetRoadSpeed this frame)
+        driver.speedValue=255;driver.lastFrame=game.frame;
+        traffic.drivers_[vehicle.uid]=driver;
+        traffic.wanderUnderPhysics(game,vehicle,traffic.drivers_.at(vehicle.uid));
+        return traffic.drivers_.at(vehicle.uid).controls;
+    }
+    // AIDriving::towards at the spline's target, speed value 255, with the given avoiding flag: what the line must yield
+    static Vehicle::Controls expected(Traffic& traffic,Game& game,Vehicle& vehicle,bool avoiding) {
+        int32_t aim[3];
+        AISpline::worldPos(game.roads,traffic.drivers_.at(vehicle.uid).spline.target(2),vehicle.uid&255,aim);
+        aim[2]=0;
+        return AIDriving::towards(vehicle,traffic.drivingProps_,aim,255<<12,nullptr,avoiding);
+    }
     static bool props(Traffic& traffic,const std::string& path) { return traffic.drivingProps_.load(path); }
     static bool stuck(const Traffic& traffic,uint32_t uid) { return traffic.drivers_.at(uid).stuck; }
     static void blockedSpeed(Traffic& traffic,Game& game,Vehicle& vehicle) {
@@ -90,6 +113,28 @@ struct TrafficTestAccess {
         const uint32_t frame=game.frame;game.frame=8;
         const bool completed=traffic.completedAim(game,vehicle,driver);
         game.frame=frame;return completed;
+    }
+    // CopyInfoTo: the link found is kept for ten frames (qword_105ADC0 / dword_105ADC8), then looked up again
+    static void copyInfoCache(Traffic& traffic,Game& game) {
+        ResetRejoinCache();
+        Vehicle probe;probe.uid=73;probe.fwd[0]=0;probe.fwd[1]=4096;probe.fwd[2]=0;
+        int32_t p0[3],p1[3],p2[3];game.roads.pos(0,p0);game.roads.pos(1,p1);game.roads.pos(2,p2);
+        for (int t=0;t<3;++t) probe.pos[t]=(p0[t]+p1[t])/2;
+        Traffic::Driver driver;int32_t distance=0;
+        game.frame=100;
+        check(traffic.copyRoadPosition(game,probe,driver,distance) &&
+              driver.spline.target(2).a==0 && driver.spline.target(2).b==1,
+              "a car on the first link is put on that link");
+        for (int t=0;t<3;++t) probe.pos[t]=(p1[t]+p2[t])/2;
+        game.frame=105;
+        check(traffic.copyRoadPosition(game,probe,driver,distance) &&
+              driver.spline.target(2).a==0 && driver.spline.target(2).b==1,
+              "within ten frames the car stays on the link it was found on");
+        game.frame=116;   // no lookup from 106 to 115: the entry stored at 105 has expired (every hit stores it again)
+        check(traffic.copyRoadPosition(game,probe,driver,distance) &&
+              driver.spline.target(2).a==1 && driver.spline.target(2).b==2,
+              "ten frames after the last lookup the car is put on the link it is now on");
+        ResetRejoinCache();
     }
 };
 
@@ -285,9 +330,27 @@ int main() {
     for (int i=0;i<33;++i) recovery.update(vehicle,props,recoveryData,false,reverse);
     check(reverse.steer==-2048 && reverse.throttle==-4096,"the extracted reverse threshold changes steering phase");
     for (int i=0;i<30;++i) recovery.update(vehicle,props,recoveryData,false,reverse);
-    check(reverse.handbrake && reverse.throttle==4096 && reverse.steer==0,"the final sixty recovery frames pull forward with the handbrake");
+    check(!reverse.handbrake && reverse.throttle==4096 && reverse.steer==0,
+          "the final sixty recovery frames pull forward straight, without the handbrake (+0xA3 has no reader)");
     for (int i=0;i<60;++i) recovery.update(vehicle,props,recoveryData,false,reverse);
     check(!recovery.active(),"the reverse maneuver releases its controls at the exact timer boundary");
+    {
+        DrivingRecovery hit;Vehicle::Controls y;
+        check(hit.update(vehicle,props,recoveryData,true,y),"stuck starts another reverse");
+        vehicle.hitBehind=true;
+        check(!hit.update(vehicle,props,recoveryData,false,y) && !hit.active(),
+              "a hit from behind ends the reversing (cGotoTargetInVehicleStraightLine::OnCollision, +0x26)");
+        vehicle.hitBehind=false;
+        DrivingRecovery bump;
+        check(bump.update(vehicle,props,recoveryData,false,y,true) && bump.active(),
+              "a head-on hit by the player's car starts it as well (cVehicle +0x962)");
+        bump.newTask();
+        check(!bump.active(),"a new goto clears the task's half of the state");
+    }
+    {
+        const Vehicle::Controls y=AIDriving::towards(vehicle,props,forward,20*4096);
+        check(y.steerDirect && y.noReverse,"ComputeDrivingIK sets +0xA2 always and +0xA5 when it wants to move");
+    }
 
     Game& game=TheGame();game.cars.clear();game.peds.clear();game.player.hidden=true;game.playerCar=-1;game.task.car=-1;
     TrafficTestAccess::roads(game.roads);
@@ -312,6 +375,7 @@ int main() {
           "straight road projection preserves the native fraction truncation within one unit");
     const int32_t beyond[3]={0,200*4096,0};spline.project(game.roads,beyond);
     check(spline.param()==4091,"rejoin projection stops short of the segment endpoint as in SetRatio");
+    TrafficTestAccess::copyInfoCache(game.traffic,game);
     check(TrafficTestAccess::props(game.traffic,file.string()),"traffic uses the user-local driving table");
     game.cars.push_back(vehicle);auto& npc=game.cars.back();
     game.peds.peds.emplace_back();auto& occupant=game.peds.peds.back();
@@ -346,14 +410,30 @@ int main() {
     check(game.traffic.count()==1 && npc.physicsActive(),"on screen a rejoined car keeps driving under physics (no snap)");
     npc.screenTimer=0;
     for (int i=0;i<5 && npc.physicsActive();++i) game.traffic.update(game);
-    check(game.traffic.count()==1 && !npc.physicsActive(),"off screen on a straight road it goes back on rails");
+    check(game.traffic.count()==1 && npc.physicsActive(),"off screen, the straight line under way keeps it under physics until its target is reached");
     check(game.traffic.driveAway(game,npc) && npc.physicsActive() && game.traffic.drivingAway(npc.uid),
           "a driver reacting with reaction 3 goes under physics (cVehicle::HandleReaction)");
     for (int i=0;i<3;++i) game.traffic.update(game);
     check(npc.physicsActive() && game.traffic.controls(npc.uid).throttle>0,
           "a driver driving away follows the road under physics instead of returning to rails");
+    for (bool avoiding : {false,true}) {
+        const auto controls=TrafficTestAccess::approach(game.traffic,game,npc,avoiding);
+        const auto expected=TrafficTestAccess::expected(game.traffic,game,npc,avoiding);
+        check(controls.throttle==expected.throttle && controls.steer==expected.steer && controls.noReverse==expected.noReverse,
+              "a straight line passes its flags bit 29 to AIDriving::towards as avoiding (no slowing for its target)");
+    }
     npc.seatUser[0]=-1;game.traffic.update(game);
     check(game.traffic.count()==0,"traffic releases a driver task when its seat becomes empty");
+    {   // cPopulationManager::Update rolls Rand32Critical(Total()) even for an empty profile: the generator moves on
+        Game empty;
+        TrafficTestAccess::roads(empty.roads);
+        const Traffic::ZoneInfo none{};
+        RandInit(7); Rand32Critical(0);
+        const uint32_t next=Rand32Critical(0);
+        RandInit(7);
+        empty.traffic.generateRandom(empty,none,true);
+        check(Rand32Critical(0)==next && empty.cars.empty(),"an empty zone profile still makes its roll and creates nothing");
+    }
     game.cars.clear();
     TrafficTestAccess::spawnRegressions(game);
     TrafficTestAccess::police(file.string());

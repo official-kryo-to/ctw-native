@@ -11,15 +11,24 @@
 // the further he is from where a cop last saw him); with two or more lit stars it does not decay at all. When the
 // level falls the stars stay dimmed for a probation of 300 frames: a crime in that time brings the old level back,
 // otherwise it clears. Reaching the maximum level puts the rating just below the next threshold.
-// Not ported yet: the road blocks and stinger traps (their Rand32Critical(100) roll is made), the takedown HUD
-// (cMiniHud::OnTakedownMechanicStart) and the script listeners.
+// Not ported yet: the road blocks and stinger traps (their Rand32Critical(100) roll is made) and the script listeners.
 #pragma once
 #include "lookups.h"
 #include <cstdint>
 #include <string>
 
+class Stats;
+
 class WantedManager {
 public:
+    // Hook to cMiniHud::OnTakedownMechanicStart / IsTakeDownHudDisplayingCars
+    struct TakedownListener {
+        virtual void onTakedownMechanicStart(WantedManager& wanted) = 0;
+        virtual bool isTakeDownHudDisplayingCars() const = 0;
+        virtual ~TakedownListener() = default;
+    };
+
+    void setTakedownListener(TakedownListener* listener) { takedownListener_ = listener; }
     // eCrimeType (the original's names are not exported; these describe the crimes that use them)
     enum Crime {
         HitPed = 1, HitCop = 2, ShootPed = 3, ShootCop = 4, KillPed = 5, KillCop = 6, HitPedWith11 = 7,
@@ -40,15 +49,32 @@ public:
     void setLevel(int level, bool onlyRaise, bool clearRating);   // cWantedManager::SetLevel
     void setMaxLevel(int level);                                  // SetMaxLevel
     void setMinLevel(int level);                                  // SetMinLevel
+    void setMultiplier(int percent);                              // ScriptPlayer::SetWantedMultiplier
+    int maxLevel() const { return maxLevel_; }                    // +0x0C
+    int multiplier() const { return multiplier_; }                // +0x1E
     // ScriptPlayer::SetWantedLevel: the maximum raised to the level when below it, FailAnyNoCrimeState if asked, then
     // SetLevel
     void scriptSetLevel(int level, bool onlyRaise, bool clearRating, bool failNoCrime);
     void forceDropWantedLevel(bool clearRating);                  // ForceDropWantedLevel
     void onTakeDown();                                            // OnTakeDown: a cop car was taken down
+    // cPlayer::UpdateChaseTime, run by Game::processTimeCycle right after stats.updateTime (cStatsManager::UpdateTime):
+    // the two chase timers grow by the minutes passed, the first while the player has a wanted level, the second at six
+    // stars. Both are 16-bit and wrap.
+    void updateChaseTime(int minutes);
+    uint16_t chaseMinutes() const { return chaseMinutes_; }                // cPlayer +0x124C
+    uint16_t sixStarChaseMinutes() const { return sixStarChaseMinutes_; }  // cPlayer +0x124E
+    int lastLevel() const { return lastLevel_; }                          // cPlayer +0x1248
+    // cPlayer::CalcLongestPoliceChaseStat, run by cPlayer::Process after cWantedManager::Process (the listing has it
+    // inline there): a finished six-star timer, or a finished chase with no level, goes to the longest-chase stats
+    // (cStatsManager::MaxLongestChaseWithA6StaRating, MaxLongestPoliceChase), then the timer is cleared.
+    void recordLongestChase(Stats& stats);
 
     int level() const { return state_ == 2 ? 0 : level_; }       // cWantedRating::WantedLevel
     int actualLevel() const { return level_; }                    // ActualWantedLevel / GetStarDisplayLevel
     int starsLit() const { return level_ - starsTakenDown(takeDowns_); }   // WantedStarsLit
+    int takeDownsPerStarAtCurrentWantedLevel() const;             // cWantedManager::TakeDownsPerStarAtCurrentWantedLevel
+    bool isOnOneStarDimmedProbationary() const { return oneStarDimmed(); }   // cWantedManager::IsOnOneStarDimmedProbationary
+    void forceFlashing() { flash_ = 0x5A; }                       // cWantedRating::ForceFlashing
     bool starsFlashing() const { return state_ == 2 || flash_ != 0; }       // IsStarsFlashing
     bool onProbation() const { return state_ == 2; }
     bool copInView(uint32_t frame) const { return frame - copInViewFrame_ < 5; }   // IsCopInView
@@ -59,6 +85,8 @@ public:
     }
     uint32_t rating() const { return rating_; }
     int takeDowns() const { return takeDowns_; }
+    bool takeRoadBlockRequest() { const bool r = roadBlockPending_; roadBlockPending_ = false; return r; }
+    bool takeStingerRequest() { const bool r = stingerPending_; stingerPending_ = false; return r; }
     const WantedTables& tables() const { return tables_; }
 
 private:
@@ -86,4 +114,11 @@ private:
     bool changed_ = false;           // +0x1F
     uint8_t takeDowns_ = 0;          // +0x21
     int32_t copSeenPos_[2] = {0, 0}; // cPlayer +0x1114: where a cop last saw the player
+    // cPlayer +0x124C and +0x124E, the chase timers. reset() leaves them alone; they start at 0 with the object (the
+    // port has no cPlayer constructor to clear them).
+    uint16_t chaseMinutes_ = 0, sixStarChaseMinutes_ = 0;
+    int lastLevel_ = 0;              // cPlayer +0x1248: the level at the last cPlayer::Process
+    bool roadBlockPending_ = false;  // cWantedManager::Process rolled a road block on this frame
+    bool stingerPending_ = false;    // cWantedManager::Process rolled a stinger trap on this frame
+    TakedownListener* takedownListener_ = nullptr;
 };

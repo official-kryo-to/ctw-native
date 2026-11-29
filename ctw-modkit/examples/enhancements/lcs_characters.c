@@ -46,7 +46,7 @@ static CtwCharacterModel load(const char* model, const char* txd) {
 }
 static int render(const CtwCharacterPose* pose, void* user) {
     const char* animation;
-    int loop = 1;
+    int loop = 1, car_door = 0;
     float phase;
     CtwCharacterModel model;
     (void)user;
@@ -90,12 +90,15 @@ static int render(const CtwCharacterPose* pose, void* user) {
         case 6:
         case 8:
             animation = pose->flags & CTW_CHARACTER_FLIPPED ? "CAR_open_RHS" : "CAR_open_LHS";
+            car_door = 1;
             break;
         case 0xc:
             animation = pose->flags & CTW_CHARACTER_FLIPPED ? "CAR_getin_RHS" : "CAR_getin_LHS";
+            car_door = 1;
             break;
         case 0xe:
             animation = pose->flags & CTW_CHARACTER_FLIPPED ? "CAR_getout_RHS" : "CAR_getout_LHS";
+            car_door = 1;
             break;
         case 0x5a:
             animation = bike_clip(pose,pose->flags & CTW_CHARACTER_FLIPPED ? 4 : 3);
@@ -129,8 +132,42 @@ static int render(const CtwCharacterPose* pose, void* user) {
         return api->draw_character_model_attached(model, pose, model_scale, animation, phase, loop, 1);
     }
     if ((pose->flags & CTW_CHARACTER_ATTACHED) && (pose->flags & CTW_CHARACTER_ATTACHMENT_FRAME) &&
-        pose->size >= offsetof(CtwCharacterPose, reaction_state) && CTW_MOD_HAS(api,draw_character_model_attached))
+        pose->size >= offsetof(CtwCharacterPose, reaction_state) && CTW_MOD_HAS(api,draw_character_model_attached)) {
+        if (car_door) {
+            /* The donor's door clips are made for a body lined up with the car, standing on the ground beside the
+               door: they turn to it, step into the seat and out again by themselves. CTW slides its overhead sprite
+               from the door to a seat at the car's side and sinks it under the roof; drawn on that path a 3D body
+               sat down outside the car, or under the road. So the clip keeps its own steps, from where the game
+               says a body stands at this door. CTW's cars are small beside the donor's people, so the body also
+               ducks as it goes in, and the car hides it. */
+            CtwCharacterPose standing;
+            CtwGround ground = {0};
+            float probe[3], inside = 0.f;
+            const size_t bytes = pose->size < sizeof standing ? pose->size : sizeof standing;
+            if (!CTW_MOD_HAS(api, draw_character_model_root_motion)) return 0;   /* an older game: CTW's sprites */
+            memset(&standing, 0, sizeof standing);
+            memcpy(&standing, pose, bytes);
+            standing.size = (uint32_t)bytes;
+            ground.size = sizeof ground;
+            probe[0] = pose->attachment_anchor[0];
+            probe[1] = pose->attachment_anchor[1];
+            probe[2] = pose->attachment_anchor[2] + 2.f;
+            if (CTW_MOD_HAS(api, get_ground) && api->get_ground(probe, &ground)) standing.attachment_anchor[2] = ground.height;
+            if (pose->upper_animation == 0xc) inside = (phase - 0.35f) / 0.45f;          /* getting in */
+            else if (pose->upper_animation == 0xe) inside = (0.6f - phase) / 0.45f;     /* getting out */
+            inside = inside < 0.f ? 0.f : inside > 1.f ? 1.f : inside;
+            inside = inside * inside * (3.f - 2.f * inside);
+            /* the clip's own step ends at the car's side at this scale: a little further across, and down */
+            for (int i = 0; i < 3; ++i)
+                standing.attachment_anchor[i] += pose->attachment_basis[i] * 0.6f * inside *
+                                                 (pose->flags & CTW_CHARACTER_FLIPPED ? -1.f : 1.f);
+            standing.attachment_anchor[2] -= 2.f * inside;
+            return api->draw_character_model_root_motion(model, &standing, model_scale, animation, phase, loop);
+        }
         return api->draw_character_model_attached(model, pose, model_scale, animation, phase, loop, -1);
+    }
+    /* A door clip without the car's frame would be drawn turned as the sprite is, on the sprite's sunken path. */
+    if (car_door) return 0;
     return api->draw_character_model(model, pose, model_scale, animation, phase, loop);
 }
 static void setup(void) {

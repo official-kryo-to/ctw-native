@@ -3,6 +3,7 @@
 // See LICENSE in the repository root.
 #include "wanted.h"
 #include "random.h"
+#include "stats.h"
 #include <algorithm>
 #include <cmath>
 
@@ -37,6 +38,11 @@ int WantedManager::starsTakenDown(int takeDowns) const {   // cWantedManager::St
         ++count;
     }
     return level_;
+}
+
+int WantedManager::takeDownsPerStarAtCurrentWantedLevel() const {   // cWantedManager::TakeDownsPerStarAtCurrentWantedLevel
+    const int lit = level_ - starsTakenDown(takeDowns_);
+    return tables_.takeDownsPerCopCar[lit];
 }
 
 int WantedManager::maxTakeDownsForLevel(int level) const {   // cWantedManager::MaxTakeDownsForLevel
@@ -101,35 +107,38 @@ void WantedManager::update(uint32_t frame, const int32_t pos[3], bool copInView,
 }
 
 bool WantedManager::onLevelChange(int from, int to, bool oneStarDimmed, bool clearRating, bool keepRating) {
-    // cWantedManager::OnLevelChange (the takedown HUD's reaction is not ported)
+    // cWantedManager::OnLevelChange
     takeDowns_ = 0;
     if (oneStarDimmed) {
         if (to > from) decayMode_ = 0;
     }
     const bool drop = (oneStarDimmed && to < from) || to == 0;
     if (!drop) {
-        if (keepRating) return false;
-        rating_ = levelRating(to);
-        sync();
-        return false;
-    }
-    if (clearRating) {
+        if (!keepRating) {
+            rating_ = levelRating(to);
+            sync();
+        }
+    } else if (clearRating) {
         rating_ = 0;
         sync();
         if (state_ != 1) { decayMode_ = 3; state_ = 1; }
-        return true;
+    } else {
+        // GoOnNoCrime: the old level's rating back, dimmed for a 300-frame probation
+        rating_ = levelRating(from);
+        sync();
+        if (state_ != 2) { decayMode_ = 0; state_ = 2; }
+        takeDowns_ = 0;
+        noCrimeTimer_ = 300;
     }
-    // GoOnNoCrime: the old level's rating back, dimmed for a 300-frame probation
-    rating_ = levelRating(from);
-    sync();
-    if (state_ != 2) { decayMode_ = 0; state_ = 2; }
-    takeDowns_ = 0;
-    noCrimeTimer_ = 300;
-    return true;
+    if (to >= 1 && minLevel_ < to && state_ != 2 && takedownListener_)
+        takedownListener_->onTakedownMechanicStart(*this);
+    return drop;
 }
 
 void WantedManager::failAnyNoCrimeState() {   // cWantedManager::FailAnyNoCrimeState
     if (state_ != 2) return;
+    if (level_ >= 1 && level_ != minLevel_ && takedownListener_)
+        takedownListener_->onTakedownMechanicStart(*this);
     if (state_ != 1) { decayMode_ = 3; state_ = 1; }
     takeDowns_ = 0;
     rating_ = levelRating(level_);
@@ -160,11 +169,18 @@ void WantedManager::registerCrime(int type, uint32_t frame) {   // cWantedManage
         if (maxLevel_ == 0) rating_ = r = 0;
         if (old != r) {
             if (l == 0) return;   // the level follows on the next Process
-            if (l >= 2 && starsTakenDown(takeDowns_) == l && takeDowns_ >= 3) --takeDowns_;
+            if (l >= 2 && starsTakenDown(takeDowns_) == l) {
+                if (takeDowns_ >= 3) --takeDowns_;
+                if (takedownListener_) takedownListener_->onTakedownMechanicStart(*this);
+            }
         }
         l = level_;
     }
-    if (l == 1) takeDowns_ = 0;
+    if (l == 1) {
+        takeDowns_ = 0;
+        if (takedownListener_ && !takedownListener_->isTakeDownHudDisplayingCars() && minLevel_ != 1)
+            takedownListener_->onTakedownMechanicStart(*this);
+    }
 }
 
 void WantedManager::setCopInView(uint32_t frame, const int32_t pos[3], bool pursuing) {
@@ -172,6 +188,27 @@ void WantedManager::setCopInView(uint32_t frame, const int32_t pos[3], bool purs
     copSeenPos_[1] = pos[1];
     copInViewFrame_ = frame;   // cWantedManager::SetCopInView
     if (pursuing) pursuingFrame_ = frame;
+}
+
+void WantedManager::updateChaseTime(int minutes) {   // cPlayer::UpdateChaseTime
+    // The original calls the virtual at vtable +0x2F8 (cPlayer::WantedLevel, which is cWantedRating::WantedLevel at
+    // +0x400) once for each timer; the port's level() is the same value
+    if (level()) chaseMinutes_ = (uint16_t)(chaseMinutes_ + minutes);
+    if (level() == 6) sixStarChaseMinutes_ = (uint16_t)(sixStarChaseMinutes_ + minutes);
+}
+
+void WantedManager::recordLongestChase(Stats& stats) {   // cPlayer::CalcLongestPoliceChaseStat
+    // the listing's order: the six-star timer first (if the last level was 6), then the chase timer (if now clear),
+    // then the level is kept for the next call
+    if (lastLevel_ == 6) {
+        stats.maxLongestChaseWithA6StaRating(sixStarChaseMinutes_);   // cStatsManager::MaxLongestChaseWithA6StaRating
+        sixStarChaseMinutes_ = 0;
+    }
+    if (!level()) {   // cPlayer::WantedLevel
+        stats.maxLongestPoliceChase(chaseMinutes_);   // cStatsManager::MaxLongestPoliceChase
+        chaseMinutes_ = 0;
+    }
+    lastLevel_ = level();
 }
 
 void WantedManager::setLevel(int level, bool onlyRaise, bool clearRating) {   // cWantedManager::SetLevel
@@ -205,6 +242,12 @@ void WantedManager::setMinLevel(int level) {   // cWantedManager::SetMinLevel
     takeDowns_ = 0;
 }
 
+// ScriptPlayer::SetWantedMultiplier: the percentage of a crime's points that count (the player's +0x41E). The compare
+// is unsigned: anything not below 100, a negative value too, is 100.
+void WantedManager::setMultiplier(int percent) {
+    multiplier_ = (uint8_t)((uint32_t)percent < 0x64 ? percent : 0x64);
+}
+
 void WantedManager::forceDropWantedLevel(bool clearRating) {   // cWantedManager::ForceDropWantedLevel
     if (!level_) return;
     changed_ = true;
@@ -230,6 +273,7 @@ void WantedManager::onTakeDown() {   // cWantedManager::OnTakeDown
     if (before == after) return;
     if (l >= 1 && starsTakenDown(takeDowns_) == l) return;
     if (lit == 1) rating_ = threshold(l) + 30;   // SetToMinimumTimeForThisLevel
+    if (lit > minLevel_ && takedownListener_) takedownListener_->onTakedownMechanicStart(*this);
 }
 
 bool WantedManager::process(uint32_t frame, const int32_t pos[3], bool inVehicle) {   // cWantedManager::Process
@@ -252,6 +296,8 @@ bool WantedManager::process(uint32_t frame, const int32_t pos[3], bool inVehicle
                 total = maxTakeDownsForLevel(l);
             } else lit2 = maxLevel_ < 1 ? maxLevel_ : 1;
             takeDowns_ = (uint8_t)(total - (lit2 > 0 ? maxTakeDownsForLevel(lit2) : 0));
+            if (l >= 1 && starsTakenDown(takeDowns_) != l && l != minLevel_ && takedownListener_)
+                takedownListener_->onTakedownMechanicStart(*this);
             l = level_;
         }
         if (l < minLevel_) {
@@ -270,8 +316,12 @@ bool WantedManager::process(uint32_t frame, const int32_t pos[3], bool inVehicle
             if (state_ != 1) { decayMode_ = 3; state_ = 1; }
         }
     }
-    // road blocks and stinger traps at three stars and more, every 128 frames while driving (not ported: the roll)
-    if (inVehicle && state_ != 2 && level_ >= 3 && level_ <= 7 && (frame & 127) == 127) Rand32Critical(100);
+    // cWantedManager::Process: road blocks and stinger traps at three stars and more, every 128 frames while driving
+    if (inVehicle && state_ != 2 && level_ >= 3 && level_ <= 7 && (frame & 127) == 127) {
+        const uint32_t roll = Rand32Critical(100);
+        if (roll < tables_.levels[level_].roadBlock) roadBlockPending_ = true;
+        else if (roll < tables_.levels[level_].stinger) stingerPending_ = true;
+    }
     const bool result = changed_ || prev != (state_ == 2 ? 0 : level_);
     changed_ = false;
     return result;

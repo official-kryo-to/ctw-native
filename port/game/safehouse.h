@@ -3,41 +3,88 @@
 // See LICENSE in the repository root.
 #pragma once
 #include "doors.h"
+#include "mission.h"
+#include <string>
+#include <vector>
 
 class Game;
 
-// cSafehouseManager and cSafehouseHandler for the safehouse the port has: the first, the apartment KEN_A01 gives
-// (cSafehouseManager::Init's own entry: its marker at (377.63, 22.86), facing -90 degrees; kena01's
-// cCutscene_AtSafehouse_Sequence::TidyUpEndOfSafehouse buys it, WorldImpl::PurchaseSafehouse). Once it is owned and
-// no mission runs, its door has a marker (SetupDoorMarker: HUDImpl::AddBlip(door, representation 5) pointed in,
-// radius 3, ChangeBlipStyle palette 11 (green), style 2). Walking into it on foot, standing and facing the door
-// (within 60 degrees) saves (Save): the cutscene starts, the marker turns style 3, cDoorHandler walks the player in,
-// DoSave makes it the current safehouse and saves, WalkoutDelay walks him out again (cDoorHandler, Leave) and
-// SaveFinished fades the screen in over 30 frames. A loaded game starts there the same way (ForcePlayerStart: put at
-// the door, PutPlayerAtSafehouseDoor, then the walk out).
-// Not ported: the PDA's safehouse app (PDAImpl::ActivateSafeHouseApp) that DoSave opens, where the player picks
-// the slot (cPauseLoadSaveDelApp::SaveSlot) - the save goes to the slot used last, else slot 0, with what SaveSlot
-// does in a safehouse (health to 0x7F, no wanted level, the clock 6 hours on); the zone's name the walk out prints;
-// the other safehouses, their garages, the for-sale markers and buying.
+// Safehouse definitions, sale signs/pickups and owned-door markers. Setup keeps an owned marker hidden while
+// the player is inside it. Saving retains its hidden Location, and the post-save check waits for the player to
+// leave a four-unit XY circle before rearming setup. See safehouses-port.md for the full disassembly inventory.
+// Not ported: the PDA save-slot app and Save's full AI-order/control/occupancy prerequisites (those native APIs
+// are incomplete). The existing direct-slot save/door continuation remains partial. Its walk-out fade and
+// control timing still need camera restore and entity-area cleanup dependencies.
+// Not ported: active script-garage storage handlers and the sale app/control handoff (those subsystems are absent).
 class Safehouses {
 public:
-    void tick(Game& game);                  // cSafehouseManager::Update / the handler's states, once a frame
-    void forcePlayerStart(Game& game);      // cSafehouseHandler::ForcePlayerStart: a loaded game starts here
-    bool busy() const { return state_ != kIdle && state_ != kWatching; }
-    void reset();                           // cSafehouseManager::Reset
+    Safehouses();
+    bool load(const std::string& dataDir);
+    bool load(const std::vector<uint8_t>& bytes);
+    void tick(Game& game);                  // nearby scan and the supported handler states, once a frame
+    void forcePlayerStart(Game& game);      // the existing partial save/load continuation starts here
+    bool busy() const { return state_ == kEntering || state_ == kSaving || state_ == kLeaving; }
+    void reset();                           // native initialization state
+    bool initializeGarageLocks(Game& game);
+    void render(Game& game) const;
+    void updateBlips(Game& game, bool on);
+    void setNearestSafehouseBlipped(Game& game, bool on, bool secludedOnly);
+    // false: stopped at an unavailable garage/achievement dependency before purchase side effects.
+    bool purchase(Game& game, int index, bool free);
+    void disable(Game& game, bool on);
+    void setOnMission(Game& game, bool on);
 
 private:
-    enum State { kIdle, kWatching, kEntering, kSaving, kLeaving };
-    void setupDoorMarker(Game& game);       // SetupDoorMarker
+    enum State { kIdle, kWatching, kEntering, kSaving, kLeaving, kForSale, kBuyBoundary, kGarageBoundary,
+                 kSetupOwned, kSaveCheck, kMarkerBoundary, kSaveRetry, kPlacementBoundary };
+    struct Info {
+        int32_t marker[3], heading, delivery[3], deliveryHeading, sign[3], signHeading;
+        int32_t price, index, status, garage[3], type;
+        uint32_t secluded;
+    };
+    struct SaleProp {
+        int model = 0x20;
+        int32_t position[3]{};
+        int16_t heading = 0;
+        uint16_t proofFlags = 0;
+        bool targetable = true;
+    };
+    static_assert(sizeof(Info) == 80, "safehouse definition");
+    void blip(Game& game, int i, bool on, bool nearest);
+    void setupForSaleMarker(Game& game, bool on);
+    void setupSaleProp();
+    void buyCheck(Game& game);
+    void setup(Game& game);
+    void stopCallbacks();
+    void cleanup(Game& game);
+    void scan(Game& game);
+    const Info& current() const { return info_[active_ >= 0 ? active_ : 0]; }
+    bool setupDoorMarker(Game& game);       // false when the player is already inside the marker
+    bool doorMarkerContains(const Game& game) const;
+    void setupOwned(Game& game);            // supported owned Setup path, including its five-frame retry
+    void saveCheck(Game& game);             // wait until the player leaves the four-unit circle before rearming
     bool inArea(const Game& game) const;    // Save's rectangle about the marker
     bool saveConditions(Game& game) const;  // Save's checks
     void save(Game& game, bool forced);     // Save
+    void positionAtDoor(Game& game);        // supported fixed-point forced-entry placement
     void doSave(Game& game, bool forced);   // DoSave and the app's SaveSlot
     void walkOut(Game& game);               // WalkoutDelay .. SaveFinished
 
     State state_ = kIdle;
     bool forced_ = false;   // +0x2A8
     int waitFrames_ = 0;
-    int checkWait_ = 0;     // SaveCheck's 10 frames
+    int checkWait_ = 0;     // owned setup/save retry and post-save check, in separate states
+    ScriptCallbackOwner doorCallbacks_;
     DoorHandler door_;
+    Info initial_[21]{}, info_[21]{};
+    int32_t doorPos_[21][3]{}, doorHeading_[21]{}, saleOffset_[2]{}, doorOffset_[2]{};
+    int32_t placementOffset_[2]{};
+    bool placementLoaded_ = false;
+    int count_ = 1, active_ = -1, nearest_ = -1, cursor_ = 0, managerWait_ = 0, saleWait_ = 0, buyWait_ = 0;
+    bool loaded_ = false, saleMarker_ = false, disabled_ = false;
+    bool saleVicinity_ = false, cleanupWatch_ = false;
+    std::unique_ptr<SaleProp> saleProp_;
+    uint32_t salePickup_ = 0;
+    int32_t salePos_[3]{};
+    friend struct SafehouseTestAccess;
 };

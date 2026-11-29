@@ -3,6 +3,9 @@
 // See LICENSE in the repository root.
 #define SDL_MAIN_HANDLED
 #include "game.h"
+#include "gototask.h"
+#include "explosions.h"
+#include "gpsroute.h"
 #include "padinput.h"
 #include "sound.h"
 #include "particles.h"
@@ -10,6 +13,7 @@
 #include "os/os.h"
 #include <SDL.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -20,6 +24,18 @@
 static int failures;
 static void check(bool ok, const char* description) {
     if (!ok) { std::fprintf(stderr, "FAIL: %s\n", description); ++failures; }
+}
+
+namespace HudText {
+struct HudInfoTestAccess {
+    static size_t count(const Hud& hud);
+    static bool objectivePending(const Hud& hud);
+    static size_t miscCount(const Hud& hud);
+    static const ScriptText* miscTop(Hud& hud);
+    static void miscRegression();
+    static void missionTitle();
+    static void run();
+};
 }
 
 struct VehicleTestAccess {
@@ -165,6 +181,142 @@ struct VehicleTestAccess {
         check(v.bootReverse_ && v.doors_[4].speed==-33, "a rear hinge reverses the hatch response");
         v.releaseEffects();
     }
+    // TryToTriggerAlarm: a parked generated car with a hotwire class queues its alarm list; the listeners run in the
+    // next frame's Process, in the order they were registered, and not when their script has stopped
+    static void alarm() {
+        VehicleInfo info{}; info.raw[0x51] = 0x20;
+        const int32_t at[3] = {};
+        EventManager& events = gEventManager();
+        events.init();
+        auto frame = [&events] { ++events.frameCounter; events.process(); };
+        ScriptProcess script, other;
+        std::string rang;
+        Vehicle v; v.init(info,0,at,0,0);
+        v.setHotWireMode(2);
+        v.whenAlarmTriggers(script.call([&rang] { rang += 'a'; }));
+        v.whenAlarmTriggers(script.call([&rang] { rang += 'b'; }));
+        v.whenAlarmTriggers(other.call([&rang] { rang += 'c'; }));
+        v.engineOn = true;
+        v.tryToTriggerAlarm(true); frame();
+        check(rang.empty() && v.alarmTimer == 0, "a running engine has no alarm to trigger");
+        v.engineOn = false; v.alarmOnlyFromHotwire = true;
+        v.tryToTriggerAlarm(false); frame();
+        check(rang.empty() && v.alarmTimer == 0, "an alarm that only the hotwiring triggers ignores other causes");
+        v.tryToTriggerAlarm(true);
+        check(rang.empty() && v.alarmTimer == 0xFF, "the alarm counts from 255 and its listeners wait for the next Process");
+        frame();
+        check(rang == "abc", "the alarm listeners run in the next frame, in the order they were registered");
+        // a moved vehicle keeps its listeners and their order
+        Vehicle moved = std::move(v);
+        rang.clear(); other.stop();
+        moved.alarmTimer = 0;
+        moved.tryToTriggerAlarm(true); frame();
+        check(rang == "ab" && moved.alarmTimer == 0xFF, "a moved vehicle keeps its listeners in order and a stopped script's listener is skipped");
+        Vehicle plain; plain.init(info,0,at,0,0);
+        plain.whenAlarmTriggers(script.call([&rang] { rang += 'z'; }));
+        rang.clear();
+        plain.tryToTriggerAlarm(true); frame();
+        check(rang.empty() && plain.alarmTimer == 0, "a car with no hotwire class has no alarm");
+        plain.setHotWireMode(1); plain.dead_ = true;
+        plain.tryToTriggerAlarm(true); frame();
+        check(rang.empty() && plain.alarmTimer == 0, "a dead car has no alarm");
+        // an explosion's force sets the alarm off (AffectEntities calls TryToTriggerAlarm(false) after the force)
+        Vehicle hit; hit.init(info,0,at,0,0);
+        hit.setHotWireMode(1);
+        hit.whenAlarmTriggers(script.call([&rang] { rang += 'e'; }));
+        const ExplosionBlast blast(at, 0, 0x7000, 0x10000, 0x1000, 0);
+        RandInit(0);
+        hit.explosionHit(blast, false); frame();
+        check(rang == "e" && hit.alarmTimer == 0xFF, "an explosion that pushes a parked generated car sets its alarm off");
+
+        // cCar::UpdateAlarm over the 255 frames of the countdown, by hotwire class
+        VehicleInfo lamps{};
+        lamps.raw[0x8F] = 1;   // info +0x8E bit 8: the vehicle has head lights
+        auto run = [&](int cls, int& horns, int& hornEvent, int& lit) {
+            Vehicle car; car.init(lamps, 0, at, 0, 0);
+            car.setHotWireMode(cls);
+            car.tryToTriggerAlarm(true);
+            horns = 0; hornEvent = 0; lit = 0;
+            bool hazardsSeen = false;
+            for (int i = 0; i < 300 && car.alarmTimer; ++i) {
+                const int h = car.updateAlarm();
+                if (h) { ++horns; hornEvent = h; }
+                lit += car.headLights();
+                hazardsSeen |= car.hazards;
+            }
+            check(car.alarmTimer == 0 && !car.headLights() && !car.hazards && !(car.indicators & 1),
+                  "the countdown ends with StopAlarm: no alarm, lights off, no hazards, no left indicator");
+            return hazardsSeen;
+        };
+        int horns, event, lit;
+        const bool hazards1 = run(1, horns, event, lit);
+        check(horns == 16 && event == 0x46 && hazards1 && lit == 0,
+              "class 1: the horn (0x46) and the hazards each time the count is a multiple of 16");
+        const bool hazards2 = run(2, horns, event, lit);
+        check(horns == 0 && !hazards2 && lit == 127,
+              "class 2: the lights flash with the count's bit 2 (its horn needs bit 2 clear: never)");
+        run(3, horns, event, lit);
+        check(horns == 255 && event == 0x50 && lit == 127, "class 3: the horn (0x50) every frame, the lights with bit 1");
+        Vehicle wreck; wreck.init(lamps, 0, at, 0, 0);
+        wreck.setHotWireMode(3);
+        wreck.alarmTimer = 0x80;
+        wreck.dead_ = true;
+        check(wreck.updateAlarm() == 0 && wreck.alarmTimer == 0, "a wreck's alarm stops at once, silent");
+
+        // cWheeledVehicle::UpdateHeadLights: one frame in 4 for the engine, one in 128 for the clock
+        Vehicle lit2; lit2.init(lamps, 0, at, 0, 0);
+        lit2.uid = 0x105;   // (its +0x63 byte: 5)
+        lit2.lampResource_ = 0x1234;
+        lit2.engineOn = true;
+        lit2.seatUser[0] = 7;
+        const uint32_t night = 22u << 12, noon = 12u << 12;
+        lit2.updateHeadLights(0x80 - 5 + 1, night);
+        check(!lit2.headLights(), "off the 4-frame beat nothing changes");
+        lit2.updateHeadLights(0x80 - 5 + 4, night);
+        check(!lit2.headLights(), "on the 4-frame beat but not the 128-frame one the clock is not read");
+        lit2.updateHeadLights(0x80 - 5, night);
+        check(lit2.headLights(), "a driven car with its engine on lights up at 22:00");
+        lit2.updateHeadLights(0x100 - 5, noon);
+        check(!lit2.headLights(), "and puts them out at noon");
+        lit2.updateHeadLights(0x100 - 5, 6u << 12);
+        check(lit2.headLights(), "06:00 is still night (07:00 .. 20:00 is day)");
+        lit2.seatUser[0] = -1;
+        lit2.updateHeadLights(0x180 - 5, noon);
+        check(lit2.headLights(), "with no driver and the engine running the lights stay as they were");
+        lit2.alarmTimer = 3;
+        lit2.engineOn = false;
+        lit2.updateHeadLights(0x180 - 5, noon);
+        check(lit2.headLights(), "nothing changes while the alarm runs");
+        lit2.alarmTimer = 0;
+        lit2.updateHeadLights(0x180 - 5 + 4, noon);
+        check(!lit2.headLights(), "an engine that stops puts them out on the next beat");
+        lit2.lampResource_ = 0xFFFF;
+        lit2.engineOn = true; lit2.seatUser[0] = 7;
+        lit2.updateHeadLights(0x80 - 5, night);
+        check(!lit2.headLights(), "a vehicle with no lamp model never lights");
+        Vehicle dark; dark.init(info, 0, at, 0, 0);   // no info +0x8E bit 8
+        dark.setHeadLights(true);
+        check(!dark.headLights(), "a vehicle without head lights in its info cannot turn them on");
+    }
+    static void lockedDoors() {
+        // cVehicle::DamageDoors: a locked car keeps its four doors on, while the hatch can still come off
+        VehicleInfo info{}; info.raw[0x94]=1; info.raw[0x110]=2;
+        const int32_t at[3]={};
+        int lockedDoorFlaps = 0, lockedHatchFlaps = 0, unlockedDoorFlaps = 0;
+        for (uint32_t seed = 0; seed < 400; ++seed) {
+            for (int locked = 0; locked < 2; ++locked) {
+                Vehicle v; v.init(info,0,at,0,0); v.doorsLocked = locked;
+                RandInit(seed); v.damageDoors(20);
+                if (locked) {
+                    lockedDoorFlaps += (v.flapBits_ & 0xF) != 0;
+                    lockedHatchFlaps += (v.flapBits_ & 0x10) != 0;
+                } else unlockedDoorFlaps += (v.flapBits_ & 0xF) != 0;
+            }
+        }
+        check(lockedDoorFlaps == 0 && unlockedDoorFlaps > 0,
+              "a locked car's doors never come off in damage, while an unlocked car's do");
+        check(lockedHatchFlaps > 0, "a locked car's hatch can still come off in damage");
+    }
     static void debris() {
         VehicleInfo info{}; info.raw[0x94]=1; info.raw[0x95]=255; info.raw[0x96]=255; info.raw[0x97]=255;
         info.raw[0x110]=255;
@@ -217,6 +369,7 @@ struct WaterTestAccess {
 };
 
 struct PlayerTestAccess {
+    static void requireFullIntegration(Player& player) { player.clearance_ = 0; }
     static void fightIdle() {
         Player player;int upper=0,legs=1;
         player.upperAim=true;
@@ -450,8 +603,8 @@ struct CollisionTestAccess {
         check(state.blockedFrames() == 5 && camera[0] == x-10*4096,
               "brief occlusion does not teleport the camera before six blocked frames");
         state.count(target,vertical,true,&col); state.recover(target,camera,&col);
-        check(camera[0] > x+4096 && camera[1] == y && camera[2] == 28*4096,
-              "sustained roof occlusion escapes the nearest edge while preserving camera height");
+        check(camera[0] > x+4096 && camera[1] == y && camera[2] == 28*4096+0x28,
+              "sustained roof occlusion escapes the nearest edge and stores the original raised camera height");
         state.count(target,camera,true,&col);
         check(!state.blockedFrames(), "a recovered clear view resets the consecutive obstruction counter");
         state.reset(6); camera[0] = x-25*4096;
@@ -463,6 +616,20 @@ struct CollisionTestAccess {
         boxes.push_back({target[0],y,45*4096,4096,4096,4096,0,0});
         state.recover(target,camera,&col);
         check(camera[0] == x-25*4096, "overhead obstruction prevents unsafe camera recentering");
+        {
+            boxes.clear(); boxes.push_back({x,y,6*4096,4*4096,8*4096,2048,0,0});
+            const int32_t below[3] = {x,y,0};
+            int32_t escaping[3] = {x-10*4096,y,28*4096};
+            const int32_t escapedX = x+4*4096+0x14CD+0x28;
+            state.reset(6); state.recover(below,escaping,&col);
+            check(escaping[0] == escapedX && escaping[1] == y && escaping[2] == 28*4096+0x28,
+                  "roof recovery tests both side routes horizontally at target height before committing the raised camera pose");
+            boxes.push_back({escapedX,y,15*4096,4096,4096,2048,0,0});
+            escaping[0] = x-10*4096; escaping[1] = y; escaping[2] = 28*4096;
+            state.recover(below,escaping,&col);
+            check(escaping[0] == x-10*4096 && escaping[1] == y && escaping[2] == 28*4096,
+                  "a blocked vertical clearance probe rejects the escape without partially changing camera position");
+        }
         boxes.clear(); boxes.push_back({x,y,6*4096,4096,4096,4096,0,2});
         Collision::LineHit hit;
         const int32_t a[3] = {x,y,0}, b[3] = {x,y,20*4096};
@@ -514,6 +681,11 @@ struct CollisionTestAccess {
         g.collision.cells_[2020] = std::move(cell);
     }
     static bool solid(const Game& g) { return g.collision.cells_.at(2020)->propShapes[0].solid; }
+    static void sea(Game& g) { g.collision.cells_.at(2020)->groundMap.assign(400,0); }
+    static Collision::Prop garagePlacement(Game& g) {
+        auto& p = g.collision.cells_.at(2020)->props[0]; p.kind = 1;
+        return p;
+    }
     static void physical(Game& g,bool on) { g.collision.cells_.at(2020)->propShapes[0].physical=on; }
     static void wall(Game& g) {
         const auto& p=g.collision.cells_.at(2020)->props[0];
@@ -609,6 +781,10 @@ struct ParticlesTestAccess {
 };
 
 struct GameTestAccess {
+    static void navigationTexts(Game& g) {
+        g.mainText_.resize(203);
+        g.mainText_[101] = u"Alpha"; g.mainText_[202] = u"Beta";
+    }
     static void snapshot(Game& g) { g.snapshotPoses(); }
     static size_t explosions(const Game& g) { return g.explosions_.size(); }
     static void blastPosition(const Game& g, int32_t out[3]) { std::copy(g.explosions_.front().pos,g.explosions_.front().pos+3,out); }
@@ -616,6 +792,65 @@ struct GameTestAccess {
     static int explosionType(const Game& g) { return g.explosions_.front().type; }
     static int explosionState(const Game& g) { return g.explosions_.front().state; }
     static unsigned cloudCount(const Game& g, const int32_t at[3]) { return g.explosionParticleCount(at); }
+};
+
+struct NavigationTestAccess {
+    static void configure(ZoneManager& zones) {
+        zones.clear();
+        zones.navigation_.rectangles = {{"A",-20,-20,20,20}, {"B",10,-20,30,20}, {"A",40,-20,50,20}};
+        zones.navigationInfo_ = {{101,0,false}, {202,0,false}, {101,0,false}};
+    }
+    static void run() {
+        const auto q = [](int grid) { return grid*5*4096; };
+        ZoneManager zones;
+        configure(zones);
+        check(zones.playerInNewNavigationZone(q(15),0,0) && zones.currentNavigationText(q(15),0,0) == 101,
+              "a first player-zone query emits the localized name of the first containing rectangle");
+        check(zones.textKey(q(25),0) == 202, "an arbitrary navigation query populates the shared recent-zone cache");
+        const int next = zones.navigation_.next;
+        check(!zones.playerInNewNavigationZone(q(15),0,0) && zones.currentNavigationText(q(15),0,0) == 101 &&
+              zones.navigation_.next == next,
+              "a player's own rectangle wins an overlap without advancing the generic query cursor");
+        check(zones.playerInNewNavigationZone(q(25),0,0) && !zones.playerInNewNavigationZone(q(15),0,0) &&
+              zones.currentNavigationText(q(15),0,0) == 202,
+              "moving into the second rectangle retains its name on returning to the overlap");
+        check(zones.playerInNewNavigationZone(q(5),0,1) && zones.currentNavigationText(q(15),0,1) == 101 &&
+              zones.currentNavigationText(q(15),0,0) == 202,
+              "the two reserved player cache slots retain independent overlapping rectangles");
+        check(zones.playerInNewNavigationZone(q(45),0,0) && !zones.playerInNewNavigationZone(q(5),0,0),
+              "changing rectangle without changing its unsigned text key does not publish another caption");
+        check(!zones.playerInNewNavigationZone(q(1000),0,0) && zones.navigation_.recent[0] == -1 &&
+              zones.currentNavigationText(q(1000),0,0) == 143 && zones.playerInNewNavigationZone(q(5),0,0),
+              "leaving all geometry clears the player cache without a caption and re-entry publishes again");
+        check(!zones.playerInNewNavigationZone(q(-20),0,0) && zones.playerInNewNavigationZone(q(20),0,0),
+              "player rectangle tests exclude the low boundary and include the high boundary");
+
+        auto game = std::make_unique<Game>();
+        configure(const_cast<ZoneManager&>(game->traffic.zones()));
+        GameTestAccess::navigationTexts(*game);
+        std::fill(game->player.pos,game->player.pos+3,0);
+        game->player.pos[0] = q(5);
+        game->tick();
+        const auto top = [&] { return HudText::HudInfoTestAccess::miscTop(game->hudText); };
+        check(top() && top()->text == u"Alpha" && top()->frames == 99,
+              "the actual game tick admits the localized zone caption and ages it on the same prephysics frame");
+        game->cutscene = true; game->player.pos[0] = q(25); game->tick();
+        game->cutscene = false; game->tick();
+        check(top() && top()->text == u"Alpha" && top()->frames == 97 &&
+              HudText::HudInfoTestAccess::miscCount(game->hudText) == 1,
+              "a cutscene consumes a real zone transition without deferring its caption until control returns");
+        game->player.pos[0] = q(5); game->tick();
+        game->player.pos[0] = q(25); game->tick();
+        check(top() && top()->text == u"Beta" && top()->frames == 99 &&
+              HudText::HudInfoTestAccess::miscCount(game->hudText) == 3,
+              "a later real zone transition interrupts the misc head while retaining the older caption nodes");
+        game->world.timeCycle().setExtraColours(true);
+        game->player.pos[0] = q(5); game->processNavigationText();
+        game->world.timeCycle().setExtraColours(false);
+        game->processNavigationText();
+        check(top() && top()->text == u"Beta" && HudText::HudInfoTestAccess::miscCount(game->hudText) == 3,
+              "interior extra colours suppress admission and still consume the transition instead of queuing a delayed name");
+    }
 };
 
 struct PropDynamicsTestAccess {
@@ -1544,11 +1779,29 @@ struct RadioTestAccess {
         VehicleTestAccess::bike(game.cars[0], false);
         game.cars[0].infoId = 32;
         check(radio.key(SDL_SCANCODE_TAB,game) && radio.appOpen(), "vehicle model IDs are not mistaken for radio availability");
-        radio.dir_ = dir.string(); radio.tables_.streams.resize(25);
+        radio.dir_ = dir.string(); radio.tables_.streams.resize(33);
         radio.tables_.streams[1] = radio.tables_.streams[3] = "station.mp3";
         game.playerCar = 100; radio.update(game);
         check(!radio.appOpen() && radio.ambience_ >= 0,
               "removed vehicle closes the app and restores ambience without indexing the removed car");
+        radio.playPauseStream(0x16, false);
+        check(radio.whichAmbience(game) == 0x16 && radio.fadeVol(0x16, false) == 0x7F &&
+              radio.fadeVol(1, false) == 0x32 && radio.fadeVol(1, true) == 0x4B && radio.fadeVol(24, false) == 0x28,
+              "the pause stream comes before the ambience; GetFadeVol's levels");
+        radio.disableAmbientTrack(true);
+        check(radio.fadeVol(23, false) == 0 && radio.fadeVol(3, true) == 0 && radio.fadeVol(0x15, false) == 0x7F,
+              "DisableAmbientTrack silences the ambience loops but not the cutscene music");
+        radio.disableAmbientTrack(false);
+        radio.stopPauseStream();
+        check(radio.whichAmbience(game) != 0x16, "EndCutsceneMusic gives the stream back to the ambience");
+        // WhichAmbienceAmINear's x > 0x604000 test reads the player ped, not the car: the ped in the east, the car west;
+        // the rain test (cTimeCycle value 0x800) only picks between 23 and 24, or 1 and 3
+        game.playerCar = 0; game.cars[0].pos[0] = 0; game.player.pos[0] = 0x605000;
+        const int eastOfPed = radio.whichAmbience(game);
+        game.cars[0].pos[0] = 0x605000; game.player.pos[0] = 0;
+        const int westOfPed = radio.whichAmbience(game);
+        check((eastOfPed == 23 || eastOfPed == 24) && (westOfPed == 1 || westOfPed == 3),
+              "the airport or city ambience follows the player ped's x, not the car's");
         game.playerCar = 0; radio.key(SDL_SCANCODE_TAB,game);
         game.cars[0].act(Vehicle::Controls{},false,nullptr); game.cars[0].damage(255); radio.update(game);
         check(!radio.appOpen() && radio.playing_ == -1, "destroyed vehicle closes the radio and stops music");
@@ -1693,6 +1946,8 @@ static void saveGames() {
         game.playerWeapons.give(5, 40, false);
         game.world.timeCycle().setTime(20u << 12);
         game.world.timeCycle().day = 6;
+        game.hotwireLearnt[1] = 0x40;   // type 38 hotwired
+        game.hotwireAttempts[2] = 3;
         save.setMissionPassed(SaveGame::kKenA01, SaveGame::kPassed);
         save.setSafehouseOwned(0, true);
         save.setHelpDisplayed(0x35, true);
@@ -1713,6 +1968,7 @@ static void saveGames() {
               (file[SaveGame::kScript + 0x34] & 1) && (i32(SaveGame::kScript + 8) >> 10 & 3) == 3,
               "the script section: the help shown, the safehouse owned and KEN_A01 passed");
         check(game.stats.timesSaved() == 1, "saving counts in the stats");
+        check(file[0x103] == 3 && file[0x154 + 4] == 0x40, "cHotWire::Save: the hotwires per class and the types");
     }
     {
         Game game;
@@ -1723,6 +1979,8 @@ static void saveGames() {
               game.world.timeCycle().time() == (2u << 12) && game.world.timeCycle().day == 0 &&
               game.helpDisplayed(0x35) && game.saveGame.safehouseOwned(0) && game.stats.timesSaved() == 1,
               "the start loads the save back");
+        check(game.hotwireLearnt[1] == 0x40 && game.hotwireAttempts[2] == 3 && !game.playerWeapons.noSwitchPrimary,
+              "cHotWire::Load and the weapon switching setting");
     }
     {   // a second, later save in slot 1 is the one loaded
         std::vector<uint8_t> b;
@@ -1741,6 +1999,2262 @@ static void saveGames() {
     }
     fs::remove_all(dir, ec);
     OS_SetDocumentsRoot("saves");
+}
+
+static void straightLineDriving() {
+    const int32_t at[3] = {};
+    Vehicle v; v.init(VehicleInfo{},0,at,0,0); v.uid = 1;
+    const auto target = [](float x, float y) {
+        return std::array<int32_t, 3>{(int32_t)(x * 4096), (int32_t)(y * 4096), 0};
+    };
+    Game game;
+    const auto pointTarget = [&](float x, float y) {
+        AITarget t;
+        t.set(target(x, y).data());
+        return t;
+    };
+    // frame 3: (3 + uid) & 7 is 4, so only the radius counts
+    game.frame = 3;
+    AITarget near = pointTarget(0, 2.9f), far = pointTarget(0, 3.1f);
+    check(near.willComplete(game, v) && !far.willComplete(game, v), "a slow car completes within 3 units");
+    AITarget ringed = pointTarget(0, 5.f);
+    ringed.setRadius(0x2800);
+    check(ringed.willComplete(game, v), "SetRadius adds to the 3 units");
+    v.vel[1] = 40 << 12;   // half the speed is 20 units a second: 1 unit, and 0x88 x 20 / 4096 = 0.664 of one
+    AITarget nearFast = pointTarget(0, 1.6f), farFast = pointTarget(0, 1.7f);
+    check(nearFast.willComplete(game, v) && !farFast.willComplete(game, v), "from 15 units a second the radius tightens");
+    // passing the target within 20 units between samples, every 8th frame ((6 + uid) & 7 == 7)
+    AITarget passed = pointTarget(0, 0);
+    v.vel[1] = 0;
+    v.pos[0] = -50 << 12; v.pos[1] = 10 << 12;
+    game.frame = 6;
+    check(!passed.willComplete(game, v), "the first sample only records where it was");
+    v.pos[0] = 50 << 12; v.pos[1] = 11 << 12;
+    game.frame = 14;
+    check(passed.willComplete(game, v), "the next one finds it has gone past within 20 units");
+    AITarget missed = pointTarget(0, 0);
+    v.pos[0] = -50 << 12; v.pos[1] = 30 << 12;
+    game.frame = 6;
+    missed.willComplete(game, v);
+    v.pos[0] = 50 << 12; v.pos[1] = 31 << 12;
+    game.frame = 14;
+    check(!missed.willComplete(game, v), "more than 20 units off it does not count");
+    AITarget orbit = pointTarget(0, 0);
+    orbit.setRadius(10 << 12);   // the radius x ORBIT_SCALE: 30 units
+    v.pos[0] = -50 << 12; v.pos[1] = 25 << 12;
+    game.frame = 6;
+    orbit.willComplete(game, v);
+    v.pos[0] = 50 << 12; v.pos[1] = 26 << 12;
+    game.frame = 14;
+    check(orbit.willComplete(game, v), "a radius widens what counts as having passed it");
+    AITarget unsampled = pointTarget(0, 0);
+    v.pos[0] = -50 << 12; v.pos[1] = 10 << 12;
+    game.frame = 6;
+    unsampled.willComplete(game, v, true);
+    v.pos[0] = 50 << 12; v.pos[1] = 11 << 12;
+    game.frame = 14;
+    check(!unsampled.willComplete(game, v, true), "flag bit 12 never samples the path");
+
+    // the way round an obstacle 30 units dead ahead, on the way to a target 100 away: past it by the tangent
+    v.pos[0] = v.pos[1] = 0;
+    TrafficAvoidance::Intercept hit;
+    hit.sourceRadius = hit.obstacleRadius = 2 << 12;
+    hit.obstacle[1] = 30 << 12;
+    const auto goal = target(0, 100);
+    int32_t aim[3];
+    bool side = false;
+    DynamicAvoidance(v, hit, goal.data()).calculate(aim, side);
+    check(side && std::abs(aim[0] + (4 << 12)) < 0x200 && aim[1] == 30 << 12,
+          "cDynamicAvoidance aims four units beside an obstacle of radii 2 + 2 at 30");
+    hit.obstacle[0] = -1 << 12;   // (to the left of the line: it passes on the right)
+    DynamicAvoidance(v, hit, goal.data()).calculate(aim, side);
+    check(!side && aim[0] > 0, "an obstacle on the other side of the line, it goes round the other way");
+    hit.obstacle[0] = 0;
+    hit.obstacle[1] = 150 << 12;
+    DynamicAvoidance(v, hit, goal.data()).calculate(aim, side);
+    check(aim[0] == 0 && aim[1] == goal[1], "an obstacle beyond the target changes nothing");
+    hit.obstacle[1] = 3 << 12;   // (overlapping already: backed off, and turned as hard as it can)
+    DynamicAvoidance(v, hit, goal.data()).calculate(aim, side);
+    check(aim[0] != 0 && aim[1] != goal[1], "overlapping, it still steers away");
+
+    // the contact behind the centre tells the task
+    Vehicle c; c.init(VehicleInfo{},0,at,0,0);
+    check(!c.hitBehind, "no hit yet");
+
+    // the task: at its target it brakes without reversing and is done
+    game.frame = 0;
+    Vehicle car; car.init(VehicleInfo{},0,at,0,0); car.uid = 1;
+    VehicleGoTo driver;
+    const auto close = target(0, 1);
+    driver.setGoTo(close.data(), 0);
+    Vehicle::Controls y;
+    check(driver.process(game, car, 10, y) && y.throttle == -0x1000 && y.noReverse && !y.handbrake && !driver.active(),
+          "the goto ends at its target, on the brakes and without the handbrake");
+    const auto away = target(0, 100);
+    driver.setGoTo(away.data(), 0);
+    check(!driver.process(game, car, 10, y) && driver.active(), "further off it keeps going");
+    car.damage(0xFF);
+    car.damage(0xFF);
+    check(!car.dead() || driver.process(game, car, 10, y), "a dead car ends the task");
+
+    // bit 30 (Vehicle::SetGoTo's follow): on the brakes at the target, and still going
+    Vehicle holding; holding.init(VehicleInfo{},0,at,0,0); holding.uid = 1;
+    VehicleGoTo keeping;
+    keeping.setGoTo(close.data(), 0, true);
+    check(!keeping.process(game, holding, 10, y) && y.throttle == -0x1000 && keeping.active(), "a follow never finishes");
+    // the car the task aims at moves: where they will meet (at 30 units a second it covers 30 units in a second)
+    game.cars.clear();
+    const int32_t atTarget[3] = {0, 30 << 12, 0};
+    Vehicle moving; moving.init(VehicleInfo{},0,atTarget,0,0); moving.uid = 2;
+    moving.vel[0] = 10 << 12;
+    game.cars.push_back(moving);
+    Vehicle mover; mover.init(VehicleInfo{},0,at,0,0); mover.uid = 3;
+    mover.vel[1] = 30 << 12;
+    AITarget onCar;
+    onCar.setEntity(2);
+    check(onCar.valid(game), "the entity is there");
+    int32_t met[3];
+    onCar.worldPos(game, nullptr, -1, met);
+    check(met[0] == 0 && met[1] == 30 << 12, "without a mover, as it is");
+    onCar.worldPos(game, &mover, 3, met);
+    check(met[1] == 30 << 12 && met[0] > 5 << 12, "with one, ahead by the time they meet");
+    AITarget gone;
+    gone.setEntity(99);
+    check(!gone.valid(game), "an entity no longer there is not a target");
+
+    // cVehicle::Damage, type 8: only the player's car hurts a car with SetPlayerDamageStatus(1), at its scale
+    Vehicle a, b;
+    a.init(VehicleInfo{},0,at,0,0); b.init(VehicleInfo{},0,at,0,0);
+    a.uid = 4; b.uid = 5;
+    check(a.avoidanceFat == 1 && a.collisionDamageScale == 0x1000, "the constructor's fat and damage scale");
+}
+
+// the way points are the shape of dword_482134, in a line 500 units apart
+static void farDistance() {
+    int32_t w[7][3] = {};
+    for (int i = 0; i < 7; ++i) w[i][0] = (i * 500) << 12;
+    int last = 0;
+    const int32_t at[3] = {100 << 12, 0, 0};
+    check(GetClosestWayPoint(w, at, last, nullptr) == 0 && last == 6, "the nearest, and the last index");
+    int32_t near[3] = {600 << 12, 0, 0};
+    const int32_t from[3] = {0, 0, 0};
+    check(!HandleFarDistance(w, near, from) && near[0] == 600 << 12, "under 750 units the target stands");
+    int32_t far[3] = {1500 << 12, 0, 0};
+    check(HandleFarDistance(w, far, from) && far[0] == 1000 << 12, "beyond them the way round: from 500 one point on");
+    int32_t back[3] = {3000 << 12, 0, 0};
+    check(HandleFarDistance(w, back, from) && back[0] == 0, "half way round or more goes the other way");
+}
+
+// RoadNetwork's friend: a small network of two-way roads, built here
+struct TrafficTestAccess {
+    static void setFlags(RoadNetwork& rn, int node, uint16_t bits) { rn.nodes_[(size_t)node].flags |= bits; }
+    static void build(RoadNetwork& rn, const std::vector<std::array<int16_t, 2>>& at,
+                      const std::vector<std::vector<uint16_t>>& links) {
+        rn.nodes_.clear();
+        rn.links_.clear();
+        for (size_t i = 0; i < at.size(); ++i) {
+            RoadNetwork::Node n{};
+            n.first = (uint16_t)rn.links_.size();
+            n.flags = (uint16_t)(links[i].size() << 2);
+            n.x = at[i][0];
+            n.y = at[i][1];
+            rn.nodes_.push_back(n);
+            rn.links_.insert(rn.links_.end(), links[i].begin(), links[i].end());
+        }
+    }
+};
+
+// a plus of two-way roads: 0 - 1 - 2, with 3 off 1; 100 units a side
+static void networkGoTo() {
+    const auto roads = [](RoadNetwork& rn) {
+        TrafficTestAccess::build(rn, {{0, 0}, {800, 0}, {1600, 0}, {800, 800}}, {{1}, {0, 2, 3}, {1}, {1}});
+    };
+    RoadNetwork rn;
+    roads(rn);
+    int attempts = 0, next = -1;
+    check(Gps::NetworkAStarHelper(rn, 0, 2, false, attempts, 0, next) && next == 1 && attempts == 3, "the node after the start");
+    check(!Gps::NetworkAStarHelper(rn, 2, 2, false, attempts, 0, next) && next == -1, "no node after a start at the goal");
+    rn.incOffRef(1);
+    check(!Gps::NetworkAStarHelper(rn, 0, 2, false, attempts, 0, next), "a node switched off bars the way");
+    check(Gps::NetworkAStarHelper(rn, 0, 2, true, attempts, 0, next) && next == 1, "except to a cop or a script's car");
+    rn.decOffRef(1);
+    check(!(rn.node(1).flags & 3), "the count comes back");
+    TrafficTestAccess::setFlags(rn, 1, 0x800);
+    check(!Gps::NetworkAStarHelper(rn, 0, 2, true, attempts, 0, next), "a restricted road bars the world's path control");
+    check(Gps::NetworkAStarHelper(rn, 0, 2, true, attempts, 0x20000, next) && next == 1, "not the GPS's (flag 0x20000)");
+
+    // on the link 0 -> 1, the target out at 2: straight is too far, so the network; it rejoins where it stands
+    Game game;
+    roads(game.roads);
+    const int32_t at[3] = {50 << 12, 0, 0};
+    game.cars.resize(1);
+    Vehicle& car = game.cars[0];
+    car.init(VehicleInfo{}, 0, at, (int16_t)-0x4000, 0);
+    car.uid = 1;
+    const int32_t target[3] = {200 << 12, 0, 0};
+    VehicleGoTo driver;
+    driver.setGoTo(target, 0x21, true, true, 0x28000, 0x1000);
+    Vehicle::Controls yoke;
+    const auto network = [&] { return dynamic_cast<const OnNetworkTask*>(driver.task()->subTask()); };
+    check(!driver.process(game, car, 0x78, yoke) && network() && network()->state() == 0, "too far for a straight line");
+    for (int i = 0; i < 4 && network() && network()->state() == 0; ++i) { ++game.frame; driver.process(game, car, 0x78, yoke); }
+    check(network() && network()->state() == 1, "rejoined, it follows the spline");
+    check(network() && network()->spline().target(2).valid(), "with a target on the road");
+    car.pos[0] = 180 << 12;
+    for (int i = 0; i < 2; ++i) { ++game.frame; driver.process(game, car, 0x78, yoke); }
+    check(dynamic_cast<const OnNetworkTask*>(driver.task()->subTask()) == nullptr, "within 40 units x 1 the straight line takes over");
+}
+
+static void radarBlips() {   // iPosition::DrawBlip
+    Game g;
+    auto frame = [&] { ++g.frame; g.gameplayHud.process(g); };
+    int32_t at[3];
+    g.focus(at);
+    const int32_t nearby[3] = {at[0] + 10 * 4096, at[1], at[2]}, far[3] = {at[0] + 4000 * 4096, at[1], at[2]};
+    g.addBlip(nearby, 0xFFFFFFFFu, 1, 1);
+    g.blips.back().longRange = false;
+    auto blip = [&]() -> RadarBlip& { return g.blips.back(); };
+    check(blip().topScreen && blip().sprite == 106 && blip().appear == -0x2000,
+          "a 3D marker's blip is for the top screen too and starts its pop-in");
+    frame();
+    check(blip().radarShown && !blip().topShown && blip().spriteScale == 0x2000 && blip().appear == 0x2000,
+          "on the radar the sprite pops in at twice its size; without the setting nothing goes to the main view");
+    for (int i = 0; i < 6; ++i) frame();
+    check(blip().appear == 0x1000 && blip().spriteScale == 0x1000, "the pop-in settles at the blip's scale, 0x333 a frame");
+    std::copy(far, far + 3, blip().pos);
+    frame();
+    check(!blip().radarShown && !blip().spritesMade && blip().cooldown == 0x1E,
+          "a short-range blip that leaves the radar is hidden and not tried again for thirty frames");
+    std::copy(nearby, nearby + 3, blip().pos);
+    for (int i = 0; i < 30; ++i) frame();
+    check(!blip().radarShown && blip().cooldown == 0, "the thirty frames pass whatever the blip does");
+    frame();
+    check(blip().radarShown && blip().spritesMade, "then it is drawn again");
+    g.saveGame.codeSection()[0xE] |= 0x40;   // the settings' top-screen blips
+    frame();
+    check(!blip().radarShown && blip().cooldown == 0x1E, "with the setting the normal radar draws no short-range blip");
+    blip().longRange = true;
+    blip().cooldown = 0;
+    std::copy(far, far + 3, blip().pos);
+    frame();
+    const bool seen = g.view.canSee(blip().pos, 0x800);
+    check(!blip().radarShown && blip().topShown == !seen, "a long-range blip the camera cannot see goes to the main view");
+    if (blip().topShown)
+        check(blip().topAt[0] >= 0 && blip().topAt[0] <= 0x400000 && blip().topAt[1] >= 0 && blip().topAt[1] <= 0x300000,
+              "clamped inside the 1024 x 768 screen");
+    g.cutscene = true;
+    frame();
+    check(!blip().topShown, "not in a cutscene");
+}
+
+static void gpsRoutes() {
+    Game game;
+    // along x every 20 units (0 .. 4), and a longer way round from 1 to 3 through 5 at (40, 40); 1/8 units
+    TrafficTestAccess::build(game.roads, {{0, 0}, {160, 0}, {320, 0}, {480, 0}, {640, 0}, {320, 320}},
+                             {{1}, {0, 2, 5}, {1, 3}, {2, 4, 5}, {3}, {1, 3}});
+    const int32_t start[3] = {5 << 12, 1 << 12, 0}, dest[3] = {75 << 12, 1 << 12, 0};
+    Gps::RouteResult r;
+    check(Gps::CalculateRoute(game, start, dest, r) && !r.direct && r.nodes == std::vector<uint32_t>{1, 2, 3},
+          "the GPS takes the short way, from the start link's far end to the destination link's near end");
+    int32_t s[3], d[3];
+    r.start.worldPos(game.roads, s);
+    r.dest.worldPos(game.roads, d);
+    check(r.start.a == 0 && r.start.b == 1 && s[1] == 0 && std::abs(s[0] - (5 << 12)) < 8 && r.dest.a == 3 &&
+          r.dest.b == 4 && std::abs(d[0] - (75 << 12)) < 8, "the route's ends are the points on its first and last links");
+    const int32_t near[3] = {12 << 12, -1 << 12, 0};
+    check(Gps::CalculateRoute(game, start, near, r) && r.direct && r.nodes.empty(),
+          "on the same link as the start, the route is drawn straight");
+    int32_t tilted[2] = {3 << 12, 4 << 12};
+    Gps::Normalise2(tilted);
+    check(std::abs(tilted[0] - 0x99A) <= 1 && std::abs(tilted[1] - 0xCCD) <= 1, "Normalise(tv2d) gives a Q12 unit");
+
+    // the GPS markers on the road (cGPS::DrawWorldMarkersBetweenPoints): a script's route from the player at (5, 1)
+    // to (75, 6), whose road point is (75, 0); off unless the save's settings have bit 24
+    Gps::GenerateWorldPolyVerts();
+    const auto& poly = Gps::WorldPolyVerts();
+    check(poly[0][1].x == 0 && poly[0][1].y == 12 && poly[1][0].x == -5 && poly[1][0].rgba[3] == 0xFF &&
+          poly[1][1].rgba[3] == 0 && poly[1][1].x == -6 && poly[1][1].y == -1 && poly[2][1].x == 5 &&
+          poly[2][1].y == -1 && poly[4][2].x == 4, "the marker's five strips: the arrowhead and its fading edges");
+    const int32_t far[3] = {75 << 12, 6 << 12, 0};
+    const auto plotted = [&](bool on) {
+        game.gps.reset();
+        game.saveGame.codeSection()[0xF] = on ? 1 : 0;   // the settings' bit 24
+        std::copy(start, start + 3, game.player.pos);
+        game.gps.plot(game, far, false);
+        game.gps.process(game);
+        return game.gps.worldMarkers();
+    };
+    check(plotted(false).empty(), "without the setting no marker is drawn");
+    const std::vector<GpsRoute::WorldMarker> laid = plotted(true);
+    const auto at = [&](float x, float y, float z) {
+        for (const auto& m : laid)
+            if (m.matrix[12] == x && m.matrix[13] == y && m.matrix[14] == z) return &m;
+        return (const GpsRoute::WorldMarker*)nullptr;
+    };
+    const GpsRoute::WorldMarker* road = at(20.f, 0.f, 0.5f + 0.3f);
+    const GpsRoute::WorldMarker* next = at(40.f, 0.f, 0.5f + 0.3f);
+    check(road && next && road->matrix[4] > 0.249f && std::abs(road->matrix[5]) < 0.001f && road->matrix[10] == 0.25f,
+          "an arrow at each node ahead, half a unit up, pointing along the road (+x) at a quarter scale");
+    const GpsRoute::WorldMarker* last = nullptr;   // (the destination's point on its link is within 8 / 4096 of 75)
+    for (const auto& m : laid)
+        if (std::abs(m.matrix[12] - 75.f) < 0.01f && m.matrix[13] == 0.f && m.matrix[14] == 0.3f) last = &m;
+    check(last && last->matrix[0] == 0.25f && last->matrix[5] == 0.25f && last->matrix[4] == 0.f,
+          "the last arrow at the route's end, turned to the destination 6 units off the road (+y)");
+    check(!at(5.f, 0.f, 0.8f), "none behind the player");
+    check(poly[0][0].rgba[0] == 0xCD && poly[0][0].rgba[1] == 0xCB && poly[0][0].rgba[2] == 0x12 &&
+          poly[0][0].rgba[3] == 0xD8 && poly[3][1].rgba[0] == 0xCD, "a script's route (palette 7) lays yellow arrows");
+    game.saveGame.codeSection()[0xF] = 0;
+    game.gps.reset();
+}
+
+// cSinkingCarApp::Init's HUDImpl::DisplayHelp(0x19C ..., h 1, v 3) with the app of type 0x55 running: the help queued
+// and the global alignment (1, table[2] = 4) pending; under an app below 0x3C only the help changes
+static void sinkingCarHelp() {
+    HudText::Hud hud;
+    hud.displayHelpAligned(u"help", 999999999u, true, true, nullptr, 1, 3, 0x55);
+    const std::u16string* help = hud.currentHelp();
+    check(help && *help == u"help", "the sinking car's help is the one showing");
+    check(hud.layout().pendingH() == 1 && hud.layout().pendingV() == 4,
+          "the sinking car's help switches the global alignment to 1, 4 under the 0x55 app");
+    HudText::Hud other;
+    other.displayHelpAligned(u"help", 5, true, true, nullptr, 1, 3, 0x20);
+    check(other.currentHelp() && *other.currentHelp() == u"help" && other.layout().pendingH() == 0 &&
+          other.layout().pendingV() == 0, "under an app below 0x3C the alignment does not change");
+    // HUDText::DisplayHelp keeps h and v 1..3 only: 3 is the last (v 3 reads the table's 4), 4 is out (both 0)
+    HudText::Hud edge;
+    edge.displayHelpAligned(u"help", 5, true, true, nullptr, 3, 2, 0x41);
+    check(edge.layout().pendingH() == 3 && edge.layout().pendingV() == 1, "h 3 is kept, v 2 is the table's 1");
+    HudText::Hud out;
+    out.displayHelpAligned(u"help", 5, true, true, nullptr, 4, 4, 0x41);
+    check(out.currentHelp() && *out.currentHelp() == u"help" && out.layout().pendingH() == 0 &&
+          out.layout().pendingV() == 0, "h 4 and v 4 are out of range: the alignment switches to 0, 0");
+}
+
+// cHotWiringApp's intro: cPdaApp::SetTransitionOffset(0x21E, 0), then ProcessMinigameIntro a frame at a time. The
+// offset (the timer bar's offset) eases from the start to the target and stops there, the state going to 2.
+static void hotwireIntro() {
+    HotWiring::Transition t;
+    t.set(0x21E, 0, 0, 0);
+    check(t.cur[0] == 0x21E && t.cur[1] == 0 && !t.step() && t.cur[0] == 0x21E && t.t == 0xCC,
+          "the intro's first frame stays at the start and advances the ease by 0xCC");
+    int frames = 1, last = t.cur[0];
+    bool monotone = true;
+    while (!t.step() && frames < 60) {
+        ++frames;
+        if (t.cur[0] > last || t.cur[0] < 0) monotone = false;
+        last = t.cur[0];
+    }
+    check(t.cur[0] == 0 && t.cur[1] == 0 && frames < 60, "the intro ends on the target offset");
+    check(monotone, "the intro slides straight to the target without going past it");
+    check(t.step() && t.cur[0] == 0, "once there the intro is done and the offset stays put");
+    HotWiring::Transition still;
+    still.set(0, 0, 0, 0);
+    check(still.step(), "an intro with nothing to slide is done at once");
+    // mid-intro, the dashboard is drawn where it rests plus the container's offset (the whole app slides in)
+    HotWiring app;
+    app.intro().set(0x21E, 0, 0, 0);
+    for (int i = 0; i < 3; ++i) app.intro().step();
+    const int16_t mid = app.transition().cur[0];
+    const auto dash = app.drawnPosition(0x400 - 0x19F, 0x300 - 0x172);
+    check(mid != 0x21E && mid != 0 && dash.first == (0x400 - 0x19F) + mid && dash.second == 0x300 - 0x172,
+          "mid-intro the dashboard is drawn at its rest position plus the container's offset");
+}
+
+struct HotWiringTestAccess {   // hard mode (Init_HardMode / Process_HardMode) on synthetic touches
+    static void run() {
+        HotWiring app;
+        std::vector<int> sfx;
+        int result = -1;
+        app.playSfx = [&](int sample, int) { sfx.push_back(sample); };
+        app.done_ = [&](bool success, bool quit) { result = success && !quit ? 1 : 0; };
+        app.mode_ = 3;
+        check(app.startHard({}), "hard mode starts");
+        app.active_ = true;
+        app.pdaState_ = 2;
+        bool codeOk = true;
+        for (int i = 0; i < 4; ++i) codeOk = codeOk && app.code_[i] < 10 && app.entered_[i] < 10 && app.delay_[i] >= 1 &&
+                                             app.delay_[i] <= 3 && !app.locked_[i];
+        check(codeOk && app.cable_[1].alpha == 1.f && app.exitX_ == 0x29E && app.exitY_ == 392 && app.timerLimit_ == 450,
+              "four code digits, the panel spinning, the cable in its slot, the exit button and a 450-frame timer");
+        auto frame = [&](bool down, float x, float y) {
+            app.touchDown_ = down; app.touchX_ = x; app.touchY_ = y; app.processHard();
+        };
+        // the cable: grab the nub, drag it along the slot to its end
+        const float gx = app.nubPos_.x + 30, gy = app.nubPos_.y + 30;
+        frame(true, gx, gy);
+        check(app.sliderState_ == 1 && app.nubGrabbed_ && !app.nubGlow_.flag, "a touch on the nub grabs the cable");
+        frame(true, gx + 35, gy - 50);
+        check(app.hardState_ == 1 && std::fabs(app.lamda_ - app.sliderLength_) < 3.f && app.plug_.shown &&
+              !app.cable_[0].shown && !sfx.empty() && sfx.back() == 0x2B9,
+              "dragged to the slot's end the cable plugs in (sfx 0x2B9) and the scanner starts");
+        frame(false, 0, 0);
+        int n = 0;
+        while (app.hardState_ == 1 && n < 100) { frame(false, 0, 0); ++n; }
+        check(app.hardState_ == 2 && app.scanPos_ == 4 && app.current_ == 0 && app.buttons_[0].ring.shown &&
+              !app.buttons_[1].ring.shown, "the scanner reveals the four digits; then the first digit's ring alone shows");
+        // a press on the first digit while it shows another number: the sound, nothing reset
+        while (app.entered_[0] == app.code_[0] || app.buttons_[0].state != 1) frame(false, 0, 0);   // (its region ready)
+        const auto& first = app.buttons_[0];
+        const float bx = first.x + 50.f, by = first.y + 50.f;
+        sfx.clear();
+        frame(true, bx, by);
+        check(app.hardState_ == 2 && !app.locked_[0] && sfx.size() == 1 && sfx[0] == 0x239,
+              "a wrong first digit only plays its sound");
+        frame(false, 0, 0);
+        // each digit: wait for its code number (it holds 10 frames there), press, lift
+        for (int d = 0; d < 4; ++d) {
+            const auto& b = app.buttons_[d];
+            n = 0;
+            while ((app.entered_[d] != app.code_[d] || app.buttons_[d].state != 1) && n < 400) { frame(false, 0, 0); ++n; }
+            frame(true, b.x + 50.f, b.y + 50.f);
+            check(app.locked_[d] && app.hardState_ == 3 && app.lights_[d].shown && app.buttons_[d].digit.alpha == 1.f,
+                  "a press while the digit shows its code locks it and lights its lamp");
+            frame(false, 0, 0);
+            if (d < 3) check(app.current_ == d + 1 && app.hardState_ == 2 && app.buttons_[d + 1].ring.shown,
+                             "lifted, the next digit is up");
+        }
+        check(app.hardState_ == 5 && app.epilogue_ && !sfx.empty() && sfx.back() == 0x191, "the fourth digit turns the starter");
+        frame(false, 0, 0);
+        check(result == 1, "and the app finishes hotwired");
+    }
+
+    // medium mode (Init_MediumMode / Process_MediumMode) through Process on synthetic touches
+    static void runMedium() {
+        HotWiring app;
+        std::vector<int> sfx;
+        int result = -1;
+        bool engine = false;
+        app.playSfx = [&](int sample, int) { sfx.push_back(sample); };
+        app.engineStarted = [&] { engine = true; };
+        app.done_ = [&](bool success, bool quit) { result = success && !quit ? 1 : 0; };
+        app.mode_ = 2;
+        app.ortho_ = 1;
+        check(app.startMedium({}), "medium mode starts");
+        app.active_ = true;
+        app.pdaState_ = 2;
+        check(app.mediumState_ == 0 && app.exitX_ == 0x193 && app.exitY_ == 0x2D6 && app.timerLimit_ == 450 &&
+                  app.timerLayer_ == 2 && app.wotsits_[4].sprite.index == 0x13 && app.wotsits_[3].y == 0x27E << 12 &&
+                  !app.wires_[0][2].shown && app.transition_.cur[0] == -0x200,
+              "the panel, its four screws, the wires, the exit button and a 450-frame timer; the app comes from the left");
+        // the slide in (cPdaApp state 1) ends before the player can touch the app: the twist's stroke region is at the
+        // arrow's drawn place, which carries the container's offset
+        for (int i = 0; i < 100 && !app.intro().step(); ++i) {}
+        check(app.transition_.cur[0] == 0 && app.transition_.cur[1] == 0, "the app has slid into place");
+        auto frame = [&](bool down, float x, float y) {
+            app.touchDown_ = down; app.touchX_ = x; app.touchY_ = y; app.process(0, 12.f);
+        };
+        auto count = [&](int sample) { return (int)std::count(sfx.begin(), sfx.end(), sample); };
+        // a turn about (cx, cy), 50 out, by `step` radians a frame until `until` holds
+        auto turn = [&](float cx, float cy, float step, auto until) {
+            float a = 0;
+            frame(true, cx + 50.f, cy);
+            for (int n = 0; !until() && n < 400; ++n) {
+                a += step;
+                frame(true, cx + 50.f * std::cos(a), cy + 50.f * std::sin(a));
+            }
+        };
+        int n = 0;
+        while (app.mediumState_ == 0 && n < 30) { frame(false, 0, 0); ++n; }
+        check(app.mediumState_ == 2 && n >= 15 && n <= 16 && app.screwArrow_.shown && app.screwArrow_.x == 0x59,
+              "the zoom's 15 frames, then the first screw with its arrow");
+        for (int i = 0; i < 4; ++i) {
+            n = 0;
+            while (app.mediumState_ == 1 && n < 30) { frame(false, 0, 0); ++n; }
+            check(app.mediumState_ == 2 && app.screw_ == i, "each screw in turn");
+            const float cx = (float)(app.wotsits_[i].x >> 12), cy = (float)(app.wotsits_[i].y >> 12);
+            sfx.clear();
+            n = 0;
+            turn(cx, cy, 0.2f, [&] { return n++ > 8; });   // clockwise: the one-way prompt does not take it
+            check(app.screwTurn_.value == 0.f && app.wotsits_[i].state == 0, "turned the wrong way, the screw stays");
+            frame(false, 0, 0);
+            turn(cx, cy, -0.2f, [&] { return app.mediumState_ != 2; });
+            check(app.wotsits_[i].state == 2 && app.screw_ == i + 1 && count(0x153) == 5 && count(0x282) == 1 &&
+                      !app.screwArrow_.shown,
+                  "three turns anticlockwise (a ratchet click each 4 radians): the screw drops out with its sound");
+            frame(false, 0, 0);
+        }
+        check(app.mediumState_ == 3 && app.wotsits_[4].state == 1, "after the fourth screw the panel is let go");
+        n = 0;
+        while (app.mediumState_ != 5 && n < 200) { frame(false, 0, 0); ++n; }
+        bool gone = true;
+        for (const auto& w : app.wotsits_) gone = gone && w.state == 3;
+        check(app.mediumState_ == 5 && gone && count(0x282) == 2 && app.wires_[0][2].shown,
+              "the screws and the panel fall off the screen; the first wire comes up");
+        // the first wire: its nub at (114, 565), dragged to x 159
+        frame(true, 124.f, 575.f);
+        check(app.nubGrabbed_ && app.wireGlow_[0].shown, "a touch on the wire's end takes it; its place glows");
+        frame(true, 124.f + 45.f, 575.f);
+        check(app.mediumState_ == 6 && app.wires_[0][0].x == 0x9F && !app.wires_[0][2].shown && !app.wireGlow_[0].shown &&
+                  app.wires_[1][2].shown && !engine,
+              "dragged to its place the first wire stays; the second comes up");
+        frame(false, 0, 0);
+        sfx.clear();
+        frame(true, 105.f, 575.f);
+        frame(true, 105.f + 64.f, 575.f);
+        check(app.mediumState_ == 7 && engine && sfx.size() == 2 && sfx[0] == 0x30E && sfx[1] == 0x191 &&
+                  app.sparks_[0].shown,
+              "the second wire in place: sparks, the starter and the engine on");
+        n = 0;
+        while (app.mediumState_ == 7 && n < 30) { frame(false, 0, 0); ++n; }
+        check(app.mediumState_ == 8 && app.twistArrow_.shown && app.prompt_.mode == 0, "then the twist");
+        sfx.clear();
+        turn(167.f, 565.f, 0.2f, [&] { return app.twists_ == 1; });
+        check(app.twisted_[0].shown && !app.twisted_[1].shown && !app.wires_[0][1].shown && app.mediumState_ == 8 &&
+                  count(0x345) >= 1,
+              "a full turn clockwise twists the wires once");
+        turn(167.f, 565.f, 0.2f, [&] { return app.mediumState_ != 8; });
+        check(app.mediumState_ == 10 && app.epilogue_ && app.twisted_[3].shown && !app.twisted_[2].shown &&
+                  !app.twistArrow_.shown && !app.sparkOn_ && !app.sparks_[0].shown && !app.sparks_[1].shown &&
+                  !app.sparks_[2].shown,
+              "after the fourth the wires are joined and the sparks are over");
+        frame(false, 0, 0);
+        check(result == 1, "and the app finishes hotwired");
+    }
+};
+
+struct InteriorTestAccess {
+    static void run() {
+        Game g;
+        std::vector<uint8_t> table(80);
+        std::memcpy(table.data(), "CTWINT01", 8);
+        int32_t pairs[9][2] = {{0,0}, {0,0x14000}, {0x50000,0}, {0xA000,0}, {0x100000,0},
+                               {0,0x5B33}, {0,-0x5800}, {0,0x3000}, {0,-0x3000}};
+        std::memcpy(table.data()+8, pairs, sizeof pairs);
+        check(g.scriptSwaps.tables.load(table), "synthetic interior constants load without game data");
+        auto bad = table; bad.push_back(0);
+        InteriorTables rejected;
+        check(!rejected.load(bad), "interior constants reject an unexpected layout");
+        g.scriptSwaps.init(g);
+        check(g.scriptSwaps.doors_[0].count == 2 && g.scriptSwaps.doors_[0].locked &&
+              g.scriptSwaps.doors_[0].heading[0] == -90 && g.scriptSwaps.doors_[1].travel[0][2] == 0x5000,
+              "kind-zero entries retain both sliding doors and the separate rising door");
+        const int32_t zero[3]{};
+        int32_t p[3] = {0x53FE7, 0, 0};
+        check(ScriptSwaps::nearDoor(p, zero), "interior scan includes its last positive x coordinate");
+        p[0]++;
+        check(!ScriptSwaps::nearDoor(p, zero), "interior scan excludes its positive x boundary");
+        p[0] = -0x53FE8 + 1;
+        check(ScriptSwaps::nearDoor(p, zero), "interior scan includes its first negative x coordinate");
+        --p[0];
+        check(!ScriptSwaps::nearDoor(p, zero), "interior scan keeps its unsigned negative x boundary");
+        p[0] = 0; p[1] = -0x53FE8;
+        check(!ScriptSwaps::nearDoor(p, zero), "interior scan excludes the negative y boundary");
+        ++p[1]; p[2] = INT32_MAX;
+        check(ScriptSwaps::nearDoor(p, zero), "interior scan ignores height");
+
+        InteriorHandler::Area a;
+        a.valid = true; a.half[0] = a.half[1] = 0x2C00;
+        int32_t point[3] = {0xC00, 0, INT32_MAX};
+        check(a.contains(point, 0x2000), "a fully-inside rectangle includes its contracted boundary and ignores z");
+        ++point[0];
+        check(!a.contains(point, 0x2000) && a.contains(point), "full-inside uses the original two-unit margin");
+        point[0] = 0x4C00;
+        check(a.contains(point, -0x2000), "a fully-outside rectangle includes the expanded boundary");
+        ++point[0];
+        check(!a.contains(point, -0x2000), "full-outside starts strictly beyond the expanded boundary");
+
+        Collision::RuntimeShapes shape;
+        shape.boxes.push_back({0,0,0,4096,4096,4096,0,0});
+        g.collision.setRuntimeShapes(999, shape);
+        Collision::Candidates candidates;
+        g.collision.candidates(zero, 4096, false, candidates, false);
+        check(candidates.boxes.size() == 1, "a frozen script door collides with physical movers without a sector placement");
+        g.collision.removeRuntimeShapes(999);
+        g.collision.candidates(zero, 4096, false, candidates);
+        check(candidates.boxes.empty(), "deleting a script door removes its collision immediately");
+
+        std::vector<int32_t> colourData(8*38*24);
+        for (int weather=0;weather<8;++weather)
+            std::fill(colourData.begin()+weather*38*24,colourData.begin()+(weather+1)*38*24,(weather+1)*4096);
+        std::vector<uint8_t> colourBytes(colourData.size()*sizeof(int32_t));
+        std::memcpy(colourBytes.data(),colourData.data(),colourBytes.size());
+        {
+            auto tie = std::make_unique<Game>();
+            check(tie->scriptSwaps.tables.load(table) && tie->world.timeCycle().load(colourBytes),
+                  "interior event-order regression loads only synthetic geometry and lighting");
+            std::fill(tie->player.pos,tie->player.pos+3,0);
+            tie->player.pos[1] = pairs[5][1];
+            InteriorHandler ordered;
+            InteriorHandler::DoorInfo one;
+            one.count = 1; one.model[0] = 60; one.travel[0][2] = 0x5000;
+            ordered.init(*tie,8,one);
+            check(ordered.state_ == 0 && !ordered.animatePending_, "the simultaneous-edge fixture starts without an active animation timer");
+            tie->player.pos[1] = pairs[6][1];
+            ordered.tick(*tie);
+            check(ordered.inside_ && ordered.state_ == 0 && tie->world.swaps().state(8) == 1 &&
+                  tie->world.timeCycle().extraColours(),
+                  "head-first area publication dispatches rear entry before front exit and preserves the actual interior swap and lighting");
+            tie->player.pos[1] = pairs[5][1];
+            ordered.tick(*tie);
+            check(!ordered.inside_ && ordered.state_ == 0 && tie->world.swaps().state(8) == 0 &&
+                  !tie->world.timeCycle().extraColours(),
+                  "the reverse crossing dispatches front entry before rear exit and restores outdoor world state");
+            ordered.cleanup(*tie);
+        }
+        TimeCycle& cycle = g.world.timeCycle();
+        check(cycle.load(colourBytes), "interior lighting uses synthetic weather tables");
+        cycle.setTime(0); cycle.setWeathers(2,4); cycle.evaluate();
+        InteriorHandler lighting;
+        lighting.group_=8; lighting.info_.locked=true;
+        lighting.swapToggle(g);
+        check(cycle.weather()==7 && cycle.nextWeather()==7 && cycle.value(13)==8*0x800,
+              "entering an interior immediately selects its weather-seven ambient colours");
+        lighting.swapToggle(g);
+        check(cycle.weather()==2 && cycle.nextWeather()==4 && !cycle.extraColours() && cycle.value(13)==3*0x800,
+              "leaving the interior restores both outdoor weather indices and ambient colours");
+        std::fill(colourData.begin(),colourData.end(),0);
+        colourData[3*24+1]=4096;
+        for (int hour=0;hour<24;++hour) colourData[4*24+hour]=64*4096;
+        std::memcpy(colourBytes.data(),colourData.data(),colourBytes.size());
+        check(cycle.load(colourBytes), "sun interpolation uses synthetic hourly angle tables");
+        cycle.setTime(0); cycle.setWeathers(0,0); cycle.evaluate();
+        for (int frame=0;frame<20;++frame) g.tick();
+        float lightDirection[3]; cycle.sunDirection(lightDirection);
+        check(cycle.time()==40 && cycle.value(3)==2.5f && lightDirection[0]==0.f,
+              "running clock retains fractional increments before converting the rendered sun angle");
+        cycle.setTime(0xFFE); cycle.evaluate(); cycle.advanceFrames(1);
+        check(cycle.time()==0x1000 && cycle.value(3)==256.f,
+              "an hour boundary rebuilds interpolators at the new hour");
+        cycle.advanceFrames(1);
+        check(cycle.value(3)==255.875f,
+              "the next running frame uses the newly rebuilt negative angle slope");
+
+        InteriorHandler h;
+        InteriorHandler::DoorInfo info;
+        info.count = 1; info.model[0] = 60; info.travel[0][2] = 0x5000;
+        g.player.pos[0] = 0; g.player.pos[1] = 0x20000; g.player.pos[2] = 0;
+        h.init(g, 8, info);
+        check(h.active_ && h.state_ == 0 && h.valid_[0] && g.blips.size() == 1,
+              "an unlocked interior starts with its closed door and outside chevrons");
+        check(g.blips[0].markerSize == 0x2000 && g.blips[0].spriteScale == 0x1000,
+              "interior chevrons keep the constructor's two-unit world radius separately from one-unit sprite scale");
+        g.player.pos[1] = 0x5B33;
+        h.tick(g);
+        check(h.state_ == 2 && h.info_.position[0][2] == 0x800 && g.blips.empty(),
+              "entering the contracted front area opens the door by half a unit immediately and removes chevrons");
+        for (int i = 1; i < 10; ++i) h.tick(g);
+        check(h.state_ == 3 && h.info_.position[0][2] == 0x5000, "the rising door stops after exactly ten half-unit steps");
+        g.player.pos[1] = -0x5800;
+        h.tick(g);
+        check(h.inside_ && g.world.swaps().state(8) == 1 && g.world.timeCycle().extraColours(),
+              "crossing the rear area loads the interior and enables its extra colours");
+        g.player.pos[1] = 0x20000;
+        h.tick(g);
+        check(h.state_ == 1 && h.info_.position[0][2] == 0x4800, "leaving the expanded area closes the door by half a unit");
+        for (int i = 1; i < 10; ++i) h.tick(g);
+        check(h.state_ == 0 && h.info_.position[0][2] == 0 && !g.blips.empty(),
+              "closing reaches the original coordinates exactly before restoring chevrons");
+        g.player.pos[0] = 0x78001;
+        h.tick(g);
+        check(!h.active_ && !h.valid_[0] && g.world.swaps().state(8) == 0 && !g.world.timeCycle().extraColours() &&
+              g.blips.empty() && !h.areas_[0][0].valid, "leaving 120 units removes doors, markers, areas and interior colours");
+
+        info.count = 2; info.locked = true;
+        h.init(g, 0, info);
+        check(h.active_ && h.watches_.empty() && g.blips.empty(), "locked interiors keep their doors shut without area watches or chevrons");
+        h.info_.locked = false; h.insideState_ = 3; h.swapToggle(g);
+        check(g.world.swaps().state(0) == 3 && g.world.swaps().state(11) == 1,
+              "group zero also enables linked building group eleven");
+        h.cleanup(g);
+        check(g.world.swaps().state(0) == 0 && g.world.swaps().state(11) == 0,
+              "cleanup restores both linked building groups");
+    }
+};
+
+struct GarageTestAccess {
+    static std::vector<uint8_t> records(const std::vector<std::array<int32_t,3>>& positions, int16_t heading = 0) {
+        std::vector<uint8_t> bytes(positions.size()*16);
+        for (size_t i=0;i<positions.size();++i) {
+            std::memcpy(bytes.data()+i*16,positions[i].data(),12);
+            std::memcpy(bytes.data()+i*16+12,&heading,2);
+        }
+        return bytes;
+    }
+    static void run() {
+        Garages garages;
+        check(garages.load(records({{0,0,0},{0,8*4096,0}})), "synthetic physical garage records load without game data");
+        const auto& first = garages.garages_[0];
+        check(first.front.centre[0] == 0 && first.front.centre[1] == 0 && first.front.centre[2] == 0 &&
+              first.front.half[0] == 0x6000 && first.front.half[1] == 0xA000,
+              "front areas use the garage record centre and the original heading-scaled half dimensions");
+        check(first.inside.centre[0] == 0 && first.inside.centre[1] == 0x4CCC && first.inside.centre[2] == 0x1000 &&
+              first.inside.half[0] == 0x7332 && first.inside.half[1] == 0x4CCC && first.inside.half[2] == 0x800,
+              "inside areas retain the multiply/shift truncation and both vertical half-height additions");
+        const int32_t nearSecond[3] = {0,0x4800,0};
+        check(garages.closest(nearSecond) == 1, "nearest-garage selection measures front areas rather than shifted inside areas");
+        Collision::Prop p{}; p.kind = 1; p.y = 0x4CCC;
+        check(garages.doorOf(p) == 1, "a door beyond the first front-area sum limit is considered against the next record");
+        p.y = -100*4096;
+        check(garages.doorOf(p) == 0, "door assignment preserves the original one-sided signed sum comparison");
+        p.kind = 0;
+        check(garages.doorOf(p) == -1, "ordinary world props cannot bind as garage doors");
+        auto& moving = garages.garages_[0];
+        moving.bound = true; moving.height = 0x100; moving.state = Garages::kClosing;
+        garages.process();
+        check(moving.height == -0x233 && moving.state == Garages::kClosing && moving.shownZ == 0x100,
+              "a low closing height takes the unsigned-underflow branch and displays its pre-step position");
+        garages.process();
+        check(moving.height == 0 && moving.state == Garages::kShut && moving.shownZ == -0x233,
+              "the following negative-height frame clamps the garage shut after positioning its door");
+        int opens = 0;
+        garages.whenOpen(0,[&] { ++opens; });
+        moving.height = 0x2CCD; garages.open(0);
+        check(!garages.doorCollides(0), "Open clears a linked door's collision immediately");
+        garages.process();
+        check(opens == 1 && moving.state == Garages::kOpen && moving.height == 0x3000 &&
+              moving.shownZ == 0x2CCD && garages.doorCollides(0),
+              "the opening threshold invokes its callback before state/height completion and retains this frame's collision");
+        garages.process();
+        check(!garages.doorCollides(0) && moving.shownZ == 0x3000, "the subsequent open frame disables collision at the fully raised position");
+        garages.open(0); garages.process();
+        check(opens == 2, "the WhenOpen callback remains installed for a later Open command");
+        garages.close(0);
+        check(garages.doorCollides(0), "Close itself does not change the collision flag left by the preceding Process");
+
+        Game world;
+        PropTestAccess::furniture(world,0);
+        CollisionTestAccess::propScene(world);
+        const Collision::Prop placement = CollisionTestAccess::garagePlacement(world);
+        check(world.garages.load(records({{placement.x,placement.y,placement.z}})), "a synthetic garage binds a synthetic streamed door");
+        std::vector<uint8_t> table(456);
+        std::memcpy(table.data(),"CTWGAR01",8);
+        const int32_t box[4] = {0x1000,0x2000,0,0x2800};
+        std::memcpy(table.data()+8,box,sizeof box);
+        check(world.garages.loadTables(table), "garage runtime collision uses an extracted dedicated box instead of its model's shapes");
+        const size_t cells = world.collision.cachedCells();
+        world.garages.process(world);
+        check(world.garages.controls(0,placement) && !CollisionTestAccess::solid(world) && world.collision.cachedCells() == cells,
+              "garage binding replaces static placement collision without streaming distant sectors");
+        const int32_t at[3] = {placement.x,placement.y,placement.z};
+        Collision::Candidates candidates;
+        world.collision.candidates(at,4096,false,candidates,false);
+        check(candidates.boxes.size() == 1 && candidates.boxes[0]->cz == 0x2800 && candidates.boxes[0]->hx == 0x800,
+              "a closed garage contributes a runtime collision box even when ordinary physical props are excluded");
+        world.garages.open(0);
+        world.collision.candidates(at,4096,false,candidates,false);
+        check(candidates.boxes.empty(), "the Open command immediately removes the linked runtime collider");
+        world.garages.process(world);
+        world.collision.candidates(at,4096,false,candidates,false);
+        check(candidates.boxes.size() == 1 && candidates.boxes[0]->cz == 0x2800 && world.garages.doorZ(0) == 0,
+              "the first opening Process restores collision at the pre-step door position");
+        for (int i=0;i<16;++i) world.garages.process(world);
+        world.collision.candidates(at,4096,false,candidates,false);
+        check(world.garages.state(0) == Garages::kOpen && candidates.boxes.empty() && world.garages.doorZ(0) == 0x3000,
+              "an open streamed garage raises its rendered door and removes its collider");
+        world.garages.close(0); world.garages.process(world);
+        world.collision.candidates(at,4096,false,candidates,false);
+        check(candidates.boxes.size() == 1 && candidates.boxes[0]->cz == 0x5800,
+              "closing collision follows the same raised position as the rendered door");
+        world.collision.setPropState(20,20,0,1); world.garages.process(world);
+        world.collision.candidates(at,4096,false,candidates,false);
+        check(!world.garages.controls(0,placement) && candidates.boxes.empty(), "releasing the streamed door removes the bound runtime shapes");
+    }
+};
+
+struct ScriptGarageTestAccess {
+    static bool locked(const ScriptGarages& s,int id) { return s.records_[id].locked; }
+    static std::vector<uint8_t> table(const std::vector<std::array<int32_t,3>>& points) {
+        std::vector<uint8_t> b(456);
+        std::memcpy(b.data(),"CTWGAR01",8);
+        for (int i=0;i<27;++i) {
+            std::memcpy(b.data()+24+i*16,points[i%points.size()].data(),12);
+            const int32_t type = i==1 ? 3 : i==0 || i==3 ? 0 : 2;
+            std::memcpy(b.data()+36+i*16,&type,4);
+        }
+        return b;
+    }
+    static void run() {
+        const std::vector<std::array<int32_t,3>> points = {{0,0,0},{100*4096,0,0},{200*4096,0,0},{300*4096,0,0}};
+        Garages physical;
+        check(physical.load(GarageTestAccess::records(points)), "typed garage tests have synthetic physical areas");
+        ScriptGarages s;
+        check(s.load(table(points),physical) && s.count()==27 && s.active_==26 && s.total_==27,
+              "typed definitions add all 27 records and remove the initially locked type-three entry");
+        check(s.positions_[0].id==0 && s.positions_[1].id==2 && s.positions_[2].id==3 && s.positions_[26].id==1 &&
+              s.positions_[0].z==0x100 && s.records_[0].centre[1]==0x4CCC,
+              "adding after removal preserves the displaced inactive position and packs Z by logical shift four");
+        int32_t at[3] = {0,0x4CCC,0x1000};
+        check(s.forSafehouse(at)==0 && s.closest(at,false,false,3,UINT32_MAX)==-1 &&
+              s.closest(at,false,true,3,UINT32_MAX)==1,
+              "typed lookup filters types and includes locked records only when requested");
+        s.records_[0].handler = 0; s.records_[0].locked = true;
+        check(s.closest(at,false,true,0,0xE10)==-1 && s.forSafehouse(at)==0,
+              "active records require includeActive but bypass the inactive locked filter");
+        const uint8_t active = s.active_;
+        check(!s.setSafehouseLock(at,true) && s.active_==active && s.records_[0].handler==0 && s.records_[0].locked,
+              "locking an active storage handler stops before any lock or position-list mutation");
+        check(s.setSafehouseLock(at,false) && !s.records_[0].locked && s.records_[0].handler==0,
+              "unlocking follows the original branch without cleaning up an active handler");
+        s.records_[0].handler = -1;
+        s.positions_[0].flag = 2; s.cursor_ = 9;
+        check(s.setSafehouseLock(at,true) && s.records_[0].locked && s.active_==25 && s.cursor_==0 &&
+              s.positions_[0].id==26 && s.positions_[25].id==0 && s.positions_[25].flag==0,
+              "locking an inactive handler clears its leave flag and swaps the last active packed record into its slot");
+        check(s.forSafehouse(at)==-1 && s.setSafehouseLock(at,false) && s.active_==26 && s.positions_[25].id==0,
+              "unlock reinstates a locked safehouse at the active prefix's end");
+        check(s.closest(at,true,true,0,0)==-1,
+              "a garage exactly at the unsigned squared-distance limit is not selected");
+        s.records_[3].centre[0]=0; s.records_[3].centre[1]=0x4CCC; s.records_[3].centre[2]=0x1000;
+        check(s.forSafehouse(at)==0, "equal-distance typed garages retain the first entry");
+        s.records_[3].centre[0]=1<<28;
+        at[0]=1;
+        check(s.forSafehouse(at)==0, "typed lookup retains the original unsigned truncated distance metric");
+        at[0]=0; s.records_[0].centre[0]=4096;
+        check(s.forSafehouse(at)==3 && s.lockTarget(at)==-1,
+              "lookup narrows after the logical 24-bit shift, while the lock's full signed distance rejects that aliased far garage");
+        check(s.setSafehouseLock(at,true) && !s.records_[3].locked,
+              "a full-distance-rejected lock is the original no-op rather than a fabricated nearby match");
+        s.records_[0].centre[0]=0; s.records_[3].centre[0]=300*4096;
+        at[0]=6*4096;
+        check(s.lockTarget(at)==-1, "the lock radius excludes squared distance 0x24000000");
+        --at[0];
+        check(s.lockTarget(at)==0, "the immediately preceding fixed coordinate is within the original lock radius");
+        s.records_[21].type=0; s.records_[21].locked=false;
+        check(s.lockAllSafehouses() && s.records_[0].locked && s.records_[3].locked && !s.records_[21].locked,
+              "locking all safehouses changes type-zero entries only within the first 21 records");
+        s.records_[0].locked=false; s.records_[3].handler=1;
+        check(!s.lockAllSafehouses() && !s.records_[0].locked,
+              "an unavailable active-handler dependency prevents a partially applied all-house lock");
+        ScriptGarages missing;
+        check(!missing.setSafehouseLock(at,false), "missing typed definitions are an explicit boundary, not successful unlocks");
+    }
+};
+
+struct ScreenFadeTestAccess {
+    static void run() {
+        ScreenFade fade;
+        check(fade.tick() == 0 && !fade.fading() && !fade.renderColour(), "a clear native fade has no process event or rendered quad");
+        fade.toBlack(4);
+        check(fade.tick() == 1 && fade.level() == 0x4000 && fade.renderColour() == 0x40,
+              "fade rendering truncates the fixed level to an alpha byte rather than multiplying a normalized float by 255");
+        check(fade.tick() == 1 && fade.renderColour() == 0x80, "a half-black fade has alpha 128");
+        check(fade.tick() == 1 && fade.tick() == 3 && fade.fullyFaded() && fade.renderColour() == 0xFF,
+              "reaching the fade-out endpoint returns process event three");
+        fade.in(4);
+        check(fade.tick() == 1 && fade.level() == 0xC000, "fade-in uses the current level and a signed truncated step");
+        fade.tick(); fade.tick();
+        check(fade.tick() == 2 && !fade.level() && !fade.fading(), "fade-in completion returns event two and clears the movement state");
+        fade.toBlack(4,false,true);
+        check(fade.tick() == 1 && fade.renderColour() == 0xFFFFFF40, "a nonblack fade draws white with the same quantized alpha");
+        fade.tick(); fade.tick();
+        check(fade.tick() == 3 && fade.step_ == -0x4000 && fade.target_ == 0 && fade.returnFrames_ == 0 && fade.mode_ == 0xFF,
+              "an automatic return installs its negative step at the endpoint and switches to the original black mode");
+        for (int i = 0; i < 3; ++i) fade.tick();
+        check(fade.tick() == 2 && !fade.fading(), "an automatic return completes without a second explicit fade-in command");
+        fade.in(30,true,true);
+        for (int i = 0; i < 28; ++i) check(fade.tick() == 1, "the fixed fade-in remains active before its early endpoint clamp");
+        check(fade.tick() == 2 && !fade.fading(), "a thirty-frame interpolation finishes on frame 29; camera callbacks must use their own timer");
+        fade.fade(8,4);
+        for (int i = 0; i < 3; ++i) fade.tick();
+        check(fade.tick() == 3 && fade.level() == 0x8000, "general Fade reaches a partial fixed-point target");
+        fade.fade(257,2);
+        check(fade.target_ == 1 && fade.tick() == 3 && fade.level() == 0x1000,
+              "general Fade calculates its step before truncating the stored target to a byte");
+        fade.returnFrames_ = 7;
+        fade.reset();
+        check(fade.level() == 0x10000 && fade.step_ == -0x10000 && fade.returnFrames_ == 7 && fade.mode_ == 0xFF &&
+              fade.tick() == 2 && fade.returnFrames_ == 7,
+              "Reset keeps the automatic-return field and starts the original one-frame fade-in");
+        fade.returnFrames_ = 0;
+        fade.toBlack(0,false); fade.clear();
+        check(fade.step_ == 0x10000 && fade.tick() == 3 && fade.renderColour() == 0xFFFFFFFF,
+              "zero-duration commands use one frame and Clear preserves the original no-op behavior");
+        fade.in(0); fade.tick();
+        fade.toBlack(0x7FFFFFFF,true,true);
+        check(fade.tick() == 3 && fade.step_ == -0x10000 && fade.tick() == 2,
+              "a step that truncates to zero uses the full remainder, including automatic return's unsigned-division fallback");
+        fade.phase_ = 1;
+        check(fade.fading(), "IsFading includes the auxiliary phase byte even when the numeric step is zero");
+        fade.setBlendAlpha(0,1,2,3);
+        check(fade.blendAlpha_ == 0x03020140, "blend-alpha packing preserves the original shifts and forced bit six");
+        fade.level_ = 0x7FFFFFFF; fade.step_ = 1; fade.target_ = 16;
+        check(fade.tick() == 1 && fade.level() == (int32_t)0x80000000 && !fade.renderColour(),
+              "fade stepping wraps word arithmetic before its signed endpoint comparison");
+    }
+};
+
+struct DoorTestAccess {
+    static std::function<void()> completion(const DoorHandler& handler) { return handler.done_; }
+    static void finish(Game& game, DoorHandler& handler) { handler.finished(game); }
+    static void finishNextTick(DoorHandler& handler) { handler.stop(); handler.waitThen(1,&DoorHandler::finished); }
+    static void run() {
+        const int32_t zero[3]{};
+        DoorProp prop(zero, -69, 0x2800, 0x4000, 0);
+        check(prop.fwd[0] == -3823 && prop.fwd[1] == 1468 &&
+              prop.right[0] == 1468 && prop.right[1] == 3823,
+              "a script door's matrix uses quantized sine for both heading components");
+        const struct { uint8_t progress; int32_t fraction; } fractions[] = {
+            {100,0}, {99,164}, {90,1640}, {80,3278}, {75,4096}, {74,4096},
+            {51,4096}, {50,4096}, {26,4096}, {25,4096}, {24,3932}, {1,162}, {0,0}
+        };
+        for (const auto& sample : fractions) {
+            prop.progress_ = sample.progress;
+            check(prop.openFraction() == sample.fraction,
+                  "door opening reaches full width at progress 75 and closes below progress 25");
+        }
+        DoorProp wide(zero,0,0x8001,0xFFFF,0);
+        check(wide.halfWidth_ == (int16_t)0xC000 && wide.height_ == -1,
+              "door dimensions sign-extend the low short before the logical right shift and short store");
+        int32_t local[3] = {0x2345,-0x3456,0x4567}, separate[3];
+        prop.offsetInWorld(local,separate);
+        prop.offsetInWorld(local,local);
+        check(std::equal(local,local+3,separate), "a door offset loads its whole input before writing an aliased result");
+        DoorProp wrapped(zero,0,0x2800,0x4000,0);
+        wrapped.pos[0] = 0x7FFFFFFF; wrapped.pos[1] = (int32_t)0x80000000;
+        const int32_t step[3] = {1,-1,0};
+        wrapped.offsetInWorld(step,separate);
+        check(separate[0] == (int32_t)0x80000000 && separate[1] == 0x7FFFFFFF,
+              "door world offsets wrap 32-bit position additions");
+
+        Game g;
+        DoorHandler handler;
+        std::copy(zero,zero+3,g.player.pos);
+        const int32_t turn[3] = {-30,-25,0};
+        handler.turnTo(g,turn);
+        check(g.player.fwd[0] == -3146 && g.player.fwd[1] == -2621,
+              "script-door turning uses ATan2's 10430 constant and truncation before negation");
+
+        // Approach an enter door from beyond the initial two-unit circle. A vicinity event must not also
+        // consume the first frame of the one-frame FinishTurn wait it installs.
+        g.player.pos[0] = 0; g.player.pos[1] = 5*4096; g.player.pos[2] = 0;
+        handler.start(g,zero,0,DoorHandler::kEnter,[]{},true);
+        check(handler.nearState_ == &DoorHandler::doTurn && !handler.waitState_,
+              "an entry approach outside the circle waits for its one-unit vicinity callback");
+        g.player.pos[1] = 2*4096;
+        handler.tick(g);
+        check(handler.waitState_ == &DoorHandler::finishTurn && handler.waitFrames_ == 1 && !g.scriptWalk.on,
+              "a door vicinity event keeps the full newly scheduled one-frame turn wait");
+        handler.tick(g);
+        check(handler.waitState_ == &DoorHandler::openDoor && handler.waitFrames_ == 1,
+              "facing the far side and opening the door occur on separate frames");
+        handler.tick(g);
+        check(handler.waitState_ == &DoorHandler::finishWalking && handler.waitFrames_ == 5 &&
+              g.doors.back()->state_ == 1 && !g.player.collisionProof,
+              "opening starts the five-frame wait before collision-proof walking");
+        for (int i = 0; i < 4; ++i) handler.tick(g);
+        check(!g.player.collisionProof && !g.scriptWalk.on, "walking through the door cannot start a frame early");
+        handler.tick(g);
+        check(g.player.collisionProof && g.scriptWalk.on && handler.waitFrames_ == 90,
+              "the fifth frame begins walking through and the ninety-frame fallback");
+        std::copy(handler.through_,handler.through_+3,g.player.pos);
+        handler.waitFrames_ = 1; // both the vicinity event and the old fallback are due on this tick
+        handler.tick(g);
+        check(handler.waitState_ == &DoorHandler::finishClose && handler.waitFrames_ == 15 && !handler.nearState_,
+              "arriving through the door replaces the fallback with a complete fifteen-frame close wait");
+        bool completed = false;
+        handler.done_ = [&] { completed = true; };
+        for (int i = 0; i < 14; ++i) handler.tick(g);
+        check(!completed && handler.active(), "a door's completion callback waits all fifteen closing frames");
+        handler.tick(g);
+        check(completed && !handler.active() && !g.player.collisionProof && g.doors.empty(),
+              "finishing releases the door and collision flag before invoking its callback once");
+        handler.tick(g);
+        check(!handler.active(), "a completed handler has no surviving vicinity or timer callbacks");
+
+        DoorHandler leave;
+        leave.start(g,zero,0,DoorHandler::kLeave,[]{},true);
+        check(leave.waitState_ == &DoorHandler::finishTurn && leave.waitFrames_ == 1 && !leave.nearState_ &&
+              !g.scriptWalk.on && g.player.pos[1] == -3*4096,
+              "a leaving player on the inclusive approach-circle boundary turns immediately");
+        g.player.pos[1] = -10*4096;
+        DoorHandler outside;
+        outside.start(g,zero,0,DoorHandler::kLeave,[]{},false);
+        check(outside.nearState_ == &DoorHandler::doTurn && !outside.waitState_ && g.scriptWalk.on &&
+              g.scriptWalk.target[1] == -2*4096,
+              "a leaving player outside the approach circle keeps walking until the vicinity callback");
+        g.player.pos[1] = -2*4096;
+        outside.tick(g);
+        check(outside.waitState_ == &DoorHandler::finishTurn && outside.waitFrames_ == 1 && !g.scriptWalk.on,
+              "reaching the leaving approach point starts the full one-frame turn wait");
+        outside.tick(g);
+        check(outside.waitState_ == &DoorHandler::openDoor && outside.waitFrames_ == 1,
+              "a leaving approach turns and opens on separate timer ticks");
+
+        Game waiting;
+        waiting.player.pos[0] = 20*4096; waiting.player.pos[1] = 20*4096;
+        DoorHandler timeout;
+        int calls = 0;
+        timeout.start(waiting,zero,0,DoorHandler::kEnter,[&] { ++calls; },true);
+        timeout.finishWalking(waiting);
+        for (int i = 0; i < 89; ++i) timeout.tick(waiting);
+        check(timeout.waitState_ == &DoorHandler::closeDoor && timeout.waitFrames_ == 1,
+              "a player who never reaches the far side keeps the entire ninety-frame fallback wait");
+        timeout.tick(waiting);
+        check(timeout.waitState_ == &DoorHandler::finishClose && timeout.waitFrames_ == 15 && !timeout.nearState_,
+              "the timeout closes the door and invalidates its surviving vicinity callback");
+        for (int i = 0; i < 16; ++i) timeout.tick(waiting);
+        check(calls == 1 && waiting.doors.empty() && !timeout.active(),
+              "the timeout path completes exactly once without retaining a door or callback");
+    }
+};
+
+static void seedCompletionProgress(SaveGame& save, StatsData& stats, int owned) {
+    auto* bytes = const_cast<uint8_t*>(save.data());
+    const auto word = [&](int offset, uint32_t value) { std::memcpy(bytes+offset,&value,sizeof value); };
+    for (int mission=37;mission<=98;++mission) save.setMissionPassed(mission,SaveGame::kPassed);
+    for (int i=0;i<3;++i) word(0x4B0+4*i,0xFFFFFFFFu);
+    word(0x4BC,0xF); word(0x4C0,0x3FFFFFFF);
+    for (int i=0;i<5;++i) word(0x4C4+4*i,0x55555555u);
+    word(0x4D8,0x155);
+    std::fill(bytes+0xC26,bytes+0xC2E,1);
+    std::fill(bytes+0xC1D,bytes+0xC25,2);
+    std::fill(bytes+0xC5E,bytes+0xCAE,0);
+    std::fill(bytes+0xC5E,bytes+0xC5E + 22,1);
+    for (int i=0;i<21;++i) save.setSafehouseOwned(i,i<owned);
+    stats.lionsCollected = 20;
+    stats.unknown08 = 0;
+}
+
+static void completionPercentages() {
+    SaveGame save;
+    StatsData stats{};
+    auto* bytes = const_cast<uint8_t*>(save.data());
+    const auto reset = [&] { std::fill(bytes,bytes+SaveGame::kSize,0); stats = StatsData{}; };
+    const auto word = [&](int offset, uint32_t value) { std::memcpy(bytes+offset,&value,sizeof value); };
+    check(save.percentageComplete(stats) == 0, "empty completion fields contribute zero");
+    save.setMissionPassed(36,3); save.setMissionPassed(99,3);
+    save.setMissionPassed(37,2); save.setMissionPassed(98,1);
+    check(save.percentageComplete(stats) == 0, "completion excludes adjacent missions and incomplete two-bit statuses");
+    save.setMissionPassed(37,3); save.setMissionPassed(98,3);
+    check(save.percentageComplete(stats) == 5500, "both inclusive mission bounds contribute ten points each");
+    reset();
+    word(0x4B0,0xFFFFFFFFu); word(0x4B4,0xFFFFFFFFu); word(0x4B8,0xFFFFFFFFu); word(0x4BC,0xFFFFFFFFu);
+    check(save.percentageComplete(stats) == 27900, "only the first one hundred package bits count, including the final partial word");
+    reset(); word(0x4C0,0xFFFFFFFFu);
+    check(save.percentageComplete(stats) == 16700, "only thirty jump bits contribute two points each");
+    reset();
+    for (int i=0;i<6;++i) word(0x4C4+4*i,0xFFFFFFFFu);
+    check(save.percentageComplete(stats) == 95000, "all eighty-five ambient pairs count once regardless of their nonzero medal value");
+    reset(); std::fill(bytes+0xC26,bytes+0xC2E,0x80);
+    check(save.percentageComplete(stats) == 22300, "achievement completion tests the whole unsigned byte, not its ownership bit");
+    reset(); std::fill(bytes+0xC1D,bytes+0xC25,0x80);
+    check(save.percentageComplete(stats) == 0, "encounter stage eighty hex is the exact excluded sentinel");
+    std::fill(bytes+0xC1D,bytes+0xC25,0xFF);
+    check(save.percentageComplete(stats) == 5703600, "other encounter bytes remain unsigned and multiply by ten");
+    reset(); std::fill(bytes+0xC5E,bytes+0xCAE,0xFF);
+    check(save.percentageComplete(stats) == 5703600, "all eighty widened counter bytes contribute without signed conversion or saturation");
+    reset(); word(0x4AC,0xFFFFFFFFu);
+    check(save.percentageComplete(stats) == 17600, "ownership completion includes twenty-one safehouse bits only");
+    reset(); stats.lionsCollected = 65535;
+    check(save.percentageComplete(stats) == 18322900, "live lion count keeps its unsigned halfword range and fixed-point truncations");
+    reset(); std::fill(bytes,bytes+SaveGame::kSize,0xFF); stats.lionsCollected = 65535;
+    check(save.percentageComplete(stats) == 30083300, "maximum raw contributions retain the original integer reduction and reciprocal multiply");
+    reset(); seedCompletionProgress(save,stats,21); save.setMissionPassed(37,0);
+    stats.totalPlayingTime = 7654;
+    check(save.percentageComplete(stats) == 406800, "mission completion fixture starts ten points below one hundred percent");
+    save.setMissionPassed(37,7,stats);
+    check(save.isMissionPassed(37) && stats.unknown08 == 7654 && save.percentageComplete(stats) == 0x64000,
+          "the live mission-status setter masks its argument then stamps the first exact completion time");
+    stats.unknown08 = 0; stats.lionsCollected = 21;
+    save.setMissionPassed(37,3,stats);
+    check(save.percentageComplete(stats) == 409800 && stats.unknown08 == 0,
+          "a score above one hundred percent does not stamp completion");
+    stats.lionsCollected = 20; stats.totalPlayingTime = 0;
+    save.setMissionPassed(37,3,stats);
+    check(stats.unknown08 == 0, "zero playing time remains zero instead of manufacturing a completion sentinel");
+    stats.totalPlayingTime = 8765;
+    save.setMissionPassed(37,3,stats);
+    check(stats.unknown08 == 8765, "a later exact completion check can fill a still-zero timestamp");
+}
+
+struct SafehouseTestAccess {
+    static void run() {
+        struct RestoreFollow {
+            bool value = CameraFollowState::enabled();
+            ~RestoreFollow() { CameraFollowState::set(value); }
+        } restoreFollow;
+        Game g;
+        std::vector<uint8_t> bytes(2048);
+        std::memcpy(bytes.data(),"CTWSH003",8);
+        Safehouses::Info entries[21]{};
+        for (int i = 0; i < 21; ++i) {
+            entries[i].index = i; entries[i].status = 3;
+            entries[i].marker[0] = i * 100 * 4096;
+        }
+        entries[0].status = entries[2].status = 2;
+        entries[1].status = 1; entries[1].price = 2500;
+        entries[1].sign[0] = 101*4096; entries[1].sign[1] = 2*4096; entries[1].sign[2] = 3*4096;
+        entries[1].signHeading = -90;
+        std::memcpy(bytes.data()+8,entries,sizeof entries);
+        const int32_t offset[2] = {0,4096};
+        std::memcpy(bytes.data()+2024,offset,sizeof offset);
+        const int32_t doorOffset[2] = {0,10*4096};
+        std::memcpy(bytes.data()+2032,doorOffset,sizeof doorOffset);
+        const int32_t placementOffset[2] = {0x1001,-0x2001};
+        std::memcpy(bytes.data()+2040,placementOffset,sizeof placementOffset);
+        check(g.safehouses.load(bytes), "all synthetic safehouse definitions load without game data");
+        {
+            auto completed = std::make_unique<Game>();
+            auto definitions = bytes;
+            auto last = entries[20]; last.status = 1;
+            std::memcpy(definitions.data()+8+20*sizeof last,&last,sizeof last);
+            check(completed->safehouses.load(definitions), "completion purchase uses synthetic safehouse definitions");
+            seedCompletionProgress(completed->saveGame,completed->stats.data(),20);
+            auto* snapshot = const_cast<uint8_t*>(completed->saveGame.data());
+            const uint32_t oldTime=99999, oldStamp=777;
+            const uint16_t oldLions=50;
+            std::memcpy(snapshot+SaveGame::kStats+4,&oldTime,sizeof oldTime);
+            std::memcpy(snapshot+SaveGame::kStats+8,&oldStamp,sizeof oldStamp);
+            std::memcpy(snapshot+SaveGame::kStats+0x6C,&oldLions,sizeof oldLions);
+            completed->stats.data().totalPlayingTime = 1234;
+            check(completed->saveGame.percentageComplete(completed->stats.data()) == 408700,
+                  "completion reads live lions instead of the old save snapshot and retains fixed-point truncation");
+            check(completed->safehouses.purchase(*completed,20,true) && completed->saveGame.safehouseOwned(20) &&
+                  completed->stats.data().unknown08 == 1234,
+                  "the real safehouse purchase records live playing time when its ownership store reaches exactly one hundred percent");
+            completed->stats.data().totalPlayingTime = 4321;
+            completed->saveGame.setSafehouseOwned(20,true,completed->stats.data());
+            check(completed->stats.data().unknown08 == 1234, "repeated completion checks preserve the first nonzero timestamp");
+            uint32_t untouched=0;
+            std::memcpy(&untouched,snapshot+SaveGame::kStats+8,sizeof untouched);
+            check(untouched == oldStamp, "completion updates live stats without prematurely replacing the save snapshot");
+            namespace fs = std::filesystem;
+            const auto directory = fs::temp_directory_path() /
+                ("ctw_completion_"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            fs::create_directories(directory);
+            OS_SetDocumentsRoot(directory.string().c_str());
+            check(completed->saveGame.saveCurrent(*completed,0,false,false), "completed live stats serialize to an ordinary save slot");
+            std::ifstream input(directory/"savegame0",std::ios::binary);
+            std::vector<uint8_t> file((std::istreambuf_iterator<char>(input)),std::istreambuf_iterator<char>());
+            check(file.size() == SaveGame::kSize, "completion regression writes the full native save block");
+            if (file.size() == SaveGame::kSize) {
+                uint32_t stamp=0; std::memcpy(&stamp,file.data()+SaveGame::kStats+8,sizeof stamp);
+                check(stamp == 1234, "the first completion timestamp reaches the actual file's stats section");
+            }
+            input.close();
+            OS_SetDocumentsRoot("saves");
+            std::error_code error; fs::remove_all(directory,error);
+        }
+        for (int index : {0,7,8}) {
+            auto placed = std::make_unique<Game>();
+            CollisionTestAccess::propScene(*placed,(index == 0 ? 6 : 2)*4096);
+            Safehouses::Info entry = entries[index];
+            entry.marker[0] = placed->player.pos[0]; entry.marker[1] = placed->player.pos[1]; entry.marker[2] = 9*4096;
+            entry.heading = -69;
+            auto positioning = bytes;
+            std::memcpy(positioning.data()+8+index*sizeof entry,&entry,sizeof entry);
+            check(placed->safehouses.load(positioning), "placement regression loads synthetic extended safehouse definitions");
+            placed->safehouses.active_ = index;
+            placed->player.vel[0]=7000; placed->player.vel[1]=-9000; placed->player.vel[2]=11000;
+            placed->scriptWalk.on = true;
+            placed->safehouses.positionAtDoor(*placed);
+            check(placed->player.fwd[0] == -3823 && placed->player.fwd[1] == 1468 &&
+                  placed->player.pos[0] == entry.marker[0]+9114 && placed->player.pos[1] == entry.marker[1]+886,
+                  "forced placement uses quantized heading and shifts each offset product before summing");
+            check(placed->player.pos[2] == 0 && !placed->player.vel[0] && !placed->player.vel[1] && !placed->player.vel[2] &&
+                  !placed->scriptWalk.on,
+                  "ordinary placement probes below a high roof while houses seven and eight bypass nonzero ground heights");
+            placed->player.pos[2] = 4096;
+            placed->player.collisionProof = true; placed->player.playerControlled = false;
+            PlayerTestAccess::requireFullIntegration(placed->player);
+            placed->player.advance(&placed->collision,false);
+            check(placed->player.pos[2] == (index == 0 ? 0 : 4096),
+                  "houses seven and eight disable force-grounding for subsequent collision-proof movement");
+        }
+        for (bool sea : {false,true}) {
+            auto groundResult = std::make_unique<Game>();
+            if (sea) { CollisionTestAccess::propScene(*groundResult); CollisionTestAccess::sea(*groundResult); }
+            auto definition = bytes;
+            auto entry = entries[0];
+            entry.marker[0] = groundResult->player.pos[0]; entry.marker[1] = groundResult->player.pos[1];
+            std::memcpy(definition.data()+8,&entry,sizeof entry);
+            check(groundResult->safehouses.load(definition), "ground-result placement uses synthetic definitions");
+            groundResult->safehouses.active_ = 0;
+            groundResult->safehouses.positionAtDoor(*groundResult);
+            check(groundResult->player.pos[2] == (sea ? -0x7800 : 0x4000),
+                  "placement consumes the original ground result directly, including loaded sea and absent-sector probe height");
+        }
+        {
+            auto old = bytes; old.resize(2040); std::memcpy(old.data(),"CTWSH002",8);
+            auto unavailable = std::make_unique<Game>();
+            check(unavailable->safehouses.load(old), "older definitions still support markers and sale handlers");
+            unavailable->safehouses.active_ = 0;
+            const int32_t at[3] = {123,456,789};
+            std::copy(at,at+3,unavailable->player.pos);
+            unavailable->safehouses.save(*unavailable,true);
+            check(unavailable->safehouses.state_ == Safehouses::kPlacementBoundary && !unavailable->cutscene &&
+                  unavailable->blips.empty() && std::equal(at,at+3,unavailable->player.pos),
+                  "missing placement extraction stops forced entry before marker, control or position effects");
+        }
+        for (int index : {0,7,8}) {
+            auto ground = std::make_unique<Game>();
+            check(ground->safehouses.load(bytes), "safehouse completion uses synthetic definitions");
+            CollisionTestAccess::propScene(*ground);
+            const int32_t x = ground->player.pos[0], y = ground->player.pos[1];
+            ground->safehouses.active_ = index;
+            ground->safehouses.walkOut(*ground);
+            ground->player.forcePedOnGround(false);
+            ground->player.pos[0] = x; ground->player.pos[1] = y; ground->player.pos[2] = 4096;
+            DoorTestAccess::finish(*ground,ground->safehouses.door_);
+            check(ground->player.pos[2] == 4096, "save completion never performs an immediate grounding query");
+            ground->player.playerControlled = false; ground->player.collisionProof = true;
+            PlayerTestAccess::requireFullIntegration(ground->player);
+            ground->player.advance(&ground->collision,false);
+            check(ground->player.pos[2] == (index == 8 ? 0 : 4096),
+                  "only house eight's completion reenables the force-ground flag used by subsequent movement");
+        }
+        {
+            auto cancelled = std::make_unique<Game>();
+            check(cancelled->safehouses.load(bytes), "callback cancellation uses synthetic safehouse definitions");
+            Safehouses& house = cancelled->safehouses;
+            house.active_ = 0;
+            house.forced_ = true;
+            cancelled->cutscene = cancelled->scriptCutscene = true;
+            house.walkOut(*cancelled);
+            cancelled->hudText.printText(u"retained",0,0,0,0,1024);
+            auto retained = DoorTestAccess::completion(house.door_);
+            check(retained && house.waitFrames_ > 0, "walk-out installs its retained child callback and fade countdown");
+            house.cleanup(*cancelled);
+            check(house.waitFrames_ == 0 && house.state_ == Safehouses::kLeaving,
+                  "busy cleanup stops the parent's callbacks before reaching the control-handoff boundary");
+            retained();
+            DoorTestAccess::finish(*cancelled,house.door_);
+            check(cancelled->cutscene && cancelled->scriptCutscene && house.forced_ &&
+                  house.state_ == Safehouses::kLeaving && !house.door_.active() && cancelled->doors.empty(),
+                  "a child door still releases itself after parent Stop without invoking the expired save continuation");
+            check(HudText::HudInfoTestAccess::count(cancelled->hudText) == 1,
+                  "an expired save continuation cannot clear a surviving info-text queue");
+            house.walkOut(*cancelled);
+            DoorTestAccess::finish(*cancelled,house.door_);
+            check(!cancelled->cutscene && !house.forced_, "a newly bound continuation remains valid after Stop");
+            check(HudText::HudInfoTestAccess::count(cancelled->hudText) == 0,
+                  "a valid save-finished continuation clears the real info-text queue");
+        }
+        {
+            namespace fs = std::filesystem;
+            const fs::path saveDir = fs::temp_directory_path() /
+                ("ctw_safehouse_rewards_"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            OS_SetDocumentsRoot(saveDir.string().c_str());
+            auto reward = std::make_unique<Game>();
+            check(reward->safehouses.load(bytes), "safehouse rewards use synthetic definitions");
+            reward->safehouses.active_=0;
+            std::vector<int32_t> hours(8*38*24);
+            for (size_t i=0;i<hours.size();++i) hours[i]=(i%24)*4096;
+            std::vector<uint8_t> colourBytes(hours.size()*sizeof(int32_t));
+            std::memcpy(colourBytes.data(),hours.data(),colourBytes.size());
+            TimeCycle& cycle = reward->world.timeCycle();
+            check(cycle.load(colourBytes), "save-time colour test loads synthetic hourly tables");
+            cycle.setWeather(0); cycle.setTime(23u<<12); cycle.day=6; cycle.evaluate();
+            reward->stats.data().wordC0 = 4095ULL<<52;
+            reward->player.health=12;
+            reward->safehouses.doSave(*reward,false);
+            check(cycle.time()==(5u<<12) && cycle.day==0 && reward->stats.daysPassed()==0 && reward->player.health==127,
+                  "saving across midnight wraps the weekday and twelve-bit days-passed counter, then heals the player");
+            check(cycle.value(0)==5*0x800,
+                  "save time advancement rebuilds the visible colour interpolation immediately");
+            uint64_t savedDays=0;
+            std::memcpy(&savedDays,reward->saveGame.data()+SaveGame::kStats+offsetof(StatsData,wordC0),sizeof savedDays);
+            check((savedDays>>52)==4095,
+                  "the save snapshot precedes the safehouse's day and health rewards");
+            cycle.setTime(12u<<12); cycle.day=2; reward->stats.data().wordC0=9ULL<<52;
+            reward->safehouses.doSave(*reward,false);
+            check(cycle.time()==(18u<<12) && cycle.day==2 && reward->stats.daysPassed()==9,
+                  "a same-day save does not count an additional day");
+            reward->safehouses.doSave(*reward,true);
+            check(cycle.time()==(18u<<12) && cycle.day==2 && reward->stats.daysPassed()==9,
+                  "the forced load continuation does not apply ordinary save rewards");
+            reward->screenFade.toBlack(1); reward->screenFade.tick();
+            reward->safehouses.save(*reward,false);
+            check(!CameraFollowState::enabled(), "ordinary safehouse entry suspends camera following before its door continuation");
+            DoorTestAccess::finishNextTick(reward->safehouses.door_);
+            reward->safehouses.tick(*reward);
+            check(reward->safehouses.state_ == Safehouses::kLeaving && reward->safehouses.waitFrames_ == 5,
+                  "an entry door completion keeps all five newly scheduled walk-out delay frames");
+            check(HudText::HudInfoTestAccess::count(reward->hudText) == 0,
+                  "DoSave clears the entry caption before applying the ordinary save continuation");
+            for (int i=0;i<4;++i) reward->safehouses.tick(*reward);
+            reward->screenFade.tick();
+            check(reward->safehouses.waitFrames_ == 1 && reward->screenFade.fullyFaded(),
+                  "ordinary walk-out waits four full subsequent ticks without starting its fade");
+            reward->safehouses.tick(*reward); reward->screenFade.tick();
+            check(reward->safehouses.waitFrames_ == 0 && !reward->screenFade.fullyFaded(),
+                  "ordinary walk-out starts its fade on the fifth subsequent tick");
+            check(CameraFollowState::enabled(), "the walk-out delay resumes camera following when its timer fires");
+            reward->safehouses.active_ = 7;
+            reward->safehouses.walkOut(*reward);
+            check(reward->safehouses.waitFrames_ == 0x15, "only index seven retains the twenty-one-frame walk-out delay");
+            OS_SetDocumentsRoot("saves");
+            std::error_code ec; fs::remove_all(saveDir,ec);
+        }
+        {
+            auto fadeProbe = std::make_unique<Game>();
+            check(fadeProbe->safehouses.load(bytes), "save-fade regression uses synthetic safehouse definitions");
+            fadeProbe->safehouses.active_=0;
+            fadeProbe->safehouses.save(*fadeProbe,false);
+            check(HudText::HudInfoTestAccess::count(fadeProbe->hudText) == 1,
+                  "normal safehouse entry creates its timed info caption before the door finishes");
+            for (int frame=0;frame<10;++frame) {
+                fadeProbe->screenFade.tick();
+                fadeProbe->secondaryFade.tick();
+                check(fadeProbe->screenFade.renderColour()==0,
+                      "ordinary safehouse entry leaves the rendered world clear during its secondary-screen fade");
+            }
+            check(fadeProbe->secondaryFade.fullyFaded() && fadeProbe->safehouses.state_==Safehouses::kEntering,
+                  "the ten-frame safehouse fade changes the secondary state while the door continuation remains active");
+        }
+        auto invalid = bytes; invalid[8+80+52] = 7;
+        check(!g.safehouses.load(invalid), "a malformed safehouse index cannot replace valid definitions");
+        g.saveGame.setSafehouseOwned(0,true); g.saveGame.setSafehouseOwned(2,true);
+        g.player.pos[0] = 100*4096; g.player.pos[1] = 10*4096; g.player.pos[2] = 0;
+        g.safehouses.tick(g);
+        Safehouses& s = g.safehouses;
+        check(s.active_ == 1 && s.saleProp_ && s.saleProp_->proofFlags == 0x294B && !s.saleProp_->targetable && s.saleMarker_ &&
+              s.saleProp_->position[0] == 101*4096 && s.saleProp_->position[2] == 3*4096 && s.saleProp_->heading == -90*0xB6,
+              "the nearby for-sale safehouse creates its non-targetable proofed sign and marker");
+        check(s.salePos_[0] == 100*4096 && s.salePos_[1] == 4096 && s.salePos_[2] == 0,
+              "the sale marker is the heading-rotated local offset from the door marker");
+        check(g.pickups.list().size() == 1 && g.pickups.list()[0].type == Pickups::Generic &&
+              g.pickups.list()[0].texture == 0x27 && g.pickups.list()[0].colour == 0x7FFF &&
+              g.pickups.list()[0].pos[2] == 0x2000 && g.pickups.list()[0].scriptOwned,
+              "the sale icon is a script-owned white generic pickup two units above the marker");
+        const uint32_t pickup = s.salePickup_;
+        s.setupForSaleMarker(g,true);
+        check(s.salePickup_ == pickup && g.pickups.list().size() == 1, "recreating a sale marker retains its valid pickup");
+        g.player.pos[0] = 10000*4096;
+        g.pickups.update(g);
+        check(g.pickups.list().size() == 1, "sector streaming does not discard a script-owned generic pickup");
+        std::copy(s.salePos_,s.salePos_+3,g.player.pos);
+        g.wanted.setLevel(2,false,true);
+        s.buyCheck(g);
+        check(s.saleWait_ == 10 && s.buyWait_ == 20 && s.saleMarker_ && !s.cleanupWatch_ && !s.saleVicinity_,
+              "wanted BuyCheck schedules both the twenty-frame buy callback and its ten-frame Setup fall-through, cancelling watches");
+        s.saleProp_->position[0]=INT32_MAX;
+        g.player.pos[0]=100*4096; g.player.pos[1]=10*4096; g.player.pos[2]=0;
+        for (int i=0;i<9;++i) s.tick(g);
+        check(s.saleWait_==1 && s.buyWait_==11 && !s.cleanupWatch_ && s.saleProp_->position[0]==INT32_MAX,
+              "the sale setup callback retains all ten frames while the older cleanup watcher is stopped");
+        s.tick(g);
+        check(s.saleWait_==0 && s.buyWait_==0 && s.cleanupWatch_ && s.saleVicinity_ &&
+              s.saleProp_->position[0]==101*4096 && s.salePickup_==pickup,
+              "the tenth-frame Setup refreshes the retained sign and pickup, and DefaultCallbacks invalidates the old buy timer");
+        for (int i=0;i<10;++i) s.tick(g);
+        check(s.buyWait_==0 && s.saleWait_==0 && s.state_==Safehouses::kForSale,
+              "the superseded twenty-frame BuyCheck cannot fire after Setup installed a new callback generation");
+        g.wanted.reset(); // the synthetic game has no wanted-rating table; reset supplies the zero-star state.
+        std::copy(s.salePos_,s.salePos_+3,g.player.pos);
+        g.player.pos[2] = 0x3001;
+        s.buyCheck(g);
+        check(s.saleWait_ == 10 && !s.buyWait_ && s.saleMarker_, "sale-marker containment checks height and schedules Setup alone on failure");
+        g.player.pos[2] = 0;
+        s.buyCheck(g);
+        check(s.state_ == Safehouses::kBuyBoundary && !s.saleMarker_ && !s.salePickup_ && g.pickups.list().empty() &&
+              !g.saveGame.safehouseOwned(1) && !g.cutscene,
+              "a valid buy check removes sale icons and stops before unavailable control and sale-app dependencies");
+        s.cleanup(g);
+        check(!s.saleProp_ && s.active_ == -1, "handler cleanup deletes the for-sale prop");
+        s.active_=1; s.setup(g);
+        s.setOnMission(g,false);
+        check(s.active_==1 && s.saleProp_, "clearing on-mission state leaves a supported safehouse handler intact");
+        s.setOnMission(g,true);
+        check(s.active_==-1 && !s.saleProp_ && !s.saleMarker_ && !s.saleWait_ && !s.buyWait_,
+              "mission launch cleans up a supported active safehouse and cancels all of its pending callbacks");
+
+        Game garageBoundary;
+        auto withGarage = bytes;
+        const int32_t garageX = 4096;
+        std::memcpy(withGarage.data()+8+80+60,&garageX,4);
+        check(garageBoundary.safehouses.load(withGarage), "synthetic safehouse with a garage loads");
+        garageBoundary.player.pos[0] = 100*4096; garageBoundary.player.pos[1] = 10*4096;
+        garageBoundary.safehouses.tick(garageBoundary);
+        check(garageBoundary.safehouses.state_ == Safehouses::kGarageBoundary &&
+              !garageBoundary.safehouses.saleProp_ && !garageBoundary.safehouses.saleMarker_ &&
+              garageBoundary.pickups.list().empty(),
+              "setup stops before sale props or markers when it needs an unavailable script-garage lock");
+
+        Game connected;
+        const std::vector<std::array<int32_t,3>> garagePoints = {{4096,0,0}};
+        check(connected.garages.load(GarageTestAccess::records(garagePoints)) &&
+              connected.scriptGarages.load(ScriptGarageTestAccess::table(garagePoints),connected.garages) &&
+              connected.safehouses.load(withGarage) && connected.safehouses.initializeGarageLocks(connected),
+              "safehouse initialization applies its locks to synthetic typed garage definitions");
+        connected.player.pos[0]=100*4096; connected.player.pos[1]=10*4096;
+        connected.safehouses.tick(connected);
+        check(connected.safehouses.state_==Safehouses::kForSale && connected.safehouses.saleProp_ &&
+              connected.safehouses.saleMarker_ && ScriptGarageTestAccess::locked(connected.scriptGarages,0),
+              "a for-sale house with an inactive garage creates its real sign and marker after the exact lock operation");
+        connected.money=10000;
+        check(connected.safehouses.purchase(connected,1,false) && connected.money==7500 &&
+              connected.saveGame.safehouseOwned(1) && !ScriptGarageTestAccess::locked(connected.scriptGarages,0),
+              "purchasing a garage-equipped house debits its price, unlocks the garage and persists ownership");
+        connected.safehouses.reset();
+        check(connected.safehouses.initializeGarageLocks(connected) && ScriptGarageTestAccess::locked(connected.scriptGarages,0),
+              "fresh manager initialization locks a saved owned house until LoadSaveInfo replays its purchase");
+        connected.saveGame.setCurrentSafehouse(0);
+        connected.safehouses.forcePlayerStart(connected);
+        check(!ScriptGarageTestAccess::locked(connected.scriptGarages,0),
+              "loading replays free purchases for owned houses, including their garage unlocks");
+        connected.safehouses.disable(connected,true);
+        check(ScriptGarageTestAccess::locked(connected.scriptGarages,0) && connected.safehouses.disabled_,
+              "disabling safehouses locks the supported script garages before handler cleanup");
+
+        g.money = 10000;
+        s.info_[1].garage[0] = 4096;
+        check(!s.purchase(g,1,false) && g.money == 10000 && !g.saveGame.safehouseOwned(1),
+              "a purchase requiring an unported garage unlock stops before money or ownership changes");
+        s.info_[1].garage[0] = 0;
+        const uint32_t spent = g.stats.data().spentOnProperty;
+        check(s.purchase(g,1,false) && g.money == 7500 && g.saveGame.safehouseOwned(1) &&
+              g.stats.data().spentOnProperty == spent+2500,
+              "a purchase without a garage debits its exact price, records property spending and persists ownership");
+        check(s.purchase(g,1,true) && g.money == 7500, "a free script purchase does not debit money again");
+        Game lastHouse;
+        check(lastHouse.safehouses.load(bytes), "the last-house boundary uses synthetic safehouse definitions");
+        for (int i=0;i<20;++i) lastHouse.saveGame.setSafehouseOwned(i,true);
+        lastHouse.money=10000;
+        check(!lastHouse.safehouses.purchase(lastHouse,20,false) && lastHouse.money==10000 &&
+              !lastHouse.saveGame.safehouseOwned(20),
+              "a purchase needing the unported final-house reward stops before charging or changing ownership");
+
+        g.player.pos[0] = 0; g.player.pos[1] = 0; g.player.pos[2] = 0;
+        s.info_[0].status = 1;
+        s.setNearestSafehouseBlipped(g,true,false);
+        check(s.nearest_ == 0, "nearest selection preserves the original entry-zero baseline even while it is unowned");
+        s.info_[0].marker[0] = 1000*4096;
+        s.info_[1].secluded = 0; s.info_[2].secluded = 1;
+        s.setNearestSafehouseBlipped(g,true,true);
+        check(s.nearest_ == 2, "secluded-only nearest selection excludes an owned, closer non-secluded safehouse");
+        bool selected = false, other = false;
+        for (const RadarBlip& b : g.blips) {
+            if (b.id == 0x7202) selected = b.longRange && b.palette == 11 && b.sprite == 0x74;
+            if (b.id == 0x7201) other = !b.longRange && b.palette == 11 && b.sprite == 0x74;
+        }
+        check(selected && other, "only the selected safehouse has a long-range blip, with the owned palette and safehouse sprite");
+        g.mission = Mission_Create("kena01");
+        s.updateBlips(g,true);
+        check(g.blips.empty(), "the first mission hides all safehouse radar blips");
+        g.mission.reset();
+        s.updateBlips(g,true); s.updateBlips(g,false);
+        check(g.blips.empty(), "disabling safehouse blips removes every unlocked entry's blip");
+
+        Game retry;
+        check(retry.safehouses.load(bytes), "save callback retry uses synthetic safehouse definitions");
+        Safehouses& retryHome = retry.safehouses;
+        retryHome.active_=0; retry.saveGame.setSafehouseOwned(0,true);
+        retry.player.pos[0]=5*4096;
+        retry.player.pos[1]=retry.player.pos[2]=0;
+        retryHome.setupOwned(retry);
+        retry.mission=Mission_Create("kena01"); // the existing Save prerequisites reject an active mission
+        retry.player.pos[0]=0;
+        retryHome.tick(retry);
+        check(retryHome.state_==Safehouses::kSaveRetry && retryHome.checkWait_==5 && !retryHome.cleanupWatch_,
+              "a failed Save cancels the old leave watcher and waits five frames for DefaultCallbacks");
+        retry.player.pos[0]=100*4096;
+        for (int i=0;i<4;++i) retryHome.tick(retry);
+        check(retryHome.active_==0 && retryHome.checkWait_==1,
+              "leaving during the stopped save retry does not invoke a cancelled cleanup callback");
+        retryHome.tick(retry);
+        check(retryHome.state_==Safehouses::kWatching && retryHome.cleanupWatch_,
+              "the fifth-frame DefaultCallbacks retry restores the outside-player cleanup watcher");
+        retryHome.tick(retry);
+        check(retryHome.active_==-1, "the newly registered leave watcher can clean up after the retry");
+
+        Game owned;
+        check(owned.safehouses.load(bytes), "owned-house synthetic definitions include the extracted heading offset");
+        Safehouses& home = owned.safehouses;
+        home.active_ = 0;
+        owned.player.pos[0] = 20*4096; owned.player.pos[1] = owned.player.pos[2] = 0;
+        check(home.setupDoorMarker(owned), "owned marker setup returns true for an outside player");
+        auto doorMarker = [&]() -> RadarBlip& {
+            return *std::find_if(owned.blips.begin(),owned.blips.end(),[](const RadarBlip& b) { return b.id == 0x7000; });
+        };
+        check(doorMarker().marker == 5 && doorMarker().markerSize == 0x3000 && doorMarker().inWorld &&
+              !doorMarker().onRadar && doorMarker().longRange && doorMarker().palette == 11 &&
+              doorMarker().markerColour == 6 && doorMarker().spriteScale == 0x1000,
+              "an owned door gets representation five, radius three, long range and green style two");
+        RadarBlip& retained = doorMarker();
+        retained.pos[0] = 2*4096; retained.markerAngle = 1234; retained.markerSize = 0x1001;
+        retained.chevronType = 2; retained.appear = 0x2345; retained.sprite = 17;
+        retained.inWorld = false; retained.onRadar = true; retained.palette = 7; retained.markerColour = 2;
+        retained.spriteScale = 0;
+        home.info_[0].marker[0] = 100*4096; // an already-valid marker keeps its own centre
+        check(home.setupDoorMarker(owned) && doorMarker().pos[0] == 2*4096 && doorMarker().markerAngle == 1234 &&
+              doorMarker().markerSize == 0x1001 && doorMarker().chevronType == 2 && doorMarker().appear == 0x2345 &&
+              doorMarker().sprite == 17 && doorMarker().inWorld && !doorMarker().onRadar &&
+              doorMarker().palette == 11 && doorMarker().markerColour == 6 && doorMarker().spriteScale == 0x1000,
+              "refreshing a valid owned marker changes only its style and preserves its centre, angle, radius and pop-in");
+        owned.player.pos[0] = 2*4096+0x1001;
+        check(home.setupDoorMarker(owned), "marker containment truncates radius squared before scaling, even at the exact fractional radius");
+        --owned.player.pos[0];
+        check(!home.setupDoorMarker(owned), "the preceding fixed-point position is inside the retained marker's sphere");
+        owned.player.pos[0] = 2*4096; owned.player.pos[2] = 0x1001;
+        check(home.setupDoorMarker(owned), "owned-marker containment also checks the player's height");
+        owned.removeBlip(0x7000); home.info_[0].marker[0] = 0;
+        owned.saveGame.setSafehouseOwned(0,true);
+        owned.player.pos[0] = owned.player.pos[1] = owned.player.pos[2] = 0;
+        home.setupOwned(owned);
+        auto hasDoor = [&] { return std::any_of(owned.blips.begin(),owned.blips.end(),[](const RadarBlip& b) { return b.id == 0x7000; }); };
+        check(home.state_ == Safehouses::kSetupOwned && home.checkWait_ == 5 && !hasDoor(),
+              "owned setup deletes the marker and waits five frames while the player is inside it");
+        for (int i = 0; i < 4; ++i) home.tick(owned);
+        check(home.state_ == Safehouses::kSetupOwned && home.checkWait_ == 1 && !hasDoor(),
+              "owned setup cannot show its marker or start saving before the retry deadline");
+        owned.player.pos[0] = 5*4096;
+        home.tick(owned);
+        check(home.state_ == Safehouses::kWatching && hasDoor() && doorMarker().inWorld,
+              "the fifth-frame retry shows the owned marker after the player has left its sphere");
+
+        doorMarker().inWorld = false; // Save's style three retains the Location for the later check.
+        owned.player.pos[0] = 4*4096; owned.player.pos[2] = 100*4096;
+        const uint32_t saves = owned.stats.timesSaved();
+        home.saveCheck(owned);
+        check(home.state_ == Safehouses::kSaveCheck && home.checkWait_ == 10 && !doorMarker().inWorld,
+              "post-save checking includes the four-unit XY boundary, ignores height and keeps the marker hidden");
+        owned.player.pos[0] = 100*4096;
+        for (int i = 0; i < 9; ++i) home.tick(owned);
+        check(home.state_ == Safehouses::kSaveCheck && home.checkWait_ == 1 && hasDoor() &&
+              owned.stats.timesSaved() == saves,
+              "post-save checking waits ten frames without saving again or running a cancelled cleanup watch");
+        home.tick(owned);
+        check(home.state_ == Safehouses::kWatching && doorMarker().inWorld && owned.stats.timesSaved() == saves,
+              "leaving the four-unit circle rearms owned setup rather than invoking Save");
+        owned.removeBlip(0x7000);
+        home.saveCheck(owned);
+        check(home.state_ == Safehouses::kMarkerBoundary,
+              "a missing owned Location stops the check instead of inventing its position");
+        auto old = bytes; old.resize(2032); std::memcpy(old.data(),"CTWSH001",8);
+        check(!home.load(old), "an old table without the owned heading offset cannot masquerade as the complete format");
+
+        Game rotated;
+        auto changedOffset = bytes;
+        const int32_t alongX[2] = {0x1000,0};
+        std::memcpy(changedOffset.data()+2032,alongX,sizeof alongX);
+        check(rotated.safehouses.load(changedOffset), "a synthetic owned heading offset loads independently of game data");
+        rotated.safehouses.active_ = 0; rotated.player.pos[0] = 20*4096;
+        rotated.safehouses.setupDoorMarker(rotated);
+        check(rotated.blips.back().markerAngle == 16380,
+              "owned marker direction uses the extracted local vector, including its X component");
+
+        Game styles;
+        const int32_t markerAt[3]{};
+        const struct { int style; bool world, radar; } visibility[] = {
+            {0,true,true}, {1,false,true}, {2,true,false}, {3,false,false}, {4,true,true}, {-1,true,true}
+        };
+        for (const auto& sample : visibility) {
+            styles.addChevron(markerAt,0xFFFFFFFF,0x7000,180,0,11,sample.style,0x3000);
+            check(styles.blips.back().inWorld == sample.world && styles.blips.back().onRadar == sample.radar,
+                  "chevron styles control world and radar rendering independently; unsigned styles above three keep defaults");
+        }
+
+        Game generic;
+        const int32_t zero[3]{};
+        std::copy(zero,zero+3,generic.player.pos);
+        generic.pickups.addGeneric(zero,0x27,0x7FFF);
+        generic.pickups.update(generic);
+        check(generic.pickups.list().size() == 1 && generic.pickups.list()[0].state == 1 &&
+              generic.pickups.list()[0].timer == 0 && generic.pickups.list()[0].hidden == 1,
+              "a generic pickup's collection hides it in state one with no respawn countdown");
+    }
+};
+
+static void forceGrounding() {
+    Player quantized;
+    quantized.setHeading(-25024);
+    check(quantized.fwd[0] == -2769 && quantized.fwd[1] == -3018,
+          "upright heading uses the original shifted sine argument rather than an independently evaluated cosine");
+    for (int mode = 0; mode < 6; ++mode) {
+        auto game = std::make_unique<Game>();
+        CollisionTestAccess::propScene(*game);
+        if (mode == 5) CollisionTestAccess::sea(*game);
+        Player& player = game->player;
+        player.pos[2] = 4096;
+        player.playerControlled = false;
+        player.collisionProof = mode != 3;
+        player.attached = mode == 4;
+        PlayerTestAccess::requireFullIntegration(player);
+        if (mode < 2) player.forcePedOnGround(mode == 1);
+        check(player.pos[2] == 4096, "changing force-ground never performs an immediate position query");
+        player.advance(&game->collision,false);
+        const int32_t expected = mode == 1 || mode == 2 ? 0 : 4096;
+        check(player.pos[2] == expected,
+              "default or enabled force-ground snaps only unattached collision-proof full movement to the ground");
+    }
+    {
+        auto game = std::make_unique<Game>();
+        CollisionTestAccess::propScene(*game);
+        game->player.pos[0] = game->player.pos[1] = 0; // no synthetic sector at the origin
+        game->player.pos[2] = 4096;
+        game->player.collisionProof = true;
+        game->player.playerControlled = false;
+        PlayerTestAccess::requireFullIntegration(game->player);
+        game->player.advance(&game->collision,false);
+        check(game->player.pos[2] == 4096+0x2800,
+              "a missing sector preserves GetGround's input probe height, distinct from the loaded sea sentinel");
+    }
+}
+
+static void sniperProjection() {
+    auto game = std::make_unique<Game>();
+    std::fill(game->player.pos,game->player.pos+3,0);
+    game->player.setHeading(0);
+    game->scope.active = true;
+    game->scope.pos[0] = game->scope.pos[1] = 0;
+    game->scope.pos[2] = 30*4096;
+    game->scope.yaw = 0;
+    WorldCamera drawn;
+    const int32_t edge[3] = {0,14*4096,0};
+    game->scope.fov = 0x1555;
+    game->viewCamera(drawn); game->updateView();
+    check(std::fabs(drawn.fovY-59.996337890625f) < 0.00001f && game->canSee(edge,0.f) && game->view.canSee(edge,0),
+          "the unzoomed sniper half-angle yields a sixty-degree drawn field and admits the same world edge to game culling");
+    game->scope.zoomPressed = true;
+    game->scope.update(*game,0.f,0.f);
+    check(game->scope.fov == 0x11C7 && game->scope.zoomed && !game->scope.zoomPressed,
+          "a real scope zoom press consumes its toggle and steps the signed half-angle by thirty-eight-e hex");
+    game->scope.update(*game,0.f,0.f);
+    check(game->scope.fov == 0xE39, "the next zoom frame reaches the exact twenty-degree half-angle bound");
+    game->viewCamera(drawn); game->updateView();
+    check(std::fabs(drawn.fovY-40.001220703125f) < 0.00001f && !game->canSee(edge,0.f) && !game->view.canSee(edge,0),
+          "the zoomed sniper lens narrows both the actual rendered view and fixed-point game culling");
+    game->scope.zoomPressed = true;
+    game->scope.update(*game,0.f,0.f); game->scope.update(*game,0.f,0.f);
+    check(game->scope.fov == 0x1555 && !game->scope.zoomed, "toggling back restores the unzoomed half-angle in two original integer steps");
+    game->scope.fov = 0xE39;
+    game->seqCamera.active = true;
+    game->seqCamera.pitch = 0xC000;
+    std::copy(game->scope.pos,game->scope.pos+3,game->seqCamera.eye);
+    game->updateView();
+    check(game->view.canSee(edge,0), "an active sequence camera takes priority over the sniper lens for game culling");
+    game->seqCamera.active = false;
+    game->player.dead = true;
+    game->updateView();
+    CameraView ordinary;
+    ordinary.set(game->view.pos,game->view.yaw,game->view.pitch,game->view.width,game->view.height,0x1555);
+    check(game->view.tanV == ordinary.tanV, "a death camera keeps its own ordinary lens while a stale sniper state remains active");
+}
+
+static void cameraFollowing() {
+    struct RestoreFollow {
+        bool value = CameraFollowState::enabled();
+        ~RestoreFollow() { CameraFollowState::set(value); }
+    } restoreFollow;
+    const int32_t origin[3]{}, still[3]{}, moved[3] = {40*4096,-20*4096,0};
+    CameraFollowState::set(false);
+    FollowPedCam frozen;
+    frozen.reset(origin,0);
+    int32_t before[3], after[3]; frozen.position(before);
+    frozen.update(moved,0x4000,still,nullptr,true); frozen.position(after);
+    check(std::equal(before,before+3,after) && frozen.yaw == 0,
+          "disabled following leaves the ordinary on-foot camera fixed despite a moved target");
+    for (bool cutscene : {false,true}) {
+        FollowPedCam smooth; smooth.reset(origin,0); smooth.requestSmoothBehind();
+        smooth.update(origin,0x4000,still,nullptr,cutscene);
+        check(smooth.yaw == (cutscene ? 1638 : 910),
+              "a smooth-behind request turns a stationary target while follow is disabled, with the cutscene step limit");
+    }
+    FollowPedCam threshold; threshold.reset(origin,0); threshold.requestSmoothBehind();
+    threshold.update(moved,0xE39,still,nullptr,true);
+    threshold.position(after);
+    check(threshold.yaw == 0 && std::equal(before,before+3,after),
+          "a behind request below the exact heading threshold keeps a disabled camera fixed");
+    threshold.requestSmoothBehind(); threshold.update(moved,0xE3A,still,nullptr,true);
+    check(threshold.yaw != 0, "the heading threshold itself admits the smooth-behind request");
+    FollowPedCam opposite; opposite.reset(origin,0); opposite.requestSmoothBehind();
+    opposite.update(origin,(int16_t)0x8000,still,nullptr,true);
+    check(opposite.yaw == 60076, "an opposite heading doubles the smooth turn limit and quarters its divisor");
+    FollowPedCam walking; walking.reset(origin,0); walking.requestSmoothBehind();
+    walking.update(origin,0x4000,still,nullptr,false);
+    const uint16_t walkingYaw = walking.yaw;
+    walking.update(moved,0x4000,still,nullptr,false);
+    walking.update(moved,0x7000,still,nullptr,false);
+    check(walking.yaw == walkingYaw, "moving the player cancels a smooth-behind override outside a cutscene");
+    FollowPedCam snapshot, control;
+    snapshot.reset(origin,0); control.reset(origin,0);
+    snapshot.requestSmoothBehind(); control.requestSmoothBehind();
+    snapshot.update(origin,0x4000,still,nullptr,true); control.update(origin,0x4000,still,nullptr,true);
+    for (int i=0;i<5;++i) {
+        snapshot.update(moved,0x4000,still,nullptr,true);
+        control.update(origin,0x4000,still,nullptr,true);
+    }
+    snapshot.position(before); control.position(after);
+    check(snapshot.yaw == control.yaw && std::equal(before,before+3,after),
+          "a cutscene behind turn retains its original target snapshot while ordinary following is suspended");
+    FollowPedCam release; release.reset(origin,0); release.requestSmoothBehind();
+    for (int i=0;i<120;++i) release.update(origin,0x4000,still,nullptr,true);
+    release.position(before); const uint16_t releasedYaw = release.yaw;
+    release.update(moved,0x7000,still,nullptr,true); release.position(after);
+    check(release.yaw == releasedYaw && std::equal(before,before+3,after),
+          "a completed behind turn releases its override and the disabled camera stays fixed again");
+    CameraFollowState::set(true);
+    release.update(moved,0x7000,still,nullptr,true); release.position(after);
+    check(!std::equal(before,before+3,after), "reenabling following resumes the live camera position spring");
+
+    Vehicle vehicle; vehicle.init(VehicleInfo{},0,origin,0,0);
+    FollowCarCam car; car.setBehind(vehicle); car.position(before);
+    vehicle.pos[0] = moved[0];
+    CameraFollowState::set(false); car.update(vehicle,nullptr); car.position(after);
+    check(std::equal(before,before+3,after), "the same follow flag suspends the ordinary vehicle camera");
+    CameraFollowState::set(true); car.update(vehicle,nullptr); car.position(after);
+    check(!std::equal(before,before+3,after), "the vehicle camera resumes when following is restored");
+
+    Collision empty;
+    MinigameCam minigame;
+    const int32_t eye[3] = {0,-20*4096,30*4096}, direction[3] = {4096,0,0};
+    minigame.start(empty,eye,0,55000,direction,10*4096,origin,true,0);
+    minigame.position(before); const int16_t initialFov = minigame.fov();
+    CameraFollowState::set(false); minigame.update(origin,nullptr); minigame.position(after);
+    check(std::equal(before,before+3,after) && minigame.fov() == initialFov,
+          "disabled following also suspends the minigame slide and FOV progression");
+    CameraFollowState::set(true); minigame.update(origin,nullptr);
+    check(minigame.fov() != initialFov, "restoring following resumes the minigame interpolation");
+}
+
+static void stoppingMovement() {
+    Player player;
+    const int32_t at[3] = {9*4096,-12*4096,3*4096};
+    std::copy(at,at+3,player.pos);
+    player.vel[0] = 7*4096; player.vel[1] = -11*4096; player.vel[2] = 5*4096;
+    player.setHeading(12345);
+    const int16_t heading = player.heading();
+    player.inWater = player.attached = player.collisionProof = true;
+    PlayerTestAccess::gait(player,0,0,false);
+    player.deadStop();
+    check(!player.vel[0] && !player.vel[1] && !player.vel[2] && std::equal(at,at+3,player.pos),
+          "DeadStop clears all three velocity words without changing position");
+    check(player.inWater && player.attached && player.collisionProof && !player.onGround() && player.heading() == heading,
+          "DeadStop leaves water, attachment, collision, standing and heading state untouched");
+    player.advance(nullptr,false);
+    check(std::equal(at,at+3,player.pos), "a stopped mover cannot carry stale velocity into its next movement step");
+}
+
+static void appHudLayout() {
+    struct Element : HudText::Element {
+        explicit Element(int height, int align = 0) : height(height), align(align) {}
+        int height, align, y = 0;
+        void updateDimensions(int& w, int& h, int, bool) override { w=20; h=height; }
+        void reposition(int, int py, int, int) override { y=py; }
+        void beginCollapse() override {}
+        bool hasCollapsed() override { return true; }
+        void endCollapse() override {}
+        int horizontalAlignment() override { return 0; }
+        int verticalAlignment() override { return align; }
+        int xCoordWhenNotAligned() override { return 0; }
+    } first(11), second(37), explicitTop(19,1);
+    HudText::Layout layout({&first,&second,&explicitTop},40);
+    int appBottom = SinkingCar{}.hudBottom();
+    layout.switchGlobalAlignment(1,4);
+    layout.updateAndLayout(false,nullptr,&appBottom);
+    layout.updateAndLayout(false,nullptr,&appBottom);
+    check(first.y == 0x1AC-48 && second.y == 0x1AC-37 && layout.lastBottomY() == 0x1AC,
+          "app-aligned HUD elements stack above the sinking app's recorded bottom edge");
+    check(explicitTop.y == 40, "an explicitly aligned element keeps its own position and consumes no app-aligned height");
+    appBottom = 500;
+    layout.updateAndLayout(false,nullptr,&appBottom);
+    check(first.y == 452 && second.y == 463 && layout.lastBottomY() == 500,
+          "app alignment reads the current app boundary on each layout pass");
+    layout.updateAndLayout(false);
+    check(first.y == 40 && second.y == 51 && layout.lastBottomY() == 88,
+          "an app-aligned layout falls back to its top margin when no app is running");
+}
+
+size_t HudText::HudInfoTestAccess::count(const HudText::Hud& hud) { return hud.info_.list_.size(); }
+size_t HudText::HudInfoTestAccess::miscCount(const HudText::Hud& hud) { return hud.misc_.list_.size(); }
+const HudText::ScriptText* HudText::HudInfoTestAccess::miscTop(HudText::Hud& hud) { return hud.misc_.top(); }
+bool HudText::HudInfoTestAccess::objectivePending(const HudText::Hud& hud) { return hud.objective_.head() != nullptr; }
+void HudText::HudInfoTestAccess::run() {
+        Hud hud;
+        hud.printText(u"first",8,20,0,1,1024);
+        hud.printText(u"second",12,30,0x101,3,1024);
+        check(hud.info_.list_.size() == 2 && hud.info_.top()->text == u"first",
+              "info prints retain their insertion order while both entries are active");
+        check(hud.info_.list_.back()->font == 1, "script text stores only the low byte of its font argument");
+        hud.update(true);
+        check(hud.info_.top()->frames == 1 && hud.info_.list_.back()->frames == 3,
+              "paused HUD updates preserve every info-text timer");
+        hud.update(false);
+        check(hud.info_.list_.size() == 1 && hud.info_.top()->text == u"second" && hud.info_.top()->frames == 2,
+              "info texts expire independently rather than waiting behind the head's lifetime");
+        hud.printText(u"indefinite",0,0,0,0,1024);
+        hud.update(false); hud.update(false);
+        check(hud.info_.list_.size() == 1 && hud.info_.top()->text == u"indefinite" &&
+              hud.info_.top()->total == 0 && hud.info_.top()->frames == 65534,
+              "zero-duration info survives with the original wrapping sixteen-bit countdown");
+        auto banner = std::make_unique<ScriptText>();
+        banner->init(u"banner",0,0,10,0,false,false);
+        hud.winLose_.add(std::move(banner),false);
+        hud.clearAllPrintTexts();
+        check(hud.info_.list_.empty() && hud.winLose_.top() && hud.winLose_.top()->text == u"banner",
+              "ClearAllPrintTexts clears info text without removing the win/lose queue");
+        Hud objectives;
+        objectives.displayObjective(u"first objective",1000,true);
+        objectives.displayObjective(u"later objective",1000,false);
+        objectives.objective_.head()->keep = true;
+        objectives.deleteCurrentObjective();
+        check(objectives.objective_.head() && objectives.objective_.head()->text == u"later objective",
+              "deleting an objective without a current entry plucks only the queue head, including a kept entry");
+        int width=0,height=0;
+        for (int i=0;i<30 && !objectives.objective_.current();++i)
+            objectives.objective_.updateDimensions(width,height,0,false);
+        check(objectives.objective_.current() != nullptr, "a synthetic objective becomes current without game fonts");
+        if (auto* current = objectives.objective_.current()) {
+            current->keep = true;
+            objectives.deleteCurrentObjective();
+            check(current->frames == 1 && current->keep,
+                  "deleting the current objective expires its timer without changing its keep flag");
+        }
+        Hud collapsing;
+        collapsing.displayObjective(u"queued",1000,true);
+        collapsing.objective_.beginCollapse();
+        collapsing.deleteCurrentObjective();
+        check(collapsing.objective_.head() && collapsing.objective_.head()->text == u"queued",
+              "objective deletion preserves a pending queue head during collapse");
+        Hud empty;
+        empty.deleteCurrentObjective();
+        check(!empty.objective_.current() && !empty.objective_.head(), "deleting an absent objective has no effect");
+        GameText::Fonts().textScale = 2.f;
+        hud.printZoneText(u"zone",8,133,0,210,1024,1.5f);
+        check(hud.info_.top()->ortho == 0x20 && hud.info_.top()->frames == 210 && GameText::Fonts().textScale == 1.f,
+              "zone info captures its separate projection and restores the global text scale after printing");
+        hud.clearAllPrintTexts();
+        std::weak_ptr<Sprite> retained;
+        {
+            ScriptText owned;
+            owned.sprite = AddImage(nullptr);
+            retained = owned.sprite;
+        }
+        check(retained.expired(), "destroying script text also releases its sprite from the retained render list");
+        for (const auto& size : {std::pair<int,int>{1024,768}, {1920,1080}, {800,1000}}) {
+            float matrix[16];
+            ZoneTextProjection(size.first,size.second,matrix);
+            const float pixelX = matrix[0]*(size.first*0.5f), pixelY = matrix[5]*(size.second*0.5f);
+            const float scale = size.first/1024.f;
+            check(std::abs(pixelX-scale) < 0.00001f && std::abs(pixelY-scale) < 0.00001f,
+                  "zone projection scales both screen axes uniformly from the actual screen width");
+            check(std::abs(matrix[0]*512+matrix[12]) < 0.00001f &&
+                  std::abs(matrix[5]*384+matrix[13]) < 0.00001f && matrix[10] == -2.f && matrix[15] == 1.f,
+                  "zone projection preserves the HUD centre and original depth matrix");
+        }
+}
+
+void HudText::HudInfoTestAccess::missionTitle() {   // HUDText::SetMissionTitle and UpdateText's fade
+    Hud hud;
+    hud.setMissionTitle(u"THE WAGES OF HSIN", 0x3B1);
+    ScriptText* t = hud.missionName_.top();
+    check(t && hud.isMissionTitleDisplayed() && t->font == 5 && t->frames == 0xF0 && t->ortho == 0x20 &&
+          (t->x == 8 || t->x == 0x1C) && (t->y == 0x85 || t->y == 0x90),
+          "a mission title is a 240-frame font 5 text at the top left, in the zone-text projection");
+    auto sprite = AddImage(nullptr);
+    sprite->shadow = AddImage(nullptr);
+    t->sprite = sprite;
+    hud.update(false);
+    check(sprite->alpha == 0.f && sprite->shadow->alpha == 0.f && hud.titleFade_ == 1,
+          "the title starts invisible, its shadow with it");
+    hud.update(true);
+    check(sprite->alpha == 0.f && t->frames == 0xEF, "a paused HUD neither fades nor ages it");
+    int in = 0;
+    while (hud.titleFade_ == 1 && in < 100) { hud.update(false); ++in; }
+    check(in == 51 && sprite->alpha == 1.f, "it comes in by 0.02 a frame (51 float steps)");
+    int out = 0;
+    while (hud.titleFade_ == 2 && out < 200) { hud.update(false); ++out; }
+    check(out == 101 && sprite->alpha == 0.f && hud.isMissionTitleDisplayed(), "and goes out by 0.01, still queued");
+    while (hud.isMissionTitleDisplayed() && out < 400) { hud.update(false); ++out; }
+    check(!hud.isMissionTitleDisplayed() && out == 0xF0 - 1 - 51, "the queue drops it after its 240 frames");
+    hud.setMissionTitle(u"centred", 0x337);
+    check(hud.missionName_.top()->x == 0x200 - (int16_t)hud.missionName_.top()->width / 2 || !GameText::Fonts().ok(),
+          "ids 0x336, 0x337, 0x338 and 0x34A are centred by their width");
+    hud.removeMissionTitle();
+    check(!hud.isMissionTitleDisplayed(), "HUDText::RemoveMissionTitle clears the queue");
+}
+
+void HudText::HudInfoTestAccess::miscRegression() {
+    Hud hud;
+    const auto add = [&](const std::u16string& text, uint32_t width, uint32_t divisor) {
+        hud.addMiscText(std::make_unique<ScriptText>(),text,width,divisor);
+    };
+    GameText::Fonts().textScale = 2.f;
+    add(u"first",1024,768);
+    auto* first = hud.misc_.top();
+    check(first && first->x == 20 && first->y == 720 && first->font == 5 && first->frames == 100 &&
+          first->total == 100 && first->ortho == 8 && !first->centred && !first->flashing,
+          "misc captions initialize the original coordinates, font, duration and ordinary projection");
+    auto shown = AddImage(nullptr);
+    shown->shadow = AddImage(nullptr);
+    first->sprite = shown;
+    hud.updateMisc(false,0.5f,0); hud.updateMisc(false,0.5f,1);
+    check(first->frames == 100 && !shown->visible && !shown->shadow->visible,
+          "stationary or incoming widescreen bars hide the caption and its shadow without aging the queue");
+    hud.updateMisc(true,0.5f,-1);
+    check(first->frames == 100 && shown->visible && shown->shadow->visible,
+          "outgoing bars show captions immediately while a paused update preserves their timers");
+    hud.updateMisc(false,0.5f,-1);
+    check(first->frames == 99, "outgoing bars allow caption aging even while their amount is positive");
+    add(u"second",1280,720);
+    check(hud.misc_.list_.size() == 2 && hud.misc_.top()->text == u"second" && hud.misc_.top()->x == -150 && !first->sprite,
+          "a new misc caption interrupts the old sprite and retains its queued node at the widescreen-adjusted position");
+    hud.updateMisc(false,0.f,0);
+    check(hud.misc_.top()->frames == 99 && first->frames == 98,
+          "visible misc updates age every node rather than granting a hidden predecessor another full lifetime");
+    hud.displayMisc(u"suppressed",true);
+    check(hud.misc_.list_.size() == 2 && hud.misc_.top()->text == u"second" && hud.misc_.top()->frames == 99,
+          "extra colours reject a new caption without clearing or refreshing the existing queue");
+    hud.printText(u"independent info",0,0,0,100,1024);
+    hud.clearAllPrintTexts();
+    check(hud.info_.list_.empty() && hud.misc_.list_.size() == 2,
+          "clearing script info leaves the miscellaneous caption queue intact");
+    add(u"small",1,1);
+    check(hud.misc_.top()->x == 148, "misc X retains the signed negative-excess correction before its arithmetic shift");
+    add(u"zero second height",1,0);
+    check(hud.misc_.top()->x == 532, "a zero effective second height retains ARM unsigned-division-by-zero result zero");
+    add(u"wrapped width",UINT32_MAX,1);
+    check(hud.misc_.top()->x == 916 && GameText::Fonts().textScale == 2.f,
+          "misc position retains unsigned width overflow without changing the current text scale");
+    GameText::Fonts().textScale = 1.f;
+    Hud lifetime;
+    lifetime.displayMisc(u"ordinary caller",false);
+    for (int i=0;i<99;++i) lifetime.updateMisc(false,0.f,0);
+    check(lifetime.misc_.top() && lifetime.misc_.top()->frames == 1,
+          "a caption survives ninety-nine visible unpaused updates through the real OS-query display path");
+    lifetime.updateMisc(false,0.f,0);
+    check(!lifetime.misc_.top(), "the one-hundredth visible update removes the caption and its sprite");
+}
+
+static void globalFaderFrames() {
+    auto step = [](Game& game) {   // a frame: cGame::Process (the waits: cEventManager::Process), then cGame::Render (the fades)
+        ++gEventManager().frameCounter;
+        gEventManager().process();
+        game.globalFader.tick();
+        game.screenFade.tick();
+        game.secondaryFade.tick();
+    };
+    {
+        auto game = std::make_unique<Game>();
+        game->money = 0;
+        game->hudText.displayObjective(u"obsolete",1000,true);
+        game->hudText.printText(u"old info",0,0,0,0,1024);
+        int frame = 0;
+        std::vector<int> events;
+        game->globalFader.init(*game,[&] {
+            check(!HudText::HudInfoTestAccess::objectivePending(game->hudText) &&
+                  HudText::HudInfoTestAccess::count(game->hudText) == 0,
+                  "the global fader clears objective and info queues before its setup callback");
+            game->money = 111; events.push_back(frame);
+        },[&] { game->money = 222; events.push_back(frame); },true,true,15);
+        game->globalFader.setWhenFadedIn([&] { game->money = 333; events.push_back(frame); });
+        auto advance = [&] { ++frame; step(*game); };
+        for (int i=0;i<15;++i) advance();
+        check(game->screenFade.fullyFaded() && game->secondaryFade.fullyFaded() && game->money == 0 && events.empty(),
+              "both global fades reach black before the independent sixteen-frame setup callback");
+        advance();
+        check(game->money == 111 && events == std::vector<int>{16}, "global setup runs on frame sixteen");
+        for (int i=0;i<14;++i) advance();
+        check(game->money == 111, "the setup wait retains all fifteen subsequent frames");
+        advance();
+        check(game->money == 222 && events == std::vector<int>({16,31}), "the finished callback runs after the setup wait");
+        for (int i=0;i<14;++i) advance();
+        check(game->screenFade.fullyFaded() && game->secondaryFade.fullyFaded(), "the extra fade-in delay lasts fifteen frames");
+        advance();
+        check(!game->screenFade.fullyFaded() && !game->secondaryFade.fullyFaded(), "global fade-in begins on frame forty-six");
+        while (frame<61) advance();
+        check(game->screenFade.level() == 0 && game->secondaryFade.level() == 0 && game->money == 222,
+              "numeric fade-in completion cannot invoke the fader's final callback early");
+        advance();
+        check(game->money == 333 && events == std::vector<int>({16,31,62}), "the retained final callback runs on frame sixty-two");
+    }
+    for (int wait : {-5,0}) {
+        auto game = std::make_unique<Game>();
+        game->screenFade.toBlack(1); game->screenFade.tick();
+        game->money = 0;
+        game->globalFader.init(*game,[&] { game->money=1; },[&] { game->money=2; },false,false,wait);
+        game->globalFader.setWhenFadedIn([&] { game->money=3; });
+        check(game->money == 1 && game->secondaryFade.level() == 0,
+              "an already-black primary skips initial fading without forcing the secondary screen black");
+        step(*game);
+        check(game->money == 2, "zero and negative setup waits clamp to a real subsequent one-frame timer");
+        for (int i=0;i<16;++i) step(*game);
+        check(game->money == 3, "the final callback still uses its sixteen-frame camera timer when the extra delay is disabled");
+    }
+    {
+        auto game = std::make_unique<Game>();
+        int completed=0;
+        game->globalFader.init(*game,[]{},[]{},false,false,1);
+        game->globalFader.setWhenFadedIn([&] { ++completed; });
+        for (int i=0;i<33;++i) step(*game);
+        check(completed == 1 && game->screenFade.level() == 0 && game->secondaryFade.fullyFaded(),
+              "the secondary flag affects fade-in only; the initial global fade still blackens both screens");
+    }
+    {
+        auto game = std::make_unique<Game>();
+        game->screenFade.toBlack(1); game->screenFade.tick();
+        game->secondaryFade.toBlack(1); game->secondaryFade.tick();
+        int completed=0;
+        game->globalFader.init(*game,[]{},[&] { game->screenFade.fade(32,1); game->screenFade.tick(); },true,false,1);
+        game->globalFader.setWhenFadedIn([&] { ++completed; });
+        step(*game);
+        check(completed == 1 && game->screenFade.level() == 0x20000 && game->secondaryFade.fullyFaded(),
+              "unsigned brightness above fifteen skips final fading, including negative signed brightness");
+    }
+    {
+        auto game = std::make_unique<Game>();
+        int obsolete=0, current=0, completed=0;
+        game->globalFader.init(*game,[&] { ++obsolete; },[&] { ++obsolete; },true,true,15);
+        game->globalFader.setWhenFadedIn([&] { ++completed; });
+        for (int i=0;i<5;++i) step(*game);
+        game->globalFader.init(*game,[&] { ++current; },[&] { ++current; },true,false,1);
+        for (int i=0;i<33;++i) step(*game);
+        check(obsolete == 0 && current == 2 && completed == 1,
+              "reinitializing the shared fader cancels old timers and retains the final callback");
+    }
+    {
+        auto game = std::make_unique<Game>();
+        game->money = 0;
+        game->hudText.printText(u"queued",0,0,0,0,1024);
+        {
+            ScriptCallbackOwner external;
+            game->globalFader.init(*game,external.bind([&] { game->money=1; }),
+                                  external.bind([&] { game->money=2; }),true,true,1);
+        }
+        int completed=0;
+        game->globalFader.setWhenFadedIn([&] { ++completed; });
+        for (int i=0;i<48;++i) step(*game);
+        check(game->money == 0 && completed == 1 && HudText::HudInfoTestAccess::count(game->hudText) == 0 &&
+              game->screenFade.level() == 0 && game->secondaryFade.level() == 0,
+              "destroying external script callbacks does not cancel the independent fader's HUD clears or fades");
+    }
+    {
+        auto game = std::make_unique<Game>();
+        game->screenFade.toBlack(1); game->screenFade.tick();
+        int nestedSetup=0, nestedFinished=0, obsoleteFinished=0;
+        game->globalFader.init(*game,[&] {
+            game->screenFade.in(1); game->screenFade.tick();
+            game->globalFader.init(*game,[&] { ++nestedSetup; },[&] { ++nestedFinished; },true,false,2);
+        },[&] { ++obsoleteFinished; },true,true,100);
+        step(*game); step(*game);
+        check(nestedSetup == 0 && nestedFinished == 1 && obsoleteFinished == 0,
+              "reentrant initialization preserves the original outer wait's read of the newly stored frame count");
+    }
+}
+
+static void scriptCallbackLifetime() {
+    int calls = 0;
+    std::function<void()> retained;
+    {
+        ScriptProcess script;
+        retained = script.callback([&] { ++calls; });
+        auto copy = retained;
+        retained(); copy();
+        check(calls == 2, "retained script callbacks may dispatch repeatedly before invalidation");
+        script.stop(); retained(); copy();
+        check(calls == 2, "Stop invalidates every copy of an external callback");
+        retained = script.callback([&] { ++calls; });
+        retained();
+        check(calls == 3, "callbacks created after Stop use a fresh live target");
+    }
+    retained();
+    check(calls == 3, "script destruction invalidates external callbacks without retaining the script");
+    ScriptProcess process;
+    EventManager& events = gEventManager();
+    auto frame = [&events] { ++events.frameCounter; events.process(); };   // cGame::Process
+    process.wait(1,[&] { ++calls; process.stop(); process.wait(1,[&] { calls += 10; }); });
+    process.wait(1,[&] { calls += 100; });
+    frame();
+    check(calls == 4, "Stop during dispatch invalidates other due callbacks while retaining newly scheduled work");
+    frame();
+    check(calls == 14, "a new callback generation starts on the following tick");
+    // TimerImpl::Wait through the event manager: due on the frame the counter reaches, never earlier; Stop drops it
+    process.wait(3, [&] { calls += 1000; });
+    frame(); frame();
+    check(calls == 14, "a three frame wait is not delivered before the third frame");
+    frame();
+    check(calls == 1014, "a three frame wait is delivered on the third frame");
+    process.wait(2, [&] { calls += 10000; });
+    frame();
+    process.stop();
+    frame();
+    check(calls == 1014, "a wait stopped before it falls due is never delivered");
+}
+
+// cKEN_A01 after the sinking car: PlayerSurfaces (Failed when drowned; the controls stay off for the 10 frames to
+// CallPlayLeavingCarSequence), EscapeCarComplete, GetToShore, LeftWater / BackInWater / OutOfWaterInHalo and the
+// SetDefaultCallbacks watch on the player's death
+static void kenA01Escape() {
+    EventManager& events = gEventManager();
+    auto frame = [&events](Mission& m, Game& g) { ++events.frameCounter; events.process(); m.tick(g); };   // cGame::Process
+    auto facing = [](int16_t heading, int degrees) { return std::abs((int)(int16_t)(heading - degrees * 0xB6)) < 0x200; };
+    {   // drowned: PlayerSurfaces faces 90 degrees and Failed ends the mission and releases the forced weather
+        Game g;
+        std::unique_ptr<Mission> m = Mission_Create("kena01");
+        g.weather.forced = 0;
+        g.player.dead = true;
+        g.cutscene = true;
+        Mission_KenA01Enter(*m, g, KenA01Entry::PlayerSurfaces);
+        check(m->finished() && g.weather.forced == 8 && !g.cutscene && facing(g.player.heading(), 0x5A),
+              "drowning in the sinking car fails the mission, releases the weather and ends the cutscene");
+    }
+    {   // alive: facing 135 degrees, no controls for ten frames, then EscapeCarComplete and (30 frames on) GetToShore
+        Game g;
+        std::unique_ptr<Mission> m = Mission_Create("kena01");
+        g.cutscene = true;
+        g.player.inWater = true;   // (he surfaces in the water: GetToShore's WhenOutOfWater has nothing to report yet)
+        TheSound().splashActive = false;
+        Mission_KenA01Enter(*m, g, KenA01Entry::PlayerSurfaces);
+        check(facing(g.player.heading(), 0x87) && !m->finished(), "surfacing turns Huang to face 135 degrees");
+        for (int i = 0; i < 9; ++i) frame(*m, g);
+        check(g.cutscene && !TheSound().splashActive, "the controls stay off until CallPlayLeavingCarSequence");
+        frame(*m, g);
+        check(!g.cutscene && TheSound().splashActive, "EscapeCarComplete gives the controls back and turns the splash sound on");
+        bool shoreBlip = false;
+        for (int i = 0; i < 29; ++i) frame(*m, g);
+        for (const RadarBlip& b : g.blips) shoreBlip |= b.id == 4;
+        check(!shoreBlip, "GetToShore is thirty frames after EscapeCarComplete");
+        frame(*m, g);
+        for (const RadarBlip& b : g.blips) shoreBlip |= b.id == 4;
+        check(shoreBlip && !m->finished(), "GetToShore marks the jetty's circle");
+        g.player.inWater = false;
+        frame(*m, g);   // (out of the water: LeftWater's state change re-arms the watch while he is alive)
+        g.player.dead = true;
+        frame(*m, g);
+        check(m->finished(), "the player's death after a state change is PlayerDead: Failed");
+    }
+    {   // on foot: out of the water is LeftWater: the shore's marker goes and the cutscene starts
+        Game g;
+        std::unique_ptr<Mission> m = Mission_Create("kena01");
+        g.player.inWater = true;
+        Mission_KenA01Enter(*m, g, KenA01Entry::GetToShore);
+        auto blip = [&] { for (const RadarBlip& b : g.blips) if (b.id == 4) return true; return false; };
+        frame(*m, g);
+        check(blip() && !g.cutscene, "swimming keeps the shore's marker and the controls");
+        g.player.inWater = false;
+        frame(*m, g);
+        check(!blip() && g.cutscene && g.scriptCutscene,
+              "climbing out on foot (LeftWater) removes the marker and starts the cutscene");
+    }
+    {   // in a vehicle: out of the water waits for the water again (BackInWater) or for the circle (OutOfWaterInHalo)
+        Game g;
+        std::unique_ptr<Mission> m = Mission_Create("kena01");
+        g.cars.emplace_back();
+        g.cars[0].pos[0] = g.cars[0].pos[1] = g.cars[0].pos[2] = 0;
+        g.playerCar = 0;
+        g.player.inWater = true;
+        Mission_KenA01Enter(*m, g, KenA01Entry::GetToShore);
+        auto blip = [&] { for (const RadarBlip& b : g.blips) if (b.id == 4) return true; return false; };
+        frame(*m, g);
+        g.player.inWater = false;
+        frame(*m, g);
+        frame(*m, g);
+        check(blip() && !g.cutscene, "out of the water in a vehicle outside the circle does nothing yet");
+        g.player.inWater = true;
+        frame(*m, g);
+        g.player.inWater = false;
+        frame(*m, g);
+        frame(*m, g);
+        check(blip() && !g.cutscene, "BackInWater watches for the way out of the water again");
+        g.cars[0].pos[0] = -1260503;
+        g.cars[0].pos[1] = -164044;
+        frame(*m, g);
+        check(!blip() && g.cutscene, "entering the circle in a vehicle (OutOfWaterInHalo) plays the leaving-water sequence");
+    }
+}
+
+// cKEN_A01's FindACar family on cCarToSteal: IsPlayerNear (80 units), AlarmGoneOff (CheckForHotwiring then goes
+// straight to GetToKennys) and Cleanup (the car dying), seen in the radar markers and the player's hotwire listener
+static void kenA01CarToSteal() {
+    EventManager& events = gEventManager();
+    events.init();
+    auto blip = [](Game& g, int id) { for (const RadarBlip& b : g.blips) if (b.id == id) return true; return false; };
+    auto setUp = [](Game& g, int playerUnits) {
+        g.cars.emplace_back();
+        g.cars[0].uid = 7;
+        g.cars[0].setHotWireMode(1);
+        g.player.pos[0] = playerUnits * 4096;
+        g.player.pos[1] = g.player.pos[2] = 0;
+    };
+    auto frame = [&](Mission& m, Game& g) { ++events.frameCounter; events.process(); m.tick(g); };
+    {   // within 80 units: the car is marked; getting in is FindACarComplete, then CheckForHotwiring waits on the outcome
+        Game g;
+        std::unique_ptr<Mission> m = Mission_Create("kena01");
+        setUp(g, 79);
+        Mission_KenA01Enter(*m, g, KenA01Entry::FindACar);
+        check(blip(g, 1) && !blip(g, 2) && g.suppressHotwireTimer, "FindACar marks the car within 80 units of the player");
+        g.playerCar = 0;
+        frame(*m, g);
+        check(!blip(g, 1) && !blip(g, 2) && g.onHotwire, "in the car to steal: its marker goes and the hotwire outcome is awaited");
+        g.onHotwire(true);
+        check(blip(g, 2) && !g.onHotwire && !g.suppressHotwireTimer, "a hotwired car is HotwiringComplete: GetToKennys");
+    }
+    {   // beyond 80 units: IsPlayerNear is false and FindACar is FindACarComplete at once, on foot GetToKennys
+        Game g;
+        std::unique_ptr<Mission> m = Mission_Create("kena01");
+        setUp(g, 81);
+        Mission_KenA01Enter(*m, g, KenA01Entry::FindACar);
+        check(!blip(g, 1) && blip(g, 2), "a player further than 80 units from the car goes straight on to Kenny's");
+    }
+    {   // the alarm going off (AlarmGoneOff, queued by the event manager) skips the hotwire watch
+        Game g;
+        std::unique_ptr<Mission> m = Mission_Create("kena01");
+        setUp(g, 10);
+        Mission_KenA01Enter(*m, g, KenA01Entry::FindACar);
+        g.cars[0].tryToTriggerAlarm(true);
+        frame(*m, g);
+        g.playerCar = 0;
+        frame(*m, g);
+        check(blip(g, 2) && !g.onHotwire, "after the alarm CheckForHotwiring is GetToKennys");
+    }
+    {   // a failed hotwire is FindACar again; the second time in the car is no hotwire watch (+0x28D2)
+        Game g;
+        std::unique_ptr<Mission> m = Mission_Create("kena01");
+        setUp(g, 10);
+        Mission_KenA01Enter(*m, g, KenA01Entry::FindACar);
+        g.playerCar = 0;
+        frame(*m, g);
+        check(g.onHotwire && !blip(g, 1), "the first time in the car it waits for the hotwire");
+        g.onHotwire(false);
+        check(blip(g, 1) && !blip(g, 2) && !g.onHotwire, "HotwiringFailed is FindACar: the car is marked again");
+        g.playerCar = 0;
+        frame(*m, g);
+        check(blip(g, 2) && !g.onHotwire, "after a failed hotwire the car is no longer one to hotwire");
+    }
+    {   // the car dying (WhenDead): Cleanup, and FindACarComplete for a player on foot
+        Game g;
+        std::unique_ptr<Mission> m = Mission_Create("kena01");
+        setUp(g, 10);
+        Mission_KenA01Enter(*m, g, KenA01Entry::FindACar);
+        g.cars[0].setReplicatedHealth(0, true);
+        frame(*m, g);
+        check(!blip(g, 1) && blip(g, 2), "the car to steal dying sends the player on to Kenny's");
+    }
+}
+
+// cKenA01Intro's ending: SequenceEnd -> DoFadeOutBeforeEnd -> FadedOutBeforeEnd -> End at once (the screen fades to
+// black in no frames, the scene's cutscene is over), then DonePortIntro (SetState: the death watch of
+// SetDefaultCallbacks is armed) or, after a skip with B, StartIntro directly (it is not)
+static void kenA01PortIntroEnd() {
+    EventManager& events = gEventManager();
+    auto frame = [&events](Mission& m, Game& g) { ++events.frameCounter; events.process(); m.tick(g); };
+    {
+        Game g;
+        g.startupScreens = false;
+        std::unique_ptr<Mission> m = Mission_Create("kena01");
+        g.cutscene = false;
+        Mission_KenA01Enter(*m, g, KenA01Entry::PortIntroEnd);
+        check(g.screenFade.fading() && g.cutscene, "the port intro's end fades the screen out and starts the movie's cutscene");
+        g.player.dead = true;
+        frame(*m, g);
+        check(m->finished(), "DonePortIntro is SetState: the player's death then fails the mission");
+    }
+    {
+        Game g;
+        g.startupScreens = false;
+        std::unique_ptr<Mission> m = Mission_Create("kena01");
+        Mission_KenA01Enter(*m, g, KenA01Entry::PortIntroEndSkipped);
+        check(g.screenFade.fading() && g.cutscene, "a skip with B fades out and starts the movie as well");
+        g.player.dead = true;
+        frame(*m, g);
+        check(!m->finished(), "a skip with B reaches StartIntro without SetDefaultCallbacks");
+    }
+    for (bool skipped : {false, true}) {   // cPlaneLand::End, IntroEndFinished and Finish
+        Game g;
+        g.startupScreens = false;
+        std::unique_ptr<Mission> m = Mission_Create("kena01");
+        g.scriptProps.push_back({1, 8, {0, 0, 0}, 0, 0});   // (the landing plane)
+        g.screenFade.toBlack(1);
+        g.screenFade.tick();
+        Mission_KenA01Enter(*m, g, skipped ? KenA01Entry::LandingEndSkipped : KenA01Entry::LandingEnd);
+        check(g.scriptProps.empty(), "the landing's end takes the plane away at once on a black screen");
+        g.player.dead = true;
+        frame(*m, g);
+        check(m->finished() == !skipped,
+              skipped ? "a skip of everything goes to StartIntro, which sets no default callbacks"
+                      : "DoneLandingIntro is SetState(WaitAfterLanding): the player's death then fails the mission");
+    }
 }
 
 int main() {
@@ -1762,9 +4276,28 @@ int main() {
     Audio_SetSfxPaused(false);
     for (int i = 0; i < 50 && Audio_SfxPlaying(voice); ++i) SDL_Delay(20);
     check(!Audio_SfxPlaying(voice), "resumed sound effect finishes normally");
-    playerFrameIntegration(); vehicleEntry();
+    hotwireIntro();
+    HotWiringTestAccess::run();
+    HotWiringTestAccess::runMedium();
+    kenA01Escape();
+    kenA01CarToSteal();
+    kenA01PortIntroEnd();
+    radarBlips();
+    scriptCallbackLifetime();
+    forceGrounding();
+    cameraFollowing();
+    sniperProjection();
+    stoppingMovement();
+    appHudLayout();
+    HudText::HudInfoTestAccess::run();
+    HudText::HudInfoTestAccess::miscRegression();
+    HudText::HudInfoTestAccess::missionTitle();
+    NavigationTestAccess::run();
+    globalFaderFrames();
+    completionPercentages();
+    InteriorTestAccess::run(); GarageTestAccess::run(); ScriptGarageTestAccess::run(); ScreenFadeTestAccess::run(); DoorTestAccess::run(); SafehouseTestAccess::run(); playerFrameIntegration(); vehicleEntry();
     PlayerTestAccess::fightIdle(); SoundTestAccess::run(); CollisionTestAccess::run(); CollisionTestAccess::cameraTests(); CollisionTestAccess::minigameCamTests(); PropTestAccess::run(); PropDynamicsTestAccess::run();
-    slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();
+    farDistance(); networkGoTo(); slats(); garbage(); VehicleTestAccess::flaps(); VehicleTestAccess::alarm(); VehicleTestAccess::lockedDoors(); VehicleTestAccess::burnouts(); VehicleTestAccess::directControl(); saveGames(); gpsRoutes(); sinkingCarHelp(); straightLineDriving(); VehicleTestAccess::knockOff(); VehicleTestAccess::debris(); WaterTestAccess::run(); randomStreams(); explosionsAndShake(); fireAndCamera(); RadioTestAccess::run();
     Audio_Shutdown();
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

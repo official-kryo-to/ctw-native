@@ -60,6 +60,7 @@ public:
     uint8_t sawPrevState = 0; // cChainsaw +0x14: the state on the last DoSound
     int16_t sawTimer = 0;     // cChainsaw +0x16: the rev-up's hold, counted down by 0x20
     bool sawHit = false;      // cChainsaw +0x18: HitSfx (a ped was cut this frame)
+    uint8_t sawCount = 0;     // cChainsaw +0x19: GetDamageEffect's frames of holding a victim
     FlameThrowerState flame;  // cFlameThrower +0x18..+0x39
     TazerState tazer;         // cTazer +0x18..+0x30
     bool melee() const { return type <= 4; }
@@ -193,9 +194,24 @@ private:
 // triggers the fly-kick. It defaults false: the on-foot input layer (game.cpp) does not yet carry this button,
 // so the fly-kick is only reachable once that press is plumbed through here (see weapons.cpp).
 void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld = false, bool specialMeleePressed = false);
-// On-foot NPC fists, nightstick and pistol; the caller supplies its task's aim
+// On-foot NPC fists, nightstick, pistol, Uzi and AK47; the caller supplies its task's aim
 // and fire request. Weapon state/ammunition belong to that NPC, independently.
 void Weapons_NpcFrame(Game& g, Player& shooter, Weapon& weapon, bool fireHeld, uint32_t uid);
+// A ped's own sWeaponYoke (cPed +0x200) and burst (+0x363 / +0x364), for the peds that fire through their own weapon
+// manager (cPed +0x160): +0x10 the shot is to miss, +0x14 let go, +0x15 pressed, +0x16 held
+struct PedWeaponYoke {
+    bool miss = false, released = false, pressed = false, held = false;
+    void setFire(bool fire);   // sWeaponYoke::SetFire
+};
+struct PedFire {
+    PedWeaponYoke yoke;
+    uint8_t chance = 100;      // cPed +0x356 (cPed::Reset: 100; SetPedType: the record's; Ped::SetFireChance)
+    uint8_t burstLength = 1;   // cPed +0x363 (SetPedType: the record's)
+    uint8_t burst = 0;         // cPed +0x364
+};
+// cPed::HandleWeaponsAlways for such a ped: cWeaponManager::UpdateAlways, cPed::FireIfPossible(yoke, true) and
+// sWeaponYoke::Update. True when it fired (FirePrimary ran).
+bool Weapons_PedFrame(Game& g, Player& shooter, WeaponManager& weapons, PedFire& fire, bool inVehicle, uint32_t uid);
 int Weapons_ThrowPower();   // the power being built up while the secondary button is held (0..128), else -1
 // cIPhonePad::RenderSecondWeaponPowerArc -> cWeaponManager::RenderSecondaryPower: the throw's arc on the ground
 void Weapons_RenderThrowArc(const Game& g);

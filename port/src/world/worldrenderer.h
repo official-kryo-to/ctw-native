@@ -5,6 +5,7 @@
 // them the way the game does - render lists and materials (cBucketManager::Render), time-of-day lighting
 // (cRenderer + cTimeCycle), animated models, water (cWaterRenderBlock) and world lights (cLightManager::Render).
 #pragma once
+#include "buildingswaps.h"
 #include "world/timecycle.h"
 #include "world/worldmap.h"
 #include <cstddef>
@@ -36,6 +37,7 @@ public:
 
     void tick();                              // one 30 fps game frame: water UVs and model animations
     TimeCycle& timeCycle() { return tc_; }
+    BuildingSwaps& swaps() { return swaps_; }   // gBuildingSwapManager
 
     void render(const WorldCamera& cam, int width, int height);
 
@@ -54,8 +56,15 @@ public:
     // The ground under (x, y) below z; false when unknown (lights there get no pool).
     std::function<bool(float x, float y, float z, float& ground)> groundBelow;
     bool lightsOn() const;    // cLight::Process: street lights are on (20:00 .. 07:00)
+    // PC addition (off by default): the view is not the game's overhead camera (a mod's third-person or free
+    // camera). cLightManager::Render sizes a light's glow and streak by how far the light is from the camera
+    // across the ground. The overhead camera keeps that small; a low camera with a long view makes each distant
+    // lamp a glow tens of units across, and the horizon a white band. With this set the growth stops at the reach
+    // of the overhead view, a far lamp keeps a visible point and dims with distance.
+    bool freeView = false;
 
 private:
+    BuildingSwaps swaps_;
     struct LoadedBlock { int c = 0, r = 0; unsigned vbo = 0; WorldBlockMesh mesh; };
     struct WaterBlock { int16_t uvSize, counter; bool scrolls; int16_t uv[24]; };
     struct SpriteRect { uint16_t x, y, w, h; };

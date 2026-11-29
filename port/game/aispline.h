@@ -25,12 +25,22 @@ struct LinkTarget {   // cTarget set by SetLink (0x20 bytes in the game)
     bool valid() const { return a >= 0; }
 };
 
+// iAITask::GetNextNode through cAISpline +0xC0: the task's choice of the node after a -> b, for T3 (without one,
+// GetRandomNode)
+struct NodeProvider {
+    virtual ~NodeProvider() = default;
+    virtual int nextNode(int a, int b, int* lane, int metaNode) = 0;
+};
+
 class AISpline {
 public:
-    // cAISpline::Set(from, to, ratio (Q12 along the link), lane, lanes, cop, seed)
-    void set(const RoadNetwork& rn, int a, int b, int16_t ratio, int lane, int lanes, bool cop, int seed);
+    // cAISpline::Set(from, to, task, ratio (Q12 along the link), lane, lanes, cop, seed)
+    void set(const RoadNetwork& rn, int a, int b, int16_t ratio, int lane, int lanes, bool cop, int seed,
+             NodeProvider* provider = nullptr);
     void getPosAndDir(const RoadNetwork& rn, int32_t pos[2], int32_t dir[2]);   // dir: unit (Q12)
-    bool inc(const RoadNetwork& rn, int32_t dist, bool cop);                     // advance; true if it shuffled
+    // advance; true if it shuffled. stopAtJunction (Inc's second argument): not past where T2's link meets its
+    // junction, unless it is there already
+    bool inc(const RoadNetwork& rn, int32_t dist, bool cop, bool stopAtJunction = false);
     // cAISpline::ShuffleDownAtBaseRatio: on to the next target, the parameter at the new T1's ratio
     void shuffleDownAtBaseRatio(const RoadNetwork& rn, bool cop);
     // cAISpline::IsJourneyStraightLine: T1 -> T2 and T2 -> T3 within about 20 degrees (dot > 0.94)
@@ -52,6 +62,7 @@ public:
     int32_t z() const { return water_ ? -30720 : 0; } // cAISpline::Z
     int32_t project(const RoadNetwork& rn, const int32_t pos[3]);
     const LinkTarget& target(int i) const { return t_[i]; }
+    LinkTarget& target2() { return t_[2]; }   // cGotoTargetInVehicleOnNetwork places the target on its last link
 
     static void worldPos(const RoadNetwork& rn, const LinkTarget& t, int seed, int32_t out[3]);   // cTarget::GetWorldPos
     static void setLink(const RoadNetwork& rn, LinkTarget& t, int a, int b, int32_t ratioQ12, int lane, bool laneInfo);
@@ -66,6 +77,7 @@ private:
     void shuffleDown(const RoadNetwork& rn, bool cop);
     bool sameLink(int i, int j) const { return t_[i].a == t_[j].a; }   // the game compares the start node ids
 
+    NodeProvider* provider_ = nullptr;   // +0xC0
     LinkTarget t_[4];
     int32_t icpt_[2] = {0, 0};   // +0xA8
     int32_t len_ = 0;            // +0xB8

@@ -8,6 +8,7 @@
 #pragma once
 #include <functional>
 #include <string>
+#include "mission.h"
 
 class Game;
 
@@ -21,15 +22,12 @@ public:
     bool displayHelp(Game& g, const std::u16string& text, unsigned frames, std::function<void()> callback = nullptr);
     void clearHelp(Game& g);               // cContextHelp::ClearHelp
     bool locked() const { return locked_; }
-    void tick(Game& g);                    // its TimerImpl::Wait, once a frame
 
 private:
     bool isSafeForHelp(Game& g, bool ignoreCurrent, bool overObjective) const;   // IsSafeForHelp
-    void postHelpPause(bool loop, unsigned frames);   // PostHelpPause
+    void postHelpPause(Game& g, bool loop, unsigned frames);   // PostHelpPause
     void loopHelp(Game& g);                // LoopHelp
     void contextHelp();                    // ContextHelp: the lock goes (the hints after it are not ported)
-    enum Next { kNone, kShortPause, kLoop };
+    ScriptProcess script_;                 // cScriptProcess<cContextHelp, 10>: its waits go through gEventManager
     bool locked_ = false;                  // +0xE8
-    int wait_ = 0;
-    Next next_ = kNone;
 };

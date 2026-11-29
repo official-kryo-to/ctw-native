@@ -452,6 +452,141 @@ impl<'a> GameBinary<'a> {
         Ok(out)
     }
 
+    /// Binary pairs used by script-owned interiors: door positions/travel, area and marker offsets.
+    pub fn interiors(&self) -> Result<Vec<u8>, TableError> {
+        let mut out = b"CTWINT01".to_vec();
+        for address in [0x47f7a8, 0x47df40, 0x47ca20, 0x47a6a0, 0x47e908, 0x47af08, 0x4802d8, 0x478b50, 0x479b00] {
+            out.extend(self.read(address, 8)?);
+        }
+        Ok(out)
+    }
+
+    pub fn safehouses(&self) -> Result<Vec<u8>, TableError> {
+        // Init's three vector/heading loads, immediate price/type stores, and garage coordinate loads.
+        type SafehouseEntry = (u64, u64, u64, u32, u32, u64, Option<u32>);
+        let entries: [SafehouseEntry; 20] = [
+            (0x4670b0, 0x46a5f0, 0x468070, 0x4e20, 9, 0x47c018, None),
+            (0x468080, 0x469570, 0x466bf0, 0x3a98, 8, 0x47f7a0, Some(0x87000)),
+            (0x467c10, 0x4673b0, 0x468280, 0x2ee0, 8, 0x47c028, Some(0x19c266)),
+            (0x466c00, 0x4686b0, 0x467dd0, 10, 5, 0, None),
+            (0x46aad0, 0x4670c0, 0x466c10, 0x2ee0, 1, 0x47ab20, Some(0x1db000)),
+            (0x466c20, 0x46adb0, 0x466940, 10, 1, 0x47b748, None),
+            (0x46a0f0, 0x468930, 0x468090, 10, 3, 0x479e68, None),
+            (0x46a380, 0x467de0, 0x4691e0, 10, 11, 0, None),
+            (0x46a8d0, 0x469020, 0x4675d0, 10, 6, 0x47dd88, None),
+            (0x4691f0, 0x468b80, 0x4670d0, 0x2328, 4, 0, None),
+            (0x466e90, 0x4686c0, 0x4699f0, 0x2710, 5, 0x47ca18, Some(0xfff5b000)),
+            (0x4697d0, 0x466950, 0x46a8e0, 0x2328, 10, 0x47d9d0, Some(0xff858000)),
+            (0x468da0, 0x46a100, 0x46b010, 0x2af8, 2, 0x47fac0, Some(0xffd2d23e)),
+            (0x4675e0, 0x467a10, 0x468940, 0x2328, 10, 0x479628, Some(0xff7f475d)),
+            (0x466c30, 0x46a390, 0x469200, 0x1f40, 7, 0x479a18, Some(0xff805800)),
+            (0x46a3a0, 0x469030, 0x4670e0, 0x1f40, 1, 0x47a668, Some(0x2f800)),
+            (0x4675f0, 0x469a00, 0x46a110, 0x1f40, 4, 0, None),
+            (0x4680a0, 0x4673c0, 0x46a600, 0x1f40, 2, 0, None),
+            (0x4686d0, 0x46a3b0, 0x4686e0, 0x1b58, 1, 0, None),
+            (0x469f10, 0x4673d0, 0x46adc0, 0x1f40, 4, 0, None),
+        ];
+        let mut out = b"CTWSH003".to_vec();
+        out.extend(self.read(0x46a5e0, 16)?);
+        out.extend(self.read(0x47e140, 8)?);
+        out.extend([0; 24]);
+        out.extend(self.read(0x46a0e0, 8)?);
+        out.extend(3u32.to_le_bytes());
+        out.extend(self.read(0x46a0ec, 4)?);
+        out.extend(self.read(0x47dd90, 8)?);
+        out.extend(1u32.to_le_bytes());
+        out.extend(1u32.to_le_bytes());
+        for (n, (a, b, c, price, kind, garage, x)) in entries.into_iter().enumerate() {
+            let i = n as u32 + 1;
+            out.extend(self.read(a, 16)?);
+            out.extend(self.read(b, 16)?);
+            out.extend(self.read(c, 16)?);
+            out.extend(price.to_le_bytes());
+            out.extend(i.to_le_bytes());
+            out.extend((if [1, 4, 6, 7, 8, 9].contains(&i) { 3u32 } else { 1u32 }).to_le_bytes());
+            if garage == 0 {
+                out.extend([0; 12]);
+            } else if let Some(x) = x {
+                out.extend(x.to_le_bytes());
+                out.extend(self.read(garage, 8)?);
+            } else {
+                out.extend(self.read(garage, 8)?);
+                out.extend([0; 4]);
+            }
+            out.extend(kind.to_le_bytes());
+            out.extend(u32::from([3, 7, 13, 14, 17].contains(&i)).to_le_bytes());
+        }
+        out.extend(self.read(0x4acb50, 21 * 12)?);
+        out.extend(self.read(0x4acc4c, 21 * 4)?);
+        out.extend(self.read(0x47ec70, 8)?);
+        out.extend(self.read(0x47ca50, 8)?); // owned-door marker's local heading offset
+        out.extend(self.read(0x47de20, 8)?); // forced-entry local placement offset; Z is immediate zero
+        Ok(out)
+    }
+
+    /// Dedicated garage-door collision and the script manager's 27 typed Add calls.
+    pub fn garages(&self) -> Result<Vec<u8>, TableError> {
+        let rows: [(u64, u32); 27] = [
+            (0x47b910, 0),
+            (0x479288, 0),
+            (0x47c018, 0),
+            (0x479290, 0),
+            (0x479e68, 0),
+            (0x47b748, 0),
+            (0x47f408, 0),
+            (0x47a658, 0),
+            (0x479e70, 0),
+            (0x47aef0, 0),
+            (0x47e900, 0),
+            (0x479620, 0),
+            (0x47dd88, 0),
+            (0x4802c0, 0),
+            (0x47e388, 3),
+            (0x47c0f0, 3),
+            (0x479580, 3),
+            (0x47c918, 3),
+            (0x47ad88, 3),
+            (0x47ebb0, 3),
+            (0x47c020, 2),
+            (0x47a660, 2),
+            (0x478b30, 2),
+            (0x47a248, 2),
+            (0x47a250, 2),
+            (0x47a258, 2),
+            (0x479a10, 1),
+        ];
+        let mut out = b"CTWGAR01".to_vec();
+        out.extend(self.read(0x47c708, 8)?);
+        out.extend(self.read(0x479ac0, 8)?);
+        for (address, kind) in rows {
+            out.extend(self.read(address, 8)?);
+            out.extend(0u32.to_le_bytes());
+            out.extend(kind.to_le_bytes());
+        }
+        Ok(out)
+    }
+
+    /// GPS palettes, route colours and the terminated position rectangles.
+    pub fn gps(&self) -> Result<Vec<u8>, TableError> {
+        let mut out = b"CTWGPS01".to_vec();
+        out.extend(self.read(0x483518, 13)?);
+        out.extend(self.read(0x483528, 48)?);
+        out.extend(self.read(0x483558, 48)?);
+        out.extend(self.read(0x483588, 48)?);
+        let mut address = 0x4830c8;
+        loop {
+            let entry = self.read(address, 24)?;
+            if i32::from_le_bytes(entry[8..12].try_into().unwrap()) == -1 {
+                return Ok(out);
+            }
+            out.extend(entry);
+            address += 24;
+            if out.len() > 165 + 24 * 256 {
+                return Err(TableError("The GPS position table has no end.".into()));
+            }
+        }
+    }
+
     pub fn ped_comments(&self) -> Result<Vec<u8>, TableError> {
         let mut out = b"CTWPEDV1".to_vec();
         out.extend(self.read(0x480370, 2 * 26 * 8)?);
@@ -474,9 +609,36 @@ impl<'a> GameBinary<'a> {
         Ok(out)
     }
 
+    pub fn chainsaw(&self) -> Result<Vec<u8>, TableError> {
+        // cAudioManager::AddGibSound's four samples (qword_468E00).
+        let mut out = b"CTWSAW01".to_vec();
+        out.extend(self.read(0x468e00, 16)?);
+        Ok(out)
+    }
+
+    pub fn dumpsters(&self) -> Result<Vec<u8>, TableError> {
+        // Gui::cDumpsterWeaponStashApp: Init's palette per random-stuff type (dword_485224), LoadDumpsterContents'
+        // three trash sprites (dword_48524C), BuildDumpster's ten layouts (qword_485258 the pickup's x, qword_485280
+        // and qword_485348 the five items' x and y), then Init's sprite and palette per pickup type (qword_485430,
+        // qword_4854C0, 36 each) and the three tables indexed by sprite - 0xF (qword_485550 the outline sprite,
+        // dword_4855C4 the random-stuff type, qword_485638 its outline, 29 each). All int32.
+        let mut out = b"CTWDUMP1".to_vec();
+        out.extend(self.read(0x485224, 492)?);
+        out.extend(self.read(0x485430, 636)?);
+        Ok(out)
+    }
+
+    pub fn vehicles(&self) -> Result<Vec<u8>, TableError> {
+        // cVehicle::cVehicle's shrapnel colours: 54 vehicle ids (bytes) and their 54 RGB555 colours.
+        let mut out = b"CTWVEH01".to_vec();
+        out.extend(self.read(0x4870ec, 54)?);
+        out.extend(self.read(0x487122, 108)?);
+        Ok(out)
+    }
+
     pub fn driving(&self) -> Result<Vec<u8>, TableError> {
         // gDrivingProps: 103 vehicles, five acceleration/deceleration byte pairs each.
-        let mut out = b"CTWDRIV3".to_vec();
+        let mut out = b"CTWDRIV4".to_vec();
         out.extend(self.symbol_data("gDrivingProps", 1030)?);
         out.extend(self.symbol_data("stuckReverse1", 8)?);
         out.extend(self.symbol_data("stuckReverse2", 8)?);
@@ -485,6 +647,10 @@ impl<'a> GameBinary<'a> {
         out.extend(self.symbol_data("_ZN18cAggressiveDriving5mNextE", 120)?);
         out.extend(self.read(0x481e00, 64)?);
         out.extend(self.read(0x487198, 20)?);
+        // sub_8EC19C's cVehicle collision damage scale; cGotoTargetInVehicleOnNetwork's way points and end mark
+        out.extend(self.read(0x469300, 16)?);
+        out.extend(self.read(0x4676c0, 16)?);
+        out.extend(self.read(0x482134, 88)?);
         Ok(out)
     }
 
@@ -493,7 +659,7 @@ impl<'a> GameBinary<'a> {
         let streams = self.read(0x484740, 44)?.as_chunks::<4>().0;
         let labels = self.read(0x48476c, 44)?.as_chunks::<4>().0;
         let names = self.read(0x484798, 44)?.as_chunks::<4>().0;
-        let mut out = b"CTWRAD2\0".to_vec();
+        let mut out = b"CTWRAD3\0".to_vec();
         out.extend(11u32.to_le_bytes());
         out.extend(33u32.to_le_bytes());
         out.extend(self.read(0x484728, 10)?);
@@ -504,6 +670,9 @@ impl<'a> GameBinary<'a> {
             out.extend(names[i]);
         }
         out.extend(self.read(0x480b64, 33 * 40)?);
+        // cWavStream::ProcessAmbience's fade speeds: up, for each of the 33 streams; out, for streams 0x16..0x20
+        out.extend(self.read(0x4809b4, 33 * 4)?);
+        out.extend(self.read(0x480abc, 11 * 4)?);
         Ok(out)
     }
 
@@ -692,6 +861,13 @@ pub fn extract_tables(binary: &[u8]) -> Result<Vec<(&'static str, Vec<u8>)>, Tab
         ("marker_tables.bin", game.markers()?),
         ("font_tables.bin", game.fonts()?),
         ("save_tables.bin", game.saves()?),
+        ("interior_tables.bin", game.interiors()?),
+        ("safehouse_tables.bin", game.safehouses()?),
+        ("garage_tables.bin", game.garages()?),
+        ("gps_tables.bin", game.gps()?),
+        ("vehicle_tables.bin", game.vehicles()?),
+        ("chainsaw_tables.bin", game.chainsaw()?),
+        ("dumpster_tables.bin", game.dumpsters()?),
     ])
 }
 

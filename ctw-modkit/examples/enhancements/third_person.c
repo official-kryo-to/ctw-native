@@ -99,8 +99,11 @@ static void begin(const Target* t) {
 }
 
 static void look(float dt, const Target* t) {
-    const int looking = !api->menu_is_open();   /* the F4 menu needs the cursor */
+    int looking = !api->menu_is_open();   /* the F4 menu needs the cursor */
     api->set_mouse_captured(looking);
+    /* a game panel, a mod's window or another mod's camera may have the mouse: no turning or zooming then, and the
+       wheel stays theirs */
+    if (looking && CTW_MOD_HAS(api, mouse_is_captured)) looking = api->mouse_is_captured();
     float dx = 0.f, dy = 0.f;
     if (looking) {
         api->mouse_delta(&dx, &dy);

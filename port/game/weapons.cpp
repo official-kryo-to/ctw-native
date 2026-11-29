@@ -3,6 +3,7 @@
 // See LICENSE in the repository root.
 #include "weapons.h"
 #include "fixedmath.h"
+#include "damage.h"
 #include "game.h"
 #include "particles.h"
 #include "sniper.h"
@@ -394,9 +395,7 @@ void MuzzleFlashes::render() {
     for (int i = 0; i < used_; ++i) {
         Quad q;
         if (!quad(i, q)) continue;
-        // RenderWorldScaleCamAligned puts the sprite rect's left edge on +right; DrawSheetSprite puts it on -ax
-        const float left[3] = {-q.right[0], -q.right[1], -q.right[2]};
-        DrawSheetSprite(3, 0xFFFFFFFFu, q.centre, left, q.forward, q.halfWidth, q.halfLength, true);
+        DrawSheetSprite(3, 0xFFFFFFFFu, q.centre, q.right, q.forward, q.halfWidth, q.halfLength, true);
     }
 }
 
@@ -536,19 +535,27 @@ void traceAndFlash(Game& g, Weapon& w, const int32_t origin[3], int32_t dir[3], 
     if (best.kind) {
         const int32_t len = (int32_t)(uint32_t)std::sqrt((double)(uint64_t)(best.dist << 12));
         for (int k = 0; k < 3; ++k) traceVec[k] = (int32_t)((uint64_t)((int64_t)dir[k] * len) >> 12);
+        // the bullet's sDamageInfo (cBulletBasedWeapon::HelperMakeTraceAndFlash): type by cBulletBasedWeapon::DamageType,
+        // +0x1C the weapon's effect, +0x20 2, +0x24 the weapon. Not ported: +0x2C from the sWeaponYoke, and the
+        // victim's sensor cone being told of the shooter before the hit.
+        DamageInfo bullet = DamageInfo::from(shooter ? DamageInfo::PedSource : DamageInfo::LocalPlayer, shooter ? uid : 0,
+                                             (uint32_t)damage, w.type == 19 ? 3 : w.type == 15 ? 2 : 1);
+        for (int k = 0; k < 3; ++k) bullet.dir[k] = dir[k];
+        bullet.effect = info.effect;
+        bullet.fatalEffect = 2;
+        bullet.weaponType = w.type;
         if (best.kind == 1) {
-            g.peds.bulletHit(g, g.peds.peds[best.index], damage, dir, info.effect, body.pos, w.type == 15 ? 2 : 1, !shooter);
-            if (!shooter) g.pedCrime(g.peds.peds[best.index], w.type == 15 ? 2 : 1);
+            DamageTarget target;
+            target.ped = &g.peds.peds[best.index];
+            Damage(g, target, bullet);
         } else if (best.kind == 3) {
-            g.player.takeDamage(damage);
-            g.addBlood(g.player.pos, damage >= 5 ? 15 : 0);
+            DamageTarget target;
+            target.player = true;
+            Damage(g, target, bullet);
         } else {
-            Vehicle& c = g.cars[best.index];
-            // cVehicle::Damage, sDamageInfo type 1: a quarter of the damage (doors, sparks and the takedown logic
-            // are not ported)
-            c.damage(damage >> 2);
-            if (!shooter) g.vehicleReaction(c, 1, damage, 0, body.pos);
-            else c.lastDamagedBy = 0;   // NPC damage must not credit a previous player hit or register a player crime
+            DamageTarget target;
+            target.car = &g.cars[best.index];
+            Damage(g, target, bullet);   // cVehicle::Damage takes a quarter of a bullet
         }
     }
     g.traces.add(muzzle, traceVec, traceKind);
@@ -564,7 +571,9 @@ void traceAndFlash(Game& g, Weapon& w, const int32_t origin[3], int32_t dir[3], 
 // cAudioManager::AddSoundEvent(event, volume, radius) per FireSfx:
 // cPistol::FireSfx / cDualPistol::FireSfx / cDesertEagle::FireSfx / cUzi::FireSfx / cMp5::FireSfx /
 // cShotgun::FireSfx / cSawnOffShotgun::FireSfx / cDoubleBarreledShotgun::FireSfx / cAK47::FireSfx /
-// cColt::FireSfx / cMinigun::FireSfx / cSniperRifle::FireSfx
+// cColt::FireSfx / cMinigun::FireSfx / cSniperRifle::FireSfx.
+// cUzi::FireSfx: AddSoundEvent(0x27, 100, the ped's entity (+0x72), 1000 (0x3E8), -1 (0xFFFFFFFF), 1, a zero vector,
+// false), on the ped as weaponSound plays it; cAK47::FireSfx the same with event 3.
 const int kFireSfx[19][3] = {
     {}, {}, {}, {}, {}, {0, 100, 1000}, {0, 100, 1000}, {34, 100, 1000}, {39, 100, 1000}, {39, 100, 1000},
     {1, 40, 200}, {1, 40, 200}, {1, 100, 1000}, {3, 100, 1000}, {3, 100, 1000}, {38, 70, 1000}, {}, {}, {45, 100, 1000}};
@@ -595,6 +604,15 @@ void createBullet(Game& g, Weapon& w, Player* shooter = nullptr, uint32_t uid = 
         traceAndFlash(g, w, origin, d2, range, 1, info.damage, true, -1);
         return;
     }
+    // cUzi::CreateBullet (cPistol's but for the explosion type): FireSfx (vtable +0x78), GetBulletOrigin (on foot the
+    // ped's +0x50), cPed::FireDirection, PrimaryWeaponRange (vtable +0x1C0: cPed's and cPlayer's read cWeaponInfo
+    // +0x1C), then HelperMakeTraceAndFlash with trace 0, flash 2 and the damage (cWeaponInfo +0x10 of the weapon's
+    // Type, vtable +0x38), the ped's move rate (+0x357), its manager, the weapon, the ped and its yoke. (Its 0x333
+    // argument the helper never reads.)
+    // cAK47::CreateBullet: the same but for its origin, the ped's +0x50 itself (what GetBulletOrigin gives on foot),
+    // trace 1 and flash 0.
+    // Not ported: HelperMakeTraceAndFlash's Explosion::AddExplosion of the impact (type 13 for the Uzi and the AK47):
+    // traceAndFlash makes none for any gun.
     int32_t d[3] = {f[0], f[1], f[2]};
     const int kind = w.type == 15 ? 2 : (w.type == 13 || w.type == 14) ? 1 : 0;   // cMinigun: trace 2, flash 4
     const int flash = w.type == 15 ? 4 : (w.type == 13 || w.type == 14) ? 0 : 2;   // cColt / cAK47: flash 0
@@ -602,59 +620,115 @@ void createBullet(Game& g, Weapon& w, Player* shooter = nullptr, uint32_t uid = 
     if (w.type == 6) ++w.shots;
 }
 
-// cMeleeBasedWeapon::GetDamageEffect / cBaseballBat::GetDamageEffect /
-// cNiteStick::GetDamageEffect / cChainsaw::GetDamageEffect
-int damageEffect(const Weapon& w, const Player& attacker, const Player& victim, int64_t range2) {
-    if (w.type == 1 && victim.health > 20) return 0;   // cNiteStick::GetDamageEffect: knockdown only at <= 20 health
-    if (w.type == 4) {   // cChainsaw::GetDamageEffect (0x901f20): effect 1 beyond range, else the base effect.
-                         // The in-range branch also has side effects this port omits: a 60-hit counter (cChainsaw
-                         // +0x19, reset past 60 or out of range), setting victim flag cPed+0x338 bit 26, and
-                         // victim->SetHealth(10) (cPed vtable +0x2d8 is SetHealth, not an emitter). These keep the
-                         // victim alive and bleeding, but are ped-side state (peds.cpp). There is no reachable blood
-                         // spray: cParticleEmitterBloodSpray (0x86cc7c) exists in libGame.so but is never constructed
-                         // anywhere in this build (no call site), so nothing here can spawn it.
-        const int64_t dx = victim.pos[0] - attacker.pos[0];
-        const int64_t dy = victim.pos[1] - attacker.pos[1];
-        const int64_t dz = victim.pos[2] - attacker.pos[2];
-        if (dx * dx + dy * dy + dz * dz > range2) return 1;
+// cMeleeBasedWeapon::HitStuffHelper for the player: every ped within the weapon's range (the player's: in sight) inside
+// +-angle of the fire direction, measured to a point 2 units in front of it, takes pedDamage; a vehicle whose box
+// holds the point 2 units in front of the player takes vehicleDamage; a prop whose box holds it takes propDamage.
+// cChainsaw::GetDamageEffect(attacker, victim, released): released, the victim beyond the attacker's
+// PrimaryWeaponRange (squared, 64-bit) or the holding count (+0x19) at 60: the count back to 0, the victim's +0x338
+// bit 26 cleared (0xFFFFFFFFFBFFFFFF), effect 1. Otherwise the count up, the bit set (0x4000000), the victim's health
+// to 10 (SetHealth, vtable +0x2D8) and the weapon's effect (cWeaponInfo +0x30).
+// Not ported: cVehicle::JackSeat for a victim on a bike (ClassId 0x2E): hitStuff passes over peds in vehicles.
+int chainsawEffect(Weapon& w, const int32_t a[3], Player& victim, bool released) {
+    const int64_t r = Weapons_Info(w.type).range;
+    const int64_t dx = (int32_t)((uint32_t)victim.pos[0] - (uint32_t)a[0]);
+    const int64_t dy = (int32_t)((uint32_t)victim.pos[1] - (uint32_t)a[1]);
+    const int64_t dz = (int32_t)((uint32_t)victim.pos[2] - (uint32_t)a[2]);
+    if (released || r * r < dx * dx + dy * dy + dz * dz || w.sawCount >= 0x3C) {
+        w.sawCount = 0;
+        victim.sawn = false;
+        return 1;
     }
+    ++w.sawCount;
+    victim.sawn = true;
+    victim.setHealth(10);
     return Weapons_Info(w.type).effect;
 }
 
-// cMeleeBasedWeapon::HitStuffHelper for the player: every ped within the weapon's range (and in sight) inside
-// +-angle of the fire direction, measured to a point 2 units in front of it, takes pedDamage; a vehicle whose box
-// holds the point 2 units in front of the player takes vehicleDamage. (Props are not ported here yet.)
-void hitStuff(Game& g, Weapon& w, int16_t angle, int pedDamage, int vehicleDamage, int type,
-              Player* shooter = nullptr, uint32_t uid = 0) {
+void hitStuff(Game& g, Weapon& w, int16_t angle, int pedDamage, int vehicleDamage, int propDamage, int type,
+              Player* shooter = nullptr, uint32_t uid = 0, bool released = false) {
     const int32_t range = Weapons_Info(w.type).range;   // cPed::PrimaryWeaponRange
     const int64_t range2 = (((int64_t)range * range) << 20 >> 20) & ~0xFFFLL;
     const Player& body = shooter ? *shooter : g.player;
     const int32_t* a = body.pos;
     const int16_t* f = body.fireDir;
     const int16_t facing = atan2q(-f[0], f[1]);
-    bool hitPed = false, hitCar = false;
-    auto inRange = [&](const int32_t t[3]) {
+    // the weapon's HitSfx (vtable +0xA0) after each ped it damages: cFistWeapon::HitSfx is AddSoundEvent(0x23, 0x32,
+    // the attacker, 200); cChainsaw::HitSfx marks the hit for its DoSound (+0x18); cNiteStick, cBaseballBat and
+    // cSword::HitSfx do nothing
+    auto hitSfx = [&] {
+        if (w.type == 0) weaponSound(shooter, uid, 0x23, 0x32, 200);   // cFistWeapon::HitSfx
+        else if (w.type == 4) w.sawHit = true;                       // cChainsaw::HitSfx
+    };
+    // held: a victim the chainsaw holds (type 12, cPed +0x338 bit 26) is in reach whatever its distance and angle;
+    // the line of sight still applies
+    auto inRange = [&](const int32_t t[3], bool held = false) {
         const int64_t dx = t[0] - a[0], dy = t[1] - a[1], dz = t[2] - a[2];
-        if (range2 < dx * dx + dy * dy + dz * dz) return false;
+        if (range2 < dx * dx + dy * dy + dz * dz && !held) return false;
+        // the line of sight (boxes), 2 units up, only when the attacker is the player (its ClassId 0x36); a ped's
+        // swing reaches through walls
         const int32_t s[3] = {a[0], a[1], a[2] + 0x2000}, e[3] = {t[0], t[1], t[2] + 0x2000};
-        if (g.collision.staticLine(s, e, 0x80000200)) return false;   // line of sight (boxes)
+        if (!shooter && g.collision.staticLine(s, e, 0x80000200)) return false;
         const int16_t to = atan2q(a[0] - (t[0] + 2 * f[0]), (t[1] + 2 * f[1]) - a[1]);
         const int16_t diff = (int16_t)(facing - to);
-        return diff < angle && diff > -angle;
+        return (diff < angle && diff > -angle) || held;
     };
     for (Pedestrians::Ped& p : g.peds.peds) {
+        const bool held = type == 12 && p.body.sawn;   // (read before GetDamageEffect)
         if (&p.body == shooter || (shooter && p.uid == uid) || p.vehicle || p.deadFrames >= 0 || p.body.dead ||
-            !inRange(p.body.pos)) continue;
-        const int effect = damageEffect(w, body, p.body, range2);
-        g.peds.meleeHit(g, p, pedDamage, type, a, effect, !shooter);
-        if (!shooter) g.pedCrime(p, type);
-        hitPed = true;
+            !inRange(p.body.pos, held)) continue;
+        if (type == 12) {
+            // HitStuffHelper for the chainsaw: 0x12C for a victim it holds, else pedDamage; +0x1C from
+            // GetDamageEffect, and +0x20 from a second GetDamageEffect (the count goes up twice a frame)
+            DamageInfo di = DamageInfo::from(shooter ? DamageInfo::PedSource : DamageInfo::LocalPlayer, shooter ? uid : 0,
+                                             held ? 0x12Cu : (uint32_t)pedDamage, 12);
+            di.effect = di.fatalEffect = chainsawEffect(w, a, p.body, released);
+            di.weaponType = w.type;
+            for (int k = 0; k < 3; ++k) di.dir[k] = p.body.pos[k] - a[k];
+            di.fatalEffect = chainsawEffect(w, a, p.body, released);
+            DamageTarget target;
+            target.ped = &p;
+            Damage(g, target, di);
+            hitSfx();
+            TheSound().fightGrunt(p.uid, p.body.pos, p.body.bodySet != 0, false, false);   // DoFightGrunt
+        } else if (type == 0) {
+            // the sDamageInfo of cMeleeBasedWeapon::HitStuffHelper; +0x1C is cMeleeBasedWeapon::GetDamageEffect (the
+            // weapon's effect; cNiteStick: none while the victim has more than 20 health), +0x20 is 2. The direction
+            // is the victim's offset from the attacker.
+            const uint32_t sourceUid = shooter ? uid : 0;
+            DamageInfo di = DamageInfo::from(shooter ? DamageInfo::PedSource : DamageInfo::LocalPlayer, sourceUid,
+                                             (uint32_t)pedDamage, 0);
+            di.effect = w.type == 1 && p.body.health > 0x14 ? 0 : Weapons_Info(w.type).effect;
+            di.fatalEffect = 2;
+            di.weaponType = w.type;
+            for (int k = 0; k < 3; ++k) di.dir[k] = p.body.pos[k] - a[k];
+            DamageTarget target;
+            target.ped = &p;
+            Damage(g, target, di);
+            hitSfx();
+            TheSound().fightGrunt(p.uid, p.body.pos, p.body.bodySet != 0, false, false);   // HitStuffHelper: DoFightGrunt
+        } else {
+            // Not routed: the sword (type 11). Its HitSfx does nothing, so it can follow the grunt meleeHit gives.
+            g.peds.meleeHit(g, p, pedDamage, type, a, Weapons_Info(w.type).effect, !shooter);
+            hitSfx();
+            if (!shooter) g.pedCrime(p, type);
+        }
     }
     if (shooter && g.playerCar < 0 && !g.player.dead && !g.player.hidden && !g.arrested() && inRange(g.player.pos)) {
-        const int effect = damageEffect(w, body, g.player, range2);
-        g.player.takeDamage(pedDamage);
-        g.addBlood(g.player.pos, effect == 0x1D ? 0 : 4);
-        hitPed = true;
+        if (type == 0) {
+            DamageInfo di = DamageInfo::from(DamageInfo::PedSource, uid, (uint32_t)pedDamage, 0);
+            di.effect = w.type == 1 && g.player.health > 0x14 ? 0 : Weapons_Info(w.type).effect;
+            di.fatalEffect = 2;
+            di.weaponType = w.type;
+            for (int k = 0; k < 3; ++k) di.dir[k] = g.player.pos[k] - a[k];
+            DamageTarget target;
+            target.player = true;
+            Damage(g, target, di);
+        } else {
+            g.player.takeDamage(pedDamage);   // Not routed with the chainsaw and the sword above
+            g.addBlood(g.player.pos, Weapons_Info(w.type).effect == 0x1D ? 0 : 4);
+        }
+        hitSfx();
+        // Not ported: DoFightGrunt for the player as the victim (Sound::fightGrunt has no player entity)
     }
     for (Vehicle& c : g.cars) {
         if (c.dead()) continue;
@@ -663,21 +737,25 @@ void hitStuff(Game& g, Weapon& w, int16_t angle, int pedDamage, int vehicleDamag
         const int32_t lx = (int32_t)((q[0] * c.right[0] + q[1] * c.right[1] + q[2] * c.right[2]) >> 12);
         const int32_t ly = (int32_t)((q[0] * c.fwd[0] + q[1] * c.fwd[1] + q[2] * c.fwd[2]) >> 12);
         if (std::abs(lx) >= c.hx || std::abs(ly) >= c.hy) continue;
-        c.damage(vehicleDamage);
-        if (shooter) c.lastDamagedBy = 0;
-        hitCar = true;
-    }
-    // HitSfx (a ped: only the fists make a sound; the chainsaw marks it for DoSound) and HitVehicleSfx
-    if (hitPed) {
-        if (w.type == 0) weaponSound(shooter, uid, 35, 50, 200);   // cFistWeapon::HitSfx
-        else if (w.type == 4) w.sawHit = true;                  // cChainsaw::HitSfx
-    }
-    if (hitCar) {
-        // cFistWeapon::HitVehicleSfx / cNiteStick::HitVehicleSfx / cBaseballBat::HitVehicleSfx /
-        // cSword::HitVehicleSfx / cChainsaw::HitVehicleSfx
-        static const int kHitVehicleSfx[5][2] = {{85, 127}, {83, 127}, {81, 127}, {84, 127}, {82, 30}};
+        // HitStuffHelper's vehicle branch: the attacker's facing as the direction, effects 3 and 3, the weapon. Not ported:
+        // cVehicle's vtable +0x480 call that follows (the hit's push on the vehicle).
+        DamageInfo di = DamageInfo::from(shooter ? DamageInfo::PedSource : DamageInfo::LocalPlayer, shooter ? uid : 0,
+                                         (uint32_t)vehicleDamage, type);
+        for (int k = 0; k < 3; ++k) di.dir[k] = body.fwd[k];
+        di.effect = di.fatalEffect = 3;
+        di.weaponType = w.type;
+        DamageTarget target;
+        target.car = &c;
+        Damage(g, target, di);
+        // the weapon's HitVehicleSfx (vtable +0xA8) after each vehicle it damages: AddSoundEvent(event, volume, the
+        // attacker, 200), cFistWeapon::HitVehicleSfx (0x55, 0x7F), cNiteStick::HitVehicleSfx (0x53, 0x7F),
+        // cBaseballBat::HitVehicleSfx (0x51, 0x7F), cSword::HitVehicleSfx (0x54, 0x7F), cChainsaw::HitVehicleSfx
+        // (0x52, 0x1E)
+        static const int kHitVehicleSfx[5][2] = {{0x55, 0x7F}, {0x53, 0x7F}, {0x51, 0x7F}, {0x54, 0x7F}, {0x52, 0x1E}};
         if (w.type >= 0 && w.type <= 4) weaponSound(shooter, uid, kHitVehicleSfx[w.type][0], kHitVehicleSfx[w.type][1], 200);
     }
+    // the props (ClassId 0x23..0x27): damage type 0 from the attacker, by the weapon, and HitPropSfx for each
+    g.propDynamics.meleeHit(g, a, f, body.vel, range, (uint32_t)propDamage, w.type, !shooter, shooter ? uid : 0);
 }
 
 void fireWeapon(Game& g, Weapon& w, Player* shooter = nullptr, uint32_t uid = 0) {   // cBulletBasedWeapon::Fire / cMeleeBasedWeapon::Fire
@@ -686,11 +764,11 @@ void fireWeapon(Game& g, Weapon& w, Player* shooter = nullptr, uint32_t uid = 0)
     if (w.state != 0) return;
     if (w.melee()) {   // the weapon's HitStuff, then the swing's timer
         const int dmg = Weapons_Info(w.type).damage;
-        if (w.type == 0) hitStuff(g, w, 0x2000, dmg, 1, 0, shooter, uid);           // cFistWeapon::HitStuff
-        else if (w.type == 1) hitStuff(g, w, 0x2000, dmg, 3, 0, shooter, uid);      // cNiteStick::HitStuff (props 3)
-        else if (w.type == 2) hitStuff(g, w, 0x2000, dmg, 3, 0);                    // cBaseballBat::HitStuff (props 12)
-        else if (w.type == 3) w.delayedHit = 7;                                     // cSword::HitStuff
-        else if (w.type == 4) hitStuff(g, w, 0x2000, 200, dmg, 12);                 // cChainsaw::HitStuff (props 35)
+        if (w.type == 0) hitStuff(g, w, 0x2000, dmg, 1, 1, 0, shooter, uid);           // cFistWeapon
+        else if (w.type == 1) hitStuff(g, w, 0x2000, dmg, 3, 3, 0, shooter, uid);      // cNiteStick
+        else if (w.type == 2) hitStuff(g, w, 0x2000, dmg, 3, 0xC, 0);      // cBaseballBat
+        else if (w.type == 3) w.delayedHit = 7;                     // cSword::HitStuff
+        else if (w.type == 4) hitStuff(g, w, 0x2000, 200, dmg, 0x23, 12, nullptr, 0, gYoke.released);   // cChainsaw::HitStuff
         w.flags = 0;
         w.setState(1, 0);
         return;
@@ -823,6 +901,8 @@ void updateWeapon(Game& g, Weapon& w, Player* shooter = nullptr, uint32_t uid = 
 struct ThrowButton { bool held = false; int frames = 0, power = 0; };
 ThrowButton gThrow;
 uint8_t gBurst = 0;   // cPed +0x364 (+0x363, the burst length, is 1 for every ped: cPed::Reset)
+// the weapons whose Fire the port has for a ped (not the player) on foot: fists, nightstick, pistol, Uzi and AK47
+bool pedFires(int type) { return type == 0 || type == 1 || type == 5 || type == 8 || type == 13; }
 }   // namespace
 
 int Weapons_ThrowPower() { return gThrow.held ? gThrow.power : -1; }
@@ -841,8 +921,7 @@ void Weapons_NpcFrame(Game& g, Player& shooter, Weapon& weapon, bool fireHeld, u
     // Share the native cWeapon state machine and the on-foot damage geometry.
     // Task selection supplies the NPC's fire direction; it never borrows the
     // player's weapon manager, yoke, targeting or ammunition.
-    if (!gOk || &shooter == &g.player || !uid ||
-        (weapon.type != 0 && weapon.type != 1 && weapon.type != 5)) {
+    if (!gOk || &shooter == &g.player || !uid || !pedFires(weapon.type)) {
         shooter.weaponType = shooter.weaponState = 0;
         shooter.weaponFlags = 0; shooter.upperAim = false; shooter.weaponMovementScale = 4096;
         return;
@@ -856,12 +935,105 @@ void Weapons_NpcFrame(Game& g, Player& shooter, Weapon& weapon, bool fireHeld, u
     if (weapon.type == 1 && ((weapon.state && (weapon.state == 1 || !(weapon.flags & 1))) ||
                             (weapon.flags & 2)) && shooter.enteredUpperFrame(4))
         weaponSound(&shooter, uid, 7, 127, 200);
-    shooter.upperAim = fire && weapon.type == 5;
+    shooter.upperAim = fire && weapon.type >= 5;
     shooter.weaponType = weapon.type;
     shooter.weaponState = weapon.state;
     shooter.weaponFlags = weapon.flags;
     shooter.weaponMovementScale = Weapons_Info(weapon.type).scale[fire ? 1 : 0];
     weapon.flags = 0;
+}
+
+void PedWeaponYoke::setFire(bool fire) {   // sWeaponYoke::SetFire: only a change is a press or a release
+    if (held == fire) return;
+    if (fire) pressed = true;
+    else released = true;
+    held = fire;
+}
+
+// cPed::HandleWeaponsAlways for a ped with its own weapon manager.
+// cPed::FireIfPossible: a burst that is running counts down (not while a clip weapon reloads). While the fire is held
+// (or, for the chainsaw, let go) a running burst fires; with none, a weapon that is ready starts one of +0x363 shots
+// and rolls Rand32Critical(100): above the ped's fire chance (above 30 for a ped's fists, nightstick, bat or sword)
+// the shot is to miss (+0x10), which cBulletBasedWeapon::Fire and cMeleeBasedWeapon::Fire answer by entering the
+// firing state without a bullet or a blow. A ped's melee burst ends with each swing. cPed::FirePrimary does not fire
+// in the water.
+// Not ported: cWeaponManager +2, set on the press (the port's manager has no such byte); cPed::FirePrimary's
+// cEventManager::Event of the ped's fired, reloading and reloaded lists (the port's peds have no listener lists); and the
+// weapons other than fists, nightstick, pistol, Uzi and AK47 (pedFires), whose fire the port has only for the player
+// (they do not fire).
+bool Weapons_PedFrame(Game& g, Player& shooter, WeaponManager& m, PedFire& f, bool inVehicle, uint32_t uid) {
+    if (!gOk || &shooter == &g.player || !uid) return false;
+    PedWeaponYoke& y = f.yoke;
+    // cWeaponManager::UpdateAlways
+    updateWeapon(g, *m.current(), &shooter, uid);
+    if (m.secondary != m.cur) {
+        if (Weapon* s = m.inSlot(m.secondary)) {
+            updateWeapon(g, *s, &shooter, uid);
+            if (!s->ammoCount() && !m.locked) m.cycleToBest(false, inVehicle);
+        }
+    }
+    if (!y.held && !m.current()->ammoCount()) m.cycleToBest(true, inVehicle);
+    // cPed::FireIfPossible(yoke, true)
+    Weapon& w = *m.current();
+    const int type = w.type;
+    const bool pedMelee = type <= 3;   // (the ped is not the player)
+    bool fired = false;
+    if (f.burst && (!m.reloading(true) || !(uint8_t)Weapons_Info(type).clip)) --f.burst;
+    if (y.held || (type == 4 && y.released)) {
+        bool fireNow = f.burst != 0;
+        if (!fireNow) {
+            if (m.ready(true)) {
+                f.burst = f.burstLength;
+                const uint32_t roll = Rand32Critical(100);
+                bool unload = false;
+                if (pedMelee ? roll > 0x1E : roll > f.chance) y.miss = true;
+                else {
+                    y.miss = false;
+                    unload = f.burst != 1 && !inVehicle;
+                }
+                if (f.burst) {
+                    if (unload && !inVehicle) m.current()->unload();   // cWeaponManager::Unload(true)
+                    fireNow = true;
+                }
+            }
+        }
+        if (fireNow) {
+            // cPed::FirePrimary -> cWeaponManager::Fire(ped, true, yoke)
+            Weapon& now = *m.current();
+            const bool can = pedFires(now.type);
+            if (!shooter.inWater && can) {
+                if (y.miss) {   // the firing state alone
+                    if (now.state == 0) {
+                        if (now.melee()) now.flags = 0;
+                        now.setState(1, 0);
+                    }
+                } else fireWeapon(g, now, &shooter, uid);
+            }
+            if (pedMelee) f.burst = 0;
+            fired = true;
+        }
+    } else if (f.burst) {
+        --f.burst;
+    }
+    // what the walk cycle reads this frame, as Weapons_NpcFrame gives it
+    const Weapon& c = *m.current();
+    if (c.type == 0 && (c.state == 1 || (c.flags & 2))) weaponSound(&shooter, uid, 9, 50, 200);
+    if (c.type == 1 && ((c.state && (c.state == 1 || !(c.flags & 1))) || (c.flags & 2)) && shooter.enteredUpperFrame(4))
+        weaponSound(&shooter, uid, 7, 127, 200);
+    shooter.weaponType = c.type;
+    shooter.weaponState = c.state;
+    shooter.weaponFlags = c.flags;
+    shooter.weaponMovementScale = Weapons_Info(c.type).scale[y.held ? 1 : 0];
+    m.current()->flags = 0;
+    if (Weapon* s = m.inSlot(m.secondary)) s->flags = 0;
+    // sWeaponYoke::Update: the press and the release last a frame; a ped that is dead or not visible (entity +0x77 bits
+    // 2 and 3, cEntity::SetVisible) lets go
+    y.released = y.pressed = false;
+    if (shooter.dead || shooter.hidden) {
+        if (y.held) y.released = true;
+        y.held = false;
+    }
+    return fired;
 }
 
 void Weapons_RenderThrowArc(const Game& g) {
@@ -1032,7 +1204,8 @@ void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld, bool
     }
     Weapon& w = *m.current();
     if (gBurst && (!m.reloading(true) || !(uint8_t)Weapons_Info(w.type).clip)) --gBurst;
-    if (gYoke.held) {
+    // cPed::FireIfPossible: the chainsaw (type 4) fires on the frame it is let go too (its HitStuff's released)
+    if (gYoke.held || (w.type == 4 && gYoke.released)) {
         bool fireNow = gBurst != 0;
         if (!gBurst && m.ready(true)) {
             gBurst = 1;
@@ -1066,8 +1239,8 @@ void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld, bool
         // Native animation branch at 0x87e258 checks the previous sprite update, before advancing it again.
         if (g.player.enteredUpperFrame(8) || g.player.enteredUpperFrame(12))
             TheSound().playerEvent(152,127,200); // cSword::FireSfx (0x906058)
-        if (sword.delayedHit && --sword.delayedHit == 0)
-            hitStuff(g, sword, 0x2000, Weapons_Info(3).damage, 3, 11);
+        if (sword.delayedHit && --sword.delayedHit == 0)   // cSword::ProcessDelayedHit: props take 0xA
+            hitStuff(g, sword, 0x2000, Weapons_Info(3).damage, 3, 0xA, 11);
     }
     g.player.weaponType = c.type;
     g.player.weaponMovementScale=Weapons_Info(c.type).scale[fire ? 1 : 0];

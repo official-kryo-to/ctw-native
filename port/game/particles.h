@@ -45,6 +45,9 @@ protected:
     uint8_t sprite_;
     bool billboard_;
     bool additive_ = false;                  // cEffectRenderable +0x11: emissive pass before ordinary alpha
+    // +0xD8 null (no texture of its own): ManagedRender maps every corner to the centre texel of the global sheet's
+    // sprite 0, so the quads are flat in that texel's colour times the particle's
+    bool centreTexel_ = false;
     std::vector<Particle> parts_;
     uint8_t next_ = 0;
     int alive_ = 0;
@@ -270,8 +273,9 @@ private:
 // cParticleEmitterBlood: the local general particle controller's 16 blood drops (range 0x70000, flat quads of
 // sprite 0), attached to the player like the rain. AddParticle(cSimpleMover) puts one dark red, spinning drop at the
 // victim for ten frames (cParticleEmitterBase::UpdateParticle, no gravity). At this range the velocities scale to at
-// most a few position units a frame, so the drops barely drift. The cut-in-half offset (cSimpleMover +0x348 bit 7)
-// is not reachable: CutPedInHalf is not ported.
+// most a few position units a frame, so the drops barely drift. The cut-in-half offset (cSimpleMover +0x348 bit 7,
+// set by CutPedInHalf only for an sDamageInfo with +0x29: see damage.cpp) is not reachable: no explosion the port
+// makes has that flag.
 class BloodEmitter : public Emitter {
 public:
     explicit BloodEmitter(const int32_t pos[3]) : Emitter(pos, 16, 0x70000, 0, false) {}
@@ -315,6 +319,26 @@ private:
     bool init_ = false;
 };
 
+// cParticleEmitterShrapnel: the local general particle controller's 20 flat flakes (range 7). Its texture 0x1A is past
+// the sheet's 0x19, so the constructor skips the texture lookup (id - 0x1F40, 0xFFFFE0C0, and NewTextures at
+// 0xFFFFFFFFFFFF0600) and leaves +0x106 and +0xD8 as the base sets them: no texture of its own (sprite 0's centre texel). AddParticle throws one flake from pos along dir, jittered by +-0.1 (z 0.2 more), in the colour given,
+// alpha 29, no spin, sized by the throw's horizontal length unless a size is given; the base update moves it. A
+// flickering emitter (the constructor's flag) shows white one frame in three.
+class ShrapnelEmitter : public Emitter {
+public:
+    ShrapnelEmitter(const int32_t pos[3], int count, bool flicker)
+        : Emitter(pos, count, 0x70000, 0, false), flicker_(flicker) {
+        centreTexel_ = true;
+    }
+    void addParticle(const int32_t at[3], const int16_t dir[3], uint16_t colour, uint8_t life, int16_t size);
+protected:
+    void updateParticle(Particle& p) override;
+private:
+    Particle tmpl_{};
+    bool init_ = false;
+    bool flicker_;   // +0x108
+};
+
 // cParticleEmitterClouds (cClouds, FXImpl::CreateClouds): 20 white clouds, 0.8..1.2 wide at alpha 20, sprite 21,
 // scattered over +-3 ranges (range 37 units) at heights stepping down from 0.6 ranges by 0.05 (sCurrZOffset), all
 // drifting with the given velocity; one that drifts more than 3 ranges from the centre dies (the prologue's sky
@@ -341,14 +365,17 @@ private:
     bool init_ = false;
 };
 
-// cContrail (FXImpl::CreateContrail): a blue-white glow 6 x 1 drawn additively at the engine, and a wake
-// emitter fed every fourth frame with half a unit a frame along the contrail's direction
+// cContrail (FXImpl::CreateContrail): a blue-white glow drawn additively at the engine, lying flat (world x and y),
+// 1 wide and 6 long along world y, and a wake emitter fed every fourth frame with half a unit a frame along the
+// contrail's direction
 class Contrail {
 public:
     Contrail(const int32_t pos[3], const int32_t dir[3]);
     ~Contrail();
     void process(uint32_t frame);   // cContrail::Process
     void render(const WorldCamera& cam) const;   // cContrail::ManagedRender
+    // the glow's RenderWorldScaleCamAligned arguments: position, matrix rows 0 and 1, width and height
+    void spriteFrame(float pos[3], float row0[3], float row1[3], float size[2]) const;
 private:
     int32_t pos_[3];
     int16_t heading_;
@@ -375,6 +402,48 @@ private:
 Particles& TheParticles();
 
 // immsprite3d::RenderWorldScale*: one rect of the sprite sheet as a quad centred on pos, spanning +-sx along ax and
-// +-sy along ay, colour 0xAABBGGRR (alpha blended, or GL_SRC_ALPHA/GL_ONE when additive; no depth write)
+// +-sy along ay, colour 0xAABBGGRR (alpha blended, or GL_SRC_ALPHA/GL_ONE when additive; no depth write). ax and ay
+// are the matrix rows 0 and 1, sx and sy the width and height the original passes: the rect's left edge lies on +ax,
+// its top on -ay (RenderWorldScaleCamAligned negates the width).
 void DrawSheetSprite(int sprite, uint32_t abgr, const float pos[3], const float ax[3], const float ay[3], float sx, float sy,
                      bool additive = false);
+// DrawSheetSprite's triangle strip: the corners carrying the rect's (left, top), (left, bottom), (right, top) and
+// (right, bottom), in that order
+void SheetSpriteCorners(const float pos[3], const float ax[3], const float ay[3], float sx, float sy, float out[4][3]);
+
+// cParticleEmitterBloodSpray: five drops (range 4, effect sprite 15) a chainsaw throws from its victim, removed once
+// the last is gone (+0x104 bit 5). AddParticle(dir) throws one dark red drop (colour 0x40D, size 0x333 growing 0x147,
+// neither scaled by the range, alpha 30, 15 frames) along dir x 1/range with 0x199 more upwards; each frame a drop
+// keeps 0xF33 / 0x1000 of its speed and falls 0x85 (cParticleEmitterBloodSpray::Process is the base Process).
+class BloodSprayEmitter : public Emitter {
+public:
+    BloodSprayEmitter(const int32_t pos[3], const int16_t dir[3]);
+    void addParticle(const int16_t dir[3]);   // AddParticle(tv3d<cFixed<4,12>>)
+    void setDir(const int16_t dir[3]);        // SetDir: the template's velocity
+protected:
+    void updateParticle(Particle& p) override;
+private:
+    Particle tmpl_{};
+    bool init_ = false;
+};
+
+// cParticleEmitterEnergy: the luck lion statue's glow (gLionEmitter): eight flat particles of effect sprite 5, range
+// 10 units, each starting 10 units above the emitter and sinking 0.1 unit a frame (0x199), grey-blue (0x3DEF), alpha 1
+// rising by 1 a step, 100 life steps. AddParticle(collecting) starts one at a random angle, 8 units less one per 128
+// frames collected (at most four) in size, shrinking 0x266 a step; one that shrinks to nothing goes. While collecting
+// (+0x10C) the frames count up (+0x108) while any particle is alive, the colours darken every second frame, the
+// particles shrink and sink faster, spin faster and rise to alpha 15 (otherwise 10); in their last 32 steps they fade
+// by 3 a step.
+class EnergyEmitter : public Emitter {
+public:
+    explicit EnergyEmitter(const int32_t pos[3]);
+    void addParticle(bool collecting);   // AddParticle(bool)
+    void process(uint32_t hours = 12u << 12) override;
+    uint32_t collectingFrames() const { return counter_; }
+protected:
+    void updateParticle(Particle& p) override;
+private:
+    Particle tmpl_{};
+    bool collecting_ = false;   // +0x10C
+    uint32_t counter_ = 0;      // +0x108
+};

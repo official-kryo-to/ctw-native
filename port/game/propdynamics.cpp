@@ -24,7 +24,7 @@ void normalise(int32_t p[3]) {
 
 void PropDynamics::smashParticles(Game& g, Loose& l, const int32_t point[3], const int32_t force[3], int effect,
                                  const int32_t* sourcePos, const int32_t* sourceVelocity, bool vehicleImpact,
-                                 uint32_t strength) {
+                                 uint32_t strength, Vehicle* sourceCar) {
     const int32_t at[3] = {l.prop.x,l.prop.y,l.prop.z};
     const uint32_t ambient = g.world.timeCycle().ok() ? g.world.timeCycle().colour(13) : 0x808080u;
     const int32_t half[3] = {l.body.hx,l.body.hy,l.body.hz};
@@ -55,11 +55,13 @@ void PropDynamics::smashParticles(Game& g, Loose& l, const int32_t point[3], con
         return;
     }
     if (effect == 21) { // Smash3: a petrol pump blows up (a type-7 cExplosionBigVehicle) and leaves a petrol fire
-        // (the player-state and PDA-app guards and the takedown signal for a vehicle that hit it are not ported)
+        // Not ported: Smash3's player-state and PDA-app guards
         int32_t blast[3]; l.body.worldCG(blast);
         for (int k = 0; k < 3; ++k) blast[k] += (int32_t)Rand32Critical(0x332)-0x199;
         g.addBigExplosion(blast, 7, 0x1000, force);
         g.fires.start(g, at, Fires::None, 0, 900, 0, true, false, nullptr, true);
+        // cDynamicProp::Smash3: a vehicle that smashed a petrol pump signals a takedown ("Takedown by Petrol pump")
+        if (sourceCar && Vehicle::signalTakeDown) Vehicle::signalTakeDown(*sourceCar, false, Vehicle::signalTakeDownContext);
         return;
     }
     if (effect == 17) { l.broken = false; return; } // Smash1 clears success; movable does not imply broken
@@ -75,8 +77,12 @@ void PropDynamics::smashParticles(Game& g, Loose& l, const int32_t point[3], con
         // generic blast, anything softer opens its gas jet (a type-11 cExplosionHotDog along the force)
         setOnFire(g, l);
         int32_t blast[3]; l.body.worldCG(blast);
-        if (vehicleImpact || strength >= 0x33) g.addPropExplosion(blast,0x8CC);
-        else g.addHotDogExplosion(blast, force);
+        if (vehicleImpact || strength >= 0x33) {
+            g.addPropExplosion(blast,0x8CC);
+            // cDynamicProp::Smash2: a vehicle that burst a hotdog cart signals a takedown ("Takedown by Hotdog")
+            if (sourceCar && Vehicle::signalTakeDown)
+                Vehicle::signalTakeDown(*sourceCar, false, Vehicle::signalTakeDownContext);
+        } else g.addHotDogExplosion(blast, force);
         return;
     }
     if (effect == 26 || effect == 27) { // Smash2: slats span the prop's transformed right axis
@@ -175,7 +181,8 @@ PropDynamics::Loose PropDynamics::makeBody(Game& g,int cx,int cy,int index) cons
 }
 
 void PropDynamics::applyForce(Game& g,Loose& l,const int32_t p[3],const int32_t f[3],
-                              const int32_t* sourcePos, const int32_t* sourceVelocity, bool vehicleImpact, int forceType) {
+                              const int32_t* sourcePos, const int32_t* sourceVelocity, bool vehicleImpact, int forceType,
+                              Vehicle* sourceCar) {
     const auto* kind=g.props.kindForProp(l.prop.prop);
     if(!kind) return;
     const int32_t magnitude=mulq(length(f),0x111);
@@ -207,7 +214,7 @@ void PropDynamics::applyForce(Game& g,Loose& l,const int32_t p[3],const int32_t 
             l.collidable=false; // UpRoot clears entity contacts, retaining world collisions for this effect
         } else l.body.applyWorldForce(p,f,forceType);
     }
-    if(smash) this->smash(g,l,p,f,sourcePos,sourceVelocity,vehicleImpact,(uint32_t)magnitude);
+    if(smash) this->smash(g,l,p,f,sourcePos,sourceVelocity,vehicleImpact,(uint32_t)magnitude,sourceCar);
     if(l.broken || l.uprooted) {
         g.collision.setPropState(l.cx,l.cy,l.index,1);
         g.collision.setPropSolid(l.cx,l.cy,l.index,false);
@@ -216,13 +223,13 @@ void PropDynamics::applyForce(Game& g,Loose& l,const int32_t p[3],const int32_t 
 
 void PropDynamics::smash(Game& g, Loose& l, const int32_t p[3], const int32_t f[3],
                          const int32_t* sourcePos, const int32_t* sourceVelocity, bool vehicleImpact,
-                         uint32_t strength) {
+                         uint32_t strength, Vehicle* sourceCar) {
     if (l.broken) return;
     const auto* kind = g.props.kindForProp(l.prop.prop); if (!kind) return;
     l.broken = true;
     const int32_t at[3] = {l.prop.x,l.prop.y,l.prop.z};
     TheSound().propSmash(at,kind->smashEffect);
-    smashParticles(g,l,p,f,kind->smashEffect,sourcePos,sourceVelocity,vehicleImpact,strength);
+    smashParticles(g,l,p,f,kind->smashEffect,sourcePos,sourceVelocity,vehicleImpact,strength,sourceCar);
     int32_t axis[3] = {-f[1],f[0],0}; normalise(axis);
     const bool loose = fullPhysics_ && l.uprooted;   // full physics: it falls over by itself instead
     // a lamp starts its bend either way: a thin pole hardly turns from one push and would slide along upright
@@ -252,20 +259,116 @@ void PropDynamics::damage(Game& g, Loose& l, int amount, int damageKind, const i
     const bool bullet = damageKind == 1 || damageKind == 2;
     const bool melee = damageKind == 0 || damageKind == 11 || damageKind == 12;
     if ((bullet && !kind->bulletDamage) || (melee && !kind->meleeDamage)) return;
-    // Kind 4 destroys the remaining health outright; other kinds subtract their full damage, including kind 2.
-    if (damageKind != 4 && amount <= 0) return;
+    // Damage type 4 counts as no damage (cDynamicProp::Damage zeroes its amount and its force): the health minus 0
+    // stays, so it never smashes. The other kinds subtract their full damage, including kind 2.
+    // Not ported: cSimpleMover::UpdateWeaponKills (the blasts that call this carry no source entity in the port)
+    if (damageKind == 4 || amount <= 0) return;
     const int before = health(g,l);
-    const int remaining = damageKind == 4 ? 0 : std::max(0,before-amount);
+    const int remaining = std::max(0,before-amount);
     auto& state = damaged_[{l.cx*100+l.cy,l.index}];
     state.health = (int8_t)remaining; std::copy(l.body.pos,l.body.pos+3,state.pos);
     if (remaining) return;
     int32_t force[3] = {direction[0],direction[1],direction[2]}; Normalise3(force);
-    const int strength = damageKind == 4 ? 0 : bullet && damageKind == 2 ? amount/3 : amount;
+    const int strength = bullet && damageKind == 2 ? amount/3 : amount;
     for (int k=0;k<3;++k) force[k] *= strength;
     const int32_t source[3] = {}; // generic explosions currently have no source-entity ownership
-    // Smash's strength: the damage beyond the remaining health (none for kind 4)
-    const uint32_t beyond = damageKind == 4 || amount <= before ? 0u : (uint32_t)(amount - before);
+    // Smash's strength: the damage beyond the remaining health
+    const uint32_t beyond = amount <= before ? 0u : (uint32_t)(amount - before);
     smash(g,l,source,force,nullptr,nullptr,false,beyond);
+}
+
+bool PropDynamics::meleeDamage(Game& g, Loose& l, uint32_t amount, const int32_t direction[3], const int32_t source[3],
+                               const int32_t sourceVelocity[3], int weaponType, bool localPlayer) {
+    const auto* kind = g.props.kindForProp(l.prop.prop);
+    // the prop's collide-against flags against its own collision flag: none left, no damage
+    if (!kind || !l.collidable) return false;
+    bool smashed = false;
+    // the force: the direction normalised, times the whole damage (Q12), applied at the attacker's position
+    int32_t force[3] = {direction[0], direction[1], direction[2]};
+    Normalise3(force);
+    const int32_t scale = (int32_t)(amount << 12);
+    for (int k = 0; k < 3; ++k) force[k] = (int32_t)(((int64_t)force[k] * scale) >> 12);
+    // Not ported: cPlayer::TriggerHitsObjectCallback for the player's hits (the port has no listener callback lists)
+    // the prop definition's melee byte (+4) lets the hit push it: ApplyWorldForce(source, force, 8) for a prop with mass
+    if (kind->meleeDamage && l.body.mass_ != 0) applyForce(g, l, source, force, nullptr, nullptr, false, 8);
+    if (health(g, l) >= 1) {
+        if (!kind->meleeDamage) return false;
+        // Not ported: cEntity::Damage (the prop's last damager, its damage type and damage callback; nothing in the
+        // port reads them)
+        const int before = health(g, l);
+        uint32_t beyond = 0;
+        int8_t remaining;
+        if (amount > (uint32_t)before) { remaining = 0; beyond = amount - (uint32_t)before; }
+        else remaining = (int8_t)(before - (int)amount);
+        auto& state = damaged_[{l.cx*100+l.cy,l.index}];
+        state.health = remaining; std::copy(l.body.pos,l.body.pos+3,state.pos);
+        // Not ported: the melee flag Smash passes to Smash1 and Smash2 (Smash2 keeps a prop of smash effect 40 whole
+        // when a melee weapon breaks it); PropDynamics::smash has no melee case
+        // Smash sets the smashed bit unless the prop is already smashed (smash's broken guard)
+        if (!remaining) { smashed = !l.broken; smash(g, l, source, force, source, sourceVelocity, false, beyond); }
+    }
+    // cSimpleMover::UpdateWeaponKills: the player's hit that leaves the prop with no health is a kill for the weapon
+    if (localPlayer && health(g, l) == 0 && weaponType != 0x1D) g.stats.incWeaponKills(weaponType);
+    return smashed;
+}
+
+void PropDynamics::meleeHit(Game& g, const int32_t pos[3], const int16_t fire[3], const int32_t vel[3], int32_t range,
+                            uint32_t amount, int weaponType, bool localPlayer, uint32_t uid) {
+    // cWorldIterator::SetRadius(position, range + 1): the sectors from (x - r, y - r) to (x + r, y + r)
+    const uint32_t r = (uint32_t)range + 0x1000;
+    int lo[2], hi[2];
+    WorldSectors::sectorOf((int32_t)((uint32_t)pos[0] - r), (int32_t)((uint32_t)pos[1] - r), lo[0], lo[1]);
+    WorldSectors::sectorOf((int32_t)((uint32_t)pos[0] + r), (int32_t)((uint32_t)pos[1] + r), hi[0], hi[1]);
+    auto abs32 = [](int32_t v) { return v < 0 ? (int32_t)(0u - (uint32_t)v) : v; };
+    auto hit = [&](Loose& l) {
+        // the point 2 units along the fire direction, from the prop, turned into the prop's frame (CMatrix43::
+        // FastInverse, then TransformNormals: the rows right, forward and up)
+        const int32_t v[3] = {(int32_t)((uint32_t)pos[0] + 2u * (uint32_t)(int32_t)fire[0] - (uint32_t)l.body.pos[0]),
+                              (int32_t)((uint32_t)pos[1] + 2u * (uint32_t)(int32_t)fire[1] - (uint32_t)l.body.pos[1]),
+                              (int32_t)((uint32_t)pos[2] + ((uint32_t)(int32_t)fire[2] << 1) - (uint32_t)l.body.pos[2])};
+        int32_t local[3];
+        for (int i = 0; i < 3; ++i) {
+            const int32_t unit[3] = {i == 0 ? 4096 : 0, i == 1 ? 4096 : 0, i == 2 ? 4096 : 0};
+            int32_t axis[3];
+            l.body.worldPosition(unit, axis);   // pos + the row (a Q12 unit times the row, >> 12, is the row)
+            for (int k = 0; k < 3; ++k) axis[k] -= l.body.pos[k];
+            local[i] = (int32_t)(((int64_t)axis[0] * v[0] + (int64_t)axis[1] * v[1] + (int64_t)axis[2] * v[2]) >> 12);
+        }
+        // inside the box: across and along within twice the half size (at least 1 unit), up within the half height
+        const int32_t across = (int32_t)((uint32_t)l.body.hx << 1), along = (int32_t)((uint32_t)l.body.hy << 1);
+        if (abs32(local[0]) >= (across > 0x1000 ? across : 0x1000)) return;
+        if (abs32(local[1]) >= (along > 0x1000 ? along : 0x1000)) return;
+        if (abs32(local[2]) >= l.body.hz) return;
+        // the hit's direction: from the attacker to the prop, flat
+        int32_t dir[3] = {(int32_t)((uint32_t)l.body.pos[0] - (uint32_t)pos[0]),
+                          (int32_t)((uint32_t)l.body.pos[1] - (uint32_t)pos[1]), 0};
+        Normalise3(dir);
+        const bool smashed = meleeDamage(g, l, amount, dir, pos, vel, weaponType, localPlayer);
+        // the weapon's HitPropSfx (vtable +0xB0, cMeleeBasedWeapon::HitPropSfx for all five) with GetHitEffect and
+        // GetSmashEffect, unless this hit smashed the prop (Smash plays AddPropCollision instead):
+        // cAudioManager::AddPropWeaponCollision uses the smash effect only
+        const auto* kind = g.props.kindForProp(l.prop.prop);
+        if (!smashed && kind) TheSound().propWeaponCollision(localPlayer, uid, pos, kind->smashEffect);
+    };
+    // the moving props by the sector they are in now, then the standing ones of each sector. Not ported: melee hits
+    // on garage doors (the port's garage controller owns them, as in PropDynamics::explosion)
+    for (Loose& l : loose_) {
+        int sx, sy;
+        WorldSectors::sectorOf(l.body.pos[0], l.body.pos[1], sx, sy);
+        if (sx >= lo[0] && sx <= hi[0] && sy >= lo[1] && sy <= hi[1]) hit(l);
+    }
+    for (int x = lo[0]; x <= hi[0]; ++x)
+        for (int y = lo[1]; y <= hi[1]; ++y) {
+            const auto* list = g.collision.props(x, y);
+            if (!list) continue;
+            for (int i = 0; i < (int)list->size(); ++i) {
+                const auto& prop = (*list)[i];
+                if (prop.state || prop.kind == 1 || !g.props.kindForProp(prop.prop)) continue;
+                Loose l = makeBody(g, x, y, i);
+                hit(l);
+                if (l.broken || l.uprooted) loose_.push_back(std::move(l));
+            }
+        }
 }
 
 void PropDynamics::setOnFire(Game& g, Loose& l) {   // cDynamicProp::SetOnFire
@@ -358,9 +461,9 @@ bool PropDynamics::hit(Game& g,Vehicle& car,Loose& l) {
     for(int i=0;i<nc;++i) for(int j=0;j<np && l.collidable;++j) {
         int32_t point[3],fa[3],fb[3];
         if(!contactForces(car,l.body,cars[i],props[j],point,fa,fb)) continue;
-        car.applyWorldForce(point,fa,8); applyForce(g,l,point,fb,car.pos,car.vel,true);
+        car.applyWorldForce(point,fa,8); applyForce(g,l,point,fb,car.pos,car.vel,true,8,&car);
         car.recalcKinematics(); l.body.recalcKinematics();
-        if(!applied) car.onCollision(fa,nullptr);
+        if(!applied) car.onCollision(fa,nullptr,nullptr,true);   // the prop moves (sDamageInfo +0x2B)
         applied=true;
     }
     return applied;

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "taser.h"
+#include "damage.h"
 #include "fire.h"
 #include "fixedmath.h"
 #include "game.h"
@@ -70,10 +71,15 @@ bool Tazer_CartridgeHitPed(Game& g, uint32_t uid, const int32_t velocity[3]) {
     Pedestrians::Ped* p = findPed(g, uid);
     if (!w || !p || g.player.dead || p->vehicle || !p->body.onGround()) return false;   // SetIsStanding, Vehicle
     w->tazer.ped = uid;
-    // the first jolt: type 3, the weapon's damage, along the dart's velocity (effect response 6, effect 0x13)
-    (void)velocity;
-    g.peds.fireHit(g, *p, Weapons_Info(19).damage, g.player.pos);
-    g.pedCrime(*p, 3);
+    // the first jolt (cTazerCartridge::OnCollision): type 3, the weapon's damage, along the dart's velocity, effects 6 and 6,
+    // weapon 0x13
+    DamageInfo jolt = DamageInfo::from(DamageInfo::LocalPlayer, 0, (uint32_t)Weapons_Info(19).damage, 3);
+    for (int k = 0; k < 3; ++k) jolt.dir[k] = velocity[k];
+    jolt.effect = jolt.fatalEffect = 6;
+    jolt.weaponType = 19;
+    DamageTarget target;
+    target.ped = p;
+    Damage(g, target, jolt);
     w->tazer.shockFrames = shockLength(g);
     return true;
 }
@@ -116,16 +122,25 @@ void Tazer_Update(Game& g, Weapon& w, bool held) {   // cTazer::Update
                               dz = ped->body.pos[2] - g.player.pos[2];
                 if (held && !inWater && t.charge > 1 &&
                     dx * dx + dy * dy + dz * dz <= ((((int64_t)r * r) << 20) >> 20 & ~0xFFFLL)) {
-                    g.peds.fireHit(g, *ped, info.damage, g.player.pos);   // type 3, effect 0x13
-                    g.pedCrime(*ped, 3);
+                    DamageInfo shock = DamageInfo::from(DamageInfo::LocalPlayer, 0, (uint32_t)info.damage, 3);
+                    shock.effect = shock.fatalEffect = 6;   // type 3, weapon 0x13
+                    shock.weaponType = 19;
+                    DamageTarget target;
+                    target.ped = ped;
+                    Damage(g, target, shock);
                     t.shockFrames = shockLength(g);
                     if ((t.flags & 0x78) < 0x38) t.flags = (uint8_t)(((t.flags + 8) & 0x78) | (t.flags & 0x87));
                     if ((t.flags & 0x78) == 0x30) Fires_SetPedOnFire(g, ped->uid);   // the sixth shock
                     t.flags |= 0x80;
+                    TheSound().addPedComment(g, ped->uid, 9, 0x46, 0x258);   // the shock scream (cTazer::Update)
                     keep = true;
                 } else {   // let go: a zero-damage type-3 hit releases him
-                    g.peds.fireHit(g, *ped, 0, g.player.pos);
-                    g.pedCrime(*ped, 3);
+                    DamageInfo release = DamageInfo::from(DamageInfo::LocalPlayer, 0, 0, 3);
+                    release.effect = release.fatalEffect = 1;
+                    release.weaponType = 19;
+                    DamageTarget target;
+                    target.ped = ped;
+                    Damage(g, target, release);
                 }
             }
         }

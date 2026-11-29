@@ -222,6 +222,15 @@ const std::vector<Collision::Prop>* Collision::props(int cx, int cy) {
     return C && !C->props.empty() ? &C->props : nullptr;
 }
 
+void Collision::visitLoadedProps(const std::function<void(int,int,int,const Prop&)>& visitor) const {
+    for (const auto& entry : cells_) {
+        if (!entry.second->loaded) continue;
+        const auto& placements = entry.second->props;
+        for (size_t i = 0; i < placements.size(); ++i)
+            visitor(entry.first/100,entry.first%100,(int)i,placements[i]);
+    }
+}
+
 const std::vector<Collision::PickupPlacement>* Collision::pickups(int cx, int cy) {
     const Cell* C = cell(cx, cy);
     return C && !C->pickups.empty() ? &C->pickups : nullptr;
@@ -272,7 +281,7 @@ Collision::Ground Collision::ground(float xf, float yf, float zf) {
         uint32_t row = (uint32_t)(((int64_t)(y - cy * 0x32000 + 0x9C4000) * 0xCCC) >> 24);
         uint32_t idx = std::min(col, 39u) + std::min(row, 39u) * 40;
         int type = C->groundMap[idx >> 2] >> ((col & 3) * 2) & 3;
-        if (type == 2) { gz = (int32_t)0xFFFFD800; g.surface = 2; }        // lake, -2.5
+        if (type == 2) { gz = (int32_t)0xFFFFD800; g.surface = 2; g.lake = true; }        // lake, -2.5
         else if (type == 1 && z > -0x801) { gz = 0; g.surface = 0; }        // land
     }
     // meshes: the first triangle per mesh that the vertical line through (x, y) hits between gz and z

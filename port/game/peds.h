@@ -49,6 +49,7 @@
 // fallback, the roll's facing quadrants, target-blocked/contact detours and combat. Being run over knocks a ped
 // down; central impacts above 25 units/s kill an NPC, while slower damaging hits allow recovery.
 #pragma once
+#include "limbs.h"
 #include "player.h"
 #include "traffic.h"
 #include "weapons.h"
@@ -57,6 +58,7 @@
 #include <vector>
 #include <array>
 #include <functional>
+#include <memory>
 
 class Game;
 class PedSprites;
@@ -67,7 +69,10 @@ public:
     bool init(const std::string& dataDir);   // pedinfo.bin
     bool ok() const { return !records_.empty(); }
     void update(Game& g);                     // once per game frame, after traffic
-    void render(const PedSprites* sprites, const PedLight* light, float alpha = 1.f) const;
+    // cars: the vehicles, for the frame of a ped drawn at a vehicle's door (a mod's 3D characters); camera: the active
+    // camera's position (Player::render)
+    void render(const PedSprites* sprites, const PedLight* light, float alpha = 1.f,
+                const std::vector<Vehicle>* cars = nullptr, const int32_t* camera = nullptr) const;
     void clear() { peds.clear(); }
 
     struct NodeRef {
@@ -90,6 +95,7 @@ public:
         NodeRef cur, prev;           // walking from prev towards cur
         int32_t target[2] = {0, 0};  // cWanderPath's cTarget
         int deadFrames = -1;         // >= 0: knocked down
+        uint16_t deadTimer = 0x258;  // cPed +0x34A, the dead body's frames left (cPed::Reset: 0x258)
         // The process manager's movement-intent flag and sStuckRecord, retained across AI subtasks.
         bool wantsMovement = false;
         struct Stuck {
@@ -142,7 +148,65 @@ public:
             bool firing = false;       // its gun shoots (Weapons_CosmeticShot, at the weapon's fire rate)
             int cooldown = 0;          // frames to the next cosmetic shot
         } puppet;
+        // A mission ped (Ped::Create / WorldImpl::CreatePed) under script orders instead of the wander path: cAITaskHub's
+        // thread 0 holds one running order and one pending order (cAITaskThread::AddPending, replacing: a later order
+        // before the next process drops the pending one), cIdle when there is none.
+        struct Script {
+            bool on = false;
+            bool reactiveAttack = false;   // ambient cPed::HandleReaction(Attack) cKill order
+            uint8_t moveRate = 0;      // cPed +0x35B (Ped::SetWalking: 2)
+            struct Order {
+                enum Kind { None, GoTo, ExitVehicle, Kill } kind = None;
+                uint32_t target = 0;   // cKill's cTarget::Set(entity): the ped to kill
+                uint32_t flags = 0;    // cKill's task flags (iAITask +0xC)
+                int32_t point[3]{};    // cTarget::Set(point)
+                int delayFrames = 0;     // cExitCar +0x38, rolled by its constructor
+                bool closeDoor = false;  // cExitCar +0x4D
+            } cur, pending;
+            // cExitCar as the order's task, or as ClearedVehicle's sub-task of a goto: state 1 counts the delay down,
+            // then the ped gets out (exitOccupant) and the task ends once it is out
+            struct Exit {
+                bool on = false, closeDoor = false, started = false;
+                int delayFrames = 0, seat = -1;
+                uint32_t vehicle = 0;
+            } exit;
+            // cKill as the order's task: +0x38 its state (2 at first, 4 standing and firing, 6 the same while
+            // attached) and whether cStandStillAndFire is its sub-task
+            struct KillTask {
+                int state = 2;
+                bool standing = false;
+            } kill;
+            // Ped::SetDive's cRollOutOfVehicle on the hub's thread 1: pending until the hub's next process, which lets
+            // thread 0's task have that frame and then puts it to sleep; begun on the one after; then rolling. Thread 0
+            // (and its pending order) waits for it.
+            struct Dive {
+                enum State { None, Pending, Begun, Rolling } state = None;
+            } dive;
+            std::shared_ptr<WeaponManager> weapons;   // cPed +0x160: a mission ped's own weapon manager
+            PedFire fire;                             // cPed +0x200 (sWeaponYoke), +0x356, +0x363, +0x364
+            uint8_t rangeOverride = 0;                // cPed +0x367 (Ped::SetWeaponRangeOverride; 0: 40 units)
+        } script;
         int weapon = 0;
+        uint16_t proofs = 0;   // cEntity +0x6E: what cEntity::CanBeHit refuses (Entity::SetProofs)
+        // cDazed (cPed::Daze) on cAITaskHub's thread 2, which goes before the ped's own task (thread 0): pending until the
+        // hub's next process, which gives the running task that frame; processed from the frame after.
+        struct Dazed {
+            enum Sub { None, Animation, Run };
+            struct Task {
+                int16_t heading = 0;      // +0x1C: the run's way, turned by up to 0x2000 each reaction
+                uint16_t timer = 0;       // +0x1E: frames left (the daze's damage)
+                bool started = false;     // +0x20: the first animation (eEffect 9) has been made
+                bool burning = false;     // +0x21: the ped was on fire (cPed::IsOnFire)
+                Sub sub = None;           // +0x10: the sub-task
+                bool subBegun = false;    // it has been processed once
+                int effect = 0;           // Animation: the cAnimation's eEffect, direction and +0x2C (flip)
+                int32_t dir[3]{};
+                bool flip = false;
+                int32_t target[2]{};      // Run: the cTarget
+            } cur, next;
+            bool on = false, pending = false;
+            bool overReaction = false;    // pending over a cAnimation thread 2 was running when it was ordered
+        } dazed;
         uint8_t moneyTier = 0;
         bool dropWeapon = true, dropMoney = true, dropPending = false, deathSeen = false;
         uint32_t socialFriend = 0;
@@ -170,6 +234,7 @@ public:
         } enforcer;
     };
     std::vector<Ped> peds;
+    Limbs limbs;                     // cSegregatedLimb: the arms and legs cPed::CutPedInHalf throws off
     int maxPeds = 0;
     float densityScale = 1.f;        // PC mod API: scales the target population; 1 = the original
 
@@ -184,6 +249,11 @@ public:
         std::array<uint8_t,7> enemies{}, friends{}; // cThreats: masks of native pedinfo record indices
         uint8_t weapons[2] = {0xFF, 0xFF}, chances[2] = {0, 0};   // sPedSubTypeInfo +0x20 / +0x22 (file +0x14 / +0x16)
         bool dropWeapon = true;                                  // +0x29 (file +0x1D)
+        uint8_t burst = 1;         // +0x24 (file +0x18): cPed::SetPedType's burst length (cPed +0x363)
+        uint8_t fireChance = 100;  // +0x2A (file +0x1E): cPed::SetPedType's fire chance (cPed +0x356)
+        // The gang flag: GetInfo's record +0x25 (file +0x19, the byte maleOnly reads). cPed::HandlePreDead counts a gang
+        // kill when it is set, and cPed::SetMale reads the same byte as male only. Init loads it; nothing here changes it.
+        bool gangFlag() const { return maleOnly; }
     };
     const Record* record(int type, int subtype) const;
     // cPed::cPed + SetPedType + SetMale (looks only); betweenTypeAndSex runs where CreateRandomPed's own work ends,
@@ -196,11 +266,33 @@ public:
     // affluence; other affluences keep `current`)
     static uint8_t moneyTier(int affluence, uint8_t current);
     void dropGoodies(Game& g, Ped& p);   // cPed::DropGoodiesWhenDead
+    void spriteFades(Game& g);           // the frame's sprite fade counters, after the frame's camera (Game::updateView)
     // PC multiplayer: puppets (see Ped::Puppet). spawnPuppet returns the ped's uid (0: failed).
     uint32_t spawnPuppet(Game& g, const int32_t pos[3], int16_t heading, int body, int upper, int legs);
     bool removePuppet(Game& g, uint32_t uid);
     Ped* find(uint32_t uid);
     const Ped* find(uint32_t uid) const;
+    // The script's Ped (kena01 and the other missions): WorldImpl::CreatePed(type, player), Ped::SetMale / SetColour,
+    // Ped::WarpIntoVehicle, Ped::SetExitVehicle, Ped::SetGoTo and Ped::SetWalking. uid 0: no ped.
+    uint32_t createMissionPed(Game& g, int type, const int32_t pos[3]);
+    // cRoadBlocks::CreateCop: spawns a type-10 subtype-0 cop at pos facing heading, armed with a pistol (5, -1)
+    uint32_t spawnRoadBlockCop(Game& g, const int32_t pos[3], int16_t heading);
+    void setMale(Ped& p, bool male);                        // cPed::SetMale
+    void setColour(Ped& p, int upper, int legs);            // cPed::SetColour(ePedPal, ePedPal, true)
+    bool warpIntoVehicle(Game& g, Ped& p, Vehicle& car, int seat);   // Ped::WarpIntoVehicle(vehicle, seat, false)
+    bool setExitVehicle(Ped& p, bool delay, bool closeDoor);   // Ped::SetExitVehicle(delay, false, closeDoor)
+    void setGoTo(Ped& p, const int32_t point[3]);           // Ped::SetGoTo(point, 0)
+    void setWalking(Ped& p, bool walking);                  // Ped::SetWalking
+    bool removeMissionPed(Game& g, uint32_t uid);           // the script's Ped let go with the scene
+    bool giveWeapon(Ped& p, int type, int ammo, bool replace);   // Ped::GiveWeapon
+    void setFireChance(Ped& p, unsigned chance);                 // Ped::SetFireChance
+    // Entity::SetProofs's nine flags, in its order: bullets, run over, blasts, fire, +0x6E bit 6, bit 8, melee, taser, bit 15
+    void setProofs(Ped& p, bool a1, bool a2, bool a3, bool a4, bool a5, bool a6, bool a7, bool a8, bool a9);
+    // Ped::SetKill(target, flags): a cKill order. False when the order is not taken.
+    static constexpr uint32_t kPlayerTarget = 0xFFFFFFFFu;   // cKill targeting the local cPlayer
+    bool setKill(Ped& p, uint32_t target, uint32_t flags);
+    // Ped::SetDive(direction, flags, no entity) for a ped in a vehicle: it jumps out and rolls. False when not taken.
+    bool setDive(Ped& p, uint32_t flags);
     enum ReactionKind { None = 0, Flee = 1, Attack = 2, VehicleReaction = 3, FleeOrGetIn = 4, Roll = 5, Idle = 6 };
     // cPed::GetReactionHelper: the first record for the action (or any action, 9) whose Rand32Critical(100) roll is
     // within its chance; then AdjustPedInVehicleReaction (a vehicle reaction makes a driver drive away, a passenger
@@ -210,22 +302,23 @@ public:
     // attacking, getting away or rolling). The flag that turns attacks off (the reactor's +0x64 bit 1) is taken as
     // clear.
     int reactionFor(const Ped& p, int action, bool fromPlayer = true) const;
+    // cThreats::IsSet on the friends mask of a ped's record (cPed::IsFriendOf): is (type, subtype) a friend of the
+    // ped of (ownType, ownSubtype)
+    bool friendsWith(int ownType, int ownSubtype, int type, int subtype) const;
+    // cPed::Daze for a ped: a cDazed of `damage` frames ordered on thread 2 (replace: over a pending order, which is
+    // otherwise kept and the new one refused). True when taken.
+    bool daze(Game& g, Ped& p, uint32_t damage, bool replace);
+    // IsOn<cDazed>(hub, thread 2, true): a cDazed running or pending on thread 2
+    static bool dazed(const Ped& p) { return p.dazed.on || p.dazed.pending; }
     // cPed::HandleReaction on foot: the threat is a point, or follows a vehicle (fromCar != 0)
     void react(Game& g, Ped& p, int action, const int32_t from[3], uint32_t fromCar, bool fromPlayer = true);
     void explosion(Game& g, const struct ExplosionBlast& blast);
-    // cPed::Damage for a bullet (sDamageInfo type 1): FixDamageForArmour (armour 100), the health, death, then
-    // ReactToDamage (cSimpleMover::GetAction: action 0). from: the shooter's position.
-    // Blood: type 1 (bullets) bleeds 15 drops when the armour-fixed damage is at least 5, type 2 (minigun) always.
-    void bulletHit(Game& g, Ped& p, int damage, const int32_t dir[3], int effect, const int32_t from[3], int type = 1,
-                   bool fromPlayer = true);
-    // cPed::Damage for a melee hit (sDamageInfo type 0, or 12 for the chainsaw): the health and death, the hit
+    // cPed::Damage for the chainsaw and the sword (types 12 and 11), which damage.h's Damage does not take yet
+    // (cChainsaw::GetDamageEffect is not ported): the health and death, the hit
     // animation roll (Rand16Critical(2): +0xEB) and ReactToDamage (action 0).
     // Blood: type 0 bleeds four drops unless the weapon's effect is 0x1D, other types one (the chainsaw's
     // type-12 cParticleEmitterBloodSpray is not ported).
     void meleeHit(Game& g, Ped& p, int damage, int type, const int32_t from[3], int effect = 0, bool fromPlayer = true);
-    // cPed::Damage for burning (sDamageInfo type 5, effect 0x1D) and the taser (type 3, effect 0x13): the health and
-    // death, no blood, then ReactToDamage (GetAction: types 3 and 5 are action 0). from: the attacker.
-    void fireHit(Game& g, Ped& p, int damage, const int32_t from[3]);
     // cPopulationManager::GenerateRandomPed (from Game::updatePopulation): roll a type from the zone's profile and
     // create the ped at the next cLocalAreaKnowledge pavement crossing of the 60-unit circle
     void generate(Game& g, const Traffic::ZoneInfo& z);
@@ -257,6 +350,16 @@ private:
     // the dynamic body spheres touch this tick (contacts' swept test, either way round)
     static bool touching(const Player& a, const Player& b);
     bool policeStep(Game& g, Ped& p);   // supported on-foot enforcer/arrest task branches (police.cpp)
+    void scriptOrders(Game& g, Ped& p);   // cAITaskHub::Process for a mission ped: the pending order, the exit from a car
+    void scriptStep(Game& g, Ped& p);     // the order's on-foot half: cGotoTargetOnFootStraightLine, cKill, cIdle
+    static void scriptSleep(Ped& p);      // cAITaskThread::OnSleep for thread 0: thread 2's cDazed takes the hub
+    bool killOver(const Game& g, const Ped& p) const;    // cKill::Process's first tests: the target is gone or dead
+    bool killStep(Game& g, Ped& p);       // cKill::Process on foot and the ped's aim; true: the fire is held
+    // thread 2 with a cDazed: true when it took the frame; begin: the ped's own task has this frame, then the cDazed begins
+    bool dazedThread(Game& g, Ped& p, bool& begin);
+    bool dazedStep(Game& g, Ped& p, bool stop);   // cDazed::Process; true when it is done
+    void chooseDazedReaction(Game& g, Ped& p);    // cDazed::ChoosePedReaction
+    bool dazedRun(Game& g, Ped& p);               // its run: true when the target is reached
     void puppetStep(Game& g, Ped& p);   // a puppet walks to its target, sits in its vehicle, dies and lives again
     bool rejoin(Game& g, Ped& p);
     bool idle(Game& g, Ped& p);
@@ -274,6 +377,8 @@ private:
     void contacts(Game& g); // dynamic sphere contacts, after Act and before Integrate
     bool evade(Game& g, Ped& p);   // true while the ped evades the player's car
     void startRoll(Ped& p, const int32_t dir[2]);   // dir: unit vector (Q12)
+    void pedAvoidance(Game& g, const Ped& p, int32_t target[3]);   // the on-foot goto's way round an obstacle
+    bool handleCarJump(Game& g, Ped& p, int32_t dir[2]);   // cRollOutOfVehicle::HandleCarJump
     bool roll(Game& g, Ped& p);                     // true while rolling
     void fleeStep(Game& g, Ped& p);
     // the node at p.cur (resolving a bridge into the neighbouring sector) and the nodes linked to it

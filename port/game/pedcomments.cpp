@@ -29,9 +29,21 @@ void Sound::bulletHitPed(Game& game,uint32_t uid) {
     commentAt(game,uid,0x19,0x50,0x384,(uint32_t)(OS_TimeAccurate()*1000.0));
 }
 
+void Sound::addPedComment(Game& game,uint32_t uid,int type,int volume,int radius) {
+    // cAudioManager::AddPedComment with its bool set: the sound system being up (+0x2D90, as in bulletHitPed) and
+    // comments on (+0x30C5) are checked in commentAt.
+    // Not ported: its skip of the ped whose 16-bit id (cPed +0x72) is 0x38 (CMP W2,#0x38): the port's ped uids are
+    // not the original's ids, so no port ped is that one.
+    // Not ported: cPedComment::GetComment's sample choice by gender, cop flag (GetInfo), ethnicity (GetEthnicType):
+    // commentAt takes the range of the ped's body set instead.
+    // Not ported: the bool-clear form of cPedComment::Add (a speaker that is not a ped); no caller in the port passes it.
+    commentAt(game,uid,type,volume,radius,(uint32_t)(OS_TimeAccurate()*1000.0));
+}
+
 bool Sound::commentAt(Game& game,uint32_t uid,int type,int volume,int radius,uint32_t now) {
     // cPedComment::Add (0x6b40b8) and GetComment (0x6b45a8) for a ped. Types 3 and 0x15 (remapped by ethnicity and
     // refused by cops and some peds) and 0x16 (only near the player) are not handled here.
+    if(!pedCommentsActive)return false;   // cAudioManager::AddPedComment: +0x30C5
     if(!ok() || !commentTables_.loaded || type<0 || type>=26 || type==3 || type==0x15 || type==0x16)return false;
     const Pedestrians::Ped* speaker=nullptr;
     for(const auto& ped:game.peds.peds)if(ped.uid==uid){speaker=&ped;break;}

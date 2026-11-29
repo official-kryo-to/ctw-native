@@ -489,6 +489,7 @@ void Sound::objectTick(uint32_t id, const int32_t pos[3]) {
 
 void Sound::scriptSfx(const int32_t pos[3], int sample, int volume, int radius) {   // the eight-slot pool
     if (!ok()) return;
+    if ((sample == 0x313 || sample == 0x14D) && !splashActive) return;   // CheckScriptTurnedOffThisSfx
     for (Entity& e : script_) {
         if (e.s[0].event != 0x9C) continue;
         std::copy(pos, pos + 3, e.pos);
@@ -499,6 +500,7 @@ void Sound::scriptSfx(const int32_t pos[3], int sample, int volume, int radius) 
 
 int Sound::loopingScriptSfx(const int32_t pos[3], int sample, int volume, int radius) {
     if (!ok()) return -1;
+    if ((sample == 0x313 || sample == 0x14D) && !splashActive) return -1;   // CheckScriptTurnedOffThisSfx
     for (int i = 0; i < 8; ++i) {
         Entity& e = script_[i];
         if (e.s[0].event != 0x9C) continue;
@@ -529,6 +531,17 @@ void Sound::pedEvent(uint32_t uid, const int32_t pos[3], int event, int volume, 
     Entity& entity = people_[uid];
     std::copy_n(pos, 3, entity.pos);
     addEvent(entity, event, volume, radius, -1);
+}
+
+void Sound::propWeaponCollision(bool player, uint32_t uid, const int32_t pos[3], int smashEffect) {
+    // gPropSfx has 57 entries (the port's table); AddPropWeaponCollision indexes it by the effect unchecked
+    if (!ok() || smashEffect < 0 || smashEffect >= 57) return;
+    const auto& sfx = tables_.propSfx[smashEffect];
+    if (player) { addEvent(ped_, 0x5D, sfx.volume, 0x12C, sfx.sample); return; }
+    if (!uid) return;
+    Entity& entity = people_[uid];
+    std::copy_n(pos, 3, entity.pos);
+    addEvent(entity, 0x5D, sfx.volume, 0x12C, sfx.sample);
 }
 
 void Sound::pedThrownBack(const int32_t pos[3]) {
@@ -604,8 +617,56 @@ void Sound::fightGrunt(uint32_t uid, const int32_t pos[3], bool male, bool force
     addEvent(e, 0x71, volume, 0x190, sample);
 }
 
+void Sound::addGibSound(uint32_t uid, const int32_t pos[3]) {   // cAudioManager::AddGibSound
+    if (gibDelay >= 0) { gibDelay = (int8_t)(gibDelay - 1); return; }
+    gibDelay = (int8_t)(Rand32NonCritical(4) + 3);
+    const int sample = TheChainsawTables().gibSamples[Rand32NonCritical(4)];
+    if (!ok()) return;
+    Entity& e = people_[uid];
+    for (int k = 0; k < 3; ++k) e.pos[k] = pos[k];
+    e.seen = true;
+    addEvent(e, 0x7D, 0x7F, 0x12C, sample);
+}
+
+void Sound::takenDown(const Vehicle& v) {   // cVehicle::SetTakenDown
+    if (ok()) addEvent(ents_[v.uid], 0x18, 0x7F, 0xBB8, -1);
+}
+
+void Sound::roofSpark(const Vehicle& v) {   // cAudioManager::AddRoofSparkSfx
+    if (roofSparkFrames_ > 0) return;
+    const int ev = Rand32NonCritical(0x64) > 0x32 ? 0x95 : 0x94;
+    roofSparkFrames_ = (int8_t)(Rand32NonCritical(0x14) + 6);
+    if (!ok()) return;
+    Entity& e = ents_[v.uid];
+    for (int k = 0; k < 3; ++k) e.pos[k] = v.pos[k];
+    addEvent(e, ev, 0x28, 0x12C, -1);
+}
+
+void Sound::burstTyre(const Vehicle& v) {   // cWheeledVehicle::BurstTyre
+    if (!ok()) return;
+    Entity& e = ents_[v.uid];
+    for (int k = 0; k < 3; ++k) e.pos[k] = v.pos[k];
+    addEvent(e, 0x5B, 0x7F, 0xC8, -1);
+}
+
+void Sound::respray(const Vehicle& v) {   // cVehicle::Respray
+    if (!ok()) return;
+    Entity& e = ents_[v.uid];
+    for (int k = 0; k < 3; ++k) e.pos[k] = v.pos[k];
+    addEvent(e, 0x66, 0x7F, 0x7D0, -1);
+}
+
 void Sound::startBurnout(const Vehicle& v) {   // cAudioManager::StartBurnout
     if (ok()) addEvent(ents_[v.uid], 0x93, 0x50, 0x12C, -1);
+}
+
+// cAudioManager::GetHornSfx: gGears[cSoundEvents::GetCarType(id)] (info +0x8C) +2
+void Sound::alarmHorn(Game& g, const Vehicle& v, int event) {
+    if (!ok() || v.infoId < 0 || v.infoId >= (int)g.vehicleInfos.size()) return;
+    const GearSound& gs = tables_.gears[std::min<int>(g.vehicleInfos[v.infoId].raw[0x8C], 19)];
+    Entity& e = ents_[v.uid];
+    for (int k = 0; k < 3; ++k) e.pos[k] = v.pos[k];
+    addEvent(e, event, 0x7F, 0x12C, gs.horn2);
 }
 
 void Sound::processHorns(Game& g) {   // cHorn::Process
@@ -643,6 +704,7 @@ void Sound::update(Game& g) {
     ++ticks_;
     if (bulletHitFrames_) --bulletHitFrames_;   // the per-frame countdowns of cAudioManager::DoProcess
     if (thrownBackFrames_) --thrownBackFrames_;
+    if (roofSparkFrames_ > 0) --roofSparkFrames_;
     for(auto it=water_.begin();it!=water_.end();) {
         if(!it->second.seen) { stopSlots(it->second); it=water_.erase(it); continue; }
         processEntity(g,it->second,false);

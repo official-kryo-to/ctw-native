@@ -21,6 +21,7 @@ struct GameTestAccess {
     static void process(Game& g) { g.processVehicleDeaths(); }
     static size_t count(const Game& g) { return g.explosions_.size(); }
     static void blast(Game& g, int type = 4) { g.explosions_.push_back({{origin[0],origin[1],origin[2]},3,type}); }
+    static void flash(Game& g) { g.explosions_.push_back({{origin[0],origin[1],origin[2]},1,5}); }   // AddExplosion type 5
     static bool waiting(const Game& g, size_t index, int delay) {
         return index < g.explosions_.size() && !g.explosions_[index].fired && g.explosions_[index].delay == delay;
     }
@@ -121,7 +122,7 @@ static void arithmetic() {
     int32_t point[3]; std::copy(origin,origin+3,point); int damage = -1;
     check(vehicle.pedHit(point,false,damage) && damage == 80, "ped damage uses the whole of the main damage");
     check(vehicle.pedHit(point,true,damage) && damage == 40, "players take half the ped damage for vehicle blasts");
-    check(prop.pedHit(point,true,damage) && damage == 20, "kind-7 generic prop blasts halve player damage again");
+    check(prop.pedHit(point,true,damage) && damage == 40, "AffectEntities halves the player's damage once (cPlayer::Damage halves type 7 again)");
     point[0] += 8*4096;
     check(vehicle.pedHit(point,true,damage) && damage == 0, "players receive fringe knockdowns beyond the damage radius");
     point[0] = origin[0]+9*4096;
@@ -152,7 +153,8 @@ static void pedestrians() {
     check(!attached.explosionHit(100,direction) && attached.health == 127 && !attached.reacting(),
           "attached bodies cannot receive on-foot blast damage");
     Game g; move(g.player,100); g.peds.peds.resize(4);
-    for (auto& ped:g.peds.peds) move(ped.body,0);
+    uint32_t pedUid = 1;
+    for (auto& ped:g.peds.peds) { move(ped.body,0); ped.uid = pedUid++; }   // (a hit finds its ped by uid)
     g.peds.peds[1].vehicle=77; g.peds.peds[1].body.hidden=true;
     g.peds.peds[2].body.explosionHit(1,direction); g.peds.peds[2].deadFrames=0;
     g.peds.peds[3].body.health=5;
@@ -194,9 +196,10 @@ static void queues() {
     GameTestAccess::process(g); GameTestAccess::process(g);
     check(g.player.health == 127 && !g.player.reacting(), "delayed blasts do not damage during their first two Process calls");
     GameTestAccess::process(g);
-    check(g.player.health == 87 && g.player.reacting(), "the blast applies its damage on the third Process call");
+    check(g.player.health == 97 && g.player.reacting(),
+          "the blast applies its damage on the third Process call (40, at gPlayerDamagePercent 75: 30)");
     for (int i=0;i<10;++i) GameTestAccess::process(g);
-    check(g.player.health == 87 && GameTestAccess::count(g) == 1, "the retained final state never reapplies damage");
+    check(g.player.health == 97 && GameTestAccess::count(g) == 1, "the retained final state never reapplies damage");
     GameTestAccess::process(g); check(!GameTestAccess::count(g), "final state expires on its eleventh retained Process call");
     Game fatal; move(fatal.player,0); fatal.player.health=5; GameTestAccess::blast(fatal);
     fatal.camera.position(eye);
@@ -217,12 +220,12 @@ static void queues() {
     GameTestAccess::blast(props);
     for (int i=0;i<3;++i) GameTestAccess::process(props);
     check(props.propDynamics.looseCount() == 32 && PropDynamicsTestAccess::moving(props) &&
-          GameTestAccess::count(props) == 33 && GameTestAccess::waiting(props,32,3),
-          "blast forces smash explosive props and queue growth preserves all deferred newborn explosions");
+          GameTestAccess::count(props) == 20 && GameTestAccess::waiting(props,19,3),
+          "blast forces smash explosive props and queue growth preserves deferred newborn explosions up to the 20-slot Explosion pool");
     for (int i=0;i<2;++i) GameTestAccess::process(props);
-    check(GameTestAccess::waiting(props,32,1), "new prop blasts receive their own full three-call delay");
+    check(GameTestAccess::waiting(props,19,1), "new prop blasts receive their own full three-call delay");
     GameTestAccess::process(props);
-    check(GameTestAccess::count(props) == 33 && props.propDynamics.looseCount() == 32,
+    check(GameTestAccess::count(props) == 20 && props.propDynamics.looseCount() == 32,
           "secondary prop blasts do not repeatedly smash or duplicate their broken owners");
 }
 
@@ -263,8 +266,12 @@ static void propHealth() {
     PropDynamicsTestAccess::damage(gates,0,6);
     check(PropDynamicsTestAccess::health(gates)==40,"zero blast damage does not destroy a living prop");
     PropDynamicsTestAccess::damage(gates,0,4);
-    check(PropDynamicsTestAccess::health(gates)==0 && GameTestAccess::count(gates)==1,
-          "kind-4 damage consumes all remaining health even with zero raw amount");
+    // cDynamicProp::Damage: for type 4 the amount is 0 (CSEL on type 4) and the health byte is stored minus 0
+    check(PropDynamicsTestAccess::health(gates)==40 && GameTestAccess::count(gates)==0,
+          "kind-4 damage takes no health and smashes nothing");
+    PropDynamicsTestAccess::damage(gates,100,4);
+    check(PropDynamicsTestAccess::health(gates)==40 && GameTestAccess::count(gates)==0,
+          "kind-4 damage takes no health whatever its amount");
 
     Game rejected; PropTestAccess::anchored(rejected,30,17); CollisionTestAccess::props(rejected,1);
     PropDynamicsTestAccess::damage(rejected,30,6); PropDynamicsTestAccess::damage(rejected,30,6);
@@ -279,6 +286,209 @@ static void propHealth() {
     Game impact; move(impact.player,0); PropTestAccess::explosive(impact); CollisionTestAccess::props(impact,1);
     impact.propDynamics.explosion(impact,ExplosionBlast(origin,4,4096,80));
     check(GameTestAccess::count(impact)==1,"force and health during the same blast cannot smash an explosive prop twice");
+}
+
+// cExplosionFlashBang's first Process: DazeEntities(30, 900, 250), and cPlayer::Daze's white fade for the player
+static void flashBang() {
+    auto run = [](Game& g, const int32_t offset[3]) {
+        for (int k = 0; k < 3; ++k) g.player.pos[k] = origin[k] + offset[k];
+        GameTestAccess::flash(g);
+        GameTestAccess::process(g);
+    };
+    const int32_t edge[3] = {30 * 4096, 0, 0};
+    Game g; run(g, edge);
+    check(g.screenFade.renderColour() == 0xFFFFFFFFu && g.screenFade.fading(),
+          "a flash bang 30 units away fades the screen in from full white");
+    g.screenFade.tick();
+    check(g.screenFade.level() == 0x10000 - 0x10000 / 127, "the daze (at least 140 at the reach) fades over 127 frames");
+    const int32_t beyond[3] = {30 * 4096 + 1, 0, 0}, above[3] = {0, 0, 31 * 4096}, under[3] = {3 * 4096, 4 * 4096, 0};
+    Game far; run(far, beyond);
+    check(far.screenFade.renderColour() == 0 && !far.screenFade.fading(), "beyond the squared reach of 900 nothing is dazed");
+    Game high; run(high, above);
+    check(!high.screenFade.fading(), "the reach includes the height");
+    Game dead; dead.player.dead = true; run(dead, under);
+    check(!dead.screenFade.fading(), "the dead are not dazed (+0x77 bit 2)");
+    Game grenade; for (int k = 0; k < 3; ++k) grenade.player.pos[k] = origin[k];
+    GameTestAccess::blast(grenade, 4);
+    for (int i = 0; i < 3; ++i) GameTestAccess::process(grenade);
+    check(!grenade.screenFade.fading(), "other explosions do not daze");
+}
+
+// cAnimation states 27 to 30 (cDazed's animations) on a body without sprite data, where each one-shot ends at once
+static void dazeAnimations() {
+    const int32_t ahead[3] = {0, 4096, 0}, behind[3] = {0, -4096, 0};
+    Player stagger;   // effect 11: state 30 (0x38 / 0x39) ends at once and becomes 27 in the same frame
+    stagger.createAnimation(11, ahead, 1);
+    check(PlayerTestAccess::reaction(stagger) == 30 && stagger.vel[1] == 0, "the cAnimation is set up when it first runs");
+    stagger.actReaction(nullptr);
+    // physical effect 0: 1 unit/s along +0x1E; state 27's push 4096 x 5 x 128 >> 16 = 40; pose 4's half height 0x4CC
+    // is above 0x3FF: quadratic drag, 17 x (4136^2 >> 12) >> 9 = 138, x 40 >> 12 = 1, raised to 0x28
+    check(PlayerTestAccess::reaction(stagger) == 27 && stagger.vel[0] == 0 && stagger.vel[1] == 4095 &&
+          stagger.fwd[1] == 4096, "state 30 becomes 27: one unit a second along the heading, quadratic drag");
+    stagger.actReaction(nullptr);
+    check(PlayerTestAccess::reaction(stagger) == 27, "state 27 begins again while the ped lives");
+    stagger.dead = true;
+    stagger.actReaction(nullptr);
+    check(PlayerTestAccess::reaction(stagger) == 2, "a dead ped's state 27 becomes the fall (2)");
+
+    Player far;   // the same 100 units from the camera: pose 4's height halves, 0x266 <= 0x3FF: flat drag of 0xAA0
+    far.createAnimation(11, ahead, 1);
+    const int32_t camera[3] = {far.pos[0] + 100 * 4096, far.pos[1], far.pos[2]};
+    far.actReaction(nullptr, false, false, camera);
+    check(far.vel[1] == 4136 - 0xAA0, "beyond 60 units of the camera state 27 uses the flat drag");
+
+    Player back;   // effect 9: state 29 along -fwd, turn mode 2 (+0x1E + 0x7FFF), push 4096 x 0xCC0 >> 16 = 204
+    back.createAnimation(9, behind, 1);
+    back.actReaction(nullptr);
+    check(!back.reacting() && back.vel[0] >= -1 && back.vel[0] <= 0 && back.vel[1] < -3800 && back.vel[1] > -3900 && back.fwd[1] >= 4095,
+          "state 29 staggers backwards, keeps facing ahead and ends with its one-shot");
+    Player once;
+    once.createAnimation(10, ahead, 1);
+    once.actReaction(nullptr);
+    check(!once.reacting(), "state 28 ends for a living ped");
+}
+
+// cDazed: a flash bang dazes the peds near it (cPed::Daze, type 4), a burning ped dazes itself (type 5)
+static Pedestrians::Ped& dazePed(Game& g, uint32_t uid, int32_t dx) {
+    g.peds.peds.emplace_back();
+    Pedestrians::Ped& p = g.peds.peds.back();
+    p.uid = uid;
+    p.body.playerControlled = false;
+    p.body.pos[0] = origin[0] + dx; p.body.pos[1] = origin[1]; p.body.pos[2] = origin[2];
+    return p;
+}
+
+static void dazedPeds() {
+    Game g;
+    move(g.player, 0);
+    dazePed(g, 71, 3 * 4096);
+    GameTestAccess::flash(g);
+    GameTestAccess::process(g);
+    Pedestrians::Ped* p = g.peds.find(71);
+    check(p && p->dazed.pending && !p->dazed.on && p->dazed.next.timer > 240 && p->dazed.next.timer <= 250,
+          "a flash bang three units away orders a cDazed of its daze damage on thread 2");
+    const uint16_t timer = p->dazed.next.timer;
+    check(!g.peds.daze(g, *p, 50, false) && p->dazed.next.timer == timer, "a second type-4 daze does not replace the pending one");
+    const int32_t startY = p->body.pos[1];
+    g.peds.update(g);
+    p = g.peds.find(71);
+    check(p && p->dazed.on && !p->dazed.pending && p->dazed.cur.timer == timer, "the ped's own task has the next frame");
+    g.peds.update(g);
+    p = g.peds.find(71);
+    check(p && p->dazed.cur.sub == Pedestrians::Ped::Dazed::Animation && p->dazed.cur.effect == 9 && !p->body.reacting() &&
+          p->dazed.cur.timer == timer - 1, "the first process makes the eEffect-9 cAnimation, run from the next frame");
+    g.peds.update(g);
+    p = g.peds.find(71);
+    check(p && p->body.pos[1] < startY, "the dazed ped staggers backwards (state 29)");
+    // the switch frame, then one process a frame: the timer runs out on process `timer`, and the cDazed is done then
+    // or, when a sub-task was running, on the next
+    int updates = 3;
+    while (updates < timer + 4) {
+        g.peds.update(g);
+        ++updates;
+        p = g.peds.find(71);
+        if (!p || !Pedestrians::dazed(*p)) break;
+        check(p->dazed.cur.sub != Pedestrians::Ped::Dazed::Run, "a ped not on fire never runs");
+    }
+    check(p && (updates == timer + 1 || updates == timer + 2) && !Pedestrians::dazed(*p) && !p->body.reacting(),
+          "the daze lasts its timer, then the ped's own task comes back");
+
+    // (the reactions are Rand16Critical's: from seed 1 the burning ped's ChoosePedReaction runs)
+    bool ran = false, moving = false;
+    {
+        RandInit(1);
+        Game fire;
+        move(fire.player, 0);
+        dazePed(fire, 72, 3 * 4096);
+        Pedestrians::Ped& painted = dazePed(fire, 73, -3 * 4096);
+        painted.body.palUpper = 7;
+        Fires_SetPedOnFire(fire, 72);
+        Fires_SetPedOnFire(fire, 73);
+        fire.frame = 0;
+        fire.fires.process(fire);
+        Pedestrians::Ped* burning = fire.peds.find(72);
+        check(burning && burning->dazed.pending && burning->dazed.next.timer == 100 && burning->dazed.next.burning,
+              "a burning ped's fire point dazes it for 100 frames");
+        check(!Pedestrians::dazed(*fire.peds.find(73)), "not a ped in the burnt palettes (+0x2AA 6 or 7)");
+        fire.peds.update(fire);
+        fire.frame = 2;
+        fire.fires.process(fire);
+        burning = fire.peds.find(72);
+        check(burning && burning->dazed.on && !burning->dazed.pending && burning->dazed.cur.timer == 100,
+              "a dazed ped's fire does not daze it again");
+        for (int i = 0; i < 99 && !ran; ++i) {
+            fire.peds.update(fire);
+            burning = fire.peds.find(72);
+            ran = burning && burning->dazed.cur.sub == Pedestrians::Ped::Dazed::Run && burning->dazed.cur.subBegun;
+        }
+        moving = ran && burning->wantsMovement;
+    }
+    check(ran && moving, "a burning ped runs about (2 to 5 of Rand16Critical(6))");
+}
+
+// A mission ped's daze: thread 2's cDazed puts its goto to sleep (back to pending) and the goto begins again after it
+static void dazedMissionPed() {
+    using Order = Pedestrians::Ped::Script::Order;
+    const int32_t at[3] = {origin[0] + 3 * 4096, origin[1], origin[2]};
+    const int32_t goal[3] = {origin[0] + 23 * 4096, origin[1], 0};
+    RandInit(3);
+    Game g;
+    move(g.player, 0);
+    const uint32_t uid = g.peds.createMissionPed(g, 1, at);
+    // (no weapon manager: with this file's synthetic weapon tables a ped's weapon frame keeps it from walking)
+    g.peds.find(uid)->script.weapons.reset();
+    g.peds.setGoTo(*g.peds.find(uid), goal);
+    g.peds.update(g);
+    Pedestrians::Ped* p = g.peds.find(uid);
+    check(p && p->script.cur.kind == Order::GoTo, "the mission ped's goto begins");
+    GameTestAccess::flash(g);
+    GameTestAccess::process(g);
+    p = g.peds.find(uid);
+    check(p && p->dazed.pending && p->dazed.next.timer > 240 && p->dazed.next.timer <= 250, "a flash bang dazes a mission ped");
+    const uint16_t timer = p ? p->dazed.next.timer : 0;
+    g.peds.update(g);
+    p = g.peds.find(uid);
+    check(p && p->dazed.on && p->script.cur.kind == Order::None && p->script.pending.kind == Order::GoTo &&
+          p->script.pending.point[0] == goal[0], "the goto has its frame, then sleeps: it is the pending order again");
+    int updates = 1;
+    while (p && updates < timer + 4) {
+        g.peds.update(g);
+        ++updates;
+        p = g.peds.find(uid);
+        if (!p || !Pedestrians::dazed(*p)) break;
+        check(p->script.cur.kind == Order::None && p->script.pending.kind == Order::GoTo,
+              "while the cDazed has the hub the pending goto waits");
+    }
+    check(p && !Pedestrians::dazed(*p) && p->script.cur.kind == Order::None && p->script.pending.kind == Order::GoTo,
+          "the daze ends with the goto still pending");
+    const int32_t x = p ? p->body.pos[0] : 0;
+    g.peds.update(g);
+    p = g.peds.find(uid);
+    check(p && p->script.cur.kind == Order::GoTo && p->script.pending.kind == Order::None,
+          "the frame after, the slept goto begins again");
+    for (int i = 0; i < 30; ++i) g.peds.update(g);
+    p = g.peds.find(uid);
+    check(p && p->body.pos[0] > x + 4096, "and the ped walks on to its point");
+
+    // an order given during the daze replaces the slept one
+    RandInit(3);
+    Game h;
+    move(h.player, 0);
+    const uint32_t other = h.peds.createMissionPed(h, 1, at);
+    h.peds.find(other)->script.weapons.reset();
+    h.peds.setGoTo(*h.peds.find(other), goal);
+    h.peds.update(h);
+    GameTestAccess::flash(h);
+    GameTestAccess::process(h);
+    h.peds.update(h);
+    h.peds.update(h);
+    const int32_t back[3] = {origin[0] - 17 * 4096, origin[1], 0};
+    h.peds.setGoTo(*h.peds.find(other), back);
+    for (int i = 0; i < 260 && Pedestrians::dazed(*h.peds.find(other)); ++i) h.peds.update(h);
+    h.peds.update(h);
+    p = h.peds.find(other);
+    check(p && p->script.cur.kind == Order::GoTo && p->script.cur.point[0] == back[0],
+          "a goto the script gives during the daze replaces the slept one");
 }
 
 static void duplicateSuppression() {
@@ -340,7 +550,8 @@ static void flashBangAndWaterExplosion() {
     // cExplosionFlashBang::Process -> cBaseExplosion::DazeEntities(30, 900, 250) -> cPlayer::Daze
     Game flash; move(flash.player, 0);
     GameTestAccess::affectType(flash, 5);
-    check(flash.screenFade.level() == 0x10000 && flash.screenFade.fading() && flash.screenFade.white &&
+    check(flash.screenFade.level() == 0x10000 && flash.screenFade.fading() &&
+          (flash.screenFade.renderColour() & 0xFFFFFF00u) == 0xFFFFFF00u &&   // white fade (mode 0xBF), not the camera's black
           flash.player.health == 127 && !flash.player.reacting(),
           "flashbang daze starts a white screen fade-in from full level without dealing health damage or knockdown");
     flash.screenFade.tick();
@@ -391,7 +602,7 @@ int main() {
         f.write((const char*)table.defaultAmmo,sizeof table.defaultAmmo); f.write((const char*)table.traceLife,sizeof table.traceLife);
     }
     check(Weapons_Init(dir.string()),"synthetic blast weapon table loads");
-    RandInit(0); arithmetic(); pedestrians(); vehicles(); queues(); propHealth(); duplicateSuppression();
+    RandInit(0); arithmetic(); pedestrians(); vehicles(); queues(); propHealth(); flashBang(); dazeAnimations(); dazedPeds(); dazedMissionPed(); duplicateSuppression();
     flashBangAndWaterExplosion();
     fs::remove_all(dir);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;

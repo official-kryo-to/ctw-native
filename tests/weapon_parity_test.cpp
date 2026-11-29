@@ -4,6 +4,7 @@
 // Sword contact timing and geometry on synthetic data; no original weapon tables are embedded here.
 #define SDL_MAIN_HANDLED
 #include "game.h"
+#include "os/os.h"
 #include "sound.h"
 #include <SDL.h>
 #include <algorithm>
@@ -12,6 +13,18 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include "damage.h"
+
+// a bullet (sDamageInfo type `type`) from the player or from nobody, through the damage dispatch
+static void shoot(Game& g, Pedestrians::Ped& p, int damage, int type, bool fromPlayer) {
+    DamageInfo hit = DamageInfo::from(fromPlayer ? DamageInfo::LocalPlayer : DamageInfo::NoSource, 0, (uint32_t)damage, type);
+    hit.dir[1] = 4096;
+    hit.fatalEffect = 2;
+    hit.weaponType = 0x1D;
+    DamageTarget target;
+    target.ped = &p;
+    Damage(g, target, hit);
+}
 
 static int failures;
 static void check(bool ok, const char* why) {
@@ -65,6 +78,18 @@ struct SoundTestAccess {
         }
         sound.stopSlots(sound.ped_);return count;
     }
+    static void armScream() {   // synthetic speech for comment type 9 (the shock scream), no game data
+        while ((uint32_t)(OS_TimeAccurate() * 1000.0) == 0) SDL_Delay(1);
+        Sound& sound=TheSound();PedCommentTables& t=sound.commentTables_;
+        t.loaded=true;t.samples[0][9]={40,4};t.samples[1][9]={40,4};
+        t.timing[9].ownGap=t.timing[9].repeatGap=t.timing[9].randomGap=t.timing[9].peerGap=0;t.timing[9].nextAllowed=0;
+        std::fill_n(t.recentSmall,2,-1);std::fill_n(t.recentLarge,4,-1);
+        sound.commentHistory_.clear();sound.comments_[0].active=sound.comments_[1].active=false;
+    }
+    static int lastComment(uint32_t uid) {   // the comment type last queued for a ped, -1 if none
+        Sound& sound=TheSound();auto it=sound.commentHistory_.find(uid);
+        return it==sound.commentHistory_.end()?-1:it->second.type;
+    }
 };
 
 static void scene(Game& g) {
@@ -108,7 +133,8 @@ int main() {
     table.info[0].range = 4 * 4096;
     table.info[3].range = 4 * 4096;
     table.info[3].fireDelay = 24;
-    for (int type : {1, 2, 4}) {   // nightstick, bat and chainsaw: melee, sharing the sword's slot, never firing bullets
+    for (int type : {1, 2, 4}) {   // nightstick, bat and chainsaw: melee, sharing the sword's slot, never firing bullets.
+        // Chainsaw (4): fireDelay and effect stay 0 (ready again on the next frame, effect 0), the defaults here.
         table.info[type].maxAmmo = -1; table.info[type].slot = 1; table.info[type].range = 4 * 4096;
     }
     table.info[1].damage = 12; table.info[2].damage = 15; table.info[4].damage = 20;
@@ -264,7 +290,8 @@ int main() {
             for (int i = 0; i < 8; ++i) Weapons_PlayerFrame(g, false, 0);
         } else {
             const int32_t dir[3] = {0, 4096, 0}, from[3] = {0, 0, 0};
-            g.peds.bulletHit(g, g.peds.peds[0], damage, dir, 0, from, type == 15 ? 2 : type == 3 ? 0 : 1);
+            (void)dir; (void)from;
+            shoot(g, g.peds.peds[0], damage, type == 15 ? 2 : type == 3 ? 0 : 1, true);
         }
         return ParticlesTestAccess::active(*g.blood);
     };
@@ -372,6 +399,7 @@ int main() {
         check(frames <= 4, "the dart crosses 6 units in a few frames (2.5 a frame)");
         check(g.peds.peds[0].body.health == 125, "the dart's hit is a jolt of the weapon's damage");
         const int charge = taser.tazer.charge;
+        SoundTestAccess::armScream();
         int shocks = 0;
         for (int i = 0; i < 300 && !Fires_PedOnFire(g, g.peds.peds[0].uid) && !g.peds.peds[0].body.dead; ++i) {
             const int before = g.peds.peds[0].body.health;
@@ -381,6 +409,7 @@ int main() {
             if (g.peds.peds[0].body.health < before) ++shocks;
         }
         check(Fires_PedOnFire(g, g.peds.peds[0].uid) && shocks == 6, "the sixth shock sets the ped on fire");
+        check(SoundTestAccess::lastComment(g.peds.peds[0].uid) == 9, "a shock makes the ped scream (comment type 9)");
         check(taser.tazer.charge < charge, "shocking drains the charge");
         check(taser.tazer.wireReady && taser.tazer.arcCount >= 10 && taser.tazer.arcCount < 30,
               "a shock draws the wire and a 10..29-point arc");
@@ -463,5 +492,39 @@ int main() {
     g.cars.clear(); g.peds.clear();
     fs::remove_all(dir);
     SDL_Quit();
+    {   // cChainsaw: held on a ped it pins him at 10 health (no damage while held) and throws his blood; letting go
+        // makes the 0x12C cut. At 60 counts (two each hit) the first GetDamageEffect lets go with effect 1, which knocks
+        // the ped down, while the second takes hold again: he lies held at 10 health and the swings pass him over.
+        scene(g);
+        g.playerWeapons.clearAll();
+        check(g.playerWeapons.give(4, 0, true), "a chainsaw can be equipped");
+        ped(g, 0, 3);
+        Weapons_PlayerFrame(g, true, 0);
+        const Weapon& saw = *g.playerWeapons.current();
+        Pedestrians::Ped* v = &g.peds.peds[0];
+        check(saw.type == 4 && v->body.sawn && v->body.health == 10 && !v->body.dead && saw.sawCount == 2,
+              "the first cut holds the ped at 10 health, counting twice");
+        check(v->body.bloodSpray != nullptr, "and starts his blood spray");
+        bool pinned = true;
+        for (int i = 0; i < 5; ++i) {
+            Weapons_PlayerFrame(g, true, 0);
+            pinned = pinned && v->body.health == 10 && v->body.sawn && !v->body.dead;
+        }
+        check(pinned && saw.sawCount == 12, "held, the ped stays at 10 health, two counts a frame");
+        Weapons_PlayerFrame(g, false, 0);   // let go: the release's HitStuff
+        check(v->body.dead && !v->body.sawn && saw.sawCount == 0, "letting go makes the 0x12C cut that kills him");
+
+        scene(g);
+        g.playerWeapons.clearAll();
+        g.playerWeapons.give(4, 0, true);
+        ped(g, 0, 3);
+        v = &g.peds.peds[0];
+        int frames = 0;
+        for (; frames < 40 && saw.sawCount != 1; ++frames) Weapons_PlayerFrame(g, true, 0);
+        check(frames == 31 && v->body.sawn && v->body.health == 10 && !v->body.dead,
+              "at 60 counts the hold lets go (effect 1: knocked down) and takes hold again");
+        for (int i = 0; i < 5; ++i) Weapons_PlayerFrame(g, true, 0);
+        check(saw.sawCount == 1 && v->body.health == 10, "the ped on the ground is passed over");
+    }
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

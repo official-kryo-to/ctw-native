@@ -4,6 +4,7 @@
 #include "traffic.h"
 #include "fixedmath.h"
 #include "game.h"
+#include "gototask.h"
 #include "os/gamefs.h"
 #include "lookups.h"
 #include "sound.h"
@@ -26,6 +27,7 @@ bool Traffic::init(const std::string& dataDir) {
     linkCursor_ = 0;
     spawnFallback_ = 0;
     avoidance_.reset();
+    ResetRejoinCache();
     if (!drivingProps_.load(dataDir + "/driving_props.bin"))
         fprintf(stderr,"driving_props.bin missing or invalid: traffic rejoining needs scripts/setup_game.py\n");
     if (!zones_.init(dataDir)) return false;
@@ -598,16 +600,10 @@ void Traffic::afterPhysics(Game& g) {
         auto it=drivers_.find(v.uid);
         if (it==drivers_.end()) continue;
         Driver& d=it->second;
-        if (!d.movementRequested) { d.trackingStuck=d.stuck=false;d.stuckFrames=0;continue; }
-        if (!d.trackingStuck) {
-            int64_t moved=0;
-            for (int k=0;k<3;++k) { int64_t delta=(int64_t)v.pos[k]-d.beforePhysics[k];moved+=delta*delta; }
-            if (moved>=1509950) continue;
-            d.stuckOrigin[0]=v.pos[0];d.stuckOrigin[1]=v.pos[1];d.stuckFrames=0;d.trackingStuck=true;
-        }
-        const int64_t dx=(int64_t)v.pos[0]-d.stuckOrigin[0],dy=(int64_t)v.pos[1]-d.stuckOrigin[1];
-        if (dx*dx+dy*dy>=0x1000000) { d.trackingStuck=d.stuck=false;d.stuckFrames=0; }
-        else d.stuck=++d.stuckFrames>=46;
+        DrivingStuck record{d.trackingStuck,d.stuck,d.stuckFrames,{d.stuckOrigin[0],d.stuckOrigin[1]}};
+        record.update(v,d.movementRequested,d.beforePhysics);
+        d.trackingStuck=record.tracking;d.stuck=record.stuck;d.stuckFrames=record.frames;
+        d.stuckOrigin[0]=record.origin[0];d.stuckOrigin[1]=record.origin[1];
     }
 }
 
@@ -616,50 +612,16 @@ Vehicle::Controls Traffic::controls(uint32_t uid) const {
     return it==drivers_.end() ? Vehicle::Controls{} : it->second.controls;
 }
 
-// Global-road branch of CopyInfoTo / GetClosestNode. Sector and dynamic vehicle networks are not present here.
+// cRejoinNetworkInVehicle::CopyInfoTo with the task's flags (iAITask +0xC): the spline from the link the car is on,
+// with its parameter there. The link is remembered for ten frames (see CopyInfoTo).
 bool Traffic::copyRoadPosition(Game& g,const Vehicle& v,Driver& d,int32_t& distance) {
-    const RoadNetwork& rn=g.roads;
-    int from=-1,to=-1; int32_t ratio=0;
-    for (int pass=0;pass<3 && from<0;++pass) {
-        int32_t best=0xFA0000;
-        const int32_t extent=pass==2 ? 0xFA0000 : 0x12C000;
-        for (int i=0;i<rn.count();++i) {
-            const auto& n=rn.node(i);
-            if (n.flags & 0x800) continue;
-            int32_t a[3]; rn.pos(i,a);
-            if (std::abs((int64_t)a[0]-v.pos[0])>=extent || std::abs((int64_t)a[1]-v.pos[1])>=extent) continue;
-            for (int k=0;k<rn.linkCount(i);++k) {
-                const int j=rn.link(i,k);
-                if (j<0 || j>=rn.count() || (rn.node(j).flags&0x800)) continue;
-                int32_t b[3], delta[3],direction[3]; rn.pos(j,b);
-                int64_t forward=0,square=0;
-                for (int t=0;t<3;++t) { delta[t]=b[t]-a[t]; square+=(int64_t)delta[t]*delta[t]; forward+=(int64_t)v.fwd[t]*(b[t]-v.pos[t]); }
-                if ((!pass && forward<1) || !square) continue;
-                const int32_t length=isqrt64(square);
-                int64_t projection=0;
-                for (int t=0;t<3;++t) { direction[t]=(int32_t)(((int64_t)delta[t]*4294967296LL/length)>>20); projection+=(int64_t)direction[t]*(v.pos[t]-a[t]); }
-                const int32_t along=std::clamp((int32_t)(projection>>12),0,length);
-                const int32_t x=a[0]+mulq(direction[0],along), y=a[1]+mulq(direction[1],along);
-                const int32_t metric=(int32_t)std::max(std::abs((int64_t)x-v.pos[0]),std::abs((int64_t)y-v.pos[1]));
-                if (metric>=best) continue;
-                best=metric; from=i; to=j;
-                ratio=(int32_t)(((int64_t)along*4294967296LL/length)>>20);
-            }
-        }
-    }
-    if (from<0) { distance=-4096; return false; }
-    int32_t a[3],b[3]; rn.pos(from,a);rn.pos(to,b);
-    int64_t forward=0;
-    for (int k=0;k<3;++k) forward+=(int64_t)v.fwd[k]*(b[k]-a[k]);
-    d.spline.set(rn,from,to,(int16_t)ratio,forward<0 ? 5 : 0,6,d.cop,v.uid&255);
-    distance=d.spline.project(rn,v.pos);
-    return true;
+    return CopyInfoTo(g,d.spline,v,nullptr,d.flags,distance);
 }
 
 bool Traffic::computeAim(Game& g,const Vehicle& v,Driver& d) {
     int32_t distance;
     if (!copyRoadPosition(g,v,d,distance)) return false;
-    d.spline.inc(g.roads,std::min(mulq(distance,11252),0x32000),d.cop);
+    d.spline.inc(g.roads,std::min(mulq(distance,11252),0x32000),d.cop,true);
     int32_t direction[2];
     d.spline.getPosAndDir(g.roads,d.aim,direction);
     d.aim[2]=0;
@@ -724,7 +686,7 @@ void Traffic::rejoin(Game& g,Vehicle& v,Driver& d) {
         avoidance_.queue(g,v,aim);
         d.controls=AIDriving::towards(v,drivingProps_,aim,(int32_t)d.speedValue<<12); // the vehicle's +0x955
         const DrivingData data(v,aim);
-        d.recovery.update(v,drivingProps_,data,d.stuck,d.controls);
+        d.recovery.update(v,drivingProps_,data,d.stuck,d.controls,v.headOnBump && !d.cop);
     }
     d.lastFrame=g.frame;
 }
@@ -735,6 +697,7 @@ bool Traffic::driveAway(Game& g, Vehicle& v) {   // cVehicle::HandleReaction, re
     if (it == drivers_.end()) return false;
     Driver& d = it->second;
     v.setToPhysics(true);
+    d.flags = 0x221;   // HandleReaction: cWanderRoadsUnderPhysics(vehicle, 0x221, target)
     d.speedValue = 0x78;
     d.reacting = true;
     if (d.underPhysics) return true;
@@ -744,7 +707,31 @@ bool Traffic::driveAway(Game& g, Vehicle& v) {   // cVehicle::HandleReaction, re
     return true;
 }
 
+bool Traffic::setWandering(Game& g, Vehicle& v, uint32_t flags, int32_t factor, int speed, const DrivingRecovery& recovery) {
+    if (v.seatUser[0] <= 0) return false;   // +0x8E0 & 0x110: no driver
+    v.setToPhysics(true);
+    Driver d;
+    d.cop = v.driverIsCop();
+    d.lastFrame = g.frame;
+    d.speedValue = (uint8_t)speed;
+    d.underPhysics = true;
+    d.dynamicAvoidance = flags & 1;
+    d.factor = factor;
+    d.flags = flags;
+    d.recovery = recovery;
+    d.recovery.newTask();
+    drivers_[v.uid] = d;
+    return true;
+}
+
+// Each target's radius is clamp(speed / 2, 0x2800, 0xA000) x factor, from the spline's target (SetRadius).
+// Not ported: cWanderRoadsUnderPhysics::AddRejoin's pending rejoin (+0xF3): only Reset sets it, and nothing here
+// calls Reset. GetNextNode's branch for a task target (+0x18, with the bit 17 clear): the port's wander has no
+// target. The +0xF2 finish: GetNextNode never finds no node here. cAISpline::Extract: the rails start from the spline's
+// position and direction. The helicopter radius limits (0x5000, 0x1400: ClassId 0x2C is cHeli's): no AI helicopters.
+// iAITask::HandleDriveBy (+0x98): no drive-by.
 void Traffic::wanderUnderPhysics(Game& g, Vehicle& v, Driver& d) {   // cWanderRoadsUnderPhysics::Process
+    d.cop = v.playerDriving() || v.driverIsCop();   // +0xF4, read each frame: the player drives it, or a cop does
     if (!drivingProps_.ok()) { d.lastFrame = g.frame; return; }
     int32_t aim[3];
     if (!d.following) {   // the rejoin subtask
@@ -754,24 +741,34 @@ void Traffic::wanderUnderPhysics(Game& g, Vehicle& v, Driver& d) {   // cWanderR
         }
         if (!d.aimValid) { d.lastFrame = g.frame; return; }
         int32_t distance;
-        if (completedAim(g, v, d) && copyRoadPosition(g, v, d, distance)) d.following = true;   // CopyInfoTo
+        if (completedAim(g, v, d) && copyRoadPosition(g, v, d, distance)) {   // CopyInfoTo
+            d.following = true;
+            // the rejoin is over: no subtask, so this frame's AddGoto below starts the straight line
+            d.lineActive = false;
+        }
         else std::copy(d.aim, d.aim + 3, aim);
     }
     if (d.following) {
         // the target is the spline's T2; SetRadius(0x1000 x clamp(speed / 2, 2.5, 10)); WillComplete moves it on
         const int32_t half = v.speed() >> 1;
-        const int32_t radius = std::clamp(half, 0x2800, 0xA000);
+        const int32_t radius = (int32_t)(((int64_t)std::clamp(half, 0x2800, 0xA000) * d.factor) >> 12);
+        bool shuffled = false;
         for (int guard = 0; guard < 4; ++guard) {
             AISpline::worldPos(g.roads, d.spline.target(2), v.uid & 255, aim);
             const int64_t dx = (int64_t)aim[0] - v.pos[0], dy = (int64_t)aim[1] - v.pos[1];
             if (dx * dx + dy * dy > (int64_t)radius * radius) break;
             d.spline.shuffleDownAtBaseRatio(g.roads, d.cop);
+            shuffled = true;
         }
         aim[2] = 0;
-        if (!d.reacting) {
+        // Process runs its snap and AddGoto only when no subtask is present (sub == null): the straight line ends in
+        // the frame its target is reached, and the next frame then takes the branch below.
+        if (d.lineActive) {
+            if (shuffled) d.lineActive = false;
+        } else {
             // off screen ((+0x77 & 3) == 0) with a straight road ahead and no target: SetToPhysics(false) and a
             // cWanderRoads on rails from the spline (CreateWanderRoads), unseen
-            if (v.screenTimer != 0xFF && d.spline.journeyStraight(g.roads)) {
+            if (!d.reacting && !v.playerDriving() && v.screenTimer != 0xFF && d.spline.journeyStraight(g.roads)) {
                 int32_t p[2], dir[2];
                 d.spline.getPosAndDir(g.roads, p, dir);
                 v.setToPhysics(false);
@@ -781,17 +778,25 @@ void Traffic::wanderUnderPhysics(Game& g, Vehicle& v, Driver& d) {   // cWanderR
                 d.lastFrame = g.frame;
                 return;
             }
-            d.speedValue = (uint8_t)(roadSpeed(g, v, d) >> 12);   // +0x955 = GetRoadSpeed (flag bit 29 clear)
+            // cWanderRoadsUnderPhysics::AddGoto: a straight line to the spline's target; flags bit 29 when the journey
+            // ahead is a straight line (cAISpline::IsJourneyStraightLine): no slowing for its target
+            d.noSlowing = d.spline.journeyStraight(g.roads);
+            d.lineActive = true;
         }
+        if (!d.reacting) d.speedValue = (uint8_t)(roadSpeed(g, v, d) >> 12);   // +0x955 = GetRoadSpeed (flag bit 29 clear)
         bool left, right;
         d.spline.yokeIndicators(left, right);   // cAISpline::InaugerateYoke
         v.setIndicatorsFromYoke(left, right);
     }
     d.movementRequested = true;
-    avoidance_.queue(g, v, aim);
-    d.controls = AIDriving::towards(v, drivingProps_, aim, (int32_t)d.speedValue << 12);
+    // cGotoTargetInVehicleStraightLine: avoiding (no slowing for the target) is its flags bit 29, or a dynamic way round
+    // (the rejoin's own straight line always has it: cRejoinNetworkInVehicle::Process ORs 0x20000000)
+    bool avoiding = d.following ? d.noSlowing : true;
+    if (d.dynamicAvoidance) avoiding = ApplyDynamicAvoidance(g, v, aim) || avoiding;
+    else avoidance_.queue(g, v, aim);
+    d.controls = AIDriving::towards(v, drivingProps_, aim, (int32_t)d.speedValue << 12, nullptr, avoiding);
     const DrivingData data(v, aim);
-    d.recovery.update(v, drivingProps_, data, d.stuck, d.controls);
+    d.recovery.update(v, drivingProps_, data, d.stuck, d.controls, v.headOnBump && !d.cop);
     d.lastFrame = g.frame;
 }
 
@@ -882,11 +887,13 @@ void Traffic::generateRandom(Game& g, const ZoneInfo& z, bool room) {
     }
     int total = 0;
     for (int v : fields) total += v;
-    if (!total) return;   // (Rand32Critical(0) is not made)
-    int r = (int)Rand32Critical(total), type = -1;
+    // (made even for a total of 0: Rand32Critical(0) advances the generator and returns its whole value, which no
+    // field then takes; the compare is unsigned, SUBS / B.CC)
+    uint32_t r = Rand32Critical((uint32_t)total);
+    int type = -1;
     for (int i = 0; i < 20; ++i) {
-        if (r < fields[i]) { type = i; break; }
-        r -= fields[i];
+        if (r < (uint32_t)fields[i]) { type = i; break; }
+        r -= (uint32_t)fields[i];
     }
     if (tdbg()) printf("traffic: roll type %d (count %d max %d)\n", type, population, maxCars);
     if (type < 0) return;   // (type 20, a vehicle without a driver type, is not ported)

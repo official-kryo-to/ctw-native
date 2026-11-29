@@ -5,6 +5,7 @@
 #include "vehicle.h"
 #include "world/collision.h"
 #include "world/worldrenderer.h"
+#include "camerafollow.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -50,6 +51,10 @@ void FollowCarCam::inherit(const int32_t pos[3], uint16_t yaw, uint16_t pitch, u
 }
 
 void FollowCarCam::update(const Vehicle& car, Collision* col) {
+    // Not ported: Update's yoke override, temporary behind flag, FOV/roll relaxation, seat/mission metadata,
+    // original vector normalization/target-collision predicates, runtime form-factor selection and pending base-camera tween admission
+    // (the existing native car camera exposes its ordinary follow path only).
+    if (!CameraFollowState::enabled()) return;
     int32_t speed = car.speed();
     int32_t back, height;
     if (car.hy < 0x5666) {

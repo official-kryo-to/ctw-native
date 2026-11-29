@@ -21,6 +21,11 @@ public:
     int pursuitNext(int index) const;
     int pursuitRemap(int index) const;
     int speedValue(int index) const;
+    // CTWDRIV4: Vehicle::SetCollisionDamageMultiplier's scale (xmmword_10807A0, set from xmmword_469300 and
+    // xmmword_4676C0 at start-up, Q12) and cGotoTargetInVehicleOnNetwork's way points (dword_482134)
+    bool wayPointsLoaded() const { return version4_; }
+    const int32_t (*wayPoints() const)[3] { return wayPoints_; }
+    int32_t collisionDamageScale(int index) const { return version4_ && index >= 0 && index < 8 ? collisionDamage_[index] : 0x1000; }
 private:
     int8_t values_[103][5][2]{};
     uint16_t reverseFirst_[4]{}, reverseSecond_[4]{};
@@ -29,6 +34,8 @@ private:
     int32_t pursuitOffsets_[15][2]{}, pursuitNext_[30]{}, speedValues_[5]{};
     int64_t pursuitRemap_[8]{};
     bool policeLoaded_ = false;
+    int32_t collisionDamage_[8]{}, wayPoints_[7][3]{};
+    bool version4_ = false;
 };
 
 struct DrivingConstraints {
@@ -39,6 +46,7 @@ struct DrivingConstraints {
 struct DrivingData {
     int32_t distance = 0, forwardSpeed = 0;
     int32_t targetVelocity[3]{};
+    int32_t direction[3]{};   // +0x5C: the unit way to the target
     int16_t angle = 0;
     int32_t side = 0;
     DrivingData(const Vehicle& vehicle, const int32_t target[3], const int32_t* targetMotion = nullptr);
@@ -51,22 +59,40 @@ struct DrivingData {
 
 class DrivingRecovery {
 public:
-    // ComputeDrivingIK's reverse/handbrake recovery. Returns true while it owns the vehicle controls.
+    // ComputeDrivingIK's reversing when stuck (cEntity +0x70 bit 3) or hit head on (cVehicle +0x962): back up for a
+    // while, then forward for the last 60 frames; a hit from behind (cGotoTargetInVehicleStraightLine::OnCollision,
+    // +0x26) ends it. True while it owns the vehicle's controls. attempts_ and resetAttempts_ are cVehicle +0xB66 and
+    // +0xB68, the rest the task's (+0x20..+0x28).
     bool update(const Vehicle& vehicle, const DrivingProps& props, const DrivingData& data,
-                bool stuck, Vehicle::Controls& controls);
+                bool stuck, Vehicle::Controls& controls, bool bumped = false);
     bool active() const { return active_; }
+    void newTask();   // a new cGotoTargetInVehicleStraightLine: its fields zero, the vehicle's counts kept
 private:
     uint16_t remaining_ = 0, switchAt_ = 0, pattern_ = 0, resetAttempts_ = 0;
     uint8_t attempts_ = 0;
-    bool active_ = false, turnPositive_ = false;
+    bool active_ = false, turnPositive_ = false, hitBehind_ = false;
 };
+
+// The native process manager's stuck record for a moving vehicle (0x916498 / 0x9162e0): one that was asked to move and
+// moved less than sqrt(1509950) starts a record, and is stuck after 46 frames within a unit of where it started.
+struct DrivingStuck {
+    bool tracking = false, stuck = false;
+    int frames = 0;
+    int32_t origin[2] = {0, 0};
+    void update(const Vehicle& vehicle, bool requested, const int32_t before[3]);
+};
+
+// maths::InterceptPoint's time (cTarget::GetWorldPos): false when the two never meet
+bool InterceptTime(const int32_t delta[3], const int32_t velocity[3], int64_t sourceSpeedSquared, int32_t maximum, int32_t& time);
 
 class AIDriving {
 public:
     static bool constraints(const Vehicle& vehicle, const DrivingProps& props, DrivingConstraints& out);
+    // ComputeDrivingIK's steering, speed and gas (+0xA2 on: the wheels go straight to the steer; +0xA5 while there is
+    // speed to be had: braking never turns into reversing). avoiding: a way round something, W27: no slowing for it.
     static Vehicle::Controls towards(const Vehicle& vehicle, const DrivingProps& props,
                                     const int32_t target[3], int32_t speedLimit,
-                                    const int32_t* targetMotion = nullptr);
+                                    const int32_t* targetMotion = nullptr, bool avoiding = false);
 };
 
 // cDirectVehicleControl: a script's order that works the vehicle's controls itself for a while (Vehicle::SetStop(false)
