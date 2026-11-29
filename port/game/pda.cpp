@@ -73,6 +73,17 @@ void drawShadowedText(float x, float y, float scale, uint32_t rgba, const std::s
     pdaDrawText(x, y, scale, rgba, s);
 }
 
+void drawFittedText(float x, float y, float maxW, float scale, uint32_t col,
+                    const std::string& text, bool shadow = false, bool centered = false) {
+    if (text.empty() || maxW <= 0.f) return;
+    const float w = pdaTextWidth(scale, text);
+    const float s = (w > maxW && w > 0.f) ? scale * (maxW / w) : scale;
+    const float dw = w > 0.f ? w * (s / scale) : 0.f;
+    const float dx = centered ? x + std::max(0.f, (maxW - dw) * 0.5f) : x;
+    if (shadow) drawShadowedText(dx, y, s, col, text);
+    else pdaDrawText(dx, y, s, col, text);
+}
+
 uint32_t readCodeU32(const SaveGame& sg, int offset) {
     uint32_t v = 0;
     std::memcpy(&v, sg.codeSection() + offset, sizeof v);
@@ -731,16 +742,17 @@ void PdaMenu::renderChrome(Game& game, float ox, float oy, float scale) const {
     Hud_Rect(0.f, 0.f, (float)kLogicalW, 36.f, 0x0A0E14CCu);
     if (pdaSprites_.def(13)) {
         drawSheetSprite(pdaSprites_, 13, 0.f, 0.f, (float)kLogicalW, 36.f, 0.85f);
+        Hud_Rect(0.f, 0.f, (float)kLogicalW, 35.f, 0x0A0E1499u);
     }
     Hud_Rect(0.f, 35.f, (float)kLogicalW, 2.f, 0xF2C230D0u);
 
     // Back / Home button on top-left
     if (alwaysLoaded_.def(96)) {
         drawSheetSprite(alwaysLoaded_, 96, 8.f, 5.f, 26.f, 26.f);
-        pdaDrawText(38.f, 11.f, 1.0f, 0xFFFFFFFFu, app_ == PdaApp::Desktop ? "CLOSE" : "BACK");
+        pdaDrawText(38.f, 7.f, 1.0f, 0xFFFFFFFFu, app_ == PdaApp::Desktop ? "CLOSE" : "BACK");
     } else {
         Hud_Rect(8.f, 6.f, 68.f, 24.f, 0x242A34EEu);
-        pdaDrawText(16.f, 11.f, 1.0f, 0xF2C230FFu, app_ == PdaApp::Desktop ? "CLOSE" : "BACK");
+        pdaDrawText(16.f, 7.f, 1.0f, 0xF2C230FFu, app_ == PdaApp::Desktop ? "CLOSE" : "BACK");
     }
 
     std::string title = headingDesktop_;
@@ -754,7 +766,7 @@ void PdaMenu::renderChrome(Game& game, float ox, float oy, float scale) const {
     else if (app_ == PdaApp::InfoNotice) title = noticeTitle_;
 
     const float tw = pdaTextWidth(1.25f, title);
-    drawShadowedText((kLogicalW - tw) * 0.5f, 9.f, 1.25f, 0xFFFFFFFFu, title);
+    drawShadowedText((kLogicalW - tw) * 0.5f, 5.f, 1.25f, 0xFFFFFFFFu, title);
 
     // Clock & Day readout
     static const char* const kDays[7] = {"MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"};
@@ -765,7 +777,7 @@ void PdaMenu::renderChrome(Game& game, float ox, float oy, float scale) const {
     char clockStr[24];
     std::snprintf(clockStr, sizeof clockStr, "%s %02d:%02d", kDays[day], hour, minute);
     const float cw = pdaTextWidth(1.0f, clockStr);
-    drawShadowedText(kLogicalW - cw - 10.f, 11.f, 1.0f, 0xF2C230FFu, clockStr);
+    drawShadowedText(kLogicalW - cw - 10.f, 7.f, 1.0f, 0xF2C230FFu, clockStr);
 
     (void)ox; (void)oy; (void)scale;
 }
@@ -792,17 +804,18 @@ void PdaMenu::renderDesktop(const Game& game, float /*lx*/, float /*ly*/) {
 
         std::string shortLabel = item.label;
         if (shortLabel.size() > 13) shortLabel.resize(13);
-        const float lw = pdaTextWidth(0.9f, shortLabel);
-        drawShadowedText(x + (100.f - lw) * 0.5f, y + 76.f, 0.9f,
-                         hot ? 0xF2C230FFu : (item.disabled ? 0x909090FFu : 0xFFFFFFFFu), shortLabel);
+        drawFittedText(x + 4.f, y + 75.f, 92.f, 0.9f,
+                       hot ? 0xF2C230FFu : (item.disabled ? 0x909090FFu : 0xFFFFFFFFu), shortLabel, true, true);
     }
     Hud_Rect(0.f, kLogicalH - 22.f, (float)kLogicalW, 22.f, 0x0A0E14DDu);
-    pdaDrawText(10.f, kLogicalH - 17.f, 0.85f, 0xB8C0CCFFu,
-                "Click/Arrows: Select  |  Enter: Open  |  M: Map  |  F11: Fullscreen");
+    drawFittedText(10.f, kLogicalH - 18.f, kLogicalW - 20.f, 0.85f, 0xB8C0CCFFu,
+                   "Click/Arrows: Select - Enter: Open - M: Map - F11: Fullscreen");
 }
 
-void PdaMenu::renderMap(Game& game, float lx, float ly) {
-    const float viewX = 0.f, viewY = 36.f, viewW = (float)kLogicalW, viewH = (float)kLogicalH - 58.f;
+void PdaMenu::renderMap(Game& game, int height, float ox, float oy, float scale, float lx, float ly) {
+    const float viewX = 0.f, viewY = 37.f, viewW = (float)kLogicalW, viewH = (float)kLogicalH - 59.f;
+    glScissor((GLint)std::floor(ox), (GLint)std::floor((float)height - (oy + (viewY + viewH) * scale)),
+              (GLsizei)std::ceil(viewW * scale), (GLsizei)std::ceil(viewH * scale));
     Hud_Rect(viewX, viewY, viewW, viewH, 0x081C24FFu);
 
     const RadarMap& rm = game.gameplayHud.map();
@@ -880,11 +893,13 @@ void PdaMenu::renderMap(Game& game, float lx, float ly) {
         Hud_Rect(lx, ly - 6.f, 1.f, 13.f, 0xFFFFFF80u);
     }
 
+    glScissor((GLint)std::floor(ox), (GLint)std::floor((float)height - (oy + kLogicalH * scale)),
+              (GLsizei)std::ceil(kLogicalW * scale), (GLsizei)std::ceil(kLogicalH * scale));
     Hud_Rect(0.f, kLogicalH - 22.f, (float)kLogicalW, 22.f, 0x0A0E14DDu);
     const std::string tip = statusMessage_.empty()
-                                ? "Left-Click: Set GPS  |  Right-Click/C: Clear  |  Drag/Wheel: Pan & Zoom"
+                                ? "Click: Set GPS - Right-Click/C: Clear - Drag/Wheel: Pan/Zoom"
                                 : statusMessage_;
-    pdaDrawText(10.f, kLogicalH - 17.f, 0.82f, 0xE6EDF5FFu, tip);
+    drawFittedText(10.f, kLogicalH - 18.f, kLogicalW - 20.f, 0.82f, 0xE6EDF5FFu, tip);
 }
 
 void PdaMenu::renderGameMenu(const Game& /*game*/, float /*lx*/, float /*ly*/) {
@@ -895,10 +910,10 @@ void PdaMenu::renderGameMenu(const Game& /*game*/, float /*lx*/, float /*ly*/) {
         const bool hot = (i == selected_);
         Hud_Rect(28.f, y, kLogicalW - 56.f, 28.f, hot ? 0x3B331CF0u : 0x12161EE0u);
         if (hot) Hud_Rect(28.f, y + 26.f, kLogicalW - 56.f, 2.f, 0xF2C230FFu);
-        drawShadowedText(42.f, y + 7.f, 1.15f, hot ? 0xF2C230FFu : 0xFFFFFFFFu, kLabels[i]);
+        drawShadowedText(42.f, y + 4.f, 1.15f, hot ? 0xF2C230FFu : 0xFFFFFFFFu, kLabels[i]);
     }
     Hud_Rect(0.f, kLogicalH - 22.f, (float)kLogicalW, 22.f, 0x0A0E14DDu);
-    if (!statusMessage_.empty()) pdaDrawText(12.f, kLogicalH - 17.f, 0.9f, 0xF2C230FFu, statusMessage_);
+    if (!statusMessage_.empty()) drawFittedText(12.f, kLogicalH - 18.f, kLogicalW - 24.f, 0.85f, 0xF2C230FFu, statusMessage_);
 }
 
 void PdaMenu::renderSaveLoad(Game& game, float /*lx*/, float /*ly*/) {
@@ -912,8 +927,8 @@ void PdaMenu::renderSaveLoad(Game& game, float /*lx*/, float /*ly*/) {
         pdaDrawText(42.f, y + 36.f, 0.95f, 0xC8D0DCFFu, slotSummary(game, slot));
     }
     Hud_Rect(0.f, kLogicalH - 22.f, (float)kLogicalW, 22.f, 0x0A0E14DDu);
-    const std::string tip = statusMessage_.empty() ? "Enter/Click: Confirm Slot  |  Esc: Back" : statusMessage_;
-    pdaDrawText(12.f, kLogicalH - 17.f, 0.9f, 0xF2C230FFu, tip);
+    const std::string tip = statusMessage_.empty() ? "Enter/Click: Confirm - Esc: Back" : statusMessage_;
+    drawFittedText(12.f, kLogicalH - 18.f, kLogicalW - 24.f, 0.85f, 0xF2C230FFu, tip);
 }
 
 void PdaMenu::renderSettings(const Game& game, float /*lx*/, float /*ly*/) {
@@ -937,14 +952,14 @@ void PdaMenu::renderSettings(const Game& game, float /*lx*/, float /*ly*/) {
         const bool hot = (i == selected_);
         Hud_Rect(20.f, y, kLogicalW - 40.f, 32.f, hot ? 0x3B331CF0u : 0x12161EE0u);
         if (hot) Hud_Rect(20.f, y + 30.f, kLogicalW - 40.f, 2.f, 0xF2C230FFu);
-        drawShadowedText(32.f, y + 9.f, 1.1f, hot ? 0xF2C230FFu : 0xFFFFFFFFu, rows[i].name);
+        drawShadowedText(32.f, y + 5.f, 1.1f, hot ? 0xF2C230FFu : 0xFFFFFFFFu, rows[i].name);
         const std::string v = "< " + rows[i].val + " >";
         const float vw = pdaTextWidth(1.1f, v);
-        drawShadowedText(kLogicalW - 32.f - vw, y + 9.f, 1.1f, hot ? 0xF2C230FFu : 0xA8C8E8FFu, v);
+        drawShadowedText(kLogicalW - 32.f - vw, y + 5.f, 1.1f, hot ? 0xF2C230FFu : 0xA8C8E8FFu, v);
     }
     Hud_Rect(0.f, kLogicalH - 22.f, (float)kLogicalW, 22.f, 0x0A0E14DDu);
-    pdaDrawText(10.f, kLogicalH - 17.f, 0.85f, 0xB8C0CCFFu,
-                "Left/Right or Click: Change  |  F11: Toggle Fullscreen  |  Esc: Back");
+    drawFittedText(10.f, kLogicalH - 18.f, kLogicalW - 20.f, 0.85f, 0xB8C0CCFFu,
+                   "Left/Right/Click: Change - F11: Fullscreen - Esc: Back");
 }
 
 void PdaMenu::renderStats(const Game& game, float /*lx*/, float /*ly*/) {
@@ -953,7 +968,7 @@ void PdaMenu::renderStats(const Game& game, float /*lx*/, float /*ly*/) {
         const float tx = 14.f + t * 114.f;
         const bool hot = (t == statsTab_);
         Hud_Rect(tx, 40.f, 110.f, 24.f, hot ? 0xF2C230FFu : 0x1A202CE0u);
-        pdaDrawText(tx + 12.f, 45.f, 1.0f, hot ? 0x101010FFu : 0xE0E6F0FFu, kTabs[t]);
+        pdaDrawText(tx + 12.f, 42.f, 1.0f, hot ? 0x101010FFu : 0xE0E6F0FFu, kTabs[t]);
     }
     const StatsData& sd = game.stats.data();
     const int pct = (game.saveGame.percentageComplete(sd) * 100) >> 12;
@@ -1004,12 +1019,13 @@ void PdaMenu::renderStats(const Game& game, float /*lx*/, float /*ly*/) {
     for (int i = 0; i < (int)rows.size() && i < 7; ++i) {
         const float y = 74.f + i * 31.f;
         Hud_Rect(18.f, y, kLogicalW - 36.f, 26.f, 0x10141AD8u);
-        pdaDrawText(28.f, y + 6.f, 1.0f, 0xC8D0DCFFu, rows[(size_t)i].k);
+        pdaDrawText(28.f, y + 4.f, 1.0f, 0xC8D0DCFFu, rows[(size_t)i].k);
         const float vw = pdaTextWidth(1.0f, rows[(size_t)i].v);
-        drawShadowedText(kLogicalW - 28.f - vw, y + 6.f, 1.0f, 0xF2C230FFu, rows[(size_t)i].v);
+        drawShadowedText(kLogicalW - 28.f - vw, y + 4.f, 1.0f, 0xF2C230FFu, rows[(size_t)i].v);
     }
     Hud_Rect(0.f, kLogicalH - 22.f, (float)kLogicalW, 22.f, 0x0A0E14DDu);
-    pdaDrawText(10.f, kLogicalH - 17.f, 0.85f, 0xB8C0CCFFu, "Left/Right or Click Tab: Switch Category  |  Esc: Back");
+    drawFittedText(10.f, kLogicalH - 18.f, kLogicalW - 20.f, 0.85f, 0xB8C0CCFFu,
+                   "Left/Right or Click Tab: Switch - Esc: Back");
 }
 
 void PdaMenu::renderBrief(const Game& game, float /*lx*/, float /*ly*/) {
@@ -1029,7 +1045,8 @@ void PdaMenu::renderBrief(const Game& game, float /*lx*/, float /*ly*/) {
         }
     }
     Hud_Rect(0.f, kLogicalH - 22.f, (float)kLogicalW, 22.f, 0x0A0E14DDu);
-    pdaDrawText(10.f, kLogicalH - 17.f, 0.85f, 0xB8C0CCFFu, "Wheel/Up/Down: Scroll  |  Esc: Back");
+    drawFittedText(10.f, kLogicalH - 18.f, kLogicalW - 20.f, 0.85f, 0xB8C0CCFFu,
+                   "Wheel/Up/Down: Scroll - Esc: Back");
 }
 
 void PdaMenu::renderInfoNotice() {
@@ -1091,7 +1108,7 @@ void PdaMenu::render(Game& game, int width, int height) {
     renderChrome(game, ox, oy, scale);
     switch (app_) {
     case PdaApp::Desktop: renderDesktop(game, lx, ly); break;
-    case PdaApp::Map: renderMap(game, lx, ly); break;
+    case PdaApp::Map: renderMap(game, height, ox, oy, scale, lx, ly); break;
     case PdaApp::GameMenu: renderGameMenu(game, lx, ly); break;
     case PdaApp::SaveLoad: renderSaveLoad(game, lx, ly); break;
     case PdaApp::Settings: renderSettings(game, lx, ly); break;

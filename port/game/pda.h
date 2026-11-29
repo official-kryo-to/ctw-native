@@ -73,7 +73,7 @@ private:
                        bool rightClick, int wheel, const GameplayHud& hud);
     void renderChrome(Game& game, float ox, float oy, float scale) const;
     void renderDesktop(const Game& game, float lx, float ly);
-    void renderMap(Game& game, float lx, float ly);
+    void renderMap(Game& game, int height, float ox, float oy, float scale, float lx, float ly);
     void renderGameMenu(const Game& game, float lx, float ly);
     void renderSaveLoad(Game& game, float lx, float ly);
     void renderSettings(const Game& game, float lx, float ly);
