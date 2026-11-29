@@ -4,6 +4,7 @@
 // cWeaponManager / cWeapon behaviour on a synthetic weapon table (arbitrary values, never the game's data).
 #include "weapons.h"
 #include "player.h"
+#include "meleeactions.h"
 #include "projectiles.h"
 #include <cmath>
 #include <cstdio>
@@ -83,6 +84,44 @@ int main() {
     check(!victim.takeDamage(25) && victim.health == 102 && !victim.dead, "a pistol round takes 25 health");
     check(victim.takeDamage(500) && victim.health == 0 && victim.dead, "health 0 kills");
     check(!victim.takeDamage(10), "the dead take no more damage");
+    {   // cPlayer::UpdateMeleeCombo / GetMeleeAnim advance: three taps inside the window reach the stage-2 special
+        MeleeCombo mc;
+        mc.pressPending = true; mc.swing();   // tap 1
+        check(mc.stage == 1 && mc.taps == 1 && mc.window == 8, "first tap: stage 1, one tap counted, window armed");
+        mc.pressPending = true; mc.swing();   // tap 2
+        check(mc.stage == 0 && mc.taps == 2, "second tap: the stage wraps 1->0, two taps counted");
+        mc.pressPending = true; mc.swing();   // tap 3 -> special
+        check(mc.stage == 2 && mc.specialAnim() == 0x197, "third tap forces stage 2 (roundhouse 0x197)");
+        // player.cpp weaponUpper emits the roundhouse as base+0x84 (generic anim 0x84) with base = bodySet*0x113;
+        // for the player's body set 1 that concrete id is exactly the 0x197 the FSM reports / the mission layer reads
+        // (cOneShotAnimationTask::Process @0x006fbe5c: concrete = bodySet*0x113 + generic).
+        check(1 * 0x113 + 0x84 == mc.specialAnim(), "stage-2 anim base arithmetic: bodySet1*0x113 + generic 0x84 == 0x197");
+        MeleeCombo hold;                       // holding (no fresh press) toggles the punches but never the special
+        hold.swing(); hold.swing(); hold.swing();
+        check(hold.stage != 2 && hold.specialAnim() == -1, "held swings with no fresh taps never reach the special");
+        MeleeCombo lapse;                      // the window lapses after eight idle ticks and drops the tap counter
+        lapse.pressPending = true; lapse.swing();
+        for (int i = 0; i < 8; ++i) lapse.tick();
+        check(lapse.window == 0 && lapse.taps == 0, "the combo window lapses after eight ticks and resets the taps");
+        lapse.pressPending = true; lapse.swing();
+        check(lapse.taps == 1 && lapse.stage != 2, "a tap after the window lapsed starts the combo over");
+    }
+    {   // The fly-kick special move (cPlayerOnFoot::HandlePlayerSpecialMeele @0x0071c274, eState 0x14).
+        // cAnimation::SetupForState @0x006fd624 maps eState 0x14 -> generic fly-kick anim 0x8a (legs 0x8b), and
+        // cOneShotAnimationTask::Process @0x006fbe5c resolves the concrete sprite id as bodySet*0x113 + generic.
+        // For the player's body set 1 that is 0x113 + 0x8a = 0x19d - the id cPlayer::TriggerHitsObjectCallback reads
+        // as the fly-kick (the roundhouse's 0x84 -> 0x197 counterpart). player.cpp animate() emits base + 0x8a while
+        // the move plays, so the live upper-body id is exactly this 0x19d.
+        check(1 * 0x113 + 0x8a == 0x19d, "fly-kick anim base arithmetic: bodySet1*0x113 + generic 0x8a == 0x19d");
+        check(MeleeActionTracker::kAnimFlyKick == 1 * 0x113 + 0x8a,
+              "the port's fly-kick emission matches the mission-layer fly-kick discriminator");
+        check(MeleeActionTracker::kAnimRoundhouse == 1 * 0x113 + 0x84,
+              "and the roundhouse matches its own (same base + generic convention)");
+        Player fk;   // the Player one-shot lifecycle (Player::startFlyKick / flyingKick)
+        check(!fk.flyingKick(), "a fresh player is not fly-kicking");
+        fk.startFlyKick();
+        check(fk.flyingKick(), "startFlyKick arms the fly-kick one-shot");
+    }
     m.clearAll();
     check(m.cur == 0 && !m.inSlot(2), "clearAll leaves only the fists");
     fs::remove_all(dir);

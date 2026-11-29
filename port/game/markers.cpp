@@ -68,7 +68,7 @@ void Markers::renderChevrons(const int32_t centre[3], int colourIndex, int16_t a
     const unsigned r = (c & 0x10) ? 0x10 : (c & 0x1F), g = ((c >> 5) & 0x10) ? 0x10 : (c >> 5 & 0x1F),
                    b = ((c >> 10) & 0x10) ? 0x10 : (c >> 10 & 0x1F);
     const uint16_t lit = (uint16_t)((r + 0xF) | (g + 0xF) << 5 | (b + 0xF) << 10);
-    const int32_t step = 0x1000, depth = 0x1000;   // one unit apart, each arm a unit deep (before the x 2 scale)
+    const int32_t step = 0x2000, depth = 0x1000;   // sMarkerChevron helper (0x90aa2c): 2.0 apart, each arm 1.0 deep, no extra scale
     const unsigned period = (unsigned)((step >> 9) & ~7);   // 8 frames
     const unsigned f8 = frame % period, run = frame % (unsigned)(count * 4);
     int32_t base = -(step >> 1) * count + (int32_t)((f8 << 12) >> 3);
@@ -80,12 +80,11 @@ void Markers::renderChevrons(const int32_t centre[3], int colourIndex, int16_t a
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glMatrixMode(GL_MODELVIEW);
-    glPushMatrix();   // CMatrix43::MakeRotationZ(angle ^ 0x8000), scaled 2 x 2 x 1, 0.36 above the centre
+    glPushMatrix();   // CMatrix43::MakeRotationZ(angle ^ 0x8000), no scale (1 x 1 x 1), 0.96 above the centre
     glTranslatef(centre[0] / 4096.f, centre[1] / 4096.f, (centre[2] + 0xCCC + 0x28F) / 4096.f);
     const float a = (int16_t)(angle ^ 0x8000) * 9.587378e-05f;
     const float rot[16] = {std::cos(a), -std::sin(a), 0, 0, std::sin(a), std::cos(a), 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     glMultMatrixf(rot);
-    glScalef(2.f, 2.f, 1.f);
     // immsprite3d::Render(colour, p0, z, p1, p3, p2): the triangles p0 p1 p2 and p1 p3 p2
     auto arm = [](float x0, float y0, float x1, float y1, float x3, float y3, float x2, float y2) {
         glVertex3f(x0, y0, 0); glVertex3f(x1, y1, 0); glVertex3f(x2, y2, 0);

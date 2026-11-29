@@ -83,6 +83,11 @@ void DevMenu::build(Game& g) {
             g.mission.reset();
             status_ = g.startMission("kena01") ? "Started kena01." : "kena01 could not start.";
         });
+        action("Start: Pursuit Farce (kena02)", [this, &g] {
+            g.stopSequence();
+            g.mission.reset();
+            status_ = g.startMission("kena02") ? "Started kena02." : "kena02 could not start.";
+        });
         action("Stop the mission", [this, &g] {
             g.mission.reset();
             g.stopSequence();

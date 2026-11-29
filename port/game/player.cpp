@@ -625,9 +625,9 @@ void Player::constrainByCollision(Collision* col, int32_t moveLen, bool& walkabl
 // cPed::AnimateWalkRunCycleWeapons (the player never has +0x210 set: his fire chance is 100): the upper-body
 // animation for the held weapon. hold: show its first frame (it was fired this frame); sync: it steps with the
 // walk speed like the legs instead of at the fixed rate.
-static int weaponUpper(int base, int up, bool moving, int type, int state, uint32_t flags, bool& hold, bool& sync, uint8_t& punch) {
+static int weaponUpper(int base, int up, bool moving, int type, int state, uint32_t flags, uint8_t meleeStage, bool& hold, bool& sync, uint8_t& punch) {
     hold = sync = false;
-    if (type == 0) {   // fists: a punch while the swing runs (cPlayer::GetMeleeAnim; the combo is not ported)
+    if (type == 0) {   // fists: a punch (stages 0/1) or the stage-2 special move (roundhouse) while the swing runs
         bool swing = false, fresh = false;
         if (state) {
             const bool later = !(flags & 2) && state != 1;
@@ -635,6 +635,17 @@ static int weaponUpper(int base, int up, bool moving, int type, int state, uint3
             else if (!later) { swing = true; fresh = true; }
         } else if (flags & 2) { swing = true; fresh = true; }
         if (!swing) return up;
+        if (meleeStage == 2) {
+            // cPlayer unarmed combo stage 2 (cPed+0x118D==2): the roundhouse special move plays instead of a punch.
+            // Native (observed in libGame.so): cPlayerOnFoot::HandlePlayerSpecialMeele @0x0071c274 queues eState 0x13,
+            // cAnimation::SetupForState maps 0x13 -> generic roundhouse anim 0x84, and cOneShotAnimationTask::Process
+            // @0x006fbe5c resolves the concrete sprite id as bodySet*0x113 + generic and stores it at cPed+0x2b8->+0x38.
+            // GetMeleeAnim @0x0088cf44 itself returns only base+0 at stage>=2, so the 0x197 is NOT from there. The port
+            // keeps its base+generic convention (base = bodySet*0x113): generic 0x84 -> concrete 0x197 for the player's
+            // body set 1, the id cPlayer::TriggerHitsObjectCallback reads as the roundhouse.
+            hold = fresh;
+            return base + 0x84;
+        }
         if (fresh) punch = ((punch + 1) & 0xFE) ? 0 : punch + 1;
         hold = fresh;
         return base + (punch == 1 ? 243 : 233);
@@ -756,7 +767,7 @@ void Player::animate(const PedSprites* sprites) {
     if (level_) legs=locomotionLegs; // moving peds retain their gait's legs (0x87ea48)
     bool hold = false, sync = false;
     uint8_t punchNext = punch;
-    int weaponUp = playerControlled ? weaponUpper(base, up, level_!=0, weaponType, weaponState, weaponFlags, hold, sync, punchNext) : up;
+    int weaponUp = playerControlled ? weaponUpper(base, up, level_!=0, weaponType, weaponState, weaponFlags, meleeStage, hold, sync, punchNext) : up;
     punch = punchNext;
     if (weaponType==0 && (weaponUp==base+233 || weaponUp==base+243))
         fightIdleFrames_=90; // GetMeleeAnim calls cPlayer::StartFightIdle for each active unarmed swing
@@ -765,6 +776,16 @@ void Player::animate(const PedSprites* sprites) {
     if (doorReaction_ == 0xCA) doorReaction_ = 0xC9;
     else if (doorReaction_ == 0xC9 && upperOneShotDone_) doorReaction_ = 0;
     if (doorReaction_ == 0xC9) weaponUp = base + 0xF5;
+    // The fly-kick special move (cPlayerOnFoot::HandlePlayerSpecialMeele @0x0071c274, eState 0x14): a one-shot that
+    // overrides the upper body and legs with the fly-kick pair. cAnimation::SetupForState @0x006fd624 maps eState
+    // 0x14 -> generic 0x8a (upper) / 0x8b (legs); cOneShotAnimationTask::Process @0x006fbe5c resolves the concrete
+    // id as base + generic, so for the player (base = bodySet*0x113, body set 1) the upper id is 0x113 + 0x8a = 0x19d,
+    // exactly the id cPlayer::TriggerHitsObjectCallback @0x0088d8e0 reads as the fly-kick (the roundhouse's 0x84 ->
+    // 0x197 counterpart). It plays until the one-shot reaches its end (upperOneShotDone_) or the frame cap lapses.
+    if (flyKickFrames_) {
+        if (animUpper_ == base + 0x8a && upperOneShotDone_) flyKickFrames_ = 0;   // the one-shot played through
+        else { weaponUp = base + 0x8a; legs = base + 0x8b; --flyKickFrames_; }
+    }
     if (weaponUp != locomotionUpper || idlePose) {   // AnimateWalkRunCycle with a weapon pose: it restarts when it changes and steps at the
         // fixed rate (0x88 >> 4) unless synced with the legs; the legs keep their own cycle
         if (weaponUp != animUpper_) { animUpper_ = weaponUp; frameUpper_ = 0; upperOneShotDone_ = false; }

@@ -73,6 +73,44 @@ public:
     void unload();                                                // vfunc +0x28 Unload
 };
 
+// cPlayer's unarmed-melee combo (cPed fields, player only). The port already toggles the two punch anims
+// through Player::punch (== the cPed+0x118D stage byte, advanced in player.cpp's weaponUpper). What the port
+// lacked is the part that produces the *special move*: the tap counter and timing window (the cPed+0x1184
+// bitfield) that force the stage to 2 -- the roundhouse -- plus the per-frame window decay. This is a faithful,
+// additive port of that machinery (cPlayer::UpdateMeleeCombo @0x0088d150 and the advance block of
+// cPlayer::GetMeleeAnim @0x0088cf44). It changes nothing else: it is observation state the mission layer can read
+// (specialAnim()). The stage-2 roundhouse *anim emission* is now wired in player.cpp weaponUpper: on a stage-2 swing
+// the fists upper-body anim becomes base+0x84 (generic roundhouse anim 0x84, resolved to the concrete eSpriteAnimId
+// bodySet*0x113+0x84 = 0x197 for the player, exactly as cOneShotAnimationTask::Process @0x006fbe5c does). The fly-kick
+// (0x8a/0x19d) comes from a separate press/sensor path (HandlePlayerSpecialMeele @0x0071c274) and is still a hook gap.
+struct MeleeCombo {   // cPed+0x1184 (bitfield) / +0x118D (stage byte) / +0x162 (fresh-press flag)
+    uint8_t stage = 0;         // +0x118D: 0 and 1 are the two punches; 2 is the special move (roundhouse)
+    uint8_t window = 0;        // +0x1184 bits0-3: ticks left to chain the next tap (reloads to 8); 0 = cold
+    uint8_t taps = 0;          // +0x1184 bits4-5: committed taps mod 4; the third (==3) forces stage 2
+    bool pressPending = false; // +0x162: a fresh melee tap this frame (FireIfPossible sets it on a press)
+
+    // cPlayer::GetMeleeAnim advance block (0x0088cf4c-cc): once per committed unarmed swing.
+    void swing() {
+        stage = (uint8_t)(((stage + 1) & 0xFE) ? 0 : stage + 1);   // csinc: 0->1, 1->0, 2->0 (0x0088cf64)
+        window = 8;                                                // low-nibble reload (0x0088cf74)
+        if (pressPending) {                                        // byte[0x162] set (0x0088cf80)
+            taps = (uint8_t)((taps + 1) & 3);                      // bits4-5 += 1 mod 4 (0x0088cf8c)
+            pressPending = false;
+            if (taps == 3) { stage = 2; taps = 0; }                // (CF & 0x30) == 0x30 -> stage 2 (0x0088cfb0)
+        }
+    }
+    // cPlayer::UpdateMeleeCombo @0x0088d150: decay the window each on-foot frame; reset the combo when it lapses.
+    void tick() {
+        if ((window & 0xF) == 0) return;                           // timer already 0 (0x0088d164)
+        if (--window == 0) taps = 0;                               // CF &= 0xFFC0 clears timer+taps (0x0088d190)
+    }
+    // The special-move sprite-anim id the stage-2 finisher would carry: the roundhouse, eSpriteAnimId 0x197
+    // (the id cPlayer::TriggerHitsObjectCallback @0x0088d8e0 branches on). -1 when no special is pending. The
+    // fly-kick (0x19d) comes from a separate press/sensor path, not the combo stage, so it is not produced here.
+    int specialAnim() const { return stage == 2 ? 0x197 : -1; }
+    void reset() { stage = window = taps = 0; pressPending = false; }
+};
+
 class WeaponManager {   // cWeaponManager (cPed +0x160)
 public:
     static constexpr int kSlots = 11;
@@ -97,6 +135,7 @@ public:
     bool locked = false;                                          // +0x81
     bool noSwitchPrimary = false, noSwitchSecondary = false;      // +0x83 / +0x84 (DontSwitchToWeaponOnPickup)
     bool explosiveRounds = false;                                 // +0x85
+    MeleeCombo melee;                                             // cPed unarmed-combo state, kept with the player's weapon handling
     std::unique_ptr<Weapon> slots[kSlots];                        // +0x20
 private:
     void create(int slot, int type, int ammo);                    // CreateNewWeapon
@@ -149,7 +188,11 @@ private:
 // The player's weapon handling for one frame (cPed::HandleWeapons / HandleWeaponsAlways with the fire button,
 // cPlayer::FirePrimary). fireHeld: the button state; cycle: -1 previous, +1 next weapon.
 // throwHeld: the secondary (thrown weapon) button.
-void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld = false);
+// specialMeleePressed: a fresh press of the special-melee button (cPlayerOnFoot::HandlePlayerSpecialMeele
+// @0x0071c274: cControlWrapper::Pressed(0x12)). With a melee weapon out and a sensor-cone target in front it
+// triggers the fly-kick. It defaults false: the on-foot input layer (game.cpp) does not yet carry this button,
+// so the fly-kick is only reachable once that press is plumbed through here (see weapons.cpp).
+void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld = false, bool specialMeleePressed = false);
 // On-foot NPC fists, nightstick and pistol; the caller supplies its task's aim
 // and fire request. Weapon state/ammunition belong to that NPC, independently.
 void Weapons_NpcFrame(Game& g, Player& shooter, Weapon& weapon, bool fireHeld, uint32_t uid);

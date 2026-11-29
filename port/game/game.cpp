@@ -1681,8 +1681,9 @@ void Game::tick() {
         if (cutscene) fire = throwing = false;
         if (player.inWater && playerCar < 0) fire = throwing = false;   // cPlayer::HandleAiming: not while swimming
         playerFiring = fire && !busy;
-        Weapons_PlayerFrame(*this, fire && !busy, weaponCycle, throwing && !busy);
+        Weapons_PlayerFrame(*this, fire && !busy, weaponCycle, throwing && !busy, flyKickPressed && !busy);
         weaponCycle = 0;
+        flyKickPressed = false;
     }
     // Prepare movement before dynamic contacts; the shared integration below advances it once.
     if (!busy) player.act(in, &pedSprites);
@@ -2128,6 +2129,7 @@ bool Game::key(int k) {
     // PC: the phone game cycles weapons by tapping the HUD weapon icon (sVirtYoke +0x67 / +0x68)
     if (scope.active && k == SDL_SCANCODE_Z) { scope.zoomPressed = true; return true; }   // the scope's zoom button
     if (playerCar < 0 && (k == SDL_SCANCODE_Q || k == SDL_SCANCODE_E)) { weaponCycle = k == SDL_SCANCODE_E ? 1 : -1; return true; }
+    if (playerCar < 0 && k == SDL_SCANCODE_C) { flyKickPressed = true; return true; }   // special melee: fly-kick (needs a sensor-cone target in range)
     // in a siren vehicle the HUD's weapon icon is the siren button (cHudWeaponSelect::ToggleWeaponSelect: +0x98A and
     // PlayHudSfx(0x146, 0x7F))
     if (playerCar >= 0 && (k == SDL_SCANCODE_Q || k == SDL_SCANCODE_E) && cars[playerCar].hasSiren()) {

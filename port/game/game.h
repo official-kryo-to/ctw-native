@@ -162,6 +162,7 @@ public:
     Pickups pickups;                         // gPickupManager (pickups.h)
     Projectiles projectiles;                 // grenades, molotovs, flashbangs, mines and rockets (projectiles.cpp)
     int weaponCycle = 0;                     // input: -1 previous / +1 next weapon this frame
+    bool flyKickPressed = false;             // input: special-melee (fly-kick) pressed this frame
     // mods (PC aiming): fire at this world point instead of along the facing; the upper body turns to it
     struct AimOverride { bool on = false; int32_t target[3] = {0, 0, 0}; } aimOverride;
     bool screenToWorld(float x, float y, int width, int height, float out[3]) const;   // the drawn camera's ray
