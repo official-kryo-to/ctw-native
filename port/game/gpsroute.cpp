@@ -635,6 +635,36 @@ void GpsRoute::clearRoute() {
     turn_ = 0;
 }
 
+bool GpsRoute::setPlayerDestination(Game& g, const int32_t dest[3]) {
+    int32_t start[3];
+    playerPos(g, start);
+    scriptedRoute_ = -1;
+    planned_ = 0;
+    setupSpritePalettes();
+    return planRoute(g, start, dest, false);
+}
+
+void GpsRoute::clearPlayerDestination() {
+    if (scriptedRoute_ == -1) clearRoute();
+}
+
+void GpsRoute::routePoints(const Game& g, std::vector<std::array<int32_t, 3>>& out) const {
+    out.clear();
+    if (!active_) return;
+    int32_t p[3];
+    playerPos(g, p);
+    out.push_back({p[0], p[1], p[2]});
+    if (!direct_ && count_ > 0) {
+        const int from = current_ > 0 ? current_ : 0;
+        for (int i = from; i < count_; ++i) {
+            int32_t n[3];
+            nodePos(g, i, n);
+            out.push_back({n[0], n[1], n[2]});
+        }
+    }
+    out.push_back({finalDest_[0], finalDest_[1], finalDest_[2]});
+}
+
 void GpsRoute::setupSpritePalettes() {
     int pal;
     if (taxi_) pal = 7;

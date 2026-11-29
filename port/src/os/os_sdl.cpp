@@ -17,7 +17,7 @@ namespace fs = std::filesystem;
 
 static SDL_Window* g_win;
 static SDL_GLContext g_gl;
-static bool g_relativeRequested = false, g_inputFocused = false;
+static bool g_relativeRequested = false, g_inputFocused = false, g_fullscreen = false, g_headless = false;
 static int g_w = 1280, g_h = 720;
 static std::string g_resRoot = "data", g_docRoot = "saves";
 static auto g_t0 = std::chrono::steady_clock::now();
@@ -142,6 +142,8 @@ bool Host_Init(const char* title, int w, int h) {
     // CTW_HEADLESS=1 (automated runs): no window on screen and no sound, the frames still drawn and read back
     const char* headlessEnv = SDL_getenv("CTW_HEADLESS");
     const bool headless = headlessEnv && *headlessEnv && strcmp(headlessEnv, "0") != 0;
+    g_headless = headless;
+    g_fullscreen = false;
     if (headless) SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER | SDL_INIT_TIMER) != 0) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
@@ -262,6 +264,19 @@ int Host_PopKey() {
     return k;
 }
 void Host_SetTitle(const char* t) { SDL_SetWindowTitle(g_win, t); }
+bool Host_IsFullscreen() {
+    if (!g_win || g_headless) return g_fullscreen;
+    return (SDL_GetWindowFlags(g_win) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0;
+}
+void Host_SetFullscreen(bool fullscreen) {
+    if (!g_win || g_headless) { g_fullscreen = fullscreen; return; }
+    SDL_SetWindowFullscreen(g_win, fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+    g_fullscreen = Host_IsFullscreen();
+    SDL_GL_GetDrawableSize(g_win, &g_w, &g_h);
+    Host_SetRelativeMouse(g_relativeRequested);
+    g_dx = g_dy = 0;
+}
+void Host_ToggleFullscreen() { Host_SetFullscreen(!Host_IsFullscreen()); }
 void Host_GetMouse(int* x, int* y) {
     if (g_testX >= 0) { *x = g_testX; *y = g_testY; return; }
     int wx, wy, ww, wh, dw, dh;
@@ -279,7 +294,15 @@ bool Host_PumpEvents() {
             const int direction = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1;
             for (int i = 0; i < std::abs(e.wheel.y); ++i) g_wheel.push_back((e.wheel.y > 0 ? 1 : -1) * direction);
         }
-        if (e.type == SDL_KEYDOWN && !e.key.repeat) g_keys.push_back((int)e.key.keysym.scancode);
+        if (e.type == SDL_KEYDOWN && !e.key.repeat) {
+            if (e.key.keysym.scancode == SDL_SCANCODE_F11 ||
+                ((e.key.keysym.scancode == SDL_SCANCODE_RETURN || e.key.keysym.scancode == SDL_SCANCODE_KP_ENTER) &&
+                 (e.key.keysym.mod & KMOD_ALT) != 0)) {
+                Host_ToggleFullscreen();
+                continue;
+            }
+            g_keys.push_back((int)e.key.keysym.scancode);
+        }
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_BACKSPACE) g_text += '\b';
         if (e.type == SDL_TEXTINPUT) g_text += e.text.text;
         if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button >= 1 && e.button.button <= 3) g_clicks |= 1 << (e.button.button - 1);
@@ -290,7 +313,9 @@ bool Host_PumpEvents() {
             g_dx += ww ? (float)e.motion.xrel * dw / ww : (float)e.motion.xrel;
             g_dy += wh ? (float)e.motion.yrel * dh / wh : (float)e.motion.yrel;
         }
-        if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED)
+        if (e.type == SDL_WINDOWEVENT &&
+            (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED || e.window.event == SDL_WINDOWEVENT_RESIZED ||
+             e.window.event == SDL_WINDOWEVENT_MAXIMIZED || e.window.event == SDL_WINDOWEVENT_RESTORED))
             SDL_GL_GetDrawableSize(g_win, &g_w, &g_h);
         if (e.type == SDL_WINDOWEVENT && e.window.windowID == SDL_GetWindowID(g_win) &&
             (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST || e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED)) {
@@ -315,6 +340,8 @@ bool Host_PumpEvents() {
 void Host_Shutdown() {
     Host_SetRelativeMouse(false);
     g_inputFocused = false;
+    g_fullscreen = false;
+    g_headless = false;
     if (g_pad) SDL_GameControllerClose(g_pad);
     g_pad = nullptr;
     g_padState = HostPad{};
