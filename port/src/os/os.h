@@ -59,6 +59,9 @@ bool Host_Init(const char* title, int w, int h);
 bool Host_PumpEvents();   // returns false when the user closes the window
 void Host_Shutdown();
 void Host_SetTitle(const char* title);
+bool Host_IsFullscreen();
+void Host_SetFullscreen(bool fullscreen);
+void Host_ToggleFullscreen();
 void Host_GetMouse(int* x, int* y);   // in drawable pixels
 bool Host_MouseDown(int button);      // 0 = left
 int  Host_PopWheel();                 // +1 / -1 per wheel notch, 0 when none

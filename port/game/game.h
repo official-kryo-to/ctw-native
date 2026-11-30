@@ -14,6 +14,7 @@
 #include "uitext.h"
 #include "localarea.h"
 #include "peds.h"
+#include "pda.h"
 #include "pausescreen.h"
 #include "player.h"
 #include "radio.h"
@@ -439,6 +440,7 @@ public:
     // The original HUD pause screen, opened by the PC binding Esc / controller Start.
     bool pauseOpen = false;
     PauseScreen pauseScreen;
+    PdaMenu pda;
     bool quitRequested = false;
     bool startupScreens = true;          // init holds the legal splash and the loading app (off for shot tests)
     void setPause(bool open);

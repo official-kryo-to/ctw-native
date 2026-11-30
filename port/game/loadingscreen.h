@@ -20,7 +20,7 @@ public:
     ~LoadingScreen() { shutdown(); }
     bool init(const std::string& dataDir);
     void shutdown();
-    bool present();   // pumps window events, draws, swaps; false means close requested
+    bool present(bool throttle = false);   // pumps window events, draws, swaps; false means close requested
     bool finish();    // presents until the splash and the loading app are done; false means close requested
     // the loading app, `seconds` after it started
     void render(int width, int height, double seconds) const;
@@ -34,6 +34,8 @@ private:
     int legalWidth_ = 0, legalHeight_ = 0;
     SpriteSet sprites_;
     double start_ = 0;
+    double lastPresent_ = -1.0;
+    bool skipRequested_ = false;
     double ringStart() const { return start_ + (legal_ ? kLegalSeconds : 0); }
     friend struct LoadingScreenTestAccess;
 };

@@ -47,6 +47,7 @@ public:
     TakedownHud& takedownHud() { return takedown_; }
     const TakedownHud& takedownHud() const { return takedown_; }
     // SS_AlwaysLoaded (cTaskBar's always-loaded sheet): its definitions, texture and the PNG's size
+    const RadarMap& map() const { return map_; }
     const SpriteSet& alwaysLoaded() const { return sprites_; }
     unsigned alwaysLoadedTexture() const { return texture_; }
     int alwaysLoadedWidth() const { return textureWidth_; }

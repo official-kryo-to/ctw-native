@@ -40,11 +40,11 @@ bool Game::init(const std::string& data, const std::string& mods) {
     quitRequested = false;
     auto loadingFrame = [&]() {
         if (quitRequested) return false;
-        if (loading.present()) return true;
+        if (loading.present(true)) return true;
         quitRequested = true;
         return false;
     };
-    if (!loadingFrame()) return false;   // show and swap before the expensive game initialization
+    if (!loading.present(false)) { quitRequested = true; return false; }   // show and swap before the expensive game initialization
     RandInit(0); // Android cGame::Init seeds all four gameplay random streams with zero.
     gEventManager().init();   // cEventManager::Init (the queued events and the delayed ones are dropped)
     explosionRadiusCheck_ = false; // Explosion::Reset clears the script-controlled duplicate check.
@@ -84,6 +84,7 @@ bool Game::init(const std::string& data, const std::string& mods) {
     if (!gameplayHud.init(dataDir)) fprintf(stderr, "radar map / SS_AlwaysLoaded missing: no radar HUD\n");
     else HudText::SetAlwaysLoaded(&gameplayHud.alwaysLoaded().sprites(), gameplayHud.alwaysLoadedTexture(),
                                   gameplayHud.alwaysLoadedWidth(), gameplayHud.alwaysLoadedHeight());
+    if (!pda.init(dataDir, gameplayHud)) fprintf(stderr, "PDA artwork incomplete: falling back to minimal pause overlay\n");
     hudText.help().playHudSfx = [](int sample, int volume) { TheSound().playHud(sample, volume); };
     if (!loadingFrame()) return false;
     if (props.load()) collision.setPropLibrary(&props);   // before any collision cell loads
@@ -113,7 +114,8 @@ bool Game::init(const std::string& data, const std::string& mods) {
     if (!loadingFrame()) return false;
     if (!TheSound().init(dataDir)) fprintf(stderr, "sound_tables.bin / resbnk.bin invalid or no audio device: no sound effects (run scripts/setup_game.py)\n");
     if (!loadingFrame()) return false;
-    if (!radio.init(dataDir, loadingFrame)) {
+    if (!radio.init(dataDir, loadingFrame, &gameplayHud.alwaysLoaded(), gameplayHud.alwaysLoadedTexture(),
+                    gameplayHud.alwaysLoadedWidth(), gameplayHud.alwaysLoadedHeight())) {
         if (quitRequested) return false;
         fprintf(stderr, "radio_tables.bin / SS_Radio missing or invalid: run scripts/setup_game.py\n");
     }
@@ -2637,6 +2639,12 @@ bool Game::key(int k) {
     if (safeCrackOn_) { if (k == SDL_SCANCODE_ESCAPE) { safeCrackOn_ = false; restoreCam(); } return true; }
     if (drugVanSlash.active()) { if (k == SDL_SCANCODE_ESCAPE) { drugVanSlash.stop(); restoreCam(); } return true; }
     if (k == SDL_SCANCODE_ESCAPE && !radio.appOpen()) { setPause(true); return true; }
+    if (k == SDL_SCANCODE_M && !radio.appOpen() && !hotwiring.active() && !sinkingCar.active() &&
+        !dumpsterApp.active() && pda.ready()) {
+        setPause(true);
+        pda.open(*this, PdaApp::Map);
+        return true;
+    }
     if (radio.key(k, *this)) return true;
     if (WeaponHud_Key(*this, k)) return true;
     // PC: the phone game cycles weapons by tapping the HUD weapon icon (sVirtYoke +0x67 / +0x68)
@@ -2824,10 +2832,16 @@ void Game::setPause(bool open) {
     uiPaused = open;
     Plugins_RefreshMouseCapture();
     Audio_SetSfxPaused(open);
-    if (open) pauseScreen.opened(OS_TimeAccurate());
+    if (open) {
+        if (pda.ready()) pda.open(*this, PdaApp::Desktop);
+        else pauseScreen.opened(OS_TimeAccurate());
+    } else {
+        pda.close();
+    }
 }
 
 bool Game::pauseKey(int k) {
+    if (pda.ready()) return pda.key(*this, k);
     // PC bindings for the original pause/resume action; other input stays out of gameplay.
     if (k == SDL_SCANCODE_UP || k == SDL_SCANCODE_DOWN) {   // PC: the mods' pause buttons
         pauseScreen.select(k == SDL_SCANCODE_DOWN ? 1 : -1);
@@ -2841,6 +2855,18 @@ bool Game::pauseKey(int k) {
     return true;
 }
 
-void Game::renderPause(int W, int H) { pauseScreen.render(*this, W, H); }
+void Game::renderPause(int W, int H) {
+    if (pda.ready()) { pda.render(*this, W, H); return; }
+    pauseScreen.render(*this, W, H);
+}
 
-void Game::shutdown() { TheLightning().reset(); deathScreen.shutdown(); pauseScreen.shutdown(); WeaponHud_Shutdown(); gameplayHud.shutdown(); radio.shutdown(); Plugins_Shutdown(); }
+void Game::shutdown() {
+    TheLightning().reset();
+    pda.shutdown();
+    radio.shutdown();
+    deathScreen.shutdown();
+    pauseScreen.shutdown();
+    WeaponHud_Shutdown();
+    gameplayHud.shutdown();
+    Plugins_Shutdown();
+}

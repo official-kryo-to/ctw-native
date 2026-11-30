@@ -85,6 +85,8 @@ void LoadingScreen::shutdown() {
     if (legal_) glDeleteTextures(1, &legal_);
     background_ = ring_ = legal_ = 0;
     backgroundWidth_ = backgroundHeight_ = ringWidth_ = ringHeight_ = legalWidth_ = legalHeight_ = 0;
+    lastPresent_ = -1.0;
+    skipRequested_ = false;
     sprites_ = SpriteSet{};
 }
 
@@ -174,27 +176,48 @@ void LoadingScreen::draw(int width, int height, bool legal, double seconds) cons
     glActiveTexture((GLenum)oldActive);
 }
 
-bool LoadingScreen::present() {
+bool LoadingScreen::present(bool throttle) {
     if (!Host_PumpEvents()) return false;
     // Discard startup input; a key pressed while waiting must not open a menu or
     // enter a vehicle as soon as initialization finishes.
-    while (Host_PopKey()) {}
-    Host_PopClicks();
+    while (Host_PopKey()) skipRequested_ = true;
+    if (Host_PopClicks()) skipRequested_ = true;
     while (Host_PopWheel()) {}
     Host_PopText();
     float dx, dy;
     Host_PopMouseDelta(&dx, &dy);
+    const HostPad& pad = Host_Pad();
+    if (pad.connected && (pad.a || pad.b || pad.x || pad.y)) skipRequested_ = true;
     const double now = OS_TimeAccurate();
+    if (throttle && lastPresent_ >= 0.0 && now - lastPresent_ < 1.0 / 30.0) return true;
     if (legal_ && now < ringStart()) renderLegal((int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight());
     else render((int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight(), now - ringStart());
     OS_ScreenSwapBuffers();
+    lastPresent_ = now;
     return true;
 }
 
 bool LoadingScreen::finish() {
-    // the splash stays for its full five seconds, and the loading app ends once more than eight frames have passed
-    while (OS_TimeAccurate() < ringStart() + 9.0 / 30.0) {
-        if (!present()) return false;
+    // Allow fast skip by click/key, and avoid blocking 5+ seconds once initialization has finished.
+    const double minLegal = start_ + (legal_ ? 1.2 : 0.0);
+    while (!skipRequested_ && OS_TimeAccurate() < minLegal) {
+        if (!present(false)) return false;
+        OS_ThreadSleep(1000000 / 30);
+    }
+    if (skipRequested_) return true;
+    const double ringBegin = OS_TimeAccurate();
+    while (!skipRequested_) {
+        const double now = OS_TimeAccurate();
+        if (now - ringBegin >= 9.0 / 30.0) break;
+        if (!Host_PumpEvents()) return false;
+        while (Host_PopKey()) skipRequested_ = true;
+        if (Host_PopClicks()) skipRequested_ = true;
+        while (Host_PopWheel()) {}
+        Host_PopText();
+        float dx, dy;
+        Host_PopMouseDelta(&dx, &dy);
+        render((int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight(), now - ringBegin);
+        OS_ScreenSwapBuffers();
         OS_ThreadSleep(1000000 / 30);
     }
     return true;

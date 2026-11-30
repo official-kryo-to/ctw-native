@@ -2,1078 +2,1121 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "pda.h"
-
+#include "game.h"
 #include "hud.h"
-#include "guiwnd.h"   // Gui::PlayHudSfx: the PDA's UI sound effects (cAudioManager::PlayHudSfx)
-#include "gfx/spriteset.h"
-#include "gfx/assets.h"      // engine resource/texture loader (loadBody: the DXT phone bezel from game.pak)
+#include "plugins.h"
+#include "radar.h"
+#include "sound.h"
+#include "audio/audio.h"
+#include "gfx/assets.h"
 #include "os/datafile.h"
 #include "os/gamefs.h"
-#include "os/pak.h"          // Assets_Pak().read() for the theme texture-id table resource
+#include "os/os.h"
+#include "os/pak.h"
+#include "text/gxt.h"
+#include <SDL.h>
 #include <glad/gl.h>
 #include <stb_image.h>
-#include <cstdio>
+#include <algorithm>
 #include <cmath>
-#include <vector>
-
-namespace pda {
+#include <cstdio>
+#include <cstring>
 
 namespace {
-// Draw one SS_AlwaysLoaded sprite by its index, reproducing GameplayHud::sprite (gamehud.cpp): the loose
-// ss_alwaysloaded.png is 2x the sheet's layout space (SpriteSet::pngScaleFor), so texels are the stored
-// coordinate doubled; vertices span the sprite's own size about its stored offX/offY handle, in the HUD's
-// top-left pixel space. No rotation is needed for the full-screen PDA background.
-void drawAlwaysLoadedSprite(const SpriteSet& set, unsigned texture, int texW, int texH, int index,
-                            float x, float y, float scale, float alpha, uint32_t tint) {
-    if (texture == 0 || texW <= 0 || texH <= 0) return;
-    if (index < 0 || index >= (int)set.sprites().size()) return;
-    const SpriteDef& d = set.sprites()[index];
-    const float w = d.w + 1.f, h = d.h + 1.f;   // cSprite::CalculateVerts includes the last stored pixel
-    if ((d.x + w) * 2 > texW || (d.y + h) * 2 > texH) return;
-    const float vx[4] = {-(float)d.offX, w - d.offX, w - d.offX, -(float)d.offX};
-    const float vy[4] = {-(float)d.offY, -(float)d.offY, h - d.offY, h - d.offY};
-    const float u[4] = {d.x * 2.f, (d.x + w) * 2.f, (d.x + w) * 2.f, d.x * 2.f};
-    const float v[4] = {d.y * 2.f, d.y * 2.f, (d.y + h) * 2.f, (d.y + h) * 2.f};
+
+std::string utf16ToUtf8(const std::u16string& s) {
+    std::string out;
+    for (char16_t c : s) {
+        if (!c) continue;
+        if (c == 0xFFFF || c == 0xFEFF) continue;
+        if (c >= 0xFE00 && c <= 0xFEFF) continue;
+        if (c == '\n') { out += ' '; continue; }
+        if (c < 128) out += (char)c;
+        else if (c < 2048) {
+            out += (char)(0xC0 | (c >> 6));
+            out += (char)(0x80 | (c & 63));
+        } else {
+            out += (char)(0xE0 | (c >> 12));
+            out += (char)(0x80 | ((c >> 6) & 63));
+            out += (char)(0x80 | (c & 63));
+        }
+    }
+    return out;
+}
+
+std::string gxtString(const GxtFile& gxt, int id, const char* fallback) {
+    if (id < 0 || (size_t)id >= gxt.count()) return fallback;
+    std::string s = utf16ToUtf8(gxt.get((size_t)id));
+    return s.empty() ? std::string(fallback) : s;
+}
+
+bool useBitmapFont() { return Hud_TextWidth("M", 1.f) > 0.f; }
+
+void pdaDrawText(float x, float y, float scale, uint32_t rgba, const std::string& s) {
+    if (s.empty()) return;
+    if (useBitmapFont()) {
+        Hud_Text(x, y, scale, rgba, s);
+    } else {
+        Hud_UiText(x, y, 12.f * scale, 0.02f, 0, rgba, s.c_str());
+    }
+}
+
+float pdaTextWidth(float scale, const std::string& s) {
+    if (s.empty()) return 0.f;
+    if (useBitmapFont()) return Hud_TextWidth(s, scale);
+    return Hud_UiTextWidth(12.f * scale, 0.02f, 0, s.c_str());
+}
+
+void drawShadowedText(float x, float y, float scale, uint32_t rgba, const std::string& s) {
+    const uint32_t a = rgba & 0xFFu;
+    pdaDrawText(x + 1.f, y + 1.f, scale, a, s);
+    pdaDrawText(x, y, scale, rgba, s);
+}
+
+void drawFittedText(float x, float y, float maxW, float scale, uint32_t col,
+                    const std::string& text, bool shadow = false, bool centered = false) {
+    if (text.empty() || maxW <= 0.f) return;
+    const float w = pdaTextWidth(scale, text);
+    const float s = (w > maxW && w > 0.f) ? scale * (maxW / w) : scale;
+    const float dw = w > 0.f ? w * (s / scale) : 0.f;
+    const float dx = centered ? x + std::max(0.f, (maxW - dw) * 0.5f) : x;
+    if (shadow) drawShadowedText(dx, y, s, col, text);
+    else pdaDrawText(dx, y, s, col, text);
+}
+
+uint32_t readCodeU32(const SaveGame& sg, int offset) {
+    uint32_t v = 0;
+    std::memcpy(&v, sg.codeSection() + offset, sizeof v);
+    return v;
+}
+
+void writeCodeU32(SaveGame& sg, int offset, uint32_t v) {
+    std::memcpy(sg.codeSection() + offset, &v, sizeof v);
+}
+
+int readSfxLevel(const Game& g) { return (int)((readCodeU32(g.saveGame, 0xC) >> 3) & 0xFu); }
+void writeSfxLevel(Game& g, int v) {
+    v = std::clamp(v, 0, 10);
+    uint32_t w = readCodeU32(g.saveGame, 0xC);
+    w = (w & ~(0xFu << 3)) | ((uint32_t)v << 3);
+    writeCodeU32(g.saveGame, 0xC, w);
+    Audio_SetSfxVolume(v / 10.f);
+}
+
+int readThemeIndex(const Game& g) { return (int)(readCodeU32(g.saveGame, 0x190) % 4u); }
+void writeThemeIndex(Game& g, int t) { writeCodeU32(g.saveGame, 0x190, (uint32_t)((t % 4 + 4) % 4)); }
+
+bool readGpsMarkers(const Game& g) { return (readCodeU32(g.saveGame, 0xC) >> 24 & 1u) != 0; }
+void writeGpsMarkers(Game& g, bool on) {
+    uint32_t w = readCodeU32(g.saveGame, 0xC);
+    w = (w & ~(1u << 24)) | (on ? (1u << 24) : 0u);
+    writeCodeU32(g.saveGame, 0xC, w);
+}
+
+bool readAutoSave(const Game& g) { return g.saveGame.autoSaveEnabled(); }
+void writeAutoSave(Game& g, bool on) {
+    uint8_t b = g.saveGame.codeSection()[0xF];
+    b = (uint8_t)((b & ~4u) | (on ? 4u : 0u));
+    g.saveGame.codeSection()[0xF] = b;
+}
+
+const char* themeName(int t) {
+    static const char* const kNames[4] = {"Badger", "Sprunk", "Tw@t", "Laptop"};
+    return kNames[(t % 4 + 4) % 4];
+}
+
+uint32_t themeBackdropColour(int t) {
+    switch ((t % 4 + 4) % 4) {
+    case 0: return 0x1C141CFFu;   // Badger
+    case 1: return 0x0C2214FFu;   // Sprunk
+    case 2: return 0x26101EFFu;   // Tw@t
+    default: return 0x101C2BFFu;  // Laptop
+    }
+}
+
+std::string formatMinutes(uint32_t totalMinutes) {
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%uh %02um", totalMinutes / 60u, totalMinutes % 60u);
+    return buf;
+}
+
+std::string formatMeters(int32_t fixedDist) {
+    const double meters = std::max(0.0, (double)fixedDist / 16.0);
+    char buf[32];
+    if (meters >= 1000.0) std::snprintf(buf, sizeof buf, "%.2f km", meters / 1000.0);
+    else std::snprintf(buf, sizeof buf, "%d m", (int)std::lround(meters));
+    return buf;
+}
+
+std::string slotSummary(Game& g, int slot) {
+    uint8_t h[0x44]{};
+    if (!g.saveGame.slotHeader(slot, h)) return "Empty Slot";
+    int32_t year = 0, month = 0, day = 0, hour = 0, minute = 0;
+    std::memcpy(&year, h + 0x28, 4);
+    std::memcpy(&month, h + 0x2C, 4);
+    std::memcpy(&day, h + 0x30, 4);
+    std::memcpy(&hour, h + 0x34, 4);
+    std::memcpy(&minute, h + 0x38, 4);
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%04d-%02d-%02d %02d:%02d", year, month, day, hour, minute);
+    return buf;
+}
+
+void drawTexturedQuad(unsigned tex, float x, float y, float w, float h,
+                      float u0 = 0.f, float v0 = 0.f, float u1 = 1.f, float v1 = 1.f,
+                      uint32_t tint = 0xFFFFFFFFu, float alpha = 1.f) {
+    if (!tex) return;
     glEnable(GL_TEXTURE_2D);
-    glBindTexture(GL_TEXTURE_2D, texture);
+    glBindTexture(GL_TEXTURE_2D, tex);
     glColor4f((tint >> 24) / 255.f, (tint >> 16 & 0xFF) / 255.f, (tint >> 8 & 0xFF) / 255.f,
               (tint & 0xFF) / 255.f * alpha);
     glBegin(GL_QUADS);
-    for (int i = 0; i < 4; ++i) {
-        glTexCoord2f(u[i] / texW, v[i] / texH);
-        glVertex2f(x + vx[i] * scale, y + vy[i] * scale);
-    }
+    glTexCoord2f(u0, v0); glVertex2f(x, y);
+    glTexCoord2f(u1, v0); glVertex2f(x + w, y);
+    glTexCoord2f(u1, v1); glVertex2f(x + w, y + h);
+    glTexCoord2f(u0, v1); glVertex2f(x, y + h);
     glEnd();
     glDisable(GL_TEXTURE_2D);
+    glColor4f(1, 1, 1, 1);
 }
 
-// A filled circle (the home app-icon discs + pagination dots), rgba floats 0..1.
-void fillDisc(float cx, float cy, float r, float rr, float gg, float bb, float aa) {
-    glDisable(GL_TEXTURE_2D);
-    glColor4f(rr, gg, bb, aa);
-    glBegin(GL_TRIANGLE_FAN);
-    glVertex2f(cx, cy);
-    const int seg = 32;
-    for (int i = 0; i <= seg; ++i) {
-        const float a = (float)i / seg * 6.2831853f;
-        glVertex2f(cx + std::cos(a) * r, cy + std::sin(a) * r);
-    }
+void drawLine2d(float x0, float y0, float x1, float y1, float width, uint32_t rgba) {
+    glColor4ub((GLubyte)(rgba >> 24), (GLubyte)(rgba >> 16), (GLubyte)(rgba >> 8), (GLubyte)rgba);
+    glLineWidth(width);
+    glBegin(GL_LINES);
+    glVertex2f(x0, y0);
+    glVertex2f(x1, y1);
     glEnd();
+    glLineWidth(1.f);
+    glColor4f(1, 1, 1, 1);
 }
 
-// Play one PDA UI sound effect (cAudioManager::PlayHudSfx, id + volume), when the host has wired the audio callback.
-void pdaSfx(int id, int vol = 0x7F) { if (Gui::PlayHudSfx) Gui::PlayHudSfx(id, vol); }
-}  // namespace
+}   // namespace
 
-// ---------------------------------------------------------------------------
-// PdaApp: cPdaApp's shared lifecycle (cPdaApp::ProcessAllStates, 0x7a22bc caller).
-// The app's +0x138 state advances Loading -> Appearing -> Running, and Leaving -> finished.
-// +0x168 (busy_) stays set until it settles into Running, which IsTransitioning / LoadApp test.
-// ---------------------------------------------------------------------------
-void PdaApp::processAllStates() {
-    switch (state_) {
-    case AppState::Loading:
-        busy_ = true;
-        if (onLoad())
-            state_ = AppState::Appearing;
-        break;
-    case AppState::Appearing:
-        busy_ = true;
-        if (onAppear()) {
-            state_ = AppState::Running;
-            busy_ = false;   // +0x168 cleared: now Running
+void PdaMenu::SpriteTex::clear() {
+    if (owned && texture) glDeleteTextures(1, &texture);
+    texture = 0;
+    w = h = 0;
+    owned = true;
+    set = SpriteSet{};
+}
+
+bool PdaMenu::loadSheet(const std::string& dataDir, const char* binName, const char* pngName, SpriteTex& out) {
+    out.clear();
+    GameFs fs;
+    std::vector<uint8_t> defs, png;
+    if (!fs.open(dataDir) || !fs.read(binName, defs) || !out.set.parse(defs) ||
+        !Data_ReadAll(dataDir + "/" + pngName, png)) return false;
+    int channels = 0;
+    unsigned char* pixels = stbi_load_from_memory(png.data(), (int)png.size(), &out.w, &out.h, &channels, 4);
+    if (!pixels) return false;
+    GLuint tex = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, out.w, out.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    stbi_image_free(pixels);
+    out.texture = tex;
+    out.owned = true;
+    return true;
+}
+
+void PdaMenu::resolveLabels(const std::string& dataDir) {
+    GxtFile mainGxt, pdaGxt;
+    if (mainGxt.load(dataDir + "/e_main.gxt")) {
+        headingMap_ = gxtString(mainGxt, 0x49, "GPS");
+        headingGame_ = gxtString(mainGxt, 0x42, "Save / Load");
+        headingSettings_ = gxtString(mainGxt, 0x4A, "Settings");
+        headingMusic_ = gxtString(mainGxt, 0x3F, "Music Player");
+        headingStats_ = gxtString(mainGxt, 0x43, "Stats");
+        headingBrief_ = gxtString(mainGxt, 0x40, "Brief");
+        headingTrade_ = gxtString(mainGxt, 0x44, "Trade Info");
+        headingEmail_ = gxtString(mainGxt, 0x46, "Email");
+        headingAmmo_ = gxtString(mainGxt, 0x04, "Ammu-Nation");
+    }
+    if (pdaGxt.load(dataDir + "/e_pda.gxt")) {
+        headingDesktop_ = gxtString(pdaGxt, 0x8A, "PDA");
+    }
+}
+
+bool PdaMenu::init(const std::string& dataDir, const GameplayHud& hud) {
+    shutdown();
+    std::vector<uint8_t> gameDir, bgDir;
+    if (Assets_Pak().read(0, gameDir) && gameDir.size() >= 56) {
+        uint16_t dirId = 0;
+        std::memcpy(&dirId, gameDir.data() + 26 * 2, 2);
+        if (Assets_Pak().read(dirId, bgDir) && bgDir.size() >= 200) {
+            auto readBg = [&](size_t idx) -> int {
+                if (idx * 2 + 2 > bgDir.size()) return -1;
+                uint16_t id = 0;
+                std::memcpy(&id, bgDir.data() + idx * 2, 2);
+                return id == 0xFFFF ? -1 : (int)id;
+            };
+            // Desktop phone surround texture from gGameDir[26] offset 0x20 (index 16)
+            surroundTexId_ = readBg(16);
+            // Theme wallpapers: Badger (0x59), Sprunk (0x5A), Tw@t (0x5C), Laptop (0x54)
+            themeTexIds_[0] = readBg(0x59);
+            themeTexIds_[1] = readBg(0x5A);
+            themeTexIds_[2] = readBg(0x5C);
+            themeTexIds_[3] = readBg(0x54);
         }
-        break;
-    case AppState::Running:
-        onProcess();
-        break;
-    case AppState::Leaving:
-        busy_ = true;
-        if (!finished_ && onLeave())
-            finished_ = true;   // the outro is done; cPda::SwitchApp drops the app, not the app itself
-        break;
     }
-}
-
-void PdaApp::transitionHeadingOff() {
-    if (state_ != AppState::Leaving) {
-        state_ = AppState::Leaving;
-        busy_ = true;
+    const bool iconsOk = loadSheet(dataDir, "SS_Icons.bin", "ss_icons.png", icons_);
+    loadSheet(dataDir, "SS_PdaSprites.bin", "ss_pdasprites.png", pdaSprites_);
+    if (hud.alwaysLoadedTexture() && hud.alwaysLoadedWidth() > 0 && hud.alwaysLoadedHeight() > 0) {
+        alwaysLoaded_.set = hud.alwaysLoaded();
+        alwaysLoaded_.texture = hud.alwaysLoadedTexture();
+        alwaysLoaded_.w = hud.alwaysLoadedWidth();
+        alwaysLoaded_.h = hud.alwaysLoadedHeight();
+        alwaysLoaded_.owned = false;
     }
+    resolveLabels(dataDir);
+    ready_ = iconsOk || surroundTexId_ >= 0;
+    return ready_;
 }
 
-// ---------------------------------------------------------------------------
-// PdaTransition cover: 0 at the ends, 1 across the middle. WhiteFade / LoadingAnimation obscure the swap at the
-// midpoint; Instant never covers (it swaps with no animation).
-// ---------------------------------------------------------------------------
-float PdaTransition::cover() const {
-    if (kind_ == Kind::Instant || total_ <= 0)
-        return 0.f;
-    float half = total_ * 0.5f;
-    float d = frame_ <= half ? frame_ / half : (total_ - frame_) / half;
-    if (d < 0.f) d = 0.f;
-    if (d > 1.f) d = 1.f;
-    return d;
+void PdaMenu::shutdown() {
+    open_ = false;
+    ready_ = false;
+    surroundTexId_ = -1;
+    for (int& id : themeTexIds_) id = -1;
+    icons_.clear();
+    pdaSprites_.clear();
+    alwaysLoaded_.clear();
+    statusMessage_.clear();
+    noticeTitle_.clear();
+    noticeBody_.clear();
 }
 
-// ---------------------------------------------------------------------------
-// cPda::Init (0x79fe24): sets the shell up. The original also builds the clock text sprite (+0x1700) and the
-// background sprite (+0x1668) from SS_AlwaysLoaded 0x79 and calls RefreshDaySprite; those are asset work left to
-// the hosting layer (documented in the header). The pure shell state starts cleared.
-// ---------------------------------------------------------------------------
-void Pda::init() {
-    app_.reset();
-    transition_.reset();
-    targetApp_ = kAppNone;
-    pendingApp_ = kAppNone;
-    pendingSwitch_ = false;
-    enabled_ = false;
-    inputDelay_ = 0;
-    deferredApp_ = -1;
-    flashMinute_ = -1;
-    clockFlash_ = false;
-    loadingState_ = 0;
-    loadingAlpha_ = 0.f;
-    loadingShown_ = false;
-    homeOpen_ = false;
-    gallerySel_ = 0;
+void PdaMenu::open(Game& game, PdaApp app) {
+    open_ = true;
+    openedAt_ = OS_TimeAccurate();
+    app_ = app;
+    selected_ = 0;
+    scroll_ = 0;
+    confirmSlot_ = -1;
+    confirmAction_ = false;
+    mapDragging_ = mapMoved_ = false;
+    statusMessage_.clear();
+    if (app == PdaApp::Map) RadarMap::worldToMap(game.player.pos, mapCenterX_, mapCenterY_);
 }
 
-// cPda::Enable (0x7a3b5c): +0x1735 = on & HaveShownStings().
-void Pda::enable(bool on, bool haveShownStings) {
-    enabled_ = on && haveShownStings;
+void PdaMenu::close() {
+    open_ = false;
+    mapDragging_ = false;
+    confirmSlot_ = -1;
+    confirmAction_ = false;
+    statusMessage_.clear();
 }
 
-// ---------------------------------------------------------------------------
-// cPda::LoadApp (0x7a2db8): a large dispatch from the target app id to a specific transition flavour
-// (cInstantNoFadeTransition / cPdaTransWhiteFade / cPdaTransLoadingAnimation). Faithfully reproduced here as:
-//   - early-out if the same app is already the resolved target and settled (0x7a2e50);
-//   - tear down any live transition and tell the current app to head off (0x7a2e7c..0x7a2ea0);
-//   - choose a transition kind for the app id, resolve +0x1660, arm the pending switch (+0x1736), which
-//     cTaskBar::PushPreviousAppStack would also record.
-// The exact per-id transition table (white fade vs loading animation vs instant) is game data left to the apps;
-// the shell picks a sensible default by id and documents it. (observation: the structure; assumption: the default
-// kind per id, since the full ePdaApp table is out of scope.)
-// ---------------------------------------------------------------------------
-void Pda::loadApp(int appId, ResetOption reset) {
-    // 0x7a2e50: already resolved to this app and not mid-transition -> nothing to do.
-    if (targetApp_ == appId && !transition_ &&
-        (!app_ || (app_->state() == AppState::Running && !app_->busy())))
+void PdaMenu::screenTransform(int width, int height, float& ox, float& oy, float& scale) {
+    // Fit the 480x320 PDA LCD screen inside a comfortable surround margin.
+    scale = std::min((float)width / 760.f, (float)height / 480.f);
+    ox = ((float)width - kLogicalW * scale) * 0.5f;
+    oy = ((float)height - kLogicalH * scale) * 0.5f;
+}
+
+void PdaMenu::drawSheetSprite(const SpriteTex& sheet, int index, float x, float y, float w, float h,
+                              float alpha, uint32_t tint) {
+    const SpriteDef* d = sheet.def(index);
+    if (!d || !sheet.texture || sheet.w <= 0 || sheet.h <= 0 || !d->w || !d->h) return;
+    const float u0 = d->x * 2.f / sheet.w, v0 = d->y * 2.f / sheet.h;
+    const float u1 = (d->x + d->w) * 2.f / sheet.w, v1 = (d->y + d->h) * 2.f / sheet.h;
+    const float dw = w > 0.f ? w : (float)d->w;
+    const float dh = h > 0.f ? h : (float)d->h;
+    drawTexturedQuad(sheet.texture, x, y, dw, dh, u0, v0, u1, v1, tint, alpha);
+}
+
+std::vector<PdaMenu::DesktopItem> PdaMenu::buildDesktopItems(const Game& game) const {
+    std::vector<DesktopItem> items;
+    const bool canRadio = !game.player.dead && game.playerCar >= 0 && game.playerCar < (int)game.cars.size() &&
+                          !game.cars[game.playerCar].isBike() && !game.cars[game.playerCar].dead();
+    items.push_back({headingMap_, 0x0B, -1, PdaApp::Map, {}, false});
+    items.push_back({headingGame_, 0x13, -1, PdaApp::GameMenu, {}, false});
+    items.push_back({headingSettings_, 0x03, -1, PdaApp::Settings, {}, false});
+    items.push_back({headingMusic_, 0x11, -1, PdaApp::InfoNotice,
+                     canRadio ? std::string() : std::string("Get inside a car with a radio to use Music Player."), !canRadio});
+    items.push_back({headingStats_, 0x12, -1, PdaApp::Stats, {}, false});
+    items.push_back({headingBrief_, 0x07, -1, PdaApp::Brief, {}, false});
+
+    // Surface all visible mod/plugin pause buttons (e.g. MULTIPLAYER) right inside the PDA home screen.
+    const auto& buttons = Plugins_PauseButtons();
+    for (int i = 0; i < (int)buttons.size(); ++i) {
+        if (!buttons[(size_t)i].visible) continue;
+        items.push_back({buttons[(size_t)i].label, 0x0F, i, PdaApp::Desktop, {}, false});
+    }
+
+    items.push_back({headingTrade_, 0x14, -1, PdaApp::InfoNotice,
+                     "Street drug trading app unlocks once progression is ported.", false});
+    items.push_back({headingEmail_, 0x0A, -1, PdaApp::InfoNotice,
+                     "No unread PDA messages.", false});
+    items.push_back({headingAmmo_, 0x05, -1, PdaApp::InfoNotice,
+                     "Ammu-Nation online ordering unlocks later in the campaign.", false});
+    return items;
+}
+
+void PdaMenu::switchApp(Game& game, PdaApp next) {
+    app_ = next;
+    selected_ = 0;
+    scroll_ = 0;
+    confirmSlot_ = -1;
+    confirmAction_ = false;
+    statusMessage_.clear();
+    if (next == PdaApp::Map) {
+        RadarMap::worldToMap(game.player.pos, mapCenterX_, mapCenterY_);
+        mapDragging_ = mapMoved_ = false;
+    }
+    TheSound().playHud(326, 127);
+}
+
+void PdaMenu::activateDesktopItem(Game& game, int index) {
+    const auto items = buildDesktopItems(game);
+    if (index < 0 || index >= (int)items.size()) return;
+    const DesktopItem& item = items[(size_t)index];
+    if (item.pauseButtonIndex >= 0) {
+        const auto& buttons = Plugins_PauseButtons();
+        if (item.pauseButtonIndex < (int)buttons.size()) {
+            const PauseButton b = buttons[(size_t)item.pauseButtonIndex];
+            TheSound().playHud(326, 127);
+            game.setPause(false);
+            b.fn(b.user);
+        }
         return;
-
-    // Drop a live transition and ask the running app to leave (TransitionHeadingOff, 0x7a2ea0).
-    transition_.reset();
-    if (app_)
-        app_->transitionHeadingOff();
-
-    // Pick the transition. The home/HUD app (0x10) swaps instantly in the original's common paths; other apps
-    // fade in. This mirrors the roles without baking the full per-id table.
-    PdaTransition::Kind kind = (appId == kAppHud) ? PdaTransition::Kind::Instant
-                                                  : PdaTransition::Kind::WhiteFade;
-    // An instant transition has no span (reports not-active at once); a fade plays over ten frames.
-    transition_ = std::make_unique<PdaTransition>(kind, kind == PdaTransition::Kind::Instant ? 0 : 10);
-
-    targetApp_ = appId;          // +0x1660
-    pendingApp_ = appId;
-    pendingReset_ = reset;       // stored for the factory
-    pendingSwitch_ = true;       // +0x1736
-
-    // An instant transition has no covered midpoint, so swap immediately.
-    if (kind == PdaTransition::Kind::Instant)
-        switchApp(reset == ResetOption::Reset);
-}
-
-void Pda::deferLoadApp(int appId, ResetOption reset) {
-    deferredApp_ = appId;        // +0x176c
-    deferredReset_ = reset;      // +0x1770
-}
-
-// ---------------------------------------------------------------------------
-// cPda::SwitchApp (called from ProcessLoadApp): drop the old app and build the pending one via the factory.
-// ---------------------------------------------------------------------------
-void Pda::switchApp(bool reset) {
-    if (!pendingSwitch_)
+    }
+    if (item.label == headingMusic_ && !item.disabled) {
+        TheSound().playHud(326, 127);
+        game.setPause(false);
+        game.radio.openApp(true, game);
         return;
-    pendingSwitch_ = false;
-    app_.reset();
-    if (pendingApp_ != kAppNone && appFactory)
-        app_ = appFactory(pendingApp_, reset ? ResetOption::Reset : pendingReset_);
+    }
+    if (item.target == PdaApp::InfoNotice) {
+        noticeTitle_ = item.label;
+        noticeBody_ = item.notice;
+    }
+    switchApp(game, item.target);
 }
 
-// cPda::ProcessLoadApp (0x7a3b94): if an app is still present and `appStillRunning`, wait; otherwise SwitchApp.
-void Pda::processLoadApp(bool appStillRunning, bool reset) {
-    if (app_ && appStillRunning)
-        return;
-    switchApp(reset);
-}
-
-// Step the transition and run the midpoint switch (cPda::ProcessTransitions' role).
-void Pda::processTransitions() {
-    if (!transition_)
-        return;
-    transition_->process();
-    // At the covered midpoint, swap the app under cover (ProcessLoadApp -> SwitchApp). The outgoing app has been
-    // asked to leave, so it is not "still running": the swap always fires here.
-    if (pendingSwitch_ && transition_->atMidpoint())
-        processLoadApp(false, pendingReset_ == ResetOption::Reset);
-    if (!transition_->isActive())
-        transition_.reset();
-}
-
-// ---------------------------------------------------------------------------
-// cPda::IsAppRunning (0x7a21bc): no app, or the app settled into Running (+0x138 == 2).
-// ---------------------------------------------------------------------------
-bool Pda::isAppRunning() const {
-    return !app_ || app_->state() == AppState::Running;
-}
-
-// cPda::IsTransitioning (0x7a25a4): a live transition, or an app not yet settled (not Running, or still busy).
-bool Pda::isTransitioning() const {
-    if (transition_ && transition_->isActive())
+bool PdaMenu::key(Game& game, int k) {
+    if (!open_) return false;
+    const auto playTick = [] { TheSound().playHud(326, 64); };
+    if (k == SDL_SCANCODE_ESCAPE) {
+        if (app_ == PdaApp::Desktop) {
+            TheSound().playHud(326, 127);
+            game.setPause(false);
+        } else if (app_ == PdaApp::SaveLoad) {
+            switchApp(game, PdaApp::GameMenu);
+        } else {
+            switchApp(game, PdaApp::Desktop);
+        }
         return true;
-    if (app_ && (app_->state() != AppState::Running || app_->busy()))
+    }
+    if (k == SDL_SCANCODE_BACKSPACE && app_ != PdaApp::Map) {
+        if (app_ == PdaApp::Desktop) {
+            TheSound().playHud(326, 127);
+            game.setPause(false);
+        } else if (app_ == PdaApp::SaveLoad) {
+            switchApp(game, PdaApp::GameMenu);
+        } else {
+            switchApp(game, PdaApp::Desktop);
+        }
         return true;
-    return false;
-}
-
-// ---------------------------------------------------------------------------
-// cPda::ProcessDeferedAppLoading (0x7a27a4): a queued app id (+0x176c, -1 none) fires once the current app has
-// settled into Running (and is not the special "no interrupt" app 0x1f). Then LoadApp runs and the queue clears.
-// ---------------------------------------------------------------------------
-void Pda::processDeferedAppLoading() {
-    if (deferredApp_ == -1)
-        return;
-    // Wait while the app is still appearing/leaving or a transition is active (0x7a27d4..0x7a2838).
-    if (app_ && (app_->state() != AppState::Running || app_->busy()))
-        return;
-    if (transition_ && transition_->isActive())
-        return;
-    int appId = deferredApp_;
-    ResetOption reset = deferredReset_;
-    deferredApp_ = -1;           // 0x7a2888
-    loadApp(appId, reset);
-}
-
-// ---------------------------------------------------------------------------
-// cPda::FlashClock (0x7a0f90): the clock flashes on a minute change while the HUD (0x10) or map (0x4a) app is up.
-// The original schedules the next tick through a cWeakProxy/cCallBack (deferred; see the header); the observable
-// result is the +0x1768 flag that flips when the shown minute advances.
-// ---------------------------------------------------------------------------
-bool Pda::flashClock(int minute, int hour) {
-    (void)hour;
-    bool hudOrMap = app_ && (app_->id() == kAppHud || app_->id() == kAppMap);
-    if (!hudOrMap) {
-        clockFlash_ = false;
-        flashMinute_ = minute;
-        return false;
     }
-    if (minute != flashMinute_) {
-        flashMinute_ = minute;
-        clockFlash_ = true;      // +0x1768 set on the tick
-    } else {
-        clockFlash_ = false;
-    }
-    return clockFlash_;
-}
 
-// ---------------------------------------------------------------------------
-// cPda::DisplayLoading (0x7a5020): show -> create the overlay sprite (+0x17d0), SetShowInPause(true), alpha 0,
-// state (+0x17c8) = 1 (fade in). hide -> state = 2 (fade out, then removed). The sprite art is asset work.
-// ---------------------------------------------------------------------------
-void Pda::displayLoading(bool show) {
-    if (show) {
-        loadingShown_ = true;
-        loadingAlpha_ = 0.f;
-        loadingState_ = 1;
-    } else {
-        loadingState_ = 2;
+    switch (app_) {
+    case PdaApp::Desktop: {
+        const auto items = buildDesktopItems(game);
+        const int n = (int)items.size();
+        if (!n) return true;
+        if (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_A) { selected_ = (selected_ - 1 + n) % n; playTick(); }
+        else if (k == SDL_SCANCODE_RIGHT || k == SDL_SCANCODE_D) { selected_ = (selected_ + 1) % n; playTick(); }
+        else if (k == SDL_SCANCODE_UP || k == SDL_SCANCODE_W) { selected_ = (selected_ - 4 + n * 4) % n; playTick(); }
+        else if (k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_S) { selected_ = (selected_ + 4) % n; playTick(); }
+        else if (k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_SPACE) activateDesktopItem(game, selected_);
+        const int row = selected_ / 4;
+        if (row < scroll_) scroll_ = row;
+        else if (row >= scroll_ + 2) scroll_ = row - 1;
+        return true;
     }
-}
-
-// The fade stepped each frame in cPda::Process (0x7a2314..0x7a23e4): state 1 ramps +0.1 up to 0.5; state 2 ramps
-// -0.1 down to 0, then clears the state and removes the sprite. Step constant 0.1 (0x3dcccccd).
-void Pda::updateLoadingOverlay() {
-    if (loadingState_ == 1) {
-        loadingAlpha_ += 0.1f;
-        if (loadingAlpha_ >= 0.5f) {
-            loadingAlpha_ = 0.5f;
-            loadingState_ = 0;
+    case PdaApp::Map: {
+        const float step = 28.f / std::max(0.15f, mapZoom_);
+        if (k == SDL_SCANCODE_M) { TheSound().playHud(326, 127); game.setPause(false); return true; }
+        if (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_A) mapCenterX_ -= step;
+        else if (k == SDL_SCANCODE_RIGHT || k == SDL_SCANCODE_D) mapCenterX_ += step;
+        else if (k == SDL_SCANCODE_UP || k == SDL_SCANCODE_W) mapCenterY_ -= step;
+        else if (k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_S) mapCenterY_ += step;
+        else if (k == SDL_SCANCODE_EQUALS || k == SDL_SCANCODE_KP_PLUS || k == SDL_SCANCODE_E)
+            mapZoom_ = std::min(1.6f, mapZoom_ * 1.25f);
+        else if (k == SDL_SCANCODE_MINUS || k == SDL_SCANCODE_KP_MINUS || k == SDL_SCANCODE_Q)
+            mapZoom_ = std::max(0.15f, mapZoom_ / 1.25f);
+        else if (k == SDL_SCANCODE_C || k == SDL_SCANCODE_BACKSPACE) {
+            game.gps.clearPlayerDestination();
+            statusMessage_ = "GPS waypoint cleared.";
+            playTick();
+        } else if (k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_SPACE) {
+            const int32_t dest[3] = {
+                (int32_t)std::lround((mapCenterX_ * 4096.f / 1638.f - 3540.f) * 4096.f),
+                (int32_t)std::lround((2520.f - mapCenterY_ * 4096.f / 1638.f) * 4096.f), 0};
+            game.gps.setPlayerDestination(game, dest);
+            statusMessage_ = "GPS waypoint set.";
+            TheSound().playHud(326, 127);
         }
-    } else if (loadingState_ == 2) {
-        loadingAlpha_ -= 0.1f;
-        if (loadingAlpha_ <= 0.f) {
-            loadingAlpha_ = 0.f;
-            loadingState_ = 0;
-            loadingShown_ = false;   // the sprite is removed (RemoveSprite)
-        }
+        return true;
     }
+    case PdaApp::GameMenu: {
+        constexpr int kCount = 7;
+        if (k == SDL_SCANCODE_UP || k == SDL_SCANCODE_W) { selected_ = (selected_ - 1 + kCount) % kCount; confirmAction_ = false; playTick(); }
+        else if (k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_S) { selected_ = (selected_ + 1) % kCount; confirmAction_ = false; playTick(); }
+        else if (k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_SPACE) {
+            if (selected_ == 0) { saveMode_ = SaveMode::Save; switchApp(game, PdaApp::SaveLoad); }
+            else if (selected_ == 1) { saveMode_ = SaveMode::Load; switchApp(game, PdaApp::SaveLoad); }
+            else if (selected_ == 2) { saveMode_ = SaveMode::Delete; switchApp(game, PdaApp::SaveLoad); }
+            else if (selected_ == 3) {
+                if (!confirmAction_) { confirmAction_ = true; statusMessage_ = "Press again to start a New Game."; playTick(); }
+                else {
+                    TheSound().playHud(326, 127);
+                    game.saveGame.clearCurrentSaveData(game, true);
+                    game.mission.reset();
+                    game.stopSequence();
+                    game.setPause(false);
+                    game.startMission("kena01");
+                }
+            } else if (selected_ == 4) { switchApp(game, PdaApp::Settings); }
+            else if (selected_ == 5) { TheSound().playHud(326, 127); game.setPause(false); }
+            else if (selected_ == 6) {
+                if (!confirmAction_) { confirmAction_ = true; statusMessage_ = "Press again to Quit to Desktop."; playTick(); }
+                else { game.quitRequested = true; game.setPause(false); }
+            }
+        }
+        return true;
+    }
+    case PdaApp::SaveLoad: {
+        constexpr int kCount = 2;
+        if (k == SDL_SCANCODE_UP || k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_W || k == SDL_SCANCODE_S) {
+            selected_ = (selected_ + 1) % kCount;
+            confirmSlot_ = -1;
+            playTick();
+        } else if (k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_SPACE) {
+            const int slot = selected_;
+            if (saveMode_ == SaveMode::Save) {
+                if (game.saveGame.saveCurrent(game, slot, true, false)) {
+                    statusMessage_ = "Saved to Slot " + std::to_string(slot + 1) + ".";
+                    TheSound().playHud(326, 127);
+                } else {
+                    statusMessage_ = "Failed to save to Slot " + std::to_string(slot + 1) + ".";
+                }
+            } else if (saveMode_ == SaveMode::Load) {
+                uint8_t h[0x44]{};
+                if (!game.saveGame.slotHeader(slot, h)) {
+                    statusMessage_ = "Slot " + std::to_string(slot + 1) + " is empty.";
+                } else if (game.saveGame.load(game, slot)) {
+                    game.saveGame.loadComplete();
+                    Audio_SetSfxVolume(readSfxLevel(game) / 10.f);
+                    TheSound().playHud(326, 127);
+                    game.setPause(false);
+                }
+            } else {
+                uint8_t h[0x44]{};
+                if (!game.saveGame.slotHeader(slot, h)) {
+                    statusMessage_ = "Slot " + std::to_string(slot + 1) + " is already empty.";
+                } else if (confirmSlot_ != slot) {
+                    confirmSlot_ = slot;
+                    statusMessage_ = "Press again to delete Slot " + std::to_string(slot + 1) + ".";
+                    playTick();
+                } else {
+                    game.saveGame.deleteSlot(slot);
+                    confirmSlot_ = -1;
+                    statusMessage_ = "Deleted Slot " + std::to_string(slot + 1) + ".";
+                    TheSound().playHud(326, 127);
+                }
+            }
+        }
+        return true;
+    }
+    case PdaApp::Settings: {
+        constexpr int kCount = 8;
+        if (k == SDL_SCANCODE_UP || k == SDL_SCANCODE_W) { selected_ = (selected_ - 1 + kCount) % kCount; playTick(); }
+        else if (k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_S) { selected_ = (selected_ + 1) % kCount; playTick(); }
+        else if (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_A ||
+                 k == SDL_SCANCODE_RIGHT || k == SDL_SCANCODE_D ||
+                 k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_SPACE) {
+            const int dir = (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_A) ? -1 : 1;
+            if (selected_ == 0) Host_ToggleFullscreen();
+            else if (selected_ == 1) writeThemeIndex(game, readThemeIndex(game) + dir);
+            else if (selected_ == 2) writeSfxLevel(game, readSfxLevel(game) + dir);
+            else if (selected_ == 3) game.radio.setVolume(std::clamp(game.radio.volumeLevel() + dir, 0, 10));
+            else if (selected_ == 4) game.gameplayHud.setRotation(!game.gameplayHud.rotation());
+            else if (selected_ == 5) writeGpsMarkers(game, !readGpsMarkers(game));
+            else if (selected_ == 6) writeAutoSave(game, !readAutoSave(game));
+            else if (selected_ == 7) {
+                static constexpr float kDists[3] = {120.f, 240.f, 360.f};
+                int cur = game.renderDistance > 300.f ? 2 : (game.renderDistance > 180.f ? 1 : 0);
+                cur = (cur + dir + 3) % 3;
+                game.setRenderDistance(kDists[cur]);
+            }
+            playTick();
+        }
+        if (selected_ < scroll_) scroll_ = selected_;
+        else if (selected_ >= scroll_ + 6) scroll_ = selected_ - 5;
+        return true;
+    }
+    case PdaApp::Stats: {
+        if (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_A) { statsTab_ = (statsTab_ + 3) % 4; playTick(); }
+        else if (k == SDL_SCANCODE_RIGHT || k == SDL_SCANCODE_D) { statsTab_ = (statsTab_ + 1) % 4; playTick(); }
+        return true;
+    }
+    case PdaApp::Brief: {
+        const int maxScroll = std::max(0, (int)game.hudText.briefHistory().size() - 5);
+        if (k == SDL_SCANCODE_UP || k == SDL_SCANCODE_W) scroll_ = std::max(0, scroll_ - 1);
+        else if (k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_S) scroll_ = std::min(maxScroll, scroll_ + 1);
+        return true;
+    }
+    case PdaApp::InfoNotice:
+        if (k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_SPACE) switchApp(game, PdaApp::Desktop);
+        return true;
+    }
+    return true;
 }
 
-// ---------------------------------------------------------------------------
-// cPda::ProcessInput (0x7a25f8): swallow input while the open delay (+0x1730) runs down, then route the touch to
-// the hosted app when it is interactive (Appearing/Running). The original also routes to cTaskBar (home / back
-// buttons); the taskbar is a separate port concern, so the shell forwards the raw touch to the app.
-// ---------------------------------------------------------------------------
-void Pda::processInput(const Touch& touch) {
-    if (enabled_ && inputDelay_ > 0) {
-        --inputDelay_;
+void PdaMenu::handlePointer(Game& game, float lx, float ly, bool outOfBezel, bool leftClick, bool leftDown,
+                            bool rightClick, int wheel, const GameplayHud& /*hud*/) {
+    if (OS_TimeAccurate() < openedAt_ + 0.15) {
+        mapDragging_ = false;
         return;
     }
-    if (!app_)
+    if (leftClick && outOfBezel) {
+        TheSound().playHud(326, 127);
+        game.setPause(false);
         return;
-    if (app_->state() == AppState::Appearing || app_->state() == AppState::Running)
-        app_->onInput(touch);
-}
-
-// ---------------------------------------------------------------------------
-// cPda::Process (0x7a21e8): one frame. Step the transition, run the app's state machine (routing input first when
-// interactive), run defered loading, flash the clock and step the loading overlay. The autosave hook (+0x1746),
-// screen saver (+0x1678), help/email/vigilante managers are separate ports and left out of this shell.
-// ---------------------------------------------------------------------------
-void Pda::process(int minute, int hour) {
-    if (transition_)
-        processTransitions();
-
-    if (app_) {
-        // ProcessInput runs when the app is interactive (state in {Appearing, Running}); then ProcessAllStates.
-        // The shell routes the live touch through processInput() separately each frame, so here we only advance
-        // the app's own state machine.
-        app_->processAllStates();
-        // The app is never deleted here: cPda::SwitchApp (at the transition midpoint) replaces it. An app left in
-        // its finished Leaving state simply waits for that swap, as in the original.
+    }
+    // Back button in the top-left of the PDA screen (x 6..84, y 4..32)
+    if (leftClick && lx >= 4.f && lx <= 88.f && ly >= 2.f && ly <= 34.f) {
+        key(game, SDL_SCANCODE_ESCAPE);
+        return;
     }
 
-    processDeferedAppLoading();
-
-    clockMinute_ = minute;   // captured for the clock text sprite (+0x1700), drawn in render()
-    clockHour_ = hour;
-    flashClock(minute, hour);
-    updateLoadingOverlay();
-    processHelp();           // step the help overlay's fade (cPdaHelpManager::ProcessTransitions, in effect)
-}
-
-// ---------------------------------------------------------------------------
-// cPda::DrawScreenRect (0x7a4e94): a filled quad (triangle strip). The original forces the GL colour white and
-// stores only the alpha byte (colour>>24) per vertex, so it is a white rectangle at that alpha, used by the fade
-// transitions. The port keeps the colour parameter but draws faithfully (white, alpha = colour>>24).
-// ---------------------------------------------------------------------------
-void Pda::drawScreenRect(uint32_t colour, int x0, int y0, int x1, int y1) {
-    uint32_t alpha = (colour >> 24) & 0xFF;
-    uint32_t rgba = 0xFFFFFF00u | alpha;   // white, alpha-only, as the binary draws it
-    float x = static_cast<float>(x0 < x1 ? x0 : x1);
-    float y = static_cast<float>(y0 < y1 ? y0 : y1);
-    float w = static_cast<float>(x0 < x1 ? x1 - x0 : x0 - x1);
-    float h = static_cast<float>(y0 < y1 ? y1 - y0 : y0 - y1);
-    Hud_Rect(x, y, w, h, rgba);
-}
-
-void Pda::setFrameSprites(const SpriteSet* sheet, unsigned texture, int texWidth, int texHeight) {
-    frameSheet_ = sheet;
-    frameTexture_ = texture;
-    frameTexW_ = texWidth;
-    frameTexH_ = texHeight;
-}
-
-void Pda::setScreenMetrics(int screenWidth, int screenHeight) {
-    screenW_ = screenWidth;
-    screenH_ = screenHeight;
-}
-
-// ---------------------------------------------------------------------------
-// Load the PDA chrome atlas the same way GameplayHud::init (gamehud.cpp) loads SS_AlwaysLoaded: pull the sprite
-// definitions from "SS_PdaSprites.bin" through GameFs (which resolves .bin from ROM.WAD), parse them into a
-// SpriteSet, read the loose "ss_pdasprites.png", upload it as an RGBA GL texture with the same filtering/clamp
-// the HUD uses, and keep the sheet + texture + pixel size in the shell.
-//
-// SS_PdaSprites is cTaskBar's set (cTaskBar::AllocatePdaSpriteSet, 0x7ca04c, name string at 0x472a57). The png is
-// 2048x512; at the SS_ 2x convention (SpriteSet::pngScaleFor) that is a 1024x256 layout. The sheet holds 34
-// sprites: the per-app title banners and the home/back task-bar buttons (cTaskBar::Render), i.e. the PDA's UI
-// chrome -- it does NOT contain a full phone-device frame (see the header note), so the loader only makes the real
-// atlas available; render() keeps drawing the authentic +0x1668 backdrop (SS_AlwaysLoaded id 0x79).
-bool Pda::loadTheme(const std::string& dataDir) {
-    // Drop any previously loaded texture so a re-load does not leak.
-    if (pdaTexture_) glDeleteTextures(1, &pdaTexture_);
-    pdaTexture_ = 0;
-    pdaTexW_ = pdaTexH_ = 0;
-    pdaSheet_ = SpriteSet{};
-
-    GameFs fs;
-    std::vector<uint8_t> defs, png;
-    if (!fs.open(dataDir) || !fs.read("SS_PdaSprites.bin", defs) || !pdaSheet_.parse(defs) ||
-        !Data_ReadAll(dataDir + "/ss_pdasprites.png", png)) {
-        pdaSheet_ = SpriteSet{};
-        return false;
-    }
-    int channels;
-    unsigned char* pixels = stbi_load_from_memory(png.data(), (int)png.size(), &pdaTexW_, &pdaTexH_, &channels, 4);
-    if (!pixels) {
-        pdaSheet_ = SpriteSet{};
-        pdaTexW_ = pdaTexH_ = 0;
-        return false;
-    }
-    glGenTextures(1, &pdaTexture_);
-    glBindTexture(GL_TEXTURE_2D, pdaTexture_);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, pdaTexW_, pdaTexH_, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-    stbi_image_free(pixels);
-    return true;
-}
-
-void Pda::drawPdaSprite(int index, float x, float y, float scale, float alpha, uint32_t tint) const {
-    drawAlwaysLoadedSprite(pdaSheet_, pdaTexture_, pdaTexW_, pdaTexH_, index, x, y, scale, alpha, tint);
-}
-
-// SS_Icons.bin + ss_icons.png: the HOME app-launcher icon atlas (cDesktopEx's cSpriteDataSet("SS_Icons.bin")).
-// Same pipeline as loadTheme: defs through GameFs (ROM.WAD), pixels from the loose png, uploaded as a GL texture.
-bool Pda::loadIcons(const std::string& dataDir) {
-    if (iconTexture_) glDeleteTextures(1, &iconTexture_);
-    iconTexture_ = 0;
-    iconTexW_ = iconTexH_ = 0;
-    iconSheet_ = SpriteSet{};
-
-    GameFs fs;
-    std::vector<uint8_t> defs, png;
-    if (!fs.open(dataDir) || !fs.read("SS_Icons.bin", defs) || !iconSheet_.parse(defs) ||
-        !Data_ReadAll(dataDir + "/ss_icons.png", png)) {
-        iconSheet_ = SpriteSet{};
-        return false;
-    }
-    int channels;
-    unsigned char* pixels = stbi_load_from_memory(png.data(), (int)png.size(), &iconTexW_, &iconTexH_, &channels, 4);
-    if (!pixels) {
-        iconSheet_ = SpriteSet{};
-        iconTexW_ = iconTexH_ = 0;
-        return false;
-    }
-    glGenTextures(1, &iconTexture_);
-    glBindTexture(GL_TEXTURE_2D, iconTexture_);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, iconTexW_, iconTexH_, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-    stbi_image_free(pixels);
-    return true;
-}
-
-void Pda::drawIconSprite(int index, float x, float y, float scale, float alpha, uint32_t tint) const {
-    drawAlwaysLoadedSprite(iconSheet_, iconTexture_, iconTexW_, iconTexH_, index, x, y, scale, alpha, tint);
-}
-
-// ---------------------------------------------------------------------------
-// cPdaHelpManager (cPda+0x15a0): the contextual help overlay. See pda.h for the faithfulness note.
-// ---------------------------------------------------------------------------
-
-// SS_PdaHelp.bin + ss_pdahelp.png (the help button glyph, markers and bubble). Same pipeline as loadIcons.
-bool Pda::loadHelp(const std::string& dataDir) {
-    if (helpTexture_) glDeleteTextures(1, &helpTexture_);
-    helpTexture_ = 0;
-    helpTexW_ = helpTexH_ = 0;
-    helpSheet_ = SpriteSet{};
-
-    GameFs fs;
-    std::vector<uint8_t> defs, png;
-    if (!fs.open(dataDir) || !fs.read("SS_PdaHelp.bin", defs) || !helpSheet_.parse(defs) ||
-        !Data_ReadAll(dataDir + "/ss_pdahelp.png", png)) {
-        helpSheet_ = SpriteSet{};
-        return false;
-    }
-    int channels;
-    unsigned char* pixels = stbi_load_from_memory(png.data(), (int)png.size(), &helpTexW_, &helpTexH_, &channels, 4);
-    if (!pixels) {
-        helpSheet_ = SpriteSet{};
-        helpTexW_ = helpTexH_ = 0;
-        return false;
-    }
-    glGenTextures(1, &helpTexture_);
-    glBindTexture(GL_TEXTURE_2D, helpTexture_);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, helpTexW_, helpTexH_, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-    stbi_image_free(pixels);
-    return true;
-}
-
-void Pda::drawHelpSprite(int index, float x, float y, float scale, float alpha, uint32_t tint) const {
-    drawAlwaysLoadedSprite(helpSheet_, helpTexture_, helpTexW_, helpTexH_, index, x, y, scale, alpha, tint);
-}
-
-// cPdaHelpManager::AddHelpTip (0x7a98a0): dedupe by gxtId, then append. (The first tip is what arms the "i" button.)
-void Pda::addHelpTip(int /*screen*/, float x, float y, uint16_t gxtId, int pos) {
-    for (const HelpTip& h : helpTips_)
-        if (h.gxtId == gxtId) return;              // dedupe (the binary's +0x238 scan, 0x7a9900)
-    helpTips_.push_back(HelpTip{x, y, gxtId, pos});
-}
-
-void Pda::clearHelpTips() {
-    helpTips_.clear();
-    helpOn_ = false;
-    helpSel_ = 0;
-    helpAlpha_ = 0.f;
-}
-
-void Pda::toggleHelp() { activateHelp(!helpOn_); }
-
-// cPdaHelpManager::ActivateHelp (0x7a802c) + ActivateHelp_OnClick (0x7a6fe4): toggle the overlay; the "i" tap SFX.
-void Pda::activateHelp(bool on) {
-    if (on && helpTips_.empty()) return;           // nothing to show; the "i" is not armed
-    helpOn_ = on;
-    if (on && (helpSel_ < 0 || helpSel_ >= (int)helpTips_.size())) helpSel_ = 0;
-    pdaSfx(0x19d);                                  // PlayHudSfx(0x19d, 0x7f)
-}
-
-// cPdaHelpManager::ChangeHelpTip (0x7a838c): select a tip (clamped) and re-display its text.
-void Pda::selectHelpTip(int idx) {
-    const int n = (int)helpTips_.size();
-    if (n <= 0) return;
-    if (idx < 0) idx = 0;
-    if (idx >= n) idx = n - 1;
-    if (idx == helpSel_) return;
-    helpSel_ = idx;
-    pdaSfx(0x1e6);                                  // CalculateDynamicTextBox PlayHudSfx(0x1e6, 0x7f)
-}
-
-// The fade: alpha climbs to 1 while the overlay is on, falls to 0 when off (ActivateHelp's ~10-frame fade in/out).
-void Pda::processHelp() {
-    const float target = helpOn_ ? 1.f : 0.f;
-    if (helpAlpha_ < target)      helpAlpha_ = (helpAlpha_ + 0.1f < target) ? helpAlpha_ + 0.1f : target;
-    else if (helpAlpha_ > target) helpAlpha_ = (helpAlpha_ - 0.1f > target) ? helpAlpha_ - 0.1f : target;
-}
-
-namespace {
-// Wrap a u16 help string into lines that fit wrapW at the given scale, honouring embedded '\n' and dropping the
-// in-band script-arg tags (0xFEFE number / 0xFEFF string; the help strings carry no script args). Clamped to 13
-// lines, as CalculateDynamicTextBox does. Word width is measured by narrowing to ASCII (the help text is Latin).
-std::vector<std::u16string> wrapHelpText(const std::u16string& s, float scale, float wrapW) {
-    std::vector<std::u16string> lines;
-    std::u16string line, word;
-    auto widthOf = [&](const std::u16string& u) -> float {
-        std::string a;
-        a.reserve(u.size());
-        for (char16_t c : u) a.push_back(c < 0x80 ? (char)c : '?');
-        return Hud_TextWidth(a, scale);
-    };
-    auto flushWord = [&]() {
-        if (word.empty()) return;
-        std::u16string cand = line.empty() ? word : line + u" " + word;
-        if (!line.empty() && widthOf(cand) > wrapW) { lines.push_back(line); line = word; }
-        else line = cand;
-        word.clear();
-    };
-    for (char16_t c : s) {
-        if (c == 0xFEFE || c == 0xFEFF) continue;
-        if (c == u'\n') { flushWord(); lines.push_back(line); line.clear(); continue; }
-        if (c == u' ' || c == u'\t') { flushWord(); continue; }
-        word.push_back(c);
-    }
-    flushWord();
-    if (!line.empty() || lines.empty()) lines.push_back(line);
-    if (lines.size() > 13) lines.resize(13);
-    return lines;
-}
-// Apply a fade alpha to an 0xRRGGBB colour, producing 0xRRGGBBAA for Hud_Rect / Hud_Text.
-uint32_t helpRgba(uint32_t rgb, float a) {
-    uint32_t aa = (uint32_t)(255.f * (a < 0.f ? 0.f : a > 1.f ? 1.f : a));
-    return (rgb << 8) | aa;
-}
-// The cycle-marker row geometry (MUST match between drawHelpOverlay and handleTouch): a centred row of numbered
-// SS_PdaHelp markers near the bottom of the screen, one per tip, the selected one larger (frame 8).
-constexpr float kHelpMarkerY = 560.f, kHelpMarkerGap = 50.f, kHelpMarkerHit = 24.f;
-float helpMarkerX(int i, int n) { return 512.f - (n - 1) * kHelpMarkerGap * 0.5f + i * kHelpMarkerGap; }
-}  // namespace
-
-// Draw the help overlay: dim the app, a white panel with the selected tip's real GXT text, and (for multi-tip apps)
-// a row of numbered markers to cycle. The "i" button itself is drawn in drawTitleBar.
-void Pda::drawHelpOverlay(int width, int height) const {
-    if (helpAlpha_ <= 0.004f || helpTips_.empty()) return;
-    const float a = helpAlpha_ > 1.f ? 1.f : helpAlpha_;
-
-    Hud_Rect(0.f, 0.f, (float)width, (float)height, helpRgba(0x000000u, 0.70f * a));   // dim the live app
-
-    const int sel = (helpSel_ >= 0 && helpSel_ < (int)helpTips_.size()) ? helpSel_ : 0;
-    const std::u16string text = helpText_ ? helpText_(helpTips_[sel].gxtId) : std::u16string();
-    const float ts = 1.1f, wrapW = 620.f, lineH = 28.f;
-    const std::vector<std::u16string> lines = wrapHelpText(text, ts, wrapW);
-
-    const float panelW = wrapW + 72.f;
-    const float panelH = (float)lines.size() * lineH + 72.f;
-    const float px = 512.f - panelW * 0.5f;
-    const float py = 300.f - panelH * 0.5f;                       // a little above centre, leaving room for the markers
-    Hud_Rect(px, py, panelW, panelH, helpRgba(0xF2F4F6u, a));      // white panel (as the title bar)
-    Hud_Rect(px, py, panelW, 6.f, helpRgba(0xC01820u, a));        // the PDA red accent strip on top
-    Hud_Rect(px, py + panelH, panelW, 2.f, helpRgba(0xB8BEC4u, a));
-
-    float ty = py + 28.f;
-    for (const std::u16string& ln : lines) { Hud_Text16(px + 36.f, ty, ts, helpRgba(0x1A1A1Au, a), ln); ty += lineH; }
-
-    const int n = (int)helpTips_.size();
-    if (n > 1) {
-        for (int i = 0; i < n; ++i) {
-            const bool s = (i == sel);
-            const float mx = helpMarkerX(i, n);
-            if (helpLoaded())
-                drawHelpSprite(s ? 8 : 1, mx, kHelpMarkerY, s ? 0.6f : 0.5f, a);   // real marker (selected = frame 8)
-            else
-                fillDisc(mx, kHelpMarkerY, s ? 13.f : 9.f, s ? 1.f : 0.5f, s ? 1.f : 0.5f, s ? 1.f : 0.5f, a);
-            char num[8]; std::snprintf(num, sizeof num, "%d", i + 1);
-            Hud_Text(mx - Hud_TextWidth(num, 0.8f) * 0.5f, kHelpMarkerY - 10.f, 0.8f, helpRgba(0x1A1A1Au, a), num);
+    if (app_ == PdaApp::Desktop) {
+        const auto items = buildDesktopItems(game);
+        if (wheel != 0) {
+            const int maxRow = std::max(0, ((int)items.size() + 3) / 4 - 2);
+            scroll_ = std::clamp(scroll_ - wheel, 0, maxRow);
         }
-        Hud_Text(512.f - Hud_TextWidth("< >", 0.9f) * 0.5f, kHelpMarkerY + 22.f, 0.9f, helpRgba(0xC8D0D8u, a), "< >");
+        for (int idx = scroll_ * 4; idx < (int)items.size() && idx < (scroll_ + 2) * 4; ++idx) {
+            const int vis = idx - scroll_ * 4;
+            const int col = vis % 4, row = vis / 4;
+            const float x = 22.f + col * 112.f, y = 48.f + row * 114.f;
+            if (lx >= x && lx < x + 100.f && ly >= y && ly < y + 102.f) {
+                selected_ = idx;
+                if (leftClick) { activateDesktopItem(game, idx); return; }
+            }
+        }
+        return;
     }
-}
 
-// ---------------------------------------------------------------------------
-// Load the PDA device body/frame (the phone bezel) through the engine's resource/texture loader, reproducing
-// cThemeBadger::Init (0x7ca7d8) -> cPdaTheme::SetupBG(0x59) (0x7ab518):
-//   0x7ab540  w1 = *(u16*)(*(0xdce000+0xa88) + 0x34)      the theme texture-id TABLE resource id (runtime value)
-//   0x7ab548  x19 = cResourceManager::Load(w1)            -> the table bytes (a flat u16 array)
-//   0x7ab550  w21 = ((u16*)x19)[0x59]                     = the bezel texture id
-//   0x7ab574  cTextureManager::Load(w21)                  -> uploads the texture
-// cTextureManager::Load (0x6d9ac4) keys the texture by that id as a game.pak resource id, which is exactly what the
-// port's Assets_Texture() consumes (Assets_Texture resolves dxt.bin / game.pak and decodes DXT -- see texload.h).
-// So: read the table resource with Assets_Pak().read(themeTableResId), take its little-endian u16 at bezelIndex,
-// and load that texture id with Assets_Texture(). Nothing is extracted, embedded or hand-drawn: this decodes the
-// user's own game.pak at run time. The GL texture belongs to the engine cache (not deleted by the shell).
-bool Pda::loadBody(const std::string& dataDir, int themeTableResId, int bezelIndex) {
-    (void)dataDir;   // Assets must already be open (Assets_Open(dataDir) runs in Game::init)
-    bodyTexture_ = 0;
-    if (themeTableResId < 0 || bezelIndex < 0)
-        return false;
+    if (app_ == PdaApp::Map) {
+        if (lx >= 0.f && lx <= kLogicalW && ly >= 36.f && ly <= kLogicalH - 22.f) {
+            if (wheel != 0) {
+                mapZoom_ = std::clamp(mapZoom_ * (wheel > 0 ? 1.2f : 1.f / 1.2f), 0.15f, 1.6f);
+            }
+            if (rightClick) {
+                game.gps.clearPlayerDestination();
+                statusMessage_ = "GPS waypoint cleared.";
+                TheSound().playHud(326, 64);
+                return;
+            }
+            if (leftDown) {
+                if (!mapDragging_) {
+                    mapDragging_ = true;
+                    mapMoved_ = false;
+                    dragStartX_ = dragLastX_ = lx;
+                    dragStartY_ = dragLastY_ = ly;
+                } else {
+                    const float dx = lx - dragLastX_, dy = ly - dragLastY_;
+                    if (std::hypot(lx - dragStartX_, ly - dragStartY_) > 4.f) mapMoved_ = true;
+                    mapCenterX_ -= dx / mapZoom_;
+                    mapCenterY_ -= dy / mapZoom_;
+                    dragLastX_ = lx;
+                    dragLastY_ = ly;
+                }
+            } else {
+                if (mapDragging_ && !mapMoved_) {
+                    const float mx = mapCenterX_ + (lx - kLogicalW * 0.5f) / mapZoom_;
+                    const float my = mapCenterY_ + (ly - 170.f) / mapZoom_;
+                    const int32_t dest[3] = {
+                        (int32_t)std::lround((mx * 4096.f / 1638.f - 3540.f) * 4096.f),
+                        (int32_t)std::lround((2520.f - my * 4096.f / 1638.f) * 4096.f), 0};
+                    game.gps.setPlayerDestination(game, dest);
+                    statusMessage_ = "GPS waypoint set.";
+                    TheSound().playHud(326, 127);
+                }
+                mapDragging_ = false;
+            }
+            if (leftClick && !mapDragging_) {
+                const float mx = mapCenterX_ + (lx - kLogicalW * 0.5f) / mapZoom_;
+                const float my = mapCenterY_ + (ly - 170.f) / mapZoom_;
+                const int32_t dest[3] = {
+                    (int32_t)std::lround((mx * 4096.f / 1638.f - 3540.f) * 4096.f),
+                    (int32_t)std::lround((2520.f - my * 4096.f / 1638.f) * 4096.f), 0};
+                game.gps.setPlayerDestination(game, dest);
+                statusMessage_ = "GPS waypoint set.";
+                TheSound().playHud(326, 127);
+            }
+        } else if (!leftDown) {
+            mapDragging_ = false;
+        }
+        return;
+    }
 
-    // cResourceManager::Load(themeTableResId): the u16 texture-id table.
-    std::vector<uint8_t> table;
-    if (!Assets_Pak().read(static_cast<uint32_t>(themeTableResId), table) ||
-        table.size() < static_cast<size_t>(bezelIndex) * 2 + 2)
-        return false;
+    if (app_ == PdaApp::GameMenu) {
+        for (int i = 0; i < 7; ++i) {
+            const float ry = 46.f + i * 34.f;
+            if (lx >= 28.f && lx <= kLogicalW - 28.f && ly >= ry && ly < ry + 28.f) {
+                selected_ = i;
+                if (leftClick) { key(game, SDL_SCANCODE_RETURN); return; }
+            }
+        }
+        return;
+    }
 
-    // table[bezelIndex] (ldrh, little-endian) = the bezel texture id.
-    uint16_t texId = static_cast<uint16_t>(table[bezelIndex * 2] | (table[bezelIndex * 2 + 1] << 8));
-    if (texId == 0xFFFF)        // SetupBG's "no texture" sentinel (0x7ab588)
-        return false;
+    if (app_ == PdaApp::SaveLoad) {
+        for (int i = 0; i < 2; ++i) {
+            const float ry = 70.f + i * 74.f;
+            if (lx >= 28.f && lx <= kLogicalW - 28.f && ly >= ry && ly < ry + 62.f) {
+                selected_ = i;
+                if (leftClick) { key(game, SDL_SCANCODE_RETURN); return; }
+            }
+        }
+        return;
+    }
 
-    // cTextureManager::Load(texId): decode + upload via the engine texture cache.
-    unsigned tex = Assets_Texture(static_cast<int>(texId));
-    if (!tex)
-        return false;
-    bodyTexture_ = tex;         // non-owned: the engine cache owns the GL texture
-    return true;
-}
+    if (app_ == PdaApp::Settings) {
+        if (wheel != 0) scroll_ = std::clamp(scroll_ - wheel, 0, 2);
+        for (int vis = 0; vis < 6; ++vis) {
+            const int i = scroll_ + vis;
+            if (i >= 8) break;
+            const float ry = 48.f + vis * 38.f;
+            if (lx >= 20.f && lx <= kLogicalW - 20.f && ly >= ry && ly < ry + 32.f) {
+                selected_ = i;
+                if (leftClick) {
+                    key(game, lx < 320.f ? SDL_SCANCODE_LEFT : SDL_SCANCODE_RIGHT);
+                    return;
+                }
+            }
+        }
+        return;
+    }
 
-// cPda::RenderPhoneSurround (0x7a1b98) draws the bezel cTexture as a single textured quad (cGlVtx2dPT) over the
-// 1024x768 PDA space. Decoded fully from the binary (0x7a1d5c..0x7a1e58):
-//   * Horizontal extent is FIXED, not screen-dependent: x0 = 0x90 = 144 (0x7a1de0), x1 = 0x48c = 1164 (0x7a1d84).
-//     The widescreen half-excess widens only the black letterbox quad, never these bezel verts.
-//   * Vertical extent is an aspect-fit about the screen centre. aspect = cTexture::Width()/*(this+0x20)
-//     (sdiv at 0x7a1d88), where Width() = 1<<widthLog2 (POT width, 0x6d92f4) and +0x20 = the texture's raw pixel
-//     height (cTexture::OnLoad 0x6d93d8 stores the image header's height there). halfExtent = (1023.0/aspect)*0.5
-//     (0x447f0000 = 1023 at 0x7a1dbc, *0.5 at 0x7a1dcc..0x7a1dd0).
-//   * Centre y = 768/2 + (-56) = 384 - 56 = 328 (0x43c00000 = 384 at 0x7a1dc4; 0xc2600000 = -56 at 0x7a1dd8,
-//     added to both edges at 0x7a1df4/0x7a1df8). Top edge (v=0) y = 328 + halfExtent (w9, 0x7a1dfc), bottom edge
-//     (v=1) y = 328 - halfExtent (w8, 0x7a1e00), each truncated to int16 (fcvtzs) and clamped to int16 range.
-//   * Texcoords span the whole texture: (0,0)-(0x800,0x800), i.e. 0x800 = 1.0 (stores at 0x7a1db4..0x7a1da8).
-//   * Colour = the four floats at 0x46ab40 = (1,1,1,1) white (cGlInterface::Colour, 0x7a1e44). No per-vertex alpha.
-// The port reproduces this exactly: it reads the loaded texture's own dimensions back from GL (the engine cache
-// owns the GL object) and places the SAME quad. The texcoord->vertex pairing is copied verbatim from the binary, so
-// with the port's matching DXT decode (Assets_Texture) the art lands identically. Nothing is fabricated: only the
-// user's own already-loaded bodyTexture_ is positioned.
-//
-// Observation: the x literals 144/1164, aspect = Width()/rawHeight, halfExtent = (1023/aspect)/2, centre 328,
-// full-texture texcoords and white colour are all read from the binary. Assumption: the GL-queried width/height
-// stand in for cTexture::Width()/+0x20 -- the bezel is a POT DXT texture, so the uploaded GL height equals the raw
-// height and the GL width equals the POT width; if the engine ever uploaded it NPOT the aspect would differ. The
-// game's 768x1024 PDA ortho is y-down (the clock sprite sits near the top at y=20), the same convention render()
-// uses, so the binary's vertices are placed verbatim without a y-flip.
-void Pda::drawBody() const {
-    if (!bodyTexture_) return;
-    glEnable(GL_TEXTURE_2D);
-    glBindTexture(GL_TEXTURE_2D, bodyTexture_);
-
-    // cTexture::Width() (1<<widthLog2) and +0x20 (raw height), read back from the bound GL texture.
-    GLint texW = 0, texH = 0;
-    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &texW);
-    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &texH);
-    if (texW <= 0 || texH <= 0) { glDisable(GL_TEXTURE_2D); return; }
-
-    int aspect = texW / texH;               // sdiv w0, [+0x20]  (0x7a1d88), integer
-    if (aspect < 1) aspect = 1;             // guard: the binary assumes Width() >= rawHeight (no divide-by-zero)
-    const float halfExtent = (1023.f / static_cast<float>(aspect)) * 0.5f;   // (0x447f0000)/aspect, *0.5
-    const float centreY = 384.f - 56.f;     // 768/2 (0x43c00000) + (-56, 0xc2600000) = 328
-    const float yTop = static_cast<float>(static_cast<int>(centreY + halfExtent));   // w9: v=0 edge (fcvtzs)
-    const float yBot = static_cast<float>(static_cast<int>(centreY - halfExtent));   // w8: v=1 edge (fcvtzs)
-    const float x0 = 144.f;                 // 0x90
-    const float x1 = 1164.f;                // 0x48c
-
-    glColor4f(1.f, 1.f, 1.f, 1.f);          // floats at 0x46ab40 = (1,1,1,1)
-    glBegin(GL_QUADS);
-    // Verbatim from RenderPhoneSurround's four cGlVtx2dPT vertices (0x7a1d7c..0x7a1e38):
-    glTexCoord2f(0.f, 0.f); glVertex2f(x0, yTop);   // V0: (x0, 328+half), uv (0,0)
-    glTexCoord2f(1.f, 0.f); glVertex2f(x1, yTop);   // V1: (x1, 328+half), uv (1,0)
-    glTexCoord2f(1.f, 1.f); glVertex2f(x1, yBot);   // V3: (x1, 328-half), uv (1,1)
-    glTexCoord2f(0.f, 1.f); glVertex2f(x0, yBot);   // V2: (x0, 328-half), uv (0,1)
-    glEnd();
-    glDisable(GL_TEXTURE_2D);
-}
-
-// ---------------------------------------------------------------------------
-// HOME gallery (the PDA app launcher). See the header for the binary evidence: cTaskBar's sibling cShortcutBar
-// (0x7c2b58) is a row of three 40x40 cButton slots at the container origin (slot rects {0,0,40,40} / {40,0,40,40} /
-// {80,0,40,40}, read at 0x469870 / 0x467470 / 0x466570), whose icons come at run time from a cSpriteDataSet by
-// index. Those per-app icon ids are a runtime assignment (not statically confirmable), so -- honouring the repo's
-// draw-only-confirmed-art rule -- every tile here is a LABELLED tile (rect + app name), no guessed sprite id.
-// ---------------------------------------------------------------------------
-namespace {
-// SDL scancodes (stable USB-HID usage ids SDL mirrors), matching the values game.cpp routes as `k`. Named here so
-// pda.cpp needs no SDL header (verified against SDL2 SDL_scancode.h).
-constexpr int kScA = 4, kScD = 7, kScS = 22, kScW = 26, kScReturn = 40, kScSpace = 44,
-              kScRight = 79, kScLeft = 80, kScDown = 81, kScUp = 82, kScKpEnter = 88;
-
-// The HOME app launcher = cDesktopEx (cDesktopEx::Init 0x75ce8c): a scrollable set of app icons from SS_Icons.bin.
-// Order, icon index and label id follow the real AddButton order in cDesktopEx::Init. `icon` = SS_Icons sprite index
-// (a compile-time immediate in the binary), `labelGxt` = the real GlobalText/PDAText label id, `appId` = the ePdaApp
-// id, `ported` = the app exists in the port. The non-ported apps are blocked by systems the port does not have yet
-// (trade market, weapon shop, radio, replay, save UI); they are shown (dimmed) but do not open.
-struct GalleryEntry { const char* name; int icon; int labelGxt; int appId; bool ported; };
-constexpr GalleryEntry kGallery[] = {
-    { "TRADE",       20, 0x44, 0,            false },  // TradeStats (drug market)
-    { "LOAD",        19, 0x42, 0,            false },  // LoadSave
-    { "EMAIL",       10, 0x46, kAppEmail,    false },  // cEmailApp (ported in a later step)
-    { "CONTACTS",    15, 0x3e, kAppContacts, true  },
-    { "MAP",         11, 0x49, kAppMap,      true  },
-    { "CONTROLS",     2, 0xa8, 0,            false },  // ControllerConfig
-    { "HUD",          2, 0xa7, 0,            false },  // AdjustableHUD
-    { "BRIEF",        7, 0x40, 0,            false },  // Brief (replay)
-    { "STATS",       18, 0x43, kAppStats,    true  },
-    { "RADIO",       17, 0x3f, 0,            false },
-    { "AMMU-NATION",  5, 0x04, 0,            false },  // Ammozone (weapon shop)
-};
-constexpr int kGalleryCount = static_cast<int>(sizeof(kGallery) / sizeof(kGallery[0]));
-}  // namespace
-
-// Open the PDA to the gallery: no hosted app, selection reset. Mirrors the role of landing on the task-bar home
-// screen rather than straight into an app.
-void Pda::openHome() {
-    app_.reset();
-    transition_.reset();
-    targetApp_ = kAppNone;
-    pendingApp_ = kAppNone;
-    pendingSwitch_ = false;
-    homeOpen_ = true;
-    gallerySel_ = 0;
-    pdaSfx(0x145);   // the PDA open sound (cAudioManager::PlayHudSfx 0x145)
-}
-
-int Pda::gallerySelectedApp() const {
-    int i = gallerySel_;
-    if (i < 0 || i >= kGalleryCount) i = 0;
-    return kGallery[i].appId;
-}
-
-void Pda::handleTouch(const Touch& t) {
-    // The title-bar "i" (cPdaHelpManager) and its overlay are shared chrome over BOTH the home and an open app, so
-    // they take input before the gallery/app routing. The "i" hit box must match drawTitleBar; the marker row must
-    // match drawHelpOverlay (helpMarkerX/kHelpMarkerY/kHelpMarkerHit).
-    if (t.pressed && helpArmed() && t.y >= 6.f && t.y <= 60.f && t.x >= 912.f && t.x <= 984.f) { toggleHelp(); return; }
-    if (t.pressed && helpShown()) {
-        const int n = (int)helpTips_.size();
-        for (int i = 0; i < n; ++i) {
-            const float mx = helpMarkerX(i, n);
-            if (std::fabs(t.x - mx) <= kHelpMarkerHit && std::fabs(t.y - kHelpMarkerY) <= kHelpMarkerHit) {
-                selectHelpTip(i);
+    if (app_ == PdaApp::Stats) {
+        for (int t = 0; t < 4; ++t) {
+            const float tx = 14.f + t * 114.f;
+            if (lx >= tx && lx < tx + 110.f && ly >= 40.f && ly < 64.f && leftClick) {
+                statsTab_ = t;
+                TheSound().playHud(326, 64);
                 return;
             }
         }
-        activateHelp(false);   // a click anywhere else dismisses the help
         return;
     }
-    if (homeOpen_) {
-        // Hit-test the app-icon carousel (the layout MUST match drawGallery): icons sit on a horizontal strip whose
-        // centre slot is the current selection. A click picks the icon under the cursor and opens it if it is ported.
-        const float sy = 224.f, sh = 320.f;
-        const float cx = 272.f + 480.f * 0.5f, cy = sy + sh * 0.44f, slot = 112.f;
-        const float baseX = cx - gallerySel_ * slot;
-        const float rel = (t.x - baseX) / slot;
-        const int i = (int)(rel + (rel >= 0.f ? 0.5f : -0.5f));   // the nearest icon slot to the cursor
-        const float dy = t.y - cy;
-        if (i >= 0 && i < kGalleryCount && dy > -58.f && dy < 58.f && t.pressed) {
-            gallerySel_ = i;
-            if (kGallery[i].ported) { homeOpen_ = false; pdaSfx(0x145); loadApp(kGallery[i].appId); }
-            else pdaSfx(0x19d);
-        }
+
+    if (app_ == PdaApp::Brief && wheel != 0) {
+        const int maxScroll = std::max(0, (int)game.hudText.briefHistory().size() - 5);
+        scroll_ = std::clamp(scroll_ - wheel, 0, maxScroll);
         return;
     }
-    // An app is open: the title-bar back arrow returns to the home (geometry matches drawTitleBar barX=44..170).
-    if (t.pressed && t.y >= 10.f && t.y <= 58.f && t.x >= 44.f && t.x <= 170.f) { returnToHome(); return; }
-    processInput(t);   // otherwise route the touch to the hosted app's onInput (row hit-testing, etc.)
-}
 
-// Route one key to the gallery. Left/Up/A/W = previous tile, Right/Down/D/S = next, Enter/KP-Enter/Space = open.
-bool Pda::galleryInput(int scancode) {
-    if (!homeOpen_)
-        return false;
-    const int n = kGalleryCount;
-    switch (scancode) {
-    case kScLeft: case kScA: case kScUp: case kScW:
-        gallerySel_ = (gallerySel_ + n - 1) % n;
-        pdaSfx(0x19d);   // the scroll/notch sound
-        return true;
-    case kScRight: case kScD: case kScDown: case kScS:
-        gallerySel_ = (gallerySel_ + 1) % n;
-        pdaSfx(0x19d);
-        return true;
-    case kScReturn: case kScKpEnter: case kScSpace: {
-        if (gallerySel_ < 0 || gallerySel_ >= kGalleryCount || !kGallery[gallerySel_].ported)
-            return true;        // a blocked app (its underlying system is not ported): stay on the home
-        homeOpen_ = false;      // leave gallery mode; loadApp hosts the chosen app
-        pdaSfx(0x145);          // the open-app sound
-        loadApp(kGallery[gallerySel_].appId);
-        return true;
-    }
-    default:
-        return false;
+    if (app_ == PdaApp::InfoNotice && leftClick) {
+        switchApp(game, PdaApp::Desktop);
     }
 }
 
-// Back/Esc from an open app -> drop it and re-enter the gallery (the app's Leaving animation is asked for first, as
-// cPda::LoadApp would, but the shell returns to gallery mode rather than loading another app).
-void Pda::returnToHome() {
-    if (app_)
-        app_->transitionHeadingOff();
-    app_.reset();
-    transition_.reset();
-    targetApp_ = kAppNone;
-    pendingApp_ = kAppNone;
-    pendingSwitch_ = false;
-    homeOpen_ = true;
-    pdaSfx(0x24d);   // the Back sound (cTaskBar::Back_OnClick PlayHudSfx 0x24d)
-}
+void PdaMenu::renderChrome(Game& game, float ox, float oy, float scale) const {
+    const int theme = readThemeIndex(game);
+    Hud_Rect(0, 0, (float)kLogicalW, (float)kLogicalH, themeBackdropColour(theme));
+    const int bgId = themeTexIds_[theme];
+    const unsigned bgTex = bgId >= 0 ? Assets_Texture(bgId) : 0;
+    if (bgTex) drawTexturedQuad(bgTex, 0.f, 0.f, (float)kLogicalW, (float)kLogicalH, 0.f, 0.f, 1.f, 1.f);
 
-// Draw the gallery: a centred row of labelled app tiles with a visible highlight on the selected one. The real
-// cShortcutBar row is 40x40 cells at the container origin; the shell presents a larger centred row here because it
-// has no confirmed per-app icon atlas to reproduce the dock 1:1 (documented deviation). Only Hud_Rect / Hud_Text
-// (the port's own 2D layer) are used -- no game art is drawn, nothing is fabricated.
-void Pda::drawGallery(int width, int height) const {
-    (void)width; (void)height;
-    // The HOME runs inside the PDA's inner screen rect (272,224)-(752,544) = 480x320 (RenderPhoneSurround's final
-    // black quad). cDesktopEx's launcher is a cScrollableButtonSet (a scrollable icon strip). The exact
-    // ReOrderButtons scroll math is not recovered, so this draws a clean horizontal carousel of the REAL SS_Icons
-    // sprites in the REAL order: the selected icon is centred and enlarged, its neighbours flank it, the strip
-    // scrolls with the selection, and the selected app's name sits below (documented layout approximation).
-    const float sx = 272.f, sy = 224.f, sw = 480.f, sh = 320.f;
-    const float cx = sx + sw * 0.5f, cy = sy + sh * 0.44f, slot = 112.f;
-    const int n = kGalleryCount;
-    const float baseX = cx - gallerySel_ * slot;   // scroll so the selected disc is centred
-
-    for (int i = 0; i < n; ++i) {
-        const float ix = baseX + i * slot;
-        if (ix < sx - slot || ix > sx + sw + slot) continue;   // off the screen strip
-        const bool sel = (i == gallerySel_);
-        const float a = kGallery[i].ported ? 1.f : 0.5f;
-        const float r = sel ? 48.f : 34.f;
-        if (sel) fillDisc(ix, cy, r + 9.f, 1.f, 1.f, 1.f, 0.22f);   // white glow halo on the selected icon
-        const float grey = sel ? 0.60f : 0.34f;                     // the circular disc (selected is lighter)
-        fillDisc(ix, cy, r, grey, grey, grey, a);
-        // the real SS_Icons symbol, centred on the disc and scaled to fit it
-        if (iconsLoaded() && kGallery[i].icon >= 0 && kGallery[i].icon < (int)iconSheet_.sprites().size()) {
-            const SpriteDef& d = iconSheet_.sprites()[kGallery[i].icon];
-            const float w = d.w + 1.f, h = d.h + 1.f;
-            const float longest = w > h ? w : h;
-            const float s = longest > 0.f ? (r * 1.25f) / longest : 1.f;
-            const float ax = ix - (w * 0.5f - d.offX) * s;
-            const float ay = cy - (h * 0.5f - d.offY) * s;
-            drawIconSprite(kGallery[i].icon, ax, ay, s, a);
-        }
+    // Top heading bar
+    Hud_Rect(0.f, 0.f, (float)kLogicalW, 36.f, 0x0A0E14CCu);
+    if (pdaSprites_.def(13)) {
+        drawSheetSprite(pdaSprites_, 13, 0.f, 0.f, (float)kLogicalW, 36.f, 0.85f);
+        Hud_Rect(0.f, 0.f, (float)kLogicalW, 35.f, 0x0A0E1499u);
     }
+    Hud_Rect(0.f, 35.f, (float)kLogicalW, 2.f, 0xF2C230D0u);
 
-    // The focused app's name (and an "unavailable" note for the blocked apps) below the strip.
-    if (gallerySel_ >= 0 && gallerySel_ < n) {
-        const GalleryEntry& g = kGallery[gallerySel_];
-        const float ns = 1.2f;
-        Hud_Text(cx - Hud_TextWidth(g.name, ns) * 0.5f, cy + 66.f, ns,
-                 g.ported ? 0xFFFFFFFFu : 0x9AAAB4FFu, g.name);
-        if (!g.ported)
-            Hud_Text(cx - Hud_TextWidth("indisponible", 0.7f) * 0.5f, cy + 92.f, 0.7f, 0x70808AFFu, "indisponible");
-    }
-
-    // Pagination dots along the bottom (one per app; the selected one brighter + larger), like the real home.
-    const float py = sy + sh - 24.f, gap = 15.f, totalW = (n - 1) * gap;
-    for (int i = 0; i < n; ++i) {
-        const bool on = (i == gallerySel_);
-        const float v = on ? 1.f : 0.45f;
-        fillDisc(cx - totalW * 0.5f + i * gap, py, on ? 4.f : 2.5f, v, v, v, on ? 1.f : 0.7f);
-    }
-}
-
-// The white title bar at the top of the PDA screen: the app's heading (title_) centred, the real back-arrow sprite
-// on the left when an app is open (not the home), and an "i" info marker on the right -- as in the Android PDA.
-void Pda::drawTitleBar() const {
-    const float barX = 44.f, barY = 10.f, barW = 936.f, barH = 48.f;
-    Hud_Rect(barX, barY, barW, barH, 0xF2F4F6FFu);                         // white bar
-    Hud_Rect(barX, barY + barH, barW, 2.f, 0xB8BEC4FFu);                   // a thin shadow line under it
-    if (!title_.empty()) {
-        const float ts = 1.5f;
-        const float approxW = (float)title_.size() * 11.f * ts;           // no u16 width fn exposed -> estimate
-        Hud_Text16(512.f - approxW * 0.5f, barY + 8.f, ts, 0x1A1A1AFFu, title_);
-    }
-    const bool inApp = app_ && app_->id() != kAppNone && app_->id() != kAppHud;
-    if (inApp && frameSheet_ && frameTexture_)                             // the real red back arrow (SS_AlwaysLoaded 0x60)
-        drawAlwaysLoadedSprite(*frameSheet_, frameTexture_, frameTexW_, frameTexH_, 0x60, barX + 20.f, barY + 10.f, 1.2f, 1.f, 0xFFFFFFFFu);
-    // The info "i" = cPdaHelpManager's ActivateHelp button (SS_PdaHelp frame 4), at the bar's right -- shown only
-    // when the current app registered help tips, brighter when the overlay is open.
-    if (helpArmed()) {
-        const float ix = barX + barW - 40.f, iy = barY + barH * 0.5f;
-        if (helpLoaded())
-            drawHelpSprite(4, ix, iy, 0.5f, 1.f, helpShown() ? 0xFFFFFFFFu : 0xC8D0D8FFu);
-        else
-            Hud_Text(ix - 4.f, barY + 10.f, 1.3f, helpShown() ? 0xFFFFFFFFu : 0x8A9098FFu, "i");
-    }
-}
-
-Pda::~Pda() {
-    if (pdaTexture_) glDeleteTextures(1, &pdaTexture_);
-    pdaTexture_ = 0;
-    if (iconTexture_) glDeleteTextures(1, &iconTexture_);
-    iconTexture_ = 0;
-    if (helpTexture_) glDeleteTextures(1, &helpTexture_);
-    helpTexture_ = 0;
-}
-
-namespace {
-// cPda::RenderPhoneSurround / cPda::Init half-excess: the PDA runs in a 1024x768 (4:3) ortho; on a wider screen the
-// visible area spills past 1024. The game computes width*768/height (the screen width measured in the 768-tall
-// space), subtracts 1024 (rounding the <1024 case with 1023, matching 0x7a1c18/0x79fedc), and halves it. The result
-// is how far the view extends to each side of the 1024-wide centre. 4:3 -> 0.
-int surroundHalfExcess(int screenW, int screenH) {
-    if (screenW <= 0 || screenH <= 0) return 0;
-    int t = static_cast<int>((static_cast<long long>(screenW) * 768) / screenH);
-    int d = t - 1024;
-    if (d < 0) d = t - 1023;        // the binary's csel rounding for the (rare) sub-1024 case
-    if (d < 0) d = 0;
-    return d >> 1;                  // arithmetic halve (asr #1): the per-side extent
-}
-}  // namespace
-
-// Draw the PDA frame and the hosted app's content area.
-//
-// cPda::Init (0x79fe24) creates the background sprite (+0x1668) from SS_AlwaysLoaded id 0x79 and shows it at
-// cFixed<20,12> scale 0x2000 = 2.0 (cSprite::SetSpriteScale, 0x79ffbc). cPda::Render (0x7a130c) runs the PDA in a
-// 1024x768 ortho (SetAspectCorrectOrthoMatrix with 0x44800000=1024, 0x44400000=768 at 0x7a13cc), draws this sprite
-// behind the app, then calls cPda::RenderPhoneSurround (0x7a1b98) for the bezel. That bezel is a *separate*
-// cTexture (+0x17dc), not part of SS_AlwaysLoaded; the port does not load it, so it is not drawn here (reported).
-//
-// Observation: the id (0x79), sheet (SS_AlwaysLoaded) and scale (2.0) are from the binary. Assumptions: the sprite
-// is anchored at its own stored offX/offY handle with origin (0,0) in the 1024x768 space (cPda::Init adds it at a
-// null position), and it is drawn at full brightness (white) -- cPda::Init writes colour 0xFF0000FF to the sprite's
-// +0x74, but the channel order of that field is unconfirmed, so tinting the art by it is avoided; white shows the
-// art unmodified, which is the intended look.
-void Pda::render(int width, int height) const {
-    if (frameSheet_ && frameTexture_) {
-        drawAlwaysLoadedSprite(*frameSheet_, frameTexture_, frameTexW_, frameTexH_, 0x79,
-                               0.f, 0.f, 2.f, 1.f, 0xFFFFFFFFu);
+    // Back / Home button on top-left
+    if (alwaysLoaded_.def(96)) {
+        drawSheetSprite(alwaysLoaded_, 96, 8.f, 5.f, 26.f, 26.f);
+        pdaDrawText(38.f, 7.f, 1.0f, 0xFFFFFFFFu, app_ == PdaApp::Desktop ? "CLOSE" : "BACK");
     } else {
-        // Fallback when the sheet is not available: the dark PDA backdrop, so the app still reads on a solid field.
-        Hud_Rect(0.f, 0.f, static_cast<float>(width), static_cast<float>(height), 0x0E1216FFu);
+        Hud_Rect(8.f, 6.f, 68.f, 24.f, 0x242A34EEu);
+        pdaDrawText(16.f, 7.f, 1.0f, 0xF2C230FFu, app_ == PdaApp::Desktop ? "CLOSE" : "BACK");
     }
 
-    // Note: the loadBody() "bezel" (theme table index 0x59) is actually the screen's triangle PATTERN, not a phone
-    // body -- the dark pattern backdrop (SS_AlwaysLoaded id 0x79, drawn above) already provides it, so drawBody() is
-    // not called here. The grey tilted phone "coque" in the original is a 3D-rendered device (a phone model with the
-    // screen as a render-target texture), not a flat image, so it is not reproducible by a flat blit (see notes).
+    std::string title = headingDesktop_;
+    if (app_ == PdaApp::Map) title = headingMap_;
+    else if (app_ == PdaApp::GameMenu) title = headingGame_;
+    else if (app_ == PdaApp::SaveLoad) title = saveMode_ == SaveMode::Save ? "Save Game"
+                                            : saveMode_ == SaveMode::Load ? "Load Game" : "Delete Save";
+    else if (app_ == PdaApp::Settings) title = headingSettings_;
+    else if (app_ == PdaApp::Stats) title = headingStats_;
+    else if (app_ == PdaApp::Brief) title = headingBrief_;
+    else if (app_ == PdaApp::InfoNotice) title = noticeTitle_;
 
-    if (app_)
-        app_->onRender(width, height);
-    else if (homeOpen_)
-        drawGallery(width, height);   // HOME gallery: the app-icon carousel + selection
+    const float tw = pdaTextWidth(1.25f, title);
+    drawShadowedText((kLogicalW - tw) * 0.5f, 5.f, 1.25f, 0xFFFFFFFFu, title);
 
-    // cPdaApp::AddHeading (0x7a5d4c): every PDA app's title heading. The original adds a backing banner sprite from
-    // the SS_PdaSprites set (cTaskBar's +0xfe0 / cPda +0xff8, AllocatePdaSpriteSet) plus the GXT title text on top.
-    // When the app passes a null cSpriteData (0x7a5da8 csel), AddHeading falls back to the set's sprite-data entry at
-    // byte offset 0xd0 -- i.e. SS_PdaSprites index 0xd0/16 = 13 (0x0d), within the 34-sprite atlas. The banner sprite
-    // is added at (x=8, y=-0x20) with eScreenRestriction 3 and priority 0x10, default scale 1.0, white (AddSpriteImpl
-    // 0x7a5dbc-0x7a5de8). Observation (from the binary): the default banner is SS_PdaSprites id 13 at (8,-32), and
-    // cMapApp::Init (0x78f0c4 -> AddHeading with a null sprite, GXT 0x49), cContactsApp::Init (0x758d84, GXT 0x3e) and
-    // cPauseStatsApp::Init (0x83fee0, GXT 0x43) all pass a null sprite, so all three hosted apps share this banner.
-    // Assumption: for a left-anchored element the 1024-wide box origin (0) is used (no widescreen half-excess, unlike
-    // the right-anchored clock), and eScreenRestriction 3 keeps it at the box left; the per-app title TEXT on top is
-    // the port's own text layer (the game's GXT/sprite-font pipeline is out of this shell), so only the banner art is
-    // drawn here. The home/back/email/exit task-bar buttons are NOT in SS_PdaSprites: cTaskBar::Init (0x7c7dfc,
-    // 0x7c7e54) sets their backing sprites from the SS_AlwaysLoaded set (+0xfd8) -- home id 0x4d (off 0x4d0), back id
-    // 0x60 backing / 0x61 highlight (off 0x600/0x610) -- so they belong to the frame sheet, not this atlas, and are
-    // deliberately not drawn from the PDA atlas here (drawing them from it would show the wrong art).
+    // Clock & Day readout
+    static const char* const kDays[7] = {"MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"};
+    const uint32_t t = game.world.timeCycle().time();
+    const int hour = (int)(t >> 12) % 24;
+    const int minute = (int)(((t & 0xFFFu) * 60u) >> 12);
+    const int day = ((game.world.timeCycle().day % 7) + 7) % 7;
+    char clockStr[24];
+    std::snprintf(clockStr, sizeof clockStr, "%s %02d:%02d", kDays[day], hour, minute);
+    const float cw = pdaTextWidth(1.0f, clockStr);
+    drawShadowedText(kLogicalW - cw - 10.f, 7.f, 1.0f, 0xF2C230FFu, clockStr);
 
-    // cTaskBar home / back task-bar buttons (cTaskBar::Init 0x7c7d6c; backing sprites set from the SS_AlwaysLoaded
-    // set -- cTaskBar +0xfd8, GetSpriteDataAllwaysLoaded -- NOT the SS_PdaSprites atlas, so they are drawn here from
-    // the already-loaded frame sheet by id). Nothing is recreated: the user's own loaded pixels, selected by id.
-    //   HOME = cTaskBar +0x788, SetBackingSprite from always-loaded data +0x4d0 => sheet id 0x4d (0x4d0/16).
-    //   BACK = cTaskBar +0xb58, backing data +0x600 => id 0x60; highlight data +0x610 => id 0x61 (hover/press only).
-    //
-    // REAL on-screen position & scale (observation -- the earlier (0,0) placement was wrong). The buttons are
-    // cButton children of the task bar, and cTaskBar::Process (0x7c85b4) lays them out every frame. Their absolute
-    // 1024x768 position is the task bar window's PositionScreenSpace plus the per-button offset. The task bar sits at
-    // the PDA frame origin (0,0): its sibling shortcut container is constructed at x=0,y=0 (cTaskBar::cTaskBar,
-    // ctor call 0x7c799c) and the task bar / cPdaApp window itself is never repositioned, so PositionScreenSpace
-    // resolves to (0,0) in 4:3 -- i.e. the bar runs along the TOP edge. cTaskBar::Process then places the visible
-    // backing sprites (all literals):
-    //   BACK: window SetPosition(0,0) dims 55x38 (0x7c88c8/0x7c88d8); backing sprite SetSpriteScale(0x1000 = 1.0)
-    //         and SetSpritePos(0x12 = 18, -6) (0x7c88ec/0x7c8908). The sprite handle lands at (18,-6), scale 1.0.
-    //   HOME: window dims 80x80 on a phone (IsAPhone path, 0x7c87b8); backing sprite scale 2.0 (0x7c87f8); centered
-    //         in the window via SetSpritePos(center - scaledSprite/2), center = (width/2, height/2) = (40,40)
-    //         (0x7c878c-0x7c889c). drawAlwaysLoadedSprite anchors the sprite's own offX/offY handle at the passed
-    //         (x,y) exactly as cSprite::CalculateVerts does, so passing the game's SetSpritePos value reproduces the
-    //         placement: HOME x,y = 40 - (nativeW*scale)/2, 40 - (nativeH*scale)/2 (nativeW = d.w+1 in this sheet).
-    // Visibility (cTaskBar::ShowHomeButton 0x7c91b0 / ShowBackButton 0x7c97ac): kept from the prior pass -- draw home
-    // when a non-HUD app is open; the exact per-app "can go back" gate for BACK is still approximated the same way.
-    // Assumptions: IsAPhone==true (the libGame.so handheld path; a tablet/desktop uses scale 1.25 for home), and the
-    // widescreen half-excess is 0 (4:3, so PositionScreenSpace == (0,0)). The ids, window rects, scales and
-    // SetSpritePos offsets are observation. The 0x61 highlight is hover/press-only and, with no input wired, not drawn.
-    drawHelpOverlay(width, height);   // cPdaHelpManager: the contextual help bubble over the app (under the title bar)
-    drawTitleBar();   // the white title bar (title + real back arrow + info) -- the shared PDA chrome, over the app
-
-    // cPda::RenderPhoneSurround (0x7a1b98): the widescreen letterbox. The original unbinds the texture and draws one
-    // black quad (cGlVtx2dPC) spanning the whole widened width [-he, 1024+he] x [0, 768] with RGB 0 and alpha 0x80
-    // (128); alpha is forced to 0xFF (255) when OS_SystemForm()==1 (0x7a1c6c-0x7a1c78). It then covers the centre
-    // (x 0..1024) with the themed phone bezel, so only the two strips outside the 4:3 centre show as black bars.
-    // The port draws only those side strips (the centre holds our background art and has no bezel to cover it); with
-    // no screen metrics set, he == 0 and nothing is drawn. Colour/alpha and geometry are from the binary;
-    // observation: RGB 0, alpha 128, per-side extent = surroundHalfExcess; assumption: the common alpha is 128 (the
-    // OS_SystemForm()==1 -> 255 case is not queryable here, so the handheld value is used).
-    const int he = surroundHalfExcess(screenW_, screenH_);
-    if (he > 0) {
-        Hud_Rect(static_cast<float>(-he), 0.f, static_cast<float>(he), static_cast<float>(height), 0x00000080u);
-        Hud_Rect(static_cast<float>(width), 0.f, static_cast<float>(he), static_cast<float>(height), 0x00000080u);
-    }
-
-    // cPda::ReprintTodSprite (0x7a0dcc): the time-of-day clock, a text sprite (+0x1700, created in cPda::Init at
-    // x = halfExcess + 0x3b8 = 952, y = 0x14 = 20, font scale 1.25 via SetPhoneTextScale). Its text is
-    // cTimeCycle::TimeStr() -- a 5-char buffer (the "00000" placeholder at 0x4703dd), i.e. "HH:MM". The sprite is
-    // the port's own text (the game's sprite manager / font theme is out of this shell), so it is drawn here with
-    // Hud_Text using the clock captured in process(). Observation: position/scale/5-char buffer from the binary;
-    // assumption: the format is 24h "HH:MM" with a colon, and white (the sprite colour field is not clearly set).
-    // Faithful gate (ReprintTodSprite 0x7a0e24): the clock shows only while the HUD home app (+0x1660==0x10) is up;
-    // the port's shell opens an app directly and has no HUD home app, so the clock is drawn whenever the PDA is
-    // enabled, as a persistent top-chrome element (a documented deviation so the chrome is visible).
-    if (enabled_) {
-        char buf[8];
-        std::snprintf(buf, sizeof(buf), "%02d:%02d", clockHour_, clockMinute_);
-        const float clockX = static_cast<float>(952 + he);
-        Hud_Text(clockX, 20.f, 1.25f, 0xFFFFFFFFu, buf);
-    }
-
-    if (loadingShown_ && loadingAlpha_ > 0.f) {
-        uint32_t a = static_cast<uint32_t>(loadingAlpha_ * 255.f) & 0xFF;
-        drawScreenRect(a << 24, 0, 0, width, height);
-    }
-    if (transition_ && transition_->isActive()) {
-        float c = transition_->cover();
-        if (c > 0.f) {
-            uint32_t a = static_cast<uint32_t>(c * 255.f) & 0xFF;
-            drawScreenRect(a << 24, 0, 0, width, height);
-        }
-    }
+    (void)ox; (void)oy; (void)scale;
 }
 
-}  // namespace pda
+void PdaMenu::renderDesktop(const Game& game, float /*lx*/, float /*ly*/) {
+    const auto items = buildDesktopItems(game);
+    const int end = std::min((int)items.size(), (scroll_ + 2) * 4);
+    for (int i = scroll_ * 4; i < end; ++i) {
+        const int vis = i - scroll_ * 4;
+        const int col = vis % 4, row = vis / 4;
+        const float x = 22.f + col * 112.f, y = 48.f + row * 114.f;
+        const bool hot = (i == selected_);
+        const DesktopItem& item = items[(size_t)i];
+        const float alpha = item.disabled ? 0.45f : 1.f;
+        Hud_Rect(x, y, 100.f, 102.f, hot ? 0x2F2918E8u : 0x10141AD0u);
+        if (hot) {
+            Hud_Rect(x, y, 100.f, 2.f, 0xF2C230FFu);
+            Hud_Rect(x, y + 100.f, 100.f, 2.f, 0xF2C230FFu);
+        }
+        // Icon backing (SS_Icons[6], highlight SS_Icons[8]) + Icon sprite
+        if (icons_.def(hot ? 8 : 6)) drawSheetSprite(icons_, hot ? 8 : 6, x + 22.f, y + 12.f, 56.f, 56.f, alpha);
+        if (icons_.def(item.iconIndex)) drawSheetSprite(icons_, item.iconIndex, x + 26.f, y + 16.f, 48.f, 48.f, alpha);
+        else Hud_Rect(x + 30.f, y + 20.f, 40.f, 40.f, hot ? 0xF2C230C0u : 0x507090C0u);
+
+        std::string shortLabel = item.label;
+        if (shortLabel.size() > 13) shortLabel.resize(13);
+        drawFittedText(x + 4.f, y + 75.f, 92.f, 0.9f,
+                       hot ? 0xF2C230FFu : (item.disabled ? 0x909090FFu : 0xFFFFFFFFu), shortLabel, true, true);
+    }
+    Hud_Rect(0.f, kLogicalH - 22.f, (float)kLogicalW, 22.f, 0x0A0E14DDu);
+    drawFittedText(10.f, kLogicalH - 18.f, kLogicalW - 20.f, 0.85f, 0xB8C0CCFFu,
+                   "Click/Arrows: Select - Enter: Open - M: Map - F11: Fullscreen");
+}
+
+void PdaMenu::renderMap(Game& game, int height, float ox, float oy, float scale, float lx, float ly) {
+    const float viewX = 0.f, viewY = 37.f, viewW = (float)kLogicalW, viewH = (float)kLogicalH - 59.f;
+    glScissor((GLint)std::floor(ox), (GLint)std::floor((float)height - (oy + (viewY + viewH) * scale)),
+              (GLsizei)std::ceil(viewW * scale), (GLsizei)std::ceil(viewH * scale));
+    Hud_Rect(viewX, viewY, viewW, viewH, 0x081C24FFu);
+
+    const RadarMap& rm = game.gameplayHud.map();
+    const float cy = viewY + viewH * 0.5f, cx = viewW * 0.5f;
+    if (rm.columns() > 0 && rm.rows() > 0) {
+        const float spanX = viewW / (2.f * mapZoom_), spanY = viewH / (2.f * mapZoom_);
+        const int c0 = (int)std::floor((mapCenterX_ - spanX - rm.originX()) / 256.f);
+        const int c1 = (int)std::floor((mapCenterX_ + spanX - rm.originX()) / 256.f);
+        const int r0 = (int)std::floor((mapCenterY_ - spanY - rm.originY()) / 256.f);
+        const int r1 = (int)std::floor((mapCenterY_ + spanY - rm.originY()) / 256.f);
+        for (int r = r0; r <= r1; ++r) {
+            for (int c = c0; c <= c1; ++c) {
+                int id = rm.texture(c, r);
+                if (id < 0) id = rm.defaultTexture();
+                const unsigned tex = id >= 0 ? Assets_Texture(id) : 0;
+                if (!tex) continue;
+                const float px = cx + (rm.originX() + c * 256.f - mapCenterX_) * mapZoom_;
+                const float py = cy + (rm.originY() + r * 256.f - mapCenterY_) * mapZoom_;
+                drawTexturedQuad(tex, px, py, 256.f * mapZoom_, 256.f * mapZoom_);
+            }
+        }
+    }
+
+    auto worldToScreen = [&](const int32_t pos[3], float& sx, float& sy) {
+        float mx = 0.f, my = 0.f;
+        RadarMap::worldToMap(pos, mx, my);
+        sx = cx + (mx - mapCenterX_) * mapZoom_;
+        sy = cy + (my - mapCenterY_) * mapZoom_;
+    };
+
+    // Garages (Pay 'n' Spray / bomb shops) as cyan squares
+    for (int i = 0; i < game.garages.count(); ++i) {
+        int32_t p[3]; game.garages.position(i, p);
+        float sx, sy; worldToScreen(p, sx, sy);
+        if (sx >= -6 && sx <= viewW + 6 && sy >= viewY - 6 && sy <= viewY + viewH + 6)
+            Hud_Rect(sx - 3.f, sy - 3.f, 6.f, 6.f, 0x38D6FFFFu);
+    }
+
+    // Safehouses as green/amber markers
+    for (int i = 0; i < game.safehouses.count(); ++i) {
+        int32_t p[3];
+        if (!game.safehouses.markerPos(i, p)) continue;
+        float sx, sy; worldToScreen(p, sx, sy);
+        if (sx >= -6 && sx <= viewW + 6 && sy >= viewY - 6 && sy <= viewY + viewH + 6)
+            Hud_Rect(sx - 4.f, sy - 4.f, 8.f, 8.f,
+                     game.saveGame.safehouseOwned(i) ? 0x3CE050FFu : 0xD0A030FFu);
+    }
+
+    // Active GPS Route polyline + Destination marker
+    if (game.gps.active()) {
+        std::vector<std::array<int32_t, 3>> pts;
+        game.gps.routePoints(game, pts);
+        glDisable(GL_TEXTURE_2D);
+        for (size_t i = 0; i + 1 < pts.size(); ++i) {
+            float x0, y0, x1, y1;
+            worldToScreen(pts[i].data(), x0, y0);
+            worldToScreen(pts[i + 1].data(), x1, y1);
+            drawLine2d(x0, y0, x1, y1, 3.f, 0xF2D430FFu);
+        }
+        float dx, dy; worldToScreen(game.gps.destination(), dx, dy);
+        Hud_Rect(dx - 5.f, dy - 5.f, 10.f, 10.f, 0xF23030FFu);
+        Hud_Rect(dx - 2.f, dy - 2.f, 4.f, 4.f, 0xFFFFFFFFu);
+    }
+
+    // Player marker
+    {
+        float px, py; worldToScreen(game.player.pos, px, py);
+        Hud_Rect(px - 5.f, py - 5.f, 10.f, 10.f, 0xFFFFFFFFu);
+        Hud_Rect(px - 3.f, py - 3.f, 6.f, 6.f, 0xF2C230FFu);
+    }
+
+    // Crosshair at hovered position
+    if (lx >= 0.f && lx <= viewW && ly >= viewY && ly <= viewY + viewH) {
+        Hud_Rect(lx - 6.f, ly, 13.f, 1.f, 0xFFFFFF80u);
+        Hud_Rect(lx, ly - 6.f, 1.f, 13.f, 0xFFFFFF80u);
+    }
+
+    glScissor((GLint)std::floor(ox), (GLint)std::floor((float)height - (oy + kLogicalH * scale)),
+              (GLsizei)std::ceil(kLogicalW * scale), (GLsizei)std::ceil(kLogicalH * scale));
+    Hud_Rect(0.f, kLogicalH - 22.f, (float)kLogicalW, 22.f, 0x0A0E14DDu);
+    const std::string tip = statusMessage_.empty()
+                                ? "Click: Set GPS - Right-Click/C: Clear - Drag/Wheel: Pan/Zoom"
+                                : statusMessage_;
+    drawFittedText(10.f, kLogicalH - 18.f, kLogicalW - 20.f, 0.82f, 0xE6EDF5FFu, tip);
+}
+
+void PdaMenu::renderGameMenu(const Game& /*game*/, float /*lx*/, float /*ly*/) {
+    static const char* const kLabels[7] = {
+        "Save Game", "Load Game", "Delete Save", "New Game", "Settings", "Resume Game", "Quit to Desktop"};
+    for (int i = 0; i < 7; ++i) {
+        const float y = 46.f + i * 34.f;
+        const bool hot = (i == selected_);
+        Hud_Rect(28.f, y, kLogicalW - 56.f, 28.f, hot ? 0x3B331CF0u : 0x12161EE0u);
+        if (hot) Hud_Rect(28.f, y + 26.f, kLogicalW - 56.f, 2.f, 0xF2C230FFu);
+        drawShadowedText(42.f, y + 4.f, 1.15f, hot ? 0xF2C230FFu : 0xFFFFFFFFu, kLabels[i]);
+    }
+    Hud_Rect(0.f, kLogicalH - 22.f, (float)kLogicalW, 22.f, 0x0A0E14DDu);
+    if (!statusMessage_.empty()) drawFittedText(12.f, kLogicalH - 18.f, kLogicalW - 24.f, 0.85f, 0xF2C230FFu, statusMessage_);
+}
+
+void PdaMenu::renderSaveLoad(Game& game, float /*lx*/, float /*ly*/) {
+    for (int slot = 0; slot < 2; ++slot) {
+        const float y = 70.f + slot * 74.f;
+        const bool hot = (slot == selected_);
+        Hud_Rect(28.f, y, kLogicalW - 56.f, 62.f, hot ? 0x3B331CF0u : 0x12161EE0u);
+        if (hot) Hud_Rect(28.f, y + 60.f, kLogicalW - 56.f, 2.f, 0xF2C230FFu);
+        drawShadowedText(42.f, y + 10.f, 1.25f, hot ? 0xF2C230FFu : 0xFFFFFFFFu,
+                         "Save Slot " + std::to_string(slot + 1));
+        pdaDrawText(42.f, y + 36.f, 0.95f, 0xC8D0DCFFu, slotSummary(game, slot));
+    }
+    Hud_Rect(0.f, kLogicalH - 22.f, (float)kLogicalW, 22.f, 0x0A0E14DDu);
+    const std::string tip = statusMessage_.empty() ? "Enter/Click: Confirm - Esc: Back" : statusMessage_;
+    drawFittedText(12.f, kLogicalH - 18.f, kLogicalW - 24.f, 0.85f, 0xF2C230FFu, tip);
+}
+
+void PdaMenu::renderSettings(const Game& game, float /*lx*/, float /*ly*/) {
+    struct Row { std::string name, val; };
+    const int renderDist = game.renderDistance > 300.f ? 2 : (game.renderDistance > 180.f ? 1 : 0);
+    static const char* const kDistNames[3] = {"Normal", "Far", "Very Far"};
+    const Row rows[8] = {
+        {"Fullscreen", Host_IsFullscreen() ? "ON" : "OFF"},
+        {"PDA Theme", themeName(readThemeIndex(game))},
+        {"SFX Volume", std::to_string(readSfxLevel(game)) + " / 10"},
+        {"Music Volume", std::to_string(game.radio.volumeLevel()) + " / 10"},
+        {"Rotating Radar", game.gameplayHud.rotation() ? "ON" : "OFF"},
+        {"GPS Road Markers", readGpsMarkers(game) ? "ON" : "OFF"},
+        {"Auto-Save", readAutoSave(game) ? "ON" : "OFF"},
+        {"Draw Distance", kDistNames[renderDist]},
+    };
+    for (int vis = 0; vis < 6; ++vis) {
+        const int i = scroll_ + vis;
+        if (i >= 8) break;
+        const float y = 48.f + vis * 38.f;
+        const bool hot = (i == selected_);
+        Hud_Rect(20.f, y, kLogicalW - 40.f, 32.f, hot ? 0x3B331CF0u : 0x12161EE0u);
+        if (hot) Hud_Rect(20.f, y + 30.f, kLogicalW - 40.f, 2.f, 0xF2C230FFu);
+        drawShadowedText(32.f, y + 5.f, 1.1f, hot ? 0xF2C230FFu : 0xFFFFFFFFu, rows[i].name);
+        const std::string v = "< " + rows[i].val + " >";
+        const float vw = pdaTextWidth(1.1f, v);
+        drawShadowedText(kLogicalW - 32.f - vw, y + 5.f, 1.1f, hot ? 0xF2C230FFu : 0xA8C8E8FFu, v);
+    }
+    Hud_Rect(0.f, kLogicalH - 22.f, (float)kLogicalW, 22.f, 0x0A0E14DDu);
+    drawFittedText(10.f, kLogicalH - 18.f, kLogicalW - 20.f, 0.85f, 0xB8C0CCFFu,
+                   "Left/Right/Click: Change - F11: Fullscreen - Esc: Back");
+}
+
+void PdaMenu::renderStats(const Game& game, float /*lx*/, float /*ly*/) {
+    static const char* const kTabs[4] = {"General", "Combat", "Crimes", "Travel"};
+    for (int t = 0; t < 4; ++t) {
+        const float tx = 14.f + t * 114.f;
+        const bool hot = (t == statsTab_);
+        Hud_Rect(tx, 40.f, 110.f, 24.f, hot ? 0xF2C230FFu : 0x1A202CE0u);
+        pdaDrawText(tx + 12.f, 42.f, 1.0f, hot ? 0x101010FFu : 0xE0E6F0FFu, kTabs[t]);
+    }
+    const StatsData& sd = game.stats.data();
+    const int pct = (game.saveGame.percentageComplete(sd) * 100) >> 12;
+    struct KV { std::string k, v; };
+    std::vector<KV> rows;
+    if (statsTab_ == 0) {
+        rows = {
+            {"Progress", std::to_string(pct) + "%"},
+            {"Cash", "$" + std::to_string(game.money)},
+            {"Playing Time", formatMinutes(sd.totalPlayingTime)},
+            {"Times Wasted", std::to_string(game.stats.timesWasted())},
+            {"Times Busted", std::to_string(game.stats.timesBusted())},
+            {"Times Saved", std::to_string(game.stats.timesSaved())},
+            {"Lions Found", std::to_string(sd.lionsCollected)},
+        };
+    } else if (statsTab_ == 1) {
+        const int accPct = game.stats.calcAccuracy() >> 12;
+        rows = {
+            {"People Killed", std::to_string(sd.peopleKilled)},
+            {"Gang Kills", std::to_string(sd.gangKills)},
+            {"Criminals Killed", std::to_string(sd.criminalsKilled)},
+            {"Melee Kills", std::to_string(sd.meleeKills)},
+            {"Bullets Fired", std::to_string(sd.bulletsFired)},
+            {"Bullets Hit", std::to_string(sd.bulletsThatHit)},
+            {"Accuracy", std::to_string(accPct) + "%"},
+        };
+    } else if (statsTab_ == 2) {
+        rows = {
+            {"Wanted Stars Gained", std::to_string(sd.wantedStarsAttained)},
+            {"Wanted Stars Evaded", std::to_string(sd.wantedStarsEvaded)},
+            {"Longest Chase", std::to_string(sd.longestPoliceChase) + " s"},
+            {"Longest 6-Star", std::to_string(sd.longestChaseWith6Stars) + " s"},
+            {"Vehicles Stolen", std::to_string(sd.vehiclesStolen)},
+            {"Vehicles Destroyed", std::to_string(sd.carsAndBikesDestroyed)},
+            {"Explosions", std::to_string(game.stats.explosions())},
+        };
+    } else {
+        rows = {
+            {"Total Distance", formatMeters(game.stats.calcTotalDistanceTravelled())},
+            {"On Foot", formatMeters((int32_t)sd.distance[0])},
+            {"By Car", formatMeters((int32_t)sd.distance[2])},
+            {"By Bike", formatMeters((int32_t)sd.distance[3])},
+            {"Swimming", formatMeters((int32_t)sd.distance[1])},
+            {"Longest Drive", std::to_string(sd.longestTimeInVehicle) + " s"},
+            {"Spent Pay 'n' Spray", "$" + std::to_string(sd.spentOnPayNSpray)},
+        };
+    }
+    for (int i = 0; i < (int)rows.size() && i < 7; ++i) {
+        const float y = 74.f + i * 31.f;
+        Hud_Rect(18.f, y, kLogicalW - 36.f, 26.f, 0x10141AD8u);
+        pdaDrawText(28.f, y + 4.f, 1.0f, 0xC8D0DCFFu, rows[(size_t)i].k);
+        const float vw = pdaTextWidth(1.0f, rows[(size_t)i].v);
+        drawShadowedText(kLogicalW - 28.f - vw, y + 4.f, 1.0f, 0xF2C230FFu, rows[(size_t)i].v);
+    }
+    Hud_Rect(0.f, kLogicalH - 22.f, (float)kLogicalW, 22.f, 0x0A0E14DDu);
+    drawFittedText(10.f, kLogicalH - 18.f, kLogicalW - 20.f, 0.85f, 0xB8C0CCFFu,
+                   "Left/Right or Click Tab: Switch - Esc: Back");
+}
+
+void PdaMenu::renderBrief(const Game& game, float /*lx*/, float /*ly*/) {
+    const auto& hist = game.hudText.briefHistory();
+    if (hist.empty()) {
+        Hud_Rect(24.f, 90.f, kLogicalW - 48.f, 96.f, 0x10141AE0u);
+        pdaDrawText(48.f, 130.f, 1.1f, 0xC0C8D4FFu, "No recent mission objectives or messages.");
+    } else {
+        for (int vis = 0; vis < 5; ++vis) {
+            const int i = scroll_ + vis;
+            if (i >= (int)hist.size()) break;
+            const float y = 44.f + vis * 50.f;
+            Hud_Rect(16.f, y, kLogicalW - 32.f, 44.f, 0x10141AE0u);
+            std::string line = utf16ToUtf8(hist[(size_t)i]);
+            if (line.size() > 60) line.resize(57), line += "...";
+            pdaDrawText(24.f, y + 14.f, 0.95f, 0xF0F4FAFFu, line);
+        }
+    }
+    Hud_Rect(0.f, kLogicalH - 22.f, (float)kLogicalW, 22.f, 0x0A0E14DDu);
+    drawFittedText(10.f, kLogicalH - 18.f, kLogicalW - 20.f, 0.85f, 0xB8C0CCFFu,
+                   "Wheel/Up/Down: Scroll - Esc: Back");
+}
+
+void PdaMenu::renderInfoNotice() {
+    Hud_Rect(28.f, 84.f, kLogicalW - 56.f, 130.f, 0x10141AE8u);
+    Hud_Rect(28.f, 84.f, kLogicalW - 56.f, 3.f, 0xF2C230FFu);
+    drawShadowedText(44.f, 102.f, 1.25f, 0xF2C230FFu, noticeTitle_);
+    pdaDrawText(44.f, 138.f, 1.0f, 0xE6EDF5FFu, noticeBody_);
+    pdaDrawText(44.f, 186.f, 0.9f, 0xA8B0BCFFu, "Click anywhere or press Enter / Esc to return.");
+}
+
+void PdaMenu::render(Game& game, int width, int height) {
+    if (!open_ || width <= 0 || height <= 0) return;
+
+    float ox = 0.f, oy = 0.f, scale = 1.f;
+    screenTransform(width, height, ox, oy, scale);
+
+    // Phone surround bezel geometry relative to the 480x320 LCD cutout at [ox, oy]
+    const unsigned bezelTex = surroundTexId_ >= 0 ? Assets_Texture(surroundTexId_) : 0;
+    int bw = 1024, bh = 512;
+    if (bezelTex) Assets_TextureSize(surroundTexId_, &bw, &bh);
+    const float bezelW = 1020.f * scale;
+    const float bezelH = (bw > 0 ? 1020.f * (float)bh / (float)bw : 510.f) * scale;
+    const float bezelX = ox - 128.f * scale;
+    const float bezelY = oy + 216.f * scale - bezelH * 0.5f;
+
+    int mx = 0, my = 0;
+    Host_GetMouse(&mx, &my);
+    const float lx = (mx - ox) / scale;
+    const float ly = (my - oy) / scale;
+    const bool outOfBezel = bezelTex
+                                ? (mx < bezelX || mx > bezelX + bezelW || my < bezelY || my > bezelY + bezelH)
+                                : (lx < 0.f || lx > kLogicalW || ly < 0.f || ly > kLogicalH);
+    const bool leftClick = Plugins_HostApi().mouse_clicked(0) != 0;
+    const bool rightClick = Plugins_HostApi().mouse_clicked(2) != 0;
+    const bool leftDown = Host_MouseDown(0);
+    const int wheel = Host_PopWheel();
+    handlePointer(game, lx, ly, outOfBezel, leftClick, leftDown, rightClick, wheel, game.gameplayHud);
+    if (!open_) return;
+
+    // Dim the frozen world behind the phone surround (alpha 128)
+    Hud_Rect(0, 0, (float)width, (float)height, 0x00000080u);
+
+    if (bezelTex) {
+        drawTexturedQuad(bezelTex, bezelX, bezelY, bezelW, bezelH, 0.f, 0.f, 1.f, 1.f);
+    } else {
+        // Synthetic / fallback phone frame
+        Hud_Rect(ox - 24.f * scale, oy - 14.f * scale, (kLogicalW + 48.f) * scale, (kLogicalH + 28.f) * scale, 0x16181EEEu);
+        Hud_Rect(ox - 2.f * scale, oy - 2.f * scale, (kLogicalW + 4.f) * scale, (kLogicalH + 4.f) * scale, 0x3A404CFFu);
+    }
+
+    glPushMatrix();
+    glTranslatef(ox, oy, 0.f);
+    glScalef(scale, scale, 1.f);
+
+    glEnable(GL_SCISSOR_TEST);
+    glScissor((GLint)std::floor(ox), (GLint)std::floor((float)height - (oy + kLogicalH * scale)),
+              (GLsizei)std::ceil(kLogicalW * scale), (GLsizei)std::ceil(kLogicalH * scale));
+
+    renderChrome(game, ox, oy, scale);
+    switch (app_) {
+    case PdaApp::Desktop: renderDesktop(game, lx, ly); break;
+    case PdaApp::Map: renderMap(game, height, ox, oy, scale, lx, ly); break;
+    case PdaApp::GameMenu: renderGameMenu(game, lx, ly); break;
+    case PdaApp::SaveLoad: renderSaveLoad(game, lx, ly); break;
+    case PdaApp::Settings: renderSettings(game, lx, ly); break;
+    case PdaApp::Stats: renderStats(game, lx, ly); break;
+    case PdaApp::Brief: renderBrief(game, lx, ly); break;
+    case PdaApp::InfoNotice: renderInfoNotice(); break;
+    }
+
+    glDisable(GL_SCISSOR_TEST);
+    glPopMatrix();
+}
