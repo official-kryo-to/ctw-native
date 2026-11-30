@@ -73,6 +73,38 @@ int main() {
     northUp.worldOffset(focus, focus, x, y, 75.f);
     check(x == 0 && y == 0, "the focus marker stays centred without dividing by zero");
 
+    // GetRadarSpaceFromWorldSpace, normal-radar branch (0x848044). Re-derived against the binary's constants:
+    // offset = (world - focus) * 0x666 >> 12 (Q12), rotated, then clamped to RADAR_GRAPHIC_RADIUS = 75 (= GetRadarWidth
+    // 150 / 2, from cRadar::GetRadarWidth at 0x846eec returning 150.0f on a phone). A 3-4-5 marker 500 world units away
+    // must keep its direction when clamped, so the clamped point lands on 45, -60 (3:4, radius 75).
+    const int32_t origin[3] = {0, 0, 0};
+    int32_t far35[3] = {300 * 4096, 400 * 4096, 0};
+    northUp.worldOffset(far35, origin, x, y, 75.f);
+    check(std::fabs(x - 45.f) < .1f && std::fabs(y + 60.f) < .1f && std::fabs(std::hypot(x, y) - 75.f) < .01f,
+          "the circular clamp preserves the 3:4 bearing and lands on the 75-unit edge");
+    northUp.worldOffset(far35, origin, x, y);   // no radius: the unclamped Q12 offset keeps its full length
+    check(std::fabs(x - 119.970703f) < .001f && std::fabs(y + 159.9609375f) < .001f,
+          "without a radius the 0x666 scale yields the raw Q12 offset");
+
+    // The default projection is cRadar::Rotate with rotation disabled (+0xc54 == 0 at 0x8482ec): cosine 0x1000, sine 0,
+    // i.e. an identity that only flips world-y to screen-up. mapOffset and worldOffset must agree on that convention.
+    RadarProjection identity;
+    identity.mapOffset(13.f, -27.f, x, y);
+    check(x == 13.f && y == -27.f, "the north-up projection leaves tile vertices unrotated");
+    int32_t east[3] = {50 * 4096, 0, 0}, northPt[3] = {0, 50 * 4096, 0};
+    identity.worldOffset(east, origin, x, y);
+    check(x > 0.f && std::fabs(y) < .001f, "world east stays on the radar's right with no rotation");
+    identity.worldOffset(northPt, origin, x, y);
+    check(std::fabs(x) < .001f && y < 0.f, "world north points up (negative radar y) with no rotation");
+
+    // A half-turn camera (yaw 0x8000 -> Rotate angle -0x8000): fastsin gives sine 0, cosine -0x1000, so a northern
+    // marker appears at the bottom of the radar. Confirms the matrix sign, not just the quarter-turn case above.
+    const RadarProjection southCamera(0x8000);
+    int32_t north200[3] = {0, 200 * 4096, 0};
+    southCamera.worldOffset(north200, origin, x, y, 75.f);
+    check(std::fabs(x) < .001f && std::fabs(y - 75.f) < .001f,
+          "facing south puts the northern marker at the bottom edge");
+
     RadarFlash flash;
     float rgb[3];
     flash.tint(rgb);
@@ -101,5 +133,43 @@ int main() {
     check(flash.style() == 0 && flash.colour() == 0, "losing the stars ends the flashing once the current flash is over");
     flash.setStyle(6, 12);
     check(flash.colour() == 0, "the tutorial flash restarts from the normal colour");
+
+    // Style 6 (ProcessRadarFlashing at 0x848db8): after the twelve-frame start it gives four quick grey flashes
+    // (colour 3), then a sixty-frame pause at the normal colour before the burst repeats.
+    RadarFlash tutorial;
+    tutorial.setStyle(6, 12);
+    int calls = 0;
+    auto tick = [&]() { tutorial.process(); ++calls; };
+    tick();
+    check(tutorial.style() == 6 && tutorial.colour() == 0, "style 6 is taken on the next frame, still normal");
+    while (tutorial.colour() == 0 && calls < 100) tick();
+    check(tutorial.colour() == 3 && calls == 14, "the first grey flash follows the twelve-frame start and its trigger");
+    int greyFrames = 1;   // already grey on this frame
+    while (tutorial.colour() == 3 && greyFrames < 100) { tutorial.process(); if (tutorial.colour() == 3) ++greyFrames; }
+    check(greyFrames == 6, "each grey flash holds for its five-frame period plus the trigger frame");
+    // The colour toggles 3/0 four times per burst (pulses 1..4), so the grey blinks on twice; pulse 4 then holds
+    // the normal colour for a sixty-frame pause before the next burst.
+    int greyOns = 1, gap = 0;   // the first grey-on has already happened above
+    bool longPause = false;
+    for (int frame = 0; frame < 300; ++frame) {
+        const int before = tutorial.colour();
+        tutorial.process();
+        if (tutorial.colour() == 3 && before != 3) ++greyOns;
+        if (tutorial.colour() == 0) { if (++gap >= 40) { longPause = true; break; } } else gap = 0;
+    }
+    check(longPause && greyOns == 2, "the grey blinks on twice per burst, then a pause of at least forty frames");
+
+    // Style 2 (the PDA tutorial's single grey flash): grey (colour 3) while the period counts down, then it clears
+    // itself back to the normal colour.
+    RadarFlash greyOnce;
+    greyOnce.setStyle(2, 5);
+    greyOnce.process();   // style taken, still normal
+    check(greyOnce.style() == 2 && greyOnce.colour() == 0, "style 2 is taken on the next frame");
+    greyOnce.process();
+    check(greyOnce.colour() == 3, "style 2 turns the radar grey while it counts down");
+    int steps = 0;
+    while (greyOnce.colour() == 3 && steps < 100) { greyOnce.process(); ++steps; }
+    check(greyOnce.colour() == 0 && greyOnce.style() == 0,
+          "style 2 clears itself back to the normal colour once the period has run out");
     return failures ? 1 : 0;
 }

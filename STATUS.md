@@ -190,6 +190,30 @@ compatibility with the original.
   switching a texture mod on or off no longer stalls the game.
 - **Tools:** the Porter, which makes the game from your APK and lets you pick which bundled mods to include, and a
   showcase viewer for the game's assets.
+- **Police road blocks:** at three or more wanted stars while driving, a road block spawns across a road ahead -
+  police cars parked in a line with armed cops to either side (cRoadBlocks::AddRoadBlock), cleared with the rest of
+  the pursuit. The star threshold and the spawn cadence are approximations.
+- **Traffic lights:** controlled junctions run the original 1024-frame signal cycle (cTrafficLightManager), and the
+  traffic holds at an approach whose axis is not the one flowing.
+- **PDA and its apps (in progress):** the PDA shell with its Stats, Map and Contacts apps, drawn from the game's own
+  loaded sprites and GXT text (opened with **P**). The save screen and the in-world per-app triggers are still partial.
+- **Shops and the drug market (dev menu):** the ported Ammu-Zone weapon store economics (cAmmozoneApp pricing with the
+  discount / on-offer rules, basket, affordability and the purchase charge) and the drug market (cStockMarket price
+  fluctuation within the per-tier bands and cTradeManager's buy / sell), driven from the developer menu's Economy page;
+  there is no in-world shop or dealer trigger yet.
+- **PDA minigames (in progress):** the logic of safe-cracking, bomb disposal, empty-the-boot and drug-van-slash is
+  ported and runnable from the dev menu; safe-cracking and drug-van-slash are drawn with the real minigame sprites
+  (SS_SAFECRACKING, the van backgrounds and SS_DrugVanSlashing). The other two minigames' rendering and the full PDA
+  app wiring are not done.
+- **Safehouse garage:** the garage nearest the first safehouse opens as you drive up to it and closes as you leave
+  (a PC-port approximation; the original's area-trigger car storage is not ported).
+- **Ported components, not yet wired into normal play:** the building / garage door handlers (cDoorHandler's
+  turn / open / walk / close states), race checkpoints (cCheckpointBlips / cCheckpointTT), the scrapyard magnetic-crane
+  control (cMagneticCraneApp), street-vendor behaviour (cVendor), the building-swap manager (cBuildingSwapManager), the
+  trash-bag prop (cBinBag), pedestrian comment selection (cPedComment), a gang hate / hostility monitor (cGangMonitor),
+  and a player melee / shot action detector for mission scripts (punch and shot today; fly-kick and roundhouse await
+  the stage-2 melee combo). The mission framework gains a countdown timer, objective counters and the
+  pass / fail-with-reward path.
 
 **F3** shows the debug overlay and collision diagnostics. The keys are in [CONTROLS.md](CONTROLS.md).
 

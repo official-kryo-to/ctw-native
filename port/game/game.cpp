@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "game.h"
+#include "pdamap.h"
+#include "pdacontacts.h"
 #include "damage.h"
 #include "loadingscreen.h"
 #include "intro.h"
@@ -132,6 +134,24 @@ bool Game::init(const std::string& data, const std::string& mods) {
         if (text.load(dataDir + "/e_main.gxt"))
             for (size_t i = 0; i < text.count(); ++i) mainText_.push_back(text.get(i));
     }
+    {   // PDA Contacts address/phone strings (e_pda_co.gxt = AppText "PDA_CO"): the per-contact address lines
+        GxtFile text;
+        pdaCoText_.clear();
+        if (text.load(dataDir + "/e_pda_co.gxt"))
+            for (size_t i = 0; i < text.count(); ++i) pdaCoText_.push_back(text.get(i));
+    }
+    {   // PDA text table (e_pda.gxt = AppText "PDAText"): 411 strings keyed from 0x52f, incl. the cPdaHelpManager
+        // contextual-help tips (home 0x618, contacts 0x61e, map 0x624.., stats 0x630, email 0x61a..). pdaText() reads it.
+        GxtFile text;
+        pdaText_.clear();
+        if (text.load(dataDir + "/e_pda.gxt"))
+            for (size_t i = 0; i < text.count(); ++i) pdaText_.push_back(text.get(i));
+    }
+    uiText_.load(dataDir);   // e_stats.gxt: the PDA Stats labels (optional; pdaGxt falls back to "#id" if absent)
+    pda.loadTheme(dataDir);  // SS_PdaSprites: the PDA app-title banner art (optional; themeLoaded() gates its use)
+    pda.loadBody(dataDir, Assets_PdaThemeTableResId());   // the PDA device body: the theme's bezel DXT from game.pak
+    pda.loadIcons(dataDir);  // SS_Icons: the HOME launcher app icons (cDesktopEx); optional, iconsLoaded() gates use
+    pda.loadHelp(dataDir);   // SS_PdaHelp: the contextual-help "i" button + markers (cPdaHelpManager); optional
     if (!deathScreen.init(dataDir))
         fprintf(stderr, "shard_tables.bin missing or invalid: death fades to black (run scripts/setup_game.py)\n");
     if (!wanted.init(dataDir))
@@ -1701,10 +1721,29 @@ void Game::tick() {
         touchScreen.update();
         Gui::PdaProcessInput(touchScreen, pdaWindow());
     }
+    if (pdaOpen_) {   // the PDA shell's own touch: the left mouse button, mapped into the PDA's 1024x768 space
+        int mx, my;
+        Host_GetMouse(&mx, &my);
+        const bool down = Host_MouseDown(0) || Plugins_HostApi().mouse_clicked(0) != 0;
+        int px = mx, py = my;
+        TransformTouch(4, (int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight(), px, py);   // mode 4: 1024x768 stretched
+        pda::Touch t;
+        t.down = down;
+        t.pressed = down && !pdaTouchPrev_;   // the press (down) edge = a click this frame
+        t.x = (float)px;
+        t.y = (float)py;
+        pdaTouchPrev_ = down;
+        pda.handleTouch(t);
+    }
     sinkingCar.process(frame);
     processDumpsterApp();
     updateHotwire();
     hotwiring.process(frame, world.timeCycle().time() / 4096.f);
+    if (safeCrackOn_) safeCrack.game().process();   // dev-menu visual minigames step their headless logic each frame
+    if (drugVanSlash.active()) {
+        drugVanSlash.process();
+        if (drugVanSlash.game().isFinished()) { drugVanSlash.stop(); restoreCam(); }
+    }
     gameplayHud.process(*this);   // (this frame's HUD state, as the game left it last frame)
     gps.process(*this);           // cGame::Render: cGPS::Process
     for (auto& c : contrails) c->process(frame);
@@ -1722,6 +1761,21 @@ void Game::tick() {
             mission.reset();
             if (!sequence) unloadSequence();   // (its sequences go)
             actStructure.setOnMission(*this, false);   // (UnloadCurrentMission: the script released, +1 cleared)
+        }
+    }
+    // KEN_A02 contact marker. Not ported: cActStructure's cMissionLauncher / contact halos (see actstructure.*), so
+    // the port places one marker: once KEN_A01 is passed and KEN_A02 is not, a blip sits at the safehouse marker and
+    // walking onto it on foot starts KEN_A02 (the real game's contact halo for the dojo mission).
+    {
+        const int32_t kKenA02Marker[3] = {1905049, -232900, 0};   // Kenny's restaurant, the KEN contact (465.10, -56.86)
+        const int kKenA02Blip = 0x7F02;
+        if (!mission && !cutscene && playerCar < 0 &&
+            saveGame.isMissionPassed(SaveGame::kKenA01) && !saveGame.isMissionPassed(38)) {   // 38 = KEN_A02 slot
+            if (!kenA02MarkerShown_) { addBlip(kKenA02Marker, 0xFFC040FFu, kKenA02Blip, 1); kenA02MarkerShown_ = true; }
+            const float dx = (player.pos[0] - kKenA02Marker[0]) / 4096.f, dy = (player.pos[1] - kKenA02Marker[1]) / 4096.f;
+            if (dx * dx + dy * dy < 2.5f * 2.5f) { removeBlip(kKenA02Blip); kenA02MarkerShown_ = false; startMission("kena02"); }
+        } else if (kenA02MarkerShown_) {   // a mission started, a car was entered, or KEN_A02 is done: drop the marker
+            removeBlip(kKenA02Blip); kenA02MarkerShown_ = false;
         }
     }
     processNavigationText();
@@ -1991,8 +2045,9 @@ void Game::tick() {
         if (cutscene || dumpsterApp.active()) fire = throwing = false;   // (the left button is the touch)
         if (player.inWater && playerCar < 0) fire = throwing = false;   // cPlayer::HandleAiming: not while swimming
         playerFiring = fire && !busy;
-        Weapons_PlayerFrame(*this, fire && !busy, weaponCycle, throwing && !busy);
+        Weapons_PlayerFrame(*this, fire && !busy, weaponCycle, throwing && !busy, flyKickPressed && !busy);
         weaponCycle = 0;
+        flyKickPressed = false;
     }
     // Prepare movement before dynamic contacts; the shared integration below advances it once.
     if (!busy) player.act(in, &pedSprites);
@@ -2253,6 +2308,30 @@ void Game::render(int W, int H) {
     }
     if (sinkingCar.active()) sinkingCar.render(W, H);   // the minigame's panel over the world
     if (dumpsterApp.active()) dumpsterApp.render(W, H);   // the dumpster search over the world (cPda::Render)
+    if (safeCrackOn_) {   // dev-menu visual safe-cracking: the dial over the world, the mouse is the touch
+        safeCrack.render(W, H);
+        int mx, my;
+        Host_GetMouse(&mx, &my);
+        if (!pauseOpen) {
+            const bool down = Host_MouseDown(0) != 0;
+            if (down && !mgPrevDown_) safeCrack.onMouseDown(mx, my);
+            else if (down) safeCrack.onMouseMove(mx, my);
+            else if (mgPrevDown_) safeCrack.onMouseUp(mx, my);
+            mgPrevDown_ = down;
+        }
+    }
+    if (drugVanSlash.active()) {   // dev-menu visual drug-van-slash: swipe the mouse to cut
+        drugVanSlash.render(W, H);
+        int mx, my;
+        Host_GetMouse(&mx, &my);
+        if (!pauseOpen) {
+            const bool down = Host_MouseDown(0) != 0;
+            if (down && !mgPrevDown_) drugVanSlash.onMouseDown(mx, my, W, H);
+            else if (down) drugVanSlash.onMouseMove(mx, my, W, H);
+            else if (mgPrevDown_) drugVanSlash.onMouseUp(mx, my, W, H);
+            mgPrevDown_ = down;
+        }
+    }
     renderMissionHud(W, H);     // the screen fade and the objective line
 
     Hud_Begin(W, H);
@@ -2265,6 +2344,52 @@ void Game::render(int W, int H) {
     radio.renderApp(W, H, *this);
     renderPause(W, H);
     Hud_End();
+    if (mapScreen.isOpen()) mapScreen.render(*this, W, H);   // the full-screen cMapApp map, over the HUD
+    if (pdaOpen_) {   // the PDA shell (Gui::cPda) hosting the Stats app, in the PDA's 1024x768 space
+        const float tod = Plugins_HostApi().get_time_of_day();
+        const int hour = (int)tod, minute = (int)((tod - (float)hour) * 60.f);
+        pda.process(minute, hour);
+        {   // the title-bar heading from the current app's GXT id (cPdaApp::AddHeading): home 0x8a, Stats 0x43,
+            // Map 0x49, Contacts 0x3e, Email 0x47 -- all GlobalText, resolved via pdaGxt (e_main.gxt).
+            int titleId = 0x8a;
+            const int helpApp = pda.homeOpen() ? (int)pda::kAppNone : pda.targetApp();
+            if (!pda.homeOpen()) {
+                titleId = helpApp == (int)pda::kAppStats ? 0x43 : helpApp == (int)pda::kAppMap ? 0x49
+                        : helpApp == (int)pda::kAppContacts ? 0x3e : helpApp == (int)pda::kAppEmail ? 0x47 : 0x8a;
+            }
+            pda.setTitle(pdaGxt((uint16_t)titleId));
+            // cPdaHelpManager::AddHelpTip: when the hosted app changes, re-register its contextual-help tips (the real
+            // per-app (screen,x,y,gxtId,pos) from the binary; text from e_pda.gxt). The "i" arms itself once tips exist.
+            if (helpApp != pdaHelpApp_) {
+                pdaHelpApp_ = helpApp;
+                pda.clearHelpTips();
+                switch (helpApp) {
+                case (int)pda::kAppNone:                                  // HOME (cDesktopEx, screen 1)
+                    pda.addHelpTip(1, 216, 136, 0x618, 2); break;
+                case (int)pda::kAppContacts:                              // cContactsApp (screen 3)
+                    pda.addHelpTip(3, 216, 136, 0x61e, 2); break;
+                case (int)pda::kAppStats:                                 // cPauseStatsApp (screen 8)
+                    pda.addHelpTip(8, 216, 136, 0x630, 0); break;
+                case (int)pda::kAppMap:                                   // cMapApp (screen 5): 5 tips
+                    pda.addHelpTip(5, 216, 136, 0x624, 0);
+                    pda.addHelpTip(5, 132, 252, 0x627, 0);
+                    pda.addHelpTip(5, 196, 252, 0x629, 0);
+                    pda.addHelpTip(5, 260, 252, 0x62a, 0);
+                    pda.addHelpTip(5, 320, 252, 0x62b, 0); break;
+                case (int)pda::kAppEmail:                                 // cEmailApp (screen 2): 3 tips
+                    pda.addHelpTip(2, 216, 136, 0x61a, 0);
+                    pda.addHelpTip(2, 196, 252, 0x61b, 0);
+                    pda.addHelpTip(2, 260, 252, 0x662, 0); break;
+                default: break;
+                }
+            }
+        }
+        Hud_BeginOrtho(1024, 768, W, H);   // stretch the PDA's 1024x768 space over the FULL window (matches the
+                                           // mouse mapping, TransformTouch mode 4) so clicks line up with what is drawn
+        Hud_Rect(0.f, 0.f, 1024.f, 768.f, 0x0A1420F0u);   // dark PDA backdrop over the frozen world
+        pda.render(1024, 768);
+        Hud_End();
+    }
     if (!pauseOpen) devMenu.render(*this, W, H);   // F3, over everything but the pause screen
     restoreInterpolation();
 }
@@ -2295,6 +2420,12 @@ void Game::run() {
             if (key(k)) continue;
             if (k == SDL_SCANCODE_F || k == SDL_SCANCODE_RETURN) enterPressed = true;
         }
+        // the full-screen map zooms with the wheel (consumed here, before the mod host drains it)
+        if (mapScreen.isOpen()) while (int w = Host_PopWheel()) mapScreen.zoomBy(w > 0 ? 1.2f : 1.f / 1.2f);
+        else if (pdaOpen_ && pda.targetApp() == (int)pda::kAppMap) {   // the PDA map zooms with the wheel too
+            if (auto* m = dynamic_cast<MapPdaApp*>(pda.app()))
+                while (int w = Host_PopWheel()) m->zoom(w > 0 ? 1.2f : 1.f / 1.2f);
+        }
         if (quitRequested) running = false;
         double now = OS_TimeAccurate();
         acc += uiPaused ? 0.0 : (now - last) * std::max(0.f, std::min(gameSpeed, 20.f));
@@ -2308,21 +2439,194 @@ void Game::run() {
 }
 
 bool Game::cursorNeeded() const {
-    return uiPaused || pauseOpen || devMenu.open() || hotwiring.active() || sinkingCar.active() || dumpsterApp.active();
+    return uiPaused || pauseOpen || devMenu.open() || hotwiring.active() || sinkingCar.active() || dumpsterApp.active()
+           || pdaOpen_ || mapScreen.isOpen();   // the PDA shell + the full-screen map are mouse/touch driven
 }
 
 bool Game::gameKeyboard() const { return Plugins_GameInput() && !devMenu.open(); }
+
+void Game::openMap() {
+    if (!mapScreen.built()) {
+        mapScreen.build(gameplayHud.radarMap());   // reuse the radar overview tiles (cMapApp's DS art is not ported)
+        // Draw the mission/location blips on the map at their world positions (cMapApp overlays the radar blips).
+        mapScreen.setBlipsHook([](const MapScreen& ms, const Game& g, int, int) {
+            for (const RadarBlip& b : g.blips) {
+                float sx, sy;
+                if (!ms.worldToScreen(b.pos, sx, sy)) continue;
+                if (b.sprite >= 0) {   // the real blip icon (safehouse house 0x74, ...), tinted by its PALETTE
+                    const uint16_t c = g.markers.paletteColour(b.palette);   // RGB555: ownership/mission colour
+                    const uint32_t tint = ((uint32_t)((c & 0x1F) << 3) << 24) | ((uint32_t)(((c >> 5) & 0x1F) << 3) << 16) |
+                                          ((uint32_t)(((c >> 10) & 0x1F) << 3) << 8) | 0xF8u;
+                    g.gameplayHud.drawBlipSprite(b.sprite, sx, sy, 1.5f, tint);
+                } else
+                    Hud_Rect(sx - 3.f, sy - 3.f, 6.f, 6.f, b.colour);
+            }
+        });
+    }
+    mapScreen.open(*this);
+}
+
+bool Game::mapKey(int k) {   // the full-screen map is open: pan/zoom, or close
+    switch (k) {
+    case SDL_SCANCODE_M: case SDL_SCANCODE_ESCAPE: mapScreen.close(); return true;
+    case SDL_SCANCODE_W: case SDL_SCANCODE_UP:     mapScreen.pan(0.f,  60.f); return true;
+    case SDL_SCANCODE_S: case SDL_SCANCODE_DOWN:   mapScreen.pan(0.f, -60.f); return true;
+    case SDL_SCANCODE_A: case SDL_SCANCODE_LEFT:   mapScreen.pan( 60.f, 0.f); return true;
+    case SDL_SCANCODE_D: case SDL_SCANCODE_RIGHT:  mapScreen.pan(-60.f, 0.f); return true;
+    case SDL_SCANCODE_PAGEUP:   case SDL_SCANCODE_EQUALS: mapScreen.zoomBy(1.25f); return true;
+    case SDL_SCANCODE_PAGEDOWN: case SDL_SCANCODE_MINUS:  mapScreen.zoomBy(0.8f);  return true;
+    default: return true;   // swallow all other input while the map is open
+    }
+}
+
+namespace {
+constexpr int kAppStats = 0x30;      // a port id for the Stats app (distinct from the binary's HUD/map ids)
+constexpr int kAppContacts = 0x4b;   // ePdaApp placeholder for Contacts (Lane 2)
+
+// Hosts PdaStatsApp inside the Lane-1 PDA shell: forwards the shell's app lifecycle to the Stats component.
+class StatsPdaApp : public pda::PdaApp {
+public:
+    StatsPdaApp(int id, Game& g) : pda::PdaApp(id), game_(g) {}
+    void onProcess() override { game_.pdaStats.process(1.f / 30.f); }
+    void onRender(int, int) const override { game_.pdaStats.render(ContentArea{}); }
+private:
+    Game& game_;
+};
+}  // namespace
+
+std::u16string Game::pdaGxt(uint16_t id) const {
+    std::u16string s = mainText(id);   // e_main.gxt resolves GlobalText ids (< 0x52E)
+    if (!s.empty()) return s;
+    s = uiText_.statsText(id);          // e_stats.gxt resolves the PDA Stats labels (StatsText, id >= 0x52E)
+    if (!s.empty()) return s;
+    // ids still unmapped (e.g. contact-name callbacks): a neutral "#id" key, no baked text.
+    char buf[8];
+    const int n = std::snprintf(buf, sizeof buf, "%u", (unsigned)id);
+    std::u16string key(1, u'#');
+    for (int i = 0; i < n; ++i) key.push_back((char16_t)buf[i]);
+    return key;
+}
+
+void Game::openPda() {
+    static SaveProgress save;
+    save = saveGame.progress();   // the live SaveProgress from the loaded save (medals, race times, cams, safehouses)
+    pdaStats.init(&stats, &save, [this](uint16_t id) { return pdaGxt(id); });
+    pdaStats.setCategory(StatsCategory::General);
+    pdaStats.setMedalSheet(&gameplayHud.alwaysLoaded(), gameplayHud.alwaysLoadedTexture(),
+                           gameplayHud.alwaysLoadedWidth(), gameplayHud.alwaysLoadedHeight());   // medal art (SS_AlwaysLoaded)
+    static bool inited = false;
+    if (!inited) { pda.init(); inited = true; }
+    // the PDA frame graphic draws from the HUD's always-loaded sheet (SS_AlwaysLoaded id 0x79), by id at run time
+    pda.setFrameSprites(&gameplayHud.alwaysLoaded(), gameplayHud.alwaysLoadedTexture(),
+                        gameplayHud.alwaysLoadedWidth(), gameplayHud.alwaysLoadedHeight());
+    pda.setScreenMetrics((int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight());   // cPda::RenderPhoneSurround bars
+    pda.setHelpTextProvider([this](uint16_t g) { return pdaText(g); });   // cPdaHelpManager tips: e_pda.gxt[g-0x52f]
+    pdaHelpApp_ = -2;   // force the per-frame tip registration to re-run for whatever app opens first
+    pda.appFactory = [this](int id, pda::ResetOption) -> std::unique_ptr<pda::PdaApp> {
+        if (id == pda::kAppMap) {
+            auto m = std::make_unique<MapPdaApp>(gameplayHud.radarMap(), *this, (int)pda::kAppMap);
+            // The same blips as the full-screen map ("la map la meme partout"): the safehouse / mission / location
+            // markers drawn over the tiles at their world positions, exactly as openMap()'s hook does.
+            m->screen().setBlipsHook([](const MapScreen& ms, const Game& g, int, int) {
+                for (const RadarBlip& b : g.blips) {
+                    float sx, sy;
+                    if (!ms.worldToScreen(b.pos, sx, sy)) continue;
+                    if (b.sprite >= 0) {   // the real blip icon (safehouse house 0x74, ...), tinted by its PALETTE
+                        const uint16_t c = g.markers.paletteColour(b.palette);   // RGB555: ownership/mission colour
+                        const uint32_t tint = ((uint32_t)((c & 0x1F) << 3) << 24) | ((uint32_t)(((c >> 5) & 0x1F) << 3) << 16) |
+                                              ((uint32_t)(((c >> 10) & 0x1F) << 3) << 8) | 0xF8u;
+                        g.gameplayHud.drawBlipSprite(b.sprite, sx, sy, 1.5f, tint);
+                    } else
+                        Hud_Rect(sx - 3.f, sy - 3.f, 6.f, 6.f, b.colour);
+                }
+            });
+            return m;
+        }
+        if (id == kAppContacts) {
+            auto c = std::make_unique<pdacontacts::ContactsPdaApp>(kAppContacts);
+            // Gui::mContactData (0x004845cc) field +0: each contact id's GlobalText name id (verified from the binary).
+            // The port does not track SaveGameImpl::ContactsEncountered() yet, so all contacts are revealed here
+            // (0x3FF, a documented stand-in); EncounteredContacts() still applies the real bit-8 -> contact-2 dup rule,
+            // so contact 8 (name 940) stays hidden, exactly as cContactsApp::Init does with a full mask.
+            static const uint16_t kContactNameId[pdacontacts::kNumContacts] =
+                {930, 931, 932, 933, 934, 935, 937, 939, 940, 1005};
+            // Gui::GetContactAddressKey = B[contactId-1] (+ a runtime position offset the port lacks). B @0x4815e8:
+            static const uint16_t kAddrKey[8] = {0x52f, 0x532, 0x534, 0x53a, 0x53f, 0x549, 0x546, 0x54d};
+            c->init(0x3FFu, [this](uint16_t t) { return pdaGxt(t); },
+                    [](int cid) -> uint16_t {
+                        return (cid >= 0 && cid < pdacontacts::kNumContacts) ? kContactNameId[cid] : 0;
+                    },
+                    [](int cid) -> uint16_t { return (cid >= 1 && cid <= 8) ? kAddrKey[cid - 1] : 0x55au; });
+            c->setAddressProvider([this](uint16_t id) { return pdaCoText(id); });   // e_pda_co.gxt address strings
+            c->loadSheet(dataDir);   // SS_Contacts: the contact avatar art (your own extracted sheet)
+            return c;
+        }
+        return std::make_unique<StatsPdaApp>(id, *this);
+    };
+    pda.enable(true, true);
+    pda.openHome();   // open to the app gallery (home), not straight into Stats
+    pdaOpen_ = true;
+}
+
+void Game::closePda() { pdaOpen_ = false; }
+
+void Game::cyclePdaApp() {   // Tab: Stats -> Map -> Contacts -> Stats
+    const int order[3] = {kAppStats, (int)pda::kAppMap, kAppContacts};
+    int idx = 0;
+    for (int i = 0; i < 3; ++i) if (order[i] == pda.targetApp()) idx = i;
+    pda.loadApp(order[(idx + 1) % 3]);
+}
+
+bool Game::pdaKey(int k) {   // the PDA is open: switch app (Tab), drive the current app, or close
+    if (pda.homeOpen()) {   // the app gallery (home) has the keyboard
+        if (k == SDL_SCANCODE_P || k == SDL_SCANCODE_ESCAPE) { closePda(); return true; }
+        pda.galleryInput(k);   // arrows/WASD move the selection, Enter opens the app
+        return true;
+    }
+    if (k == SDL_SCANCODE_P) { closePda(); return true; }               // close the PDA
+    if (k == SDL_SCANCODE_ESCAPE) { pda.returnToHome(); return true; }   // Back -> the app gallery
+    if (k == SDL_SCANCODE_TAB) { cyclePdaApp(); return true; }
+    if (pda.targetApp() == kAppStats) {
+        switch (k) {
+        case SDL_SCANCODE_LEFT:  case SDL_SCANCODE_A: pdaStats.input(PdaStatsApp::Input::PrevCategory); break;
+        case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_D: pdaStats.input(PdaStatsApp::Input::NextCategory); break;
+        case SDL_SCANCODE_UP:    case SDL_SCANCODE_W: pdaStats.input(PdaStatsApp::Input::ScrollUp);   break;
+        case SDL_SCANCODE_DOWN:  case SDL_SCANCODE_S: pdaStats.input(PdaStatsApp::Input::ScrollDown); break;
+        default: break;
+        }
+        return true;
+    }
+    if (pda.targetApp() == (int)pda::kAppMap) {
+        if (auto* m = dynamic_cast<MapPdaApp*>(pda.app())) {   // pan / wheel-style zoom on the hosted map
+            switch (k) {
+            case SDL_SCANCODE_W: case SDL_SCANCODE_UP:    m->screen().pan(0.f,  60.f); break;
+            case SDL_SCANCODE_S: case SDL_SCANCODE_DOWN:  m->screen().pan(0.f, -60.f); break;
+            case SDL_SCANCODE_A: case SDL_SCANCODE_LEFT:  m->screen().pan( 60.f, 0.f); break;
+            case SDL_SCANCODE_D: case SDL_SCANCODE_RIGHT: m->screen().pan(-60.f, 0.f); break;
+            case SDL_SCANCODE_PAGEUP:   case SDL_SCANCODE_EQUALS: m->screen().zoomBy(1.25f); break;
+            case SDL_SCANCODE_PAGEDOWN: case SDL_SCANCODE_MINUS:  m->screen().zoomBy(0.8f);  break;
+            default: break;
+            }
+        }
+        return true;
+    }
+    return true;   // Contacts (placeholder rows): no interaction yet
+}
 
 bool Game::key(int k) {
     if (pauseOpen) return pauseKey(k);
     if (k == SDL_SCANCODE_F3 && !devMenu.open() && Plugins_GameInput()) { devMenu.toggle(); return true; }
     if (devMenu.open()) return devMenu.key(*this, k);   // the menu has the keyboard
+    if (mapScreen.isOpen()) return mapKey(k);           // the full-screen map has the keyboard while open
+    if (pdaOpen_) return pdaKey(k);                     // the PDA has the keyboard while open
     if (WeaponHud_WheelOpen() && WeaponHud_Key(*this, k)) return true;   // (an open wheel closes on Escape)
     // the mods first: a focused text field (chat, a search box) takes the key, and while a mod has the keyboard
     // nothing reaches the game (no cutscene skip, no weapon wheel, no Enter getting into a car)
     if (Plugins_Key(k)) return true;   // (an open mod menu closes on Esc here)
     // (a camera or tool that has only the player's controls leaves Escape to the pause screen)
     if (!Plugins_GameInput() && (Plugins_KeyboardTaken() || k != SDL_SCANCODE_ESCAPE)) return true;
+    if (k == SDL_SCANCODE_M) { openMap(); return true; }   // open the full-screen cMapApp map
+    if (k == SDL_SCANCODE_P) { openPda(); return true; }   // open the PDA (Stats app)
     if (cutsceneKey(k)) return true;
     if (hotwiring.active() && (k == SDL_SCANCODE_F || k == SDL_SCANCODE_RETURN)) {   // the vehicle button
         hotwiring.quit();   // (cPlayerInVehicleHotwire: it gives up and gets out)
@@ -2332,6 +2636,8 @@ bool Game::key(int k) {
         if (k == SDL_SCANCODE_Q || k == SDL_SCANCODE_E) sinkingCar.shoulder(k == SDL_SCANCODE_E);
         if (k != SDL_SCANCODE_ESCAPE) return true;
     }
+    if (safeCrackOn_) { if (k == SDL_SCANCODE_ESCAPE) { safeCrackOn_ = false; restoreCam(); } return true; }
+    if (drugVanSlash.active()) { if (k == SDL_SCANCODE_ESCAPE) { drugVanSlash.stop(); restoreCam(); } return true; }
     if (k == SDL_SCANCODE_ESCAPE && !radio.appOpen()) { setPause(true); return true; }
     if (k == SDL_SCANCODE_M && !radio.appOpen() && !hotwiring.active() && !sinkingCar.active() &&
         !dumpsterApp.active() && pda.ready()) {
@@ -2344,6 +2650,7 @@ bool Game::key(int k) {
     // PC: the phone game cycles weapons by tapping the HUD weapon icon (sVirtYoke +0x67 / +0x68)
     if (scope.active && k == SDL_SCANCODE_Z) { scope.zoomPressed = true; return true; }   // the scope's zoom button
     if (playerCar < 0 && (k == SDL_SCANCODE_Q || k == SDL_SCANCODE_E)) { weaponCycle = k == SDL_SCANCODE_E ? 1 : -1; return true; }
+    if (playerCar < 0 && k == SDL_SCANCODE_C) { flyKickPressed = true; return true; }   // special melee: fly-kick (needs a sensor-cone target in range)
     // in a siren vehicle the HUD's weapon icon is the siren button (cHudWeaponSelect::ToggleWeaponSelect: +0x98A and
     // PlayHudSfx(0x146, 0x7F))
     if (playerCar >= 0 && (k == SDL_SCANCODE_Q || k == SDL_SCANCODE_E) && cars[playerCar].hasSiren()) {
@@ -2456,6 +2763,24 @@ void Game::playerFollowPoint(int32_t out[3]) const {   // cPed::ActThroughVehicl
 
 // cMinigameCam(gPlayers[0], the active camera's +0xB8 position, its +0x94 row (the right vector), scale, false),
 // then cCamera::SwitchToCam(.., 1, true, false): TweenFrom keeps the outgoing camera's angles and blocked count
+void Game::startSafeCrack() {   // dev-menu Minigames+: start the visual safe-cracking over the world
+    if (!safeCrack.loaded()) safeCrack.load(dataDir);
+    safeCrack.game().playSfx = [](int sample, int volume) { TheSound().playHud(sample, volume); };
+    safeCrack.game().onFinished = [this] { safeCrackOn_ = false; restoreCam(); };
+    safeCrack.game().start(3, 6, 1);   // a fixed combination for testing
+    safeCrackOn_ = true;
+    mgPrevDown_ = false;
+    startMinigameCam(0xA000);
+}
+
+void Game::startDrugVanSlash() {   // dev-menu Minigames+: start the visual drug-van-slash over the world
+    if (!drugVanSlash.backgroundsLoaded()) drugVanSlash.load(dataDir);
+    drugVanSlash.playSfx = [](int sample, int volume) { TheSound().playHud(sample, volume); };
+    drugVanSlash.start(drugvanslash::VanKind::Drugs, 0, 1);
+    mgPrevDown_ = false;
+    startMinigameCam(0xA000);
+}
+
 void Game::startMinigameCam(int32_t scale) {
     int32_t eye[3], at[3];
     uint16_t yaw, pitch;

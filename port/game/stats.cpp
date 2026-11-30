@@ -336,6 +336,7 @@ void Stats_PedKilledByPlayer(Game& g, int type, int subtype) {   // cPed::Handle
     // cPedInfoManager::GetInfo(type, subtype)+0x25: a gang kill. Not ported: GetInfo does no bounds check, so a pair
     // pedinfo.bin lacks reads a neighbouring record; here it counts no gang kill (CreateRandomPed gives a ped only
     // records that exist, so this does not arise for the port's own peds).
+    // (Record::gangFlag() reads the same +0x25 byte our fork exposed as Record::maleOnly.)
     const Pedestrians::Record* info = g.peds.record(type, subtype);
     if (info && info->gangFlag()) g.stats.incGangKills();
 }

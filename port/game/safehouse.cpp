@@ -119,6 +119,8 @@ void Safehouses::reset() {
 }
 
 // cSafehouseInfo::Blip
+// MERGE-FLAG: our fork's old `void setupDoorMarker` (chevron type 1 at kMarker via the no-arg doorMarkerDegrees)
+// was superseded by upstream's rewritten `bool setupDoorMarker` below; our chevron-type-1 fix is carried into it.
 void Safehouses::blip(Game& game, int i, bool on, bool nearest) {
     const Info& info = info_[i];
     const bool mission = game.mission && !game.mission->finished();
@@ -331,7 +333,8 @@ bool Safehouses::setupDoorMarker(Game& game) {
     auto marker = std::find_if(game.blips.begin(),game.blips.end(),[](const RadarBlip& b) { return b.id == kBlip; });
     if (marker == game.blips.end()) {
         // addChevron subtracts 180 before SetAngle; this routine passes Get2DAngleFromTo directly to SetAngle.
-        game.addChevron(current().marker,0x40C040FF,kBlip,doorMarkerDegrees(current().heading,doorOffset_)+180,0,11,2,0x3000);
+        // Our fork's fix: the door chevron uses eChevronType 1 (was 0 upstream).
+        game.addChevron(current().marker,0x40C040FF,kBlip,doorMarkerDegrees(current().heading,doorOffset_)+180,1,11,2,0x3000);
         marker = std::prev(game.blips.end());
     }
     // ChangeBlipStyle(11,2,0x1000,false) also runs for a retained valid handle; position/angle/radius stay intact.
@@ -424,6 +427,11 @@ void Safehouses::save(Game& game, bool forced) {
         doSave(game, true);
         return;
     }
+    // MERGE-FLAG: our fork re-added the door chevron (type 1, markerColour 3, "style 3") and faded the world via
+    // game.screenFade.toBlack(10). Upstream preferred: the "style 3" blip state is set directly above (b.inWorld /
+    // onRadar / topScreen = false), the chevron already comes from setupDoorMarker, and the fade uses the player
+    // fade (secondaryFade, +0x1168) rather than the world fade. Taking upstream; our chevron-type-1 fix survives
+    // through setupDoorMarker.
     CameraFollowState::set(false);
     game.camera.requestSmoothBehind();
     // Save passes (10,true,false): the camera selects player +0x1168, leaving the world fade at +0x114C alone.

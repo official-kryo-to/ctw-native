@@ -79,6 +79,7 @@ public:
         return makeup >= 0 && makeup < (int)pedMakeups_.size() ? &pedMakeups_[makeup] : nullptr;
     }
 
+
 private:
     struct Driver {           // cWanderRoads
         struct Pursuit {
@@ -140,6 +141,8 @@ private:
     void rejoin(Game& g, Vehicle& v, Driver& d);
     void wanderUnderPhysics(Game& g, Vehicle& v, Driver& d);   // cWanderRoadsUnderPhysics::Process
     bool enforce(Game& g, Vehicle& v, Driver& d); // police vehicle pursuit and the handoff to arrest on foot
+    // MERGE-FLAG: our fork declared this with `const Vehicle& v`; upstream (and the clean definition in
+    // policedriving.cpp) uses a non-const `Vehicle& v`, so the non-const upstream signature is kept.
     void pursuitTarget(const Game& g, Vehicle& v, Driver::Pursuit& state, int32_t out[3]);
     int32_t roadSpeed(Game& g, const Vehicle& v, const Driver& d) const;   // iAITask::GetRoadSpeed
     friend struct TrafficTestAccess;

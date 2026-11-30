@@ -219,6 +219,8 @@ private:
 void Stats_PlayerProcess(Game& g);
 // cPed::HandlePreDead for a ped killed by the player or the player's vehicle: people killed, criminals killed for
 // subtype 1, and gang kills for a type whose pedinfo record has the gang flag
+// MERGE-FLAG: our fork declared this (Game&, int subtype, int type = -1) with a defaulted type; upstream (preferred,
+// and matched by the production callers in damage.cpp / peds.cpp) uses (Game&, int type, int subtype) with no default.
 void Stats_PedKilledByPlayer(Game& g, int type, int subtype);
 // cPed::Damage's tail for damage the player did: melee kills (types 0, 11 and 12 that killed) and
 // cSimpleMover::UpdateWeaponKills (a kill, or any taser hit (type 3), by the weapon in effect; not burning, 0x1D)

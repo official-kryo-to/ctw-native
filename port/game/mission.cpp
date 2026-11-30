@@ -47,6 +47,13 @@ void Mission::tick(Game& game) {
     const unsigned gen = generation_;
     // the callbacks may add or cancel watches: run the due ones from copies
     std::vector<std::function<void()>> due;
+    // the mission clock counts with the frame (TimerImpl::Wait style): due the frame it reaches zero, then dropped.
+    // (Timed waits themselves are now delivered by gEventManager, so our old per-mission waits_ vector is gone.)
+    if (timerFrames_ >= 0 && --timerFrames_ <= 0) {
+        if (onTimer_) due.push_back(std::move(onTimer_));
+        timerFrames_ = -1;
+        onTimer_ = nullptr;
+    }
     for (size_t i = 0; i < whens_.size();) {
         if (whens_[i].test()) { due.push_back(std::move(whens_[i].fn)); whens_.erase(whens_.begin() + i); }
         else ++i;
@@ -100,6 +107,10 @@ std::u16string Mission::text(int id) const {
     return s;
 }
 
+// MERGE-FLAG: our fork's toBlack took a completion callback and a `white` flag for the flash-bang daze. Upstream
+// replaced these with the (black, returnAfter) form; a white fade is now mode_ 0xBF via black=false, so renderColour
+// draws it white. Taking upstream (the shared tail below needs its `step`/`returnAfter`); the white-daze path is
+// preserved through the black=false argument.
 void ScreenFade::toBlack(int frames, bool black, bool returnAfter) {
     mode_ = black ? 0xFF : 0xBF;
     const int32_t rest = (int32_t)(0x10000u - (uint32_t)level_);
