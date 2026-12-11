@@ -15,6 +15,7 @@
 // Positions are tv3d<cFixed<20,12>>: 0x1000 == 1.0 world unit. Constants below are read from libGame.so
 // cCheckpointBlips::BlipMe (0x00c54010) and cCheckpointTT::SetupTT_Part2 (0x00c53440).
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -89,8 +90,8 @@ public:
 
     int count() const { return (int)cps_.size(); }
     int total() const { return total_; }
-    Checkpoint& at(int i) { return cps_[(size_t)i]; }
-    const Checkpoint& at(int i) const { return cps_[(size_t)i]; }
+    Checkpoint& at(int i) { return cps_[(std::size_t)i]; }
+    const Checkpoint& at(int i) const { return cps_[(std::size_t)i]; }
 
     // cCheckpointTT::UpdateRace (0x00c548c4): tick every checkpoint against the player, then (modelling the engine's
     // WhenEnters) collect any armed checkpoint the player has entered. Returns true when the race is now complete.
