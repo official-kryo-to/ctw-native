@@ -298,6 +298,10 @@ void Fires::process(Game& g) {
                 if (p.uid != f.uid) continue;
                 if (p.body.dead || p.deadFrames >= 0) { f.out = true; break; }
                 if (g.frame & 1) break;
+                // MERGE-FLAG: our fork applied the burn point through peds.fireHit plus an explicit
+                // Stats_PedKilledByPlayer credit; upstream routes it through Damage() (type 5). Taking upstream keeps
+                // both sides' features: Damage() still credits the player kill (source LocalPlayer -> damage.cpp's
+                // Stats_PedKilledByPlayer) and additionally drives the burning-ped panic daze that fireHit bypassed.
                 // type 5, one point, weapon 0x1D, no direction and no effects; the source is the fire's owner
                 DamageInfo burn = DamageInfo::from(f.byPlayer ? DamageInfo::LocalPlayer : DamageInfo::NoSource, 0, 1, 5);
                 burn.weaponType = 0x1D;

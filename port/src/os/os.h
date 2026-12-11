@@ -62,6 +62,16 @@ void Host_SetTitle(const char* title);
 bool Host_IsFullscreen();
 void Host_SetFullscreen(bool fullscreen);
 void Host_ToggleFullscreen();
+bool Host_IsVSync();
+void Host_SetVSync(bool vsync);
+void Host_SetControllerLayout(int layout);   // 0 = Modern (Xbox/PS), 1 = PSP Classic (Xbox/PS)
+int  Host_GetControllerLayout();
+void Host_SetStickDeadzone(float deadzone);  // 0.05..0.50
+float Host_GetStickDeadzone();
+void Host_SetTouchEnabled(bool on);
+bool Host_IsTouchEnabled();
+bool Host_TouchActive();                     // true while a finger touch is currently held down
+void Host_TestTouch(int x, int y, bool down); // testing: inject touch state in drawable pixels
 void Host_GetMouse(int* x, int* y);   // in drawable pixels
 bool Host_MouseDown(int button);      // 0 = left
 int  Host_PopWheel();                 // +1 / -1 per wheel notch, 0 when none
@@ -80,7 +90,7 @@ struct HostPad {
     bool connected = false;
     float lx = 0, ly = 0, rx = 0, ry = 0;   // -1..1, y up
     float lt = 0, rt = 0;                   // 0..1
-    bool a = false, b = false, x = false, y = false, lb = false, rb = false;
+    bool a = false, b = false, x = false, y = false, lb = false, rb = false, rsClick = false;
 };
 const HostPad& Host_Pad();
 void Host_TestPad(const HostPad* pad);   // testing: replace the controller's state (nullptr: the real one again)

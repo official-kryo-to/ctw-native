@@ -72,6 +72,16 @@ public:
     // Ped::StartOpenDoorAnim (cPed +0xEB = 0xCA): cPed::AnimateReactionAnims puts the one-shot 275 x body set + 0xF5
     // on the upper body from its first frame until it has played through
     void startOpenDoorAnim() { doorReaction_ = 0xCA; }
+    // The fly-kick special move. cPlayerOnFoot::HandlePlayerSpecialMeele @0x0071c274 queues a cAnimation of
+    // eState 0x14 toward the melee sensor target; cAnimation::SetupForState @0x006fd624 maps eState 0x14 to the
+    // generic fly-kick anim 0x8a (legs 0x8b), and cOneShotAnimationTask::Process @0x006fbe5c resolves the concrete
+    // sprite id as bodySet*0x113 + generic. For the player's body set 1 that is 0x113 + 0x8a = 0x19d, the id
+    // cPlayer::TriggerHitsObjectCallback @0x0088d8e0 reads as the fly-kick. animate() plays it as a one-shot upper
+    // body override (base + 0x8a) until the one-shot ends or the frame cap lapses - the same shape as the door
+    // reaction above. (The eState-0x14 lunge VELOCITY, a cSimpleMover speed of 0x28 toward the target, is not
+    // modelled here: like the roundhouse, only the anim is ported, not the cAnimation melee-task physics.)
+    void startFlyKick() { flyKickFrames_ = kFlyKickFrames; }
+    bool flyingKick() const { return flyKickFrames_ != 0; }
 
     void placeOnGround(Collision* col);
     void update(const Input& in, Collision* col, const PedSprites* sprites);
@@ -124,6 +134,7 @@ public:
     bool upperAim = false;                 // cPed::Render draws the upper body along fireDir (+0x338 bit 30)
     int16_t weaponMovementScale = 4096;     // selected cWeaponInfo +0x34/+0x36 for the current fire input
     uint8_t punch = 0;
+    uint8_t meleeStage = 0;   // cPed+0x118D unarmed-combo stage, published from weapons.cpp: 2 drives the roundhouse anim
     int throwPower = 0;                    // cPed +0x1E0: the thrown weapon's power, 0..128 (StandardConvertFromPower)                     // cPlayer +0x118D: which hand punches next (GetMeleeAnim)
     bool playerControlled = true; // cPlayer's extra static slide/grace behavior
     // cPed::ConstrainByCollision (player): still, upright vehicles nearby act as extra boxes (set by the game)
@@ -179,6 +190,7 @@ public:
     int32_t currentSpeed() const;     // cPed::CurrentSpeed, units per second (20.12)
     CtwCharacterPose renderPose(const PedSprites* sprites, uint32_t id, int type, uint32_t flags, float alpha = 1.f) const;
 
+    static constexpr uint8_t kFlyKickFrames = 60;   // safety cap for the fly-kick one-shot (2 s at 30 Hz)
     static constexpr int32_t kRadius = 0x1400;                          // cPed::Reset
     static constexpr int32_t kSphere = (int32_t)((0x1400LL * 0xB33) >> 12);   // GetStaticCollsiionRadius
 
@@ -209,6 +221,7 @@ private:
     int32_t ahead_[3] = {0, 0, 0};                         // (Integrate: the climb-out point ahead, var_B8)
     bool aheadValid_ = false;
     uint8_t doorReaction_ = 0;       // cPed +0xEB for the door: 0xCA asked for, 0xC9 playing
+    uint8_t flyKickFrames_ = 0;      // fly-kick one-shot: frames left (also cleared when the one-shot ends)
     bool upperOneShotDone_ = false;  // cPedSprite +0x41 of the upper body (cPed +0x265): a one-shot reached its end
     int animUpper_ = -1, animLegs_ = -1, frameUpper_ = 0, frameLegs_ = 0;
     int previousUpperFrame_ = -1; // cPedSprite's previous integer frame, used by melee sound cues

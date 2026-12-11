@@ -163,6 +163,7 @@ bool Pedestrians::policeStep(Game& g, Ped& p) {
     return true;
 }
 
+
 bool Game::beginArrest(uint32_t cop) {
     if (arrested_ || player.dead || playerCar >= 0 || player.attached || !cop || restart_.police.empty()) return false;
     bool valid = false;

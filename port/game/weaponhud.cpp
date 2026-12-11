@@ -180,10 +180,10 @@ void WeaponHud_SetWheel(Game& g, bool open) {
 }
 
 bool WeaponHud_Key(Game& g, int k) {
-    if (k == SDL_SCANCODE_TAB) {
+    if (k == g.pcSettings.keyWheel) {
         const bool wasOpen = gWheel;
         WeaponHud_SetWheel(g, !gWheel);
-        return wasOpen || gWheel;   // failed opens leave Tab available to other UI
+        return wasOpen || gWheel;   // failed opens leave the wheel key available to other UI
     }
     if (gWheel && k == SDL_SCANCODE_ESCAPE) { WeaponHud_SetWheel(g, false); return true; }
     return gWheel;   // the paused game takes no other keys while the wheel is open
@@ -210,8 +210,8 @@ void WeaponHud_Render(Game& g, int W, int H) {
     int mx, my;
     Host_GetMouse(&mx, &my);
     const bool down = Host_MouseDown(0), clicked = Plugins_HostApi().mouse_clicked(0) != 0;
-    // the weapon button (on foot)
-    if (cur && g.playerCar < 0 && !g.player.dead && !g.uiPaused && !gWheel) {
+    // the weapon button (on foot, optional via Settings -> Graphics)
+    if (cur && g.pcSettings.showWeaponButton && g.playerCar < 0 && !g.player.dead && !g.uiPaused && !gWheel) {
         const float scale = (float)(int)((60.f / 42.f * 0.8f) * 4096.f + 0.5f) / 4096.f;   // SetSpriteScaleNoClamp
         const float bx = sp.x(gButtonX), by = sp.y(gButtonY);
         gAlways.draw(spriteFor(cur->type, false), bx, by, scale * sp.k, 1.f);

@@ -31,27 +31,32 @@ The intro movie stops when any key, mouse button or controller button is held fo
 | W S / Up Down / + - | Volume |
 | Tab / Esc / Backspace | Close |
 
-| Controller (Xbox layout; any SDL game controller) | |
+| Controller (Xbox / PlayStation layout; switchable in PDA Settings -> Controller) | |
 | --- | --- |
-| Left stick | Move (a light push walks) / steer |
-| A (hold) | Sprint / handbrake |
-| RT | Fire / accelerate |
-| LT (hold) | Throw (hold longer to throw further) / brake, reverse |
-| RT + LT (stopped) | Burnout |
-| Y | Get in or out of a vehicle |
-| LB / RB | Previous / next weapon |
-| X (hold, in a vehicle) | Horn |
-| Back / View | Weapon wheel on foot, radio in a vehicle |
-| D-pad | Radio: station (left / right), volume (up / down) |
+| Left stick | Move (light push walks) / steer |
+| Right stick | Twin-stick aim on foot |
+| **Modern layout** | |
+| A / RT / LT / X | Sprint & handbrake (A), fire & gas (RT), throw & brake (LT), horn (X) |
+| **PSP Classic layout** | Toggle in PDA -> Settings -> Controller |
+| A (Cross) | Sprint (on foot) / accelerate (vehicle) / confirm in menus |
+| B (Circle) | Fire / melee attack (on foot) / Back in menus |
+| X (Square) | Throw secondary (on foot) / brake & reverse (vehicle) |
+| LB / RB (L1 / R1) | Previous / next weapon (on foot) / horn (LB) & handbrake (RB) |
+| Y (Triangle) | Get in or out of a vehicle |
+| Back / Select | Weapon wheel & radio (Modern) / GPS Map (PSP Classic) |
+| D-pad | Radio & PDA navigation |
 | R3 | Sniper scope zoom |
-| Start / Menu | Pause menu (it also opens the mod menu) |
-| B | Close the radio, the pause menu or the mod menu |
+| Start / Menu | Open PDA Menu (**Esc** equivalent) |
 
-| Game | |
+| Game & PDA Menu | |
 | --- | --- |
+| Esc / P | Open PDA Menu (GPS Map, Settings, Load/Save, Stats, Contacts, Brief, Music Player, Multiplayer) |
+| M | Open GPS Map directly (click to set waypoint, right-click or C to clear, drag/wheel to pan & zoom) |
+| F11 / Alt+Enter | Toggle Fullscreen (also configurable in PDA -> Settings -> Graphics) |
 | F3 | Debug overlay |
 | F4 | Mod menu (Esc closes it) |
-| Esc | Pause menu: resume, mod menu, controls, quit |
+| Top-Down Mouse Aim | Toggle natively in PDA -> Settings -> Controls (plus customizable keybindings) |
+| Touch Screen | Supported for PDA/menus/minigames; toggle virtual on-screen controls in PDA -> Settings -> Controller |
 
 | Enhancements mod | |
 | --- | --- |

@@ -8,10 +8,14 @@
 #include "cargens.h"
 #include "followcam.h"
 #include "gamehud.h"
+#include "mapscreen.h"
+#include "pda.h"
+#include "pdastats.h"
+#include "uitext.h"
 #include "localarea.h"
 #include "peds.h"
-#include "pda.h"
 #include "pausescreen.h"
+#include "pcsettings.h"
 #include "player.h"
 #include "radio.h"
 #include "roads.h"
@@ -47,6 +51,8 @@
 #include "guitouch.h"
 #include "devmenu.h"
 #include "hotwiring.h"
+#include "safecrackingview.h"
+#include "drugvanslashview.h"
 #include "doors.h"
 #include "garages.h"
 #include "scriptgarages.h"
@@ -79,6 +85,18 @@ public:
     bool key(int scancode);   // game input shared by interactive and scripted runs
     Radio radio;
     GameplayHud gameplayHud;
+    MapScreen mapScreen;                     // the full-screen cMapApp map (toggled with M)
+    void openMap();                          // build (once) + open the big map on the player
+    bool mapKey(int scancode);               // pan/zoom/close while the big map is open
+    pda::Pda pda;                            // the PDA shell (Gui::cPda)
+    PdaStatsApp pdaStats;                    // the Stats app hosted in the PDA
+    bool pdaOpen_ = false;
+    int pdaHelpApp_ = -2;                    // the app whose cPdaHelpManager tips are currently registered (-2 = none)
+    void openPda(int initialApp = 0);        // open the PDA (Esc/P/Start -> Home; M -> Map)
+    void closePda();
+    bool pdaKey(int scancode);               // drive the current app / close while the PDA is open
+    void cyclePdaApp();                      // Tab: cycle Stats -> Map -> Contacts
+    std::u16string pdaGxt(uint16_t id) const; // PDA text: e_main.gxt, else a neutral "#id" (no baked strings)
 
     WorldRenderer world;
     Collision collision;
@@ -167,6 +185,7 @@ public:
     DumpsterManager dumpsters;               // gDumpsterManager (dumpsterapp.h)
     Projectiles projectiles;                 // grenades, molotovs, flashbangs, mines and rockets (projectiles.cpp)
     int weaponCycle = 0;                     // input: -1 previous / +1 next weapon this frame
+    bool flyKickPressed = false;             // input: special-melee (fly-kick) pressed this frame
     // mods (PC aiming): fire at this world point instead of along the facing; the upper body turns to it
     struct AimOverride { bool on = false; int32_t target[3] = {0, 0, 0}; } aimOverride;
     bool screenToWorld(float x, float y, int width, int height, float out[3]) const;   // the drawn camera's ray
@@ -293,6 +312,7 @@ public:
     // missions (mission.h): the running script, the screen fade, its objective line and radar blips
     std::unique_ptr<Mission> mission;
     bool startMission(const std::string& name);   // false: no such mission
+    bool kenA02MarkerShown_ = false;   // port-only KEN_A02 contact marker (cActStructure's launcher is not ported)
     ScreenFade screenFade, secondaryFade; // player +114C/+1168; the Android game renders the first state
     GlobalFader globalFader;
     // cCamera's widescreen bars (+0xD the way they are going, +0x10 how far): cCamera::SetWideScreeneffect from
@@ -328,6 +348,7 @@ public:
     SinkingCar sinkingCar;               // the sinking-car minigame (cSinkingCarApp), over everything while it runs
     TouchScreen touchScreen;             // gTouchScreen: the left mouse button is its pointer 1
     bool touchPointerDown = false;       // (the pointer's button as UpdateTouch saw it last frame)
+    bool pdaTouchPrev_ = false;          // the PDA shell's own mouse-as-touch pressed-edge latch (handleTouch)
     // cGenericPlayerMiniGameTask for the sinking car: the app with the game's sound, fade and splash; drowned, the
     // player dies (cSinkingCarApp::Process state 5). done(escaped) runs after SetFinished.
     bool startSinkingCar(int style, std::function<void(bool escaped)> done = nullptr);
@@ -346,6 +367,14 @@ public:
     // cHotWire's record: the vehicle types learnt and the successes a class (at most 15); a mission's
     // ScriptPlayer::WhenSucceedsHotwire / WhenFailsHotwire (onHotwire) and SuppressHotwireTimelimit
     HotWiring hotwiring;
+    // dev-menu visual minigames (PC addition): the ported safe-cracking / drug-van-slash logic drawn with the game's
+    // own loaded sprites, started from the dev menu's Minigames+ page.
+    SafeCrackingView safeCrack;
+    DrugVanSlashView drugVanSlash;
+    void startSafeCrack();
+    void startDrugVanSlash();
+    bool safeCrackOn_ = false;    // the safe-cracking view is active (its logic exposes no active() flag of its own)
+    bool mgPrevDown_ = false;     // the previous mouse-button state, to turn the mouse into down/move/up for a view
     // cMinigameCam: the active camera while a minigame has it (it replaces the driving camera)
     MinigameCam minigameCam;
     void startMinigameCam(int32_t scale);   // cHotWiringApp::Init_*Mode: along the view's right vector
@@ -374,6 +403,8 @@ public:
                     int32_t size = 0x2000);
     void removeBlip(int id);
     std::u16string mainText(int id) const;   // e_main.gxt
+    std::u16string pdaCoText(uint16_t id) const;  // e_pda_co.gxt (AppText PDA_CO): PDA Contacts address strings
+    std::u16string pdaText(uint16_t gid) const;   // e_pda.gxt (AppText PDAText) by global id: index = gid - 0x52f
     // ScriptPlayer::HasDeathArrestBeenExecuted: wasted or busted until the death watcher is done
     bool deathArrestExecuted() const { return deathTimer_ >= 0; }
     // WorldImpl::CreateDynamicProp for scripts: a prop model (ePropModel = the prop definition) placed by the
@@ -409,7 +440,7 @@ public:
     // The original HUD pause screen, opened by the PC binding Esc / controller Start.
     bool pauseOpen = false;
     PauseScreen pauseScreen;
-    PdaMenu pda;
+    PcSettings pcSettings;
     bool quitRequested = false;
     bool startupScreens = true;          // init holds the legal splash and the loading app (off for shot tests)
     void setPause(bool open);
@@ -504,6 +535,9 @@ private:
     int deathFrames_ = -1;          // frames since the player died (the death paths set it to 0 with the camera)
     bool deathStarted_ = false;     // updateDeath has seen this death
     std::vector<std::u16string> mainText_;   // e_main.gxt
+    std::vector<std::u16string> pdaCoText_;  // e_pda_co.gxt: the PDA Contacts address/phone strings (AppText PDA_CO)
+    std::vector<std::u16string> pdaText_;    // e_pda.gxt: the PDA text table (AppText PDAText), incl. the help tips
+    UiText uiText_;                          // e_stats.gxt: the PDA Stats labels (StatsText, id >= 0x52E)
     int32_t deathEye_[3] = {}, restartFallback_[3] = {};
     uint16_t deathYaw_ = 0, deathPitch_ = 0;
     bool deathCameraSettled_ = false;
@@ -531,6 +565,16 @@ private:
     void applyInterpolation();
     void restoreInterpolation();
     bool poseTarget(const Applied& a, int32_t*& pos, int16_t*& r, int16_t*& f, int16_t*& u);
+    // Core PC mouse aim, right-stick twin-stick aim, and optional touchscreen controls overlay
+    bool coreMouseAimActive_ = false;
+    bool coreAimOnPed_ = false;
+    float coreAimX_ = 0.f, coreAimY_ = 0.f, coreAimKick_ = 0.f;
+    int coreAimPrevAmmo_ = -2, coreAimPrevType_ = -1;
+    bool corePadAimActive_ = false;
+    bool touchFireHeld_ = false, touchSprintHeld_ = false, touchEnterPending_ = false, touchPdaPending_ = false;
+    float touchMoveX_ = 0.f, touchMoveY_ = 0.f;
+    void updateCoreAim(int16_t inputYaw);
+    void renderCoreAimAndTouch(int W, int H);
     friend struct GameTestAccess;
 };
 

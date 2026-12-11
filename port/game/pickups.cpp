@@ -3,6 +3,7 @@
 // See LICENSE in the repository root.
 #include "pickups.h"
 #include "game.h"
+#include "random.h"
 #include "sound.h"
 #include "trails.h"
 #include "lightning.h"
@@ -32,10 +33,15 @@ TypeInfo typeInfo(int type) {
     case 22: return {0x1F, 0x7FFF};  case 23: return {0x20, 0x7FFF}; case 24: return {0x10, 0x7FFF};
     case Pickups::NiteStick: return {0x10, 0x7FFF};
     case Pickups::Tazer: return {0x21, 0x7FFF};
+    case Pickups::RandomStuff: return {0xF, 0x7FFF};    // cPickupRandomStuff::cPickupRandomStuff (AddPickup type 33)
+    case Pickups::Generic: return {3, 0x440E};          // AddPickup type 35 / AddGenericPickup's default sprite
+    // LuckLion (type 34) is handled by its own, unported class (prop, particles, ManagedRender); it is not created here.
     default: return {-1, 0};
     }
 }
-// the weapon each weapon pickup gives (its cPickupX::Collect -> cBaseWeaponPickup::GiveStuff)
+// the weapon each weapon pickup gives. In the original each weapon pickup is its own class whose 8-byte Collect
+// tail-calls cBaseWeaponPickup::GiveStuff with a fixed eWeaponType; the port folds all of them into this table and
+// the single GiveStuff reconstruction in collect() below.
 constexpr int8_t kPickupWeapon[32] = {0, 0, 0, 0, 2, 3, 4, 5, 7, 6, 8, 9, 10, 11, 12, 13,
                                       14, 15, 16, 17, 20, 21, 22, 23, 18, 0, 0, 0, 0, 0, 1, 19};
 int fastsin(int a) { return (int)(sinf((float)a * 9.587378e-05f) * 4096.f); }
@@ -67,6 +73,10 @@ int Pickups::typeFromWeapon(int weapon) {   // cPickupManager::AddDroppedWeapon'
     for (int t = 0; t < 32; ++t)
         if (weapon > 0 && kPickupWeapon[t] == weapon) return t;
     return -1;
+}
+
+Pickups::Pickups() {   // cPickupManager::cPickupManager
+    reset();
 }
 
 void Pickups::reset() {   // cPickupManager::Reset (and the pickups of the old game going away)
@@ -281,7 +291,8 @@ Pickups::Pickup* Pickups::addLion(Game& g, const int32_t pos[3], int id) {
     return p;
 }
 
-Pickups::Pickup* Pickups::add(int type, const int32_t pos[3], int amount, int16_t lifetime) {
+// cPickupManager::AddPickup: allocate the pickup and run its cBasePickup / subclass constructor
+Pickups::Pickup* Pickups::add(int type, const int32_t pos[3], int amount, int16_t lifetime, bool mission0x3B3Passed) {
     if (freeSlots() <= 4) forceFree();   // (it goes once it has faded; the port never exceeds the pool)
     if (freeSlots() <= 0) return nullptr;
     // without melee pickups (AllowMeleePickups(false)) the second jump table leaves out the four melee weapons
@@ -302,25 +313,46 @@ Pickups::Pickup* Pickups::add(int type, const int32_t pos[3], int amount, int16_
         lifetime = -1;
         do p.randomStuff = Rand32NonCritical(0xA);
         while (p.randomStuff == 9 && !TheGame().saveGame.isMissionPassed(kMission3B3));
+        p.randomType = (int)p.randomStuff;   // MERGE: our fork's randomType is the same +0xD4 value as upstream's randomStuff
     } else {
         const TypeInfo info = typeInfo(type);
-        if (info.texture < 0) return nullptr;   // dumpsters, random stuff, luck lions and script pickups
+        if (info.texture < 0) return nullptr;
         p.texture = info.texture;
         p.colour = info.colour;
+        // only cPickupBribe's constructor sets +0xCD; RandomStuff and Generic keep cBasePickup's default (false)
         p.inVehicle = type == Bribe;
     }
     p.uid = nextUid_++;
     p.type = type;
     std::copy(pos, pos + 3, p.pos);
     p.amount = amount;
-    p.timer = lifetime;
+    p.timer = (type == Bribe || type == RandomStuff || type == Generic) ? -1 : lifetime;
+    p.cell = cellKey(pos);
+    // MERGE-FLAG: our fork re-rolled randomType here using the mission0x3B3Passed argument; upstream's Dumpster branch
+    // above already draws the value (checking the live save) and we mirror it into randomType, so this argument is now
+    // vestigial. Kept in the signature for API compatibility with any caller that still passes it.
+    (void)mission0x3B3Passed;
+    pickups_.push_back(p);
+    return &pickups_.back();
+}
+
+Pickups::Pickup* Pickups::addGeneric(const int32_t pos[3], uint16_t colour, int texture, int amount) {   // cPickupManager::AddGenericPickup
+    if (freeSlots() <= 0) return nullptr;
+    Pickup p;
+    p.uid = nextUid_++;
+    p.type = Generic;   // cBasePickup::cBasePickup(pos, 0x23, colour, texture, amount): no +0xCD, so inVehicle stays false
+    p.texture = texture;
+    p.colour = colour;
+    std::copy(pos, pos + 3, p.pos);
+    p.amount = amount;
+    p.timer = -1;
     p.cell = cellKey(pos);
     pickups_.push_back(p);
     return &pickups_.back();
 }
 
 Pickups::Pickup* Pickups::addDroppedMoney(int amount, const int32_t pos[3]) {   // cPickupManager::AddDroppedMoney
-    if (freeSlots() < 5) return nullptr;
+    if (isRunningLow()) return nullptr;   // cPickupManager::IsRunningLowOnPickups
     const int32_t at[3] = {pos[0], pos[1], pos[2] + 0x1800};
     return add(Money, at, amount, 0x3E8);
 }
@@ -338,7 +370,7 @@ Pickups::Pickup* Pickups::addGeneric(const int32_t pos[3], int texture, uint16_t
 }
 
 Pickups::Pickup* Pickups::addDroppedWeapon(int weapon, const int32_t pos[3]) {   // cPickupManager::AddDroppedWeapon
-    if (freeSlots() < 5) return nullptr;
+    if (isRunningLow()) return nullptr;   // cPickupManager::IsRunningLowOnPickups
     const int type = typeFromWeapon(weapon);
     if (type < 0 || (!allowMelee && weapon >= 1 && weapon <= 4)) return nullptr;
     const int32_t at[3] = {pos[0], pos[1], pos[2] + 0x1000};
@@ -360,7 +392,8 @@ void Pickups::setState(Pickup& p, uint8_t state) {   // cBasePickup::SetState
     if ((state == 4 || state == 1) && !p.fade) p.fade = 1;
 }
 
-bool Pickups::addToCollected(const Pickup& p) {   // cCollectedAmbientPickupStore::AddToList
+// cPickupManager::AddToAmbientCollectedList -> cCollectedAmbientPickupStore::AddToList
+bool Pickups::addToCollected(const Pickup& p) {
     Collected* slot = nullptr;
     for (Collected& c : collected_) if (!c.active) { slot = &c; break; }
     if (!slot) {   // full: the entry with the least time left makes way
@@ -417,7 +450,7 @@ int Pickups::touching(const Game& g, const Pickup& p) const {   // cBasePickup::
     return 0;
 }
 
-bool Pickups::collect(Game& g, Pickup& p) {
+bool Pickups::collect(Game& g, Pickup& p) {   // cBasePickup::Collect
     auto chime = [] { TheSound().playResident(0x26B, 0x7F); };
     switch (p.type) {
     case Dumpster:   // cPickupRandomStuff::Collect: SetState(1), respawning after GetPickupRespawnTime(4)
@@ -455,6 +488,8 @@ bool Pickups::collect(Game& g, Pickup& p) {
         p.timer = 0x4650;   // GetPickupRespawnTime(0)
         return true;
     }
+    // (type 33 is handled by `case Dumpster` and type 35 by the earlier `case Generic` above; both are the same
+    //  enum values our fork called RandomStuff / Generic, so no separate cases are needed here.)
     default: break;
     }
     // cBaseWeaponPickup::GiveStuff
@@ -491,6 +526,7 @@ bool Pickups::eligible(const Game& g, const Pickup& p) const {
     if (p.type == Health) return g.player.health <= 126;
     if (p.type == Armour) return g.player.armour <= 126;
     if (p.type == Bribe) return g.wanted.level() != 0;
+    if (p.type == RandomStuff || p.type == Generic) return true;
     const int weapon = weaponFromType(p.type);
     if (!weapon || !Weapons_Ok()) return false;
     const WeaponManager& w = g.playerWeapons;

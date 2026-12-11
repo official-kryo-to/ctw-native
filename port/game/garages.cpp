@@ -21,6 +21,9 @@ constexpr uint32_t kDoorOwner = 0x20000;
 }
 
 bool Garages::load(const std::string& dataDir) {
+    // Re-callable: clears the list then re-reads garages.dat, exactly cGarageManager::Reset (zero the count, then
+    // the same AddOne-per-record loop Init uses). A reload returns every door to its freshly-added shut state.
+    garages_.clear();
     GameFs fs;
     std::vector<uint8_t> d;
     if (!fs.open(dataDir) || !fs.read("garages.dat", d) || !load(d)) return false;

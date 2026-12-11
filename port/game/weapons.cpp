@@ -142,11 +142,22 @@ void WeaponManager::clearAll() {
     locked = wasLocked;
 }
 
+void WeaponManager::removeSlot(int slot) {   // cWeaponManager::RemoveWeaponInSlot: drop the weapon in one slot
+    if (slot < 0 || slot >= kSlots || !slots[slot]) return;
+    slots[slot].reset();
+    if (slot > 7) { if (secondary == slot) { secondary = 0; changed = true; } }
+    else if (cur == slot) { cur = 0; changed = true; }   // the current weapon was dropped: fall back to fists (slot 0)
+}
+
 void WeaponManager::switchedTo(Weapon* w) {   // a weapon whose clip is not full reloads when chosen
     if (w && w->ammoInClip() != (uint8_t)Weapons_Info(w->type).clip) w->unload();
 }
 
 void WeaponManager::create(int slot, int type, int ammo) {   // cWeaponManager::CreateNewWeapon
+    // The original instantiates the type's cWeapon subclass here (the fist, nightstick, bat, sword, chainsaw
+    // and the gun classes). Each such constructor is only a vtable plus one or two zeroed fields, which the
+    // port's single Weapon(type) with its default members already reproduces; no per-class constructor is
+    // ported as its own routine.
     if (slot <= 7) changed = true;
     if (type < 0 || type > 24) return;
     if (type != 0) slots[slot] = std::make_unique<Weapon>(type);
@@ -407,7 +418,7 @@ void weaponSound(Player* shooter, uint32_t uid, int event, int volume, int radiu
     else TheSound().playerEvent(event, volume, radius);
 }
 
-// the sGetClosestHitThing::operator() cylinder test; returns the distance^2 >> 12, or -1
+// sGetClosestHitThing::Distance: the sGetClosestHitThing::operator() cylinder test; returns distance^2 >> 12, or -1
 int64_t cylinderDistance(const int32_t pos[3], int32_t radius, const int32_t start[3], const int16_t dir[2],
                          int32_t reach2) {
     const int32_t dx = pos[0] - start[0], dy = pos[1] - start[1];
@@ -473,7 +484,7 @@ void traceAndFlash(Game& g, Weapon& w, const int32_t origin[3], int32_t dir[3], 
         range = (int32_t)(uint32_t)std::sqrt((double)(uint64_t)((int64_t)vec[0] * vec[0] + (int64_t)vec[1] * vec[1] +
                                                                (int64_t)vec[2] * vec[2]));
     }
-    // sGetClosestHitThing (reach = range + 2 units)
+    // sGetClosestHitThing::sGetClosestHitThing (reach = range + 2 units)
     const int32_t reach = range + 0x2000;
     const int32_t reach2 = (int32_t)((uint64_t)((int64_t)reach * reach) >> 12);
     Hit best;
@@ -564,14 +575,20 @@ void traceAndFlash(Game& g, Weapon& w, const int32_t origin[3], int32_t dir[3], 
     }
 }
 
-// cAudioManager::AddSoundEvent(event, volume, radius) per FireSfx. cUzi::FireSfx: AddSoundEvent(0x27, 100, the ped's
-// entity (+0x72), 1000 (0x3E8), -1 (0xFFFFFFFF), 1, a zero vector, false), on the ped as weaponSound plays it;
-// cAK47::FireSfx the same with event 3.
+// cAudioManager::AddSoundEvent(event, volume, radius) per FireSfx:
+// cPistol::FireSfx / cDualPistol::FireSfx / cDesertEagle::FireSfx / cUzi::FireSfx / cMp5::FireSfx /
+// cShotgun::FireSfx / cSawnOffShotgun::FireSfx / cDoubleBarreledShotgun::FireSfx / cAK47::FireSfx /
+// cColt::FireSfx / cMinigun::FireSfx / cSniperRifle::FireSfx.
+// cUzi::FireSfx: AddSoundEvent(0x27, 100, the ped's entity (+0x72), 1000 (0x3E8), -1 (0xFFFFFFFF), 1, a zero vector,
+// false), on the ped as weaponSound plays it; cAK47::FireSfx the same with event 3.
 const int kFireSfx[19][3] = {
     {}, {}, {}, {}, {}, {0, 100, 1000}, {0, 100, 1000}, {34, 100, 1000}, {39, 100, 1000}, {39, 100, 1000},
     {1, 40, 200}, {1, 40, 200}, {1, 100, 1000}, {3, 100, 1000}, {3, 100, 1000}, {38, 70, 1000}, {}, {}, {45, 100, 1000}};
 
 // the gun's CreateBullet: FireSfx, then one trace (three for the shotguns)
+// cPistol::CreateBullet / cDualPistol::CreateBullet / cDesertEagle::CreateBullet / cUzi::CreateBullet /
+// cMp5::CreateBullet / cShotgun::CreateBullet / cSawnOffShotgun::CreateBullet / cDoubleBarreledShotgun::CreateBullet /
+// cAK47::CreateBullet / cColt::CreateBullet / cMinigun::CreateBullet
 void createBullet(Game& g, Weapon& w, Player* shooter = nullptr, uint32_t uid = 0) {
     const Player& body = shooter ? *shooter : g.player;
     if (w.type == 17) { g.projectiles.fireRocket(g); return; }   // cRocketLauncher (FireSfx: event 44)
@@ -838,20 +855,20 @@ void updateWeapon(Game& g, Weapon& w, Player* shooter = nullptr, uint32_t uid = 
             {
                 static const int kReloadSfx[19][3] = {
                     {}, {}, {}, {}, {},
-                    {73, 40, 200},    // cPistol
-                    {73, 40, 200},    // cDualPistol
-                    {73, 40, 200},    // cDesertEagle
+                    {73, 40, 200},    // cPistol::ReloadSfx
+                    {73, 40, 200},    // cDualPistol::ReloadSfx
+                    {73, 40, 200},    // cDesertEagle::ReloadSfx
                     {77, 40, 200},    // cUzi::ReloadSfx
-                    {77, 40, 200},    // cMp5
-                    {78, 40, 200},    // cShotgun
-                    {43, 40, 200},    // cSawnOffShotgun
-                    {43, 100, 1000},  // cDoubleBarreledShotgun
+                    {77, 40, 200},    // cMp5::ReloadSfx
+                    {78, 40, 200},    // cShotgun::ReloadSfx
+                    {43, 40, 200},    // cSawnOffShotgun::ReloadSfx
+                    {43, 100, 1000},  // cDoubleBarreledShotgun::ReloadSfx
                     {74, 40, 200},    // cAK47::ReloadSfx
-                    {74, 40, 200},    // cColt
-                    {72, 100, 200},   // cMinigun
+                    {74, 40, 200},    // cColt::ReloadSfx
+                    {72, 100, 200},   // cMinigun::ReloadSfx
                     {},
-                    {75, 60, 200},    // cRocketLauncher
-                    {76, 40, 200}};   // cSniperRifle
+                    {75, 60, 200},    // cRocketLauncher::ReloadSfx
+                    {76, 40, 200}};   // cSniperRifle::ReloadSfx
                 if (w.type < 19 && kReloadSfx[w.type][2])
                     weaponSound(shooter, uid, kReloadSfx[w.type][0], kReloadSfx[w.type][1], kReloadSfx[w.type][2]);
             }
@@ -1078,7 +1095,7 @@ void Weapons_RenderThrowArc(const Game& g) {
     glEnable(GL_CULL_FACE);
 }
 
-void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld) {
+void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld, bool specialMeleePressed) {
     WeaponManager& m = g.playerWeapons;
     if (!gOk) return;
     // cPed::HandleWeapons: the weapon cycle buttons (on foot), then sWeaponYoke::SetFire
@@ -1109,6 +1126,52 @@ void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld) {
         if (fire) gYoke.pressed = true;
         else gYoke.released = true;
         gYoke.held = fire;
+    }
+    // The unarmed-melee combo (cPed+0x1184/+0x118D). FireIfPossible sets the fresh-press flag (+0x162) when
+    // the fire yoke is pressed with the fists out; cPlayer::UpdateMeleeCombo decays the chain window each on-foot
+    // frame. Tick before the swing commits so this frame's reload is not immediately decayed.
+    if (g.playerCar < 0) {
+        if (m.current()->type == 0 && gYoke.pressed) m.melee.pressPending = true;
+        m.melee.tick();   // cPlayer::UpdateMeleeCombo
+    }
+    // The fly-kick special move. cPlayerOnFoot::HandlePlayerSpecialMeele @0x0071c274 runs in the on-foot melee task
+    // tree; its first branch (no melee subtask running, iAITask+0x10 == 0) fires the fly-kick on a fresh press of the
+    // special-melee button (cControlWrapper::Pressed(0x12)) while the player is not swimming. It reads the ped's
+    // sensor-cone target (cPed::SensorCone vtable +0x28 HasTarget / +0x20 GetTarget) and queues a cAnimation of
+    // eState 0x14 whose direction is Normalise(target.pos - ped.pos) and whose cSimpleMover speed is 0x28 (no target
+    // -> it lunges along the facing). cAnimation::SetupForState @0x006fd624 maps eState 0x14 to the generic fly-kick
+    // anim 0x8a (legs 0x8b); the player's body set 1 resolves 0x8a to sprite id 0x19d (cOneShotAnimationTask::Process),
+    // which cPlayer::TriggerHitsObjectCallback @0x0088d8e0 reads as the fly-kick (the roundhouse's eState-0x13 ->
+    // generic 0x84 -> 0x197 counterpart, ported separately).
+    //
+    // Ported here (observation): the trigger gate, the sensor-cone target requirement (reused from the port's
+    // cPlayerSensorCone, targeting.cpp) and the anim emission (Player::startFlyKick -> player.cpp animate emits
+    // base + 0x8a). GAP (reported, not faked): the eState-0x14 lunge VELOCITY (cSimpleMover 0x28 toward the target)
+    // is not applied - the port has no cAnimation melee-task state machine, exactly as the roundhouse ports only its
+    // anim. GAP: specialMeleePressed is wired through the public API but game.cpp's on-foot input does not yet carry
+    // the special-melee button, so the trigger is dormant in the live loop until that one press is plumbed in.
+    if (specialMeleePressed && g.playerCar < 0 && !g.player.dead && !g.player.attached && !g.player.inWater &&
+        !g.player.flyingKick()) {
+        Weapon* w = m.current();
+        if (w && w->melee()) {   // the on-foot melee task is active while a melee weapon (type <= 4) is out
+            int32_t tp[3];
+            int th;
+            if (g.targeting.target && g.targeting.targetInfo(g, tp, th)) {   // the sensor-cone melee target
+                int32_t d[2] = {tp[0] - g.player.pos[0], tp[1] - g.player.pos[1]};
+                if (std::abs(d[0]) + std::abs(d[1]) > 0x100) {   // face/aim the lunge toward the target
+                    Normalise2(d);
+                    g.player.fireDir[0] = (int16_t)d[0];
+                    g.player.fireDir[1] = (int16_t)d[1];
+                    g.player.fireDir[2] = 0;
+                    g.player.upperAim = true;
+                }
+                g.player.startFlyKick();
+                // The kick lands on the sensor-cone target: fire the weapon's ordinary melee hit (the real fly-kick
+                // deals damage through cMeleeBasedWeapon::HitStuffHelper, the same path a punch swing uses). Without
+                // this the kick plays the anim but deals no damage.
+                hitStuff(g, *w, 0x2000, Weapons_Info(w->type).damage, 1, 1, 0);
+            }
+        }
     }
     // cPed::HandleWeaponsAlways: cWeaponManager::UpdateAlways, FireIfPossible, sWeaponYoke::Update
     updateWeapon(g, *m.current());
@@ -1164,6 +1227,10 @@ void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld) {
     } else if (gBurst) {
         --gBurst;
     }
+    // A committed unarmed swing advances the combo (cPlayer::GetMeleeAnim advance block): flags bit1 marks the
+    // fresh swing frame set by cMeleeBasedWeapon::Fire (fireWeapon's setState(1)). After three taps inside the
+    // window this forces stage 2, the roundhouse; a held button (no fresh press) only toggles the two punches.
+    if (g.playerCar < 0 && m.current()->type == 0 && (m.current()->flags & 2)) m.melee.swing();
     gYoke.pressed = gYoke.released = false;
     // what the walk cycle reads this frame (AnimateWalkRunCycleWeapons), then cWeaponManager::ClearStateHistory
     const Weapon& c = *m.current();
@@ -1172,17 +1239,17 @@ void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld) {
     // the sprites. Damage uses the current position/facing at contact, so moving away can evade the swing.
     const bool onFootAnimation=g.playerCar<0 && !g.player.dead && !g.player.attached && !g.player.reacting();
     if (c.type==0 && onFootAnimation && (c.state==1 || (c.flags&2)))
-        TheSound().playerEvent(9,50,200); // native unarmed cue 0x902218, animation call 0x87e228
+        TheSound().playerEvent(9,50,200); // cFistWeapon::FireSfx (0x902218, animation call 0x87e228)
     // the nightstick and the bat (cases 1 and 2): their FireSfx when the swing steps from frame 3 to 4 (0x87e180)
     if ((c.type == 1 || c.type == 2) && onFootAnimation &&
         ((c.state && (c.state == 1 || !(c.flags & 1))) || (c.flags & 2)) && g.player.enteredUpperFrame(4))
-        TheSound().playerEvent(7, 127, 200);   // cNiteStick / cBaseballBat::FireSfx
+        TheSound().playerEvent(7, 127, 200);   // cNiteStick::FireSfx / cBaseballBat::FireSfx
     if (c.type == 3 && onFootAnimation &&
         ((c.state && (c.state == 1 || !(c.flags & 1))) || (c.flags & 2))) {
         Weapon& sword = *m.current();
         // Native animation branch at 0x87e258 checks the previous sprite update, before advancing it again.
         if (g.player.enteredUpperFrame(8) || g.player.enteredUpperFrame(12))
-            TheSound().playerEvent(152,127,200); // native sword cue at 0x906058
+            TheSound().playerEvent(152,127,200); // cSword::FireSfx (0x906058)
         if (sword.delayedHit && --sword.delayedHit == 0)   // cSword::ProcessDelayedHit: props take 0xA
             hitStuff(g, sword, 0x2000, Weapons_Info(3).damage, 3, 0xA, 11);
     }
@@ -1190,6 +1257,7 @@ void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld) {
     g.player.weaponMovementScale=Weapons_Info(c.type).scale[fire ? 1 : 0];
     g.player.weaponState = c.state;
     g.player.weaponFlags = c.flags;
+    g.player.meleeStage = m.melee.stage;   // stage 2 makes player.cpp weaponUpper emit the roundhouse special move
     // cPed::Render -> cFlameThrower::Render -> CreateGasJet; built once per tick (its Rand32Critical)
     if (m.current()->type == 16) FlameThrower_Jet(g, *m.current());
     if (m.current()->type == 19) Tazer_Wire(g, *m.current());   // cTazer::Render

@@ -772,7 +772,8 @@ void Pedestrians::react(Game& g, Ped& p, int action, const int32_t from[3], uint
 }
 
 // cPed::Damage's switch on sDamageInfo type: how many times it calls cGeneralParticleController::AddBlood.
-// 3 (taser), 4, 5 and 13 bleed nothing; 12 (chainsaw) starts a cParticleEmitterBloodSpray, which is not ported.
+// 3 (taser), 4, 5, 12 and 13 bleed nothing. The chainsaw (12) would use cParticleEmitterBloodSpray, but that
+// emitter is never constructed in the Android build (dead code), so type 12 makes no blood particles here.
 static int bloodDrops(int type, int damage, int effect) {
     switch (type) {
         case 0: return effect == 0x1D ? 0 : 4;
@@ -1362,6 +1363,16 @@ bool Pedestrians::setKill(Ped& p, uint32_t target, uint32_t flags) {
     o.flags = flags;
     p.script.pending = o;
     return true;
+}
+
+void Pedestrians::attackPlayer(Ped& p) {   // cPed::HandleReaction(Attack) on the player, forced (no reaction roll).
+    p.script.on = true;
+    p.script.reactiveAttack = true;
+    Ped::Script::Order o;
+    o.kind = Ped::Script::Order::Kill;
+    o.target = kPlayerTarget;
+    o.flags = 0x0204041Bu;
+    p.script.pending = o;
 }
 
 void Pedestrians::setMale(Ped& p, bool male) {   // cPed::SetMale

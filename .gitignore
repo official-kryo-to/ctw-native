@@ -58,3 +58,9 @@ Thumbs.db
 # CTW Online (the Cloudflare Worker) tooling
 /online/node_modules/
 /online/.wrangler/
+
+# Claude
+.Claude/
+
+# Local disassembly venv (pyelftools + capstone for tools/inspect_so.py); never committed
+.disasm-venv/

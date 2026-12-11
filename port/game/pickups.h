@@ -2,7 +2,9 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 // Pickups: a port of cPickupManager, cBasePickup and the pickups the free-roaming game uses (cPickupMoney,
-// cPickupHealth, cPickupArmour, cPickupBribe and the weapons' cBaseWeaponPickup::GiveStuff).
+// cPickupHealth, cPickupArmour, cPickupBribe, cPickupRandomStuff, cPickupGeneric and the weapons'
+// cBaseWeaponPickup::GiveStuff). cPickupRandomStuff and cPickupGeneric are only created by the mission script
+// (not ported), so they are reached in free roam only as multiplayer replicas, but their logic is ported here.
 //
 // The map places pickups in every 50-unit sector (world.bin section +0x110, see world/collision.h). When a sector
 // streams in, LoadPickupGridCell creates its pickups unless the cCollectedAmbientPickupStore remembers taking one of
@@ -54,9 +56,11 @@ struct WorldCamera;
 
 class Pickups {
 public:
-    // cPickupManager::AddPickup's types
+    // cPickupManager::AddPickup's types (verified against the switch at 0x8967d0): type 33 is RandomStuff (a map
+    // placement of it becomes a dumpster), 34 LuckLion, 35 Generic (also AddGenericPickup).
     enum Type { Money = 0, Health = 1, Armour = 2, Bribe = 3, Bat = 4, Pistol = 7, NiteStick = 30, Tazer = 31,
-                Dumpster = 33, LuckLion = 34, Generic = 35 };
+                // type 33 is cPickupRandomStuff; our fork named it RandomStuff, upstream Dumpster. Both names, one value.
+                RandomStuff = 33, Dumpster = 33, LuckLion = 34, Generic = 35 };
     struct Pickup {
         uint32_t uid = 0;
         int type = 0;                 // +0xCB
@@ -65,6 +69,7 @@ public:
         int32_t pos[3]{};
         int16_t timer = -1;           // +0xC2: lifetime, or the respawn countdown; -1 = none
         int amount = 0;               // +0xD2: ammo or money
+        int randomType = 0;           // +0xD4: cPickupRandomStuff::GetRandomPickupType (0..9)
         uint8_t state = 0;            // +0xC0: 0 active, 1 collected (respawning), 4 gone
         int8_t fade = 0;              // +0xCF: 1..31 while fading out, -1 = done
         uint8_t hidden = 0;           // +0x38
@@ -92,6 +97,7 @@ public:
     const std::vector<DumpsterProp>& dumpsterProps() const { return props_; }
     bool dumpstersLocked = true;                     // +0x190 (WorldImpl::LockAllPickupDumpsters)
 
+    Pickups();                                      // cPickupManager::cPickupManager
     void setShared(bool shared) { shared_ = shared; }
     void reset();                                   // cPickupManager::Reset
     void update(Game& g);                           // streaming, cPickupManager::Process and each pickup's Process
@@ -107,10 +113,17 @@ public:
     uint8_t lionCollectedOne() const { return lionCollectedOne_; }
     EnergyEmitter* lionEmitter() const;              // gLionEmitter (nullptr: none, or gone)
     // cPickupManager::AddPickup (lifetime -1: none). nullptr when there is no such pickup or it is not ported.
-    Pickup* add(int type, const int32_t pos[3], int amount, int16_t lifetime);
+    Pickup* add(int type, const int32_t pos[3], int amount, int16_t lifetime, bool mission0x3B3Passed = true);
+    // cPickupManager::AddGenericPickup (our fork's: colour, sprite, amount). The default on amount is dropped so a
+    // three-argument call resolves unambiguously to the script factory overload below.
+    Pickup* addGeneric(const int32_t pos[3], uint16_t colour, int texture, int amount);
+    // The script's generic-pickup factory (upstream): script-owned, sprite then colour.
     Pickup* addGeneric(const int32_t pos[3], int texture, uint16_t colour);
     Pickup* addDroppedMoney(int amount, const int32_t pos[3]);       // AddDroppedMoney
     Pickup* addDroppedWeapon(int weaponType, const int32_t pos[3]);  // AddDroppedWeapon
+    bool isRunningLow() const { return freeSlots() < 5; }            // cPickupManager::IsRunningLowOnPickups
+    static int randomPickupType(const Pickup& p) { return p.randomType; }   // cPickupRandomStuff::GetRandomPickupType
+    static int moneyAmmo(const Pickup& p) { return (uint16_t)p.amount; }    // cPickupMoney::Ammo
     // cPickupManager::GetWeaponFromPickUpType: the weapon a pickup type gives (0: none)
     static int weaponFromType(int type);
     static int typeFromWeapon(int weapon);           // AddDroppedWeapon's switch (-1: none)
@@ -119,6 +132,9 @@ public:
     const Pickup* find(uint32_t uid) const;
     static void setAsDumpsterCollected(Pickup& p, uint8_t player) { p.collector = player; p.collectNow = true; }   // cBasePickup::SetAsDumpsterCollected
     void setState(Pickup& p, uint8_t state);         // cBasePickup::SetState
+    // cBasePickup::SetAsDumpster: make a (script) pickup a searchable dumpster, creating its prop. Public so a
+    // mission can place one; the map's own dumpsters set this up internally during pickup load.
+    void setAsDumpster(Game& g, Pickup& p, int16_t heading);
     void closeDumpster(Game& g, Pickup& p);          // cBasePickup::CloseDumpster
     int getWorld(int index, CtwWorldPickup* out) const;
     int setWorld(Game& g, const CtwWorldPickup* state);
@@ -155,7 +171,6 @@ private:
     // CreateDynamicProp(model, cell), then through its vtable SetRotation(0, 0, heading) and SetPos(pos): the key
     uint32_t createProp(Game& g, int model, int cell, const int32_t pos[3], int16_t heading);
     void destroyProp(uint32_t key);                  // cDynamicProp::Destroy (through the prop's vtable)
-    void setAsDumpster(Game& g, Pickup& p, int16_t heading);   // cBasePickup::SetAsDumpster
     int nearDumpster(const Game& g, const Pickup& p) const;    // IsPlayerNearDumpster: 0 the player, 2 nobody
     void dumpsterFrame(Game& g, Pickup& p);          // cBasePickup::Process, state 0, for a dumpster
     std::vector<DumpsterProp> props_;

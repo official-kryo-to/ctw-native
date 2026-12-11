@@ -60,6 +60,7 @@ public:
     bool active() const { return door_ != nullptr || state_ != nullptr; }
 
 private:
+    friend struct DoorTestAccess;
     using State = void (DoorHandler::*)(Game&);
     void doMainStuff(Game& game, Action action, bool placeInside);
     void stop();   // cScriptProcessBase::Stop: what it was waiting for is dropped

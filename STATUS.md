@@ -176,29 +176,56 @@ compatibility with the original.
   API v13 adds puppets (characters a mod moves, such as other players), screen projection, the player's vitals and
   damage, and full vehicle poses. See the [modding guide](ctw-modkit/README.md).
 - **Stats:** cStatsManager's counters (kills, explosions, playing time, days, distances, time in a vehicle and more)
-  are kept as in the original save section; there is no stats screen yet.
+  are kept as in the original save section and shown in the PDA's Stats app.
 - **Saving:** after the first mission the apartment is yours: walk into the green marker at its door, facing the
-  door, and you go in, save and come out six hours later, healed and no longer wanted. Saves are the original's
-  slot files (`savegame0` / `savegame1` in the `saves` folder, the same 3504-byte layout: money, health, armour,
-  weapons, the clock, the stats, the missions passed, the safehouses owned and the help already shown). The game
-  loads the newer save when it starts and you come out of the apartment. The PDA's save screen, where the original
-  lets you pick the slot, is not there yet: the port saves to the slot it loaded (slot 0 for a new game).
-- **Pause:** the original free-play HUD overlay, using local HUD artwork and GXT text, darkening, touch bounds
-  and input delay. **Esc** / **Start** open it; mission/replay confirmations require the missing mission host.
-- **PC extras:** game controllers (any SDL controller: sticks, triggers and buttons for every action) and Linux
-  builds. Mod texture changes are composited on the GPU and spread over frames, so
-  switching a texture mod on or off no longer stalls the game.
+  door, and you go in, save and come out six hours later, healed and no longer wanted, or use **Load / Save** inside
+  the PDA (**Esc** / **P**). Saves are the original's slot files (`savegame0` / `savegame1` in `saves`, 3504 bytes).
+  Mission 2 (**KEN_A02**, *Pursuit Farce*) now follows Mission 1 cleanly once you head to Kenny's Restaurant.
+- **PDA and Pause Menu:** **Esc** / **P** / controller **Start** opens the PDA (`Gui::cPda`: Home carousel with
+  real app icons, white title bar, clock, contextual `"i"` help bubbles, **GPS Map** with click-to-set route via **M**,
+  **Settings** with Graphics/VSync/Fullscreen/Draw Distance/Weapon HUD Icon toggle/PDA Themes, Top-Down Mouse Aim,
+  rebindable keyboard keys, **PSP Classic** or **Modern** controller layout, Touch Screen & Audio, **Load / Save**,
+  **Stats**, **Contacts**, **Brief**, **Music Player**, and mod entries like **MULTIPLAYER**).
+- **PC extras:** game controllers (Modern Xbox/PS or **PSP Classic** Xbox/PS layout + twin-stick right-stick aim),
+  touch screen input (plus optional virtual touch overlay), native Top-Down Mouse Aim, fullscreen (**F11** / **Alt+Enter**),
+  and Linux builds. Persistent settings save to `saves/settings.ini`.
 - **Tools:** the Porter, which makes the game from your APK and lets you pick which bundled mods to include, and a
   showcase viewer for the game's assets.
+- **Police road blocks:** at three or more wanted stars while driving, a road block spawns across a road ahead -
+  police cars parked in a line with armed cops to either side (cRoadBlocks::AddRoadBlock), cleared with the rest of
+  the pursuit. The star threshold and the spawn cadence are approximations.
+- **Traffic lights:** controlled junctions run the original 1024-frame signal cycle (cTrafficLightManager), and the
+  traffic holds at an approach whose axis is not the one flowing.
+- **PDA and its apps:** the PDA shell (`Gui::cPda`) with GPS Map (including live click-to-set GPS route), Settings
+  (Graphics, Controls + Keybinds, Controller + Touch, Audio), Load/Save/New/Quit, Stats, Contacts, Brief, Music
+  Player, and mod entries (`MULTIPLAYER`), opened with **Esc** / **P** (**M** jumps straight to the GPS Map). Trade
+  Info, Email, and Ammu-Nation remain marked unavailable pending their story systems.
+- **Shops and the drug market (dev menu):** the ported Ammu-Zone weapon store economics (cAmmozoneApp pricing with the
+  discount / on-offer rules, basket, affordability and the purchase charge) and the drug market (cStockMarket price
+  fluctuation within the per-tier bands and cTradeManager's buy / sell), driven from the developer menu's Economy page;
+  there is no in-world shop or dealer trigger yet.
+- **PDA minigames (in progress):** the logic of safe-cracking, bomb disposal, empty-the-boot and drug-van-slash is
+  ported and runnable from the dev menu; safe-cracking and drug-van-slash are drawn with the real minigame sprites
+  (SS_SAFECRACKING, the van backgrounds and SS_DrugVanSlashing). The other two minigames' rendering and the full PDA
+  app wiring are not done.
+- **Safehouse garage:** the garage nearest the first safehouse opens as you drive up to it and closes as you leave
+  (a PC-port approximation; the original's area-trigger car storage is not ported).
+- **Ported components, not yet wired into normal play:** the building / garage door handlers (cDoorHandler's
+  turn / open / walk / close states), race checkpoints (cCheckpointBlips / cCheckpointTT), the scrapyard magnetic-crane
+  control (cMagneticCraneApp), street-vendor behaviour (cVendor), the building-swap manager (cBuildingSwapManager), the
+  trash-bag prop (cBinBag), pedestrian comment selection (cPedComment), a gang hate / hostility monitor (cGangMonitor),
+  and a player melee / shot action detector for mission scripts (punch and shot today; fly-kick and roundhouse await
+  the stage-2 melee combo). The mission framework gains a countdown timer, objective counters and the
+  pass / fail-with-reward path.
 
 **F3** shows the debug overlay and collision diagnostics. The keys are in [CONTROLS.md](CONTROLS.md).
 
 ## Not there yet
 
-- Missions after the first, the PDA (its save screen among its apps), full combat, the rest of the police response (road blocks, helicopters, SWAT and the
+- Missions after KEN_A02 (*Pursuit Farce*), full combat, the rest of the police response (helicopters, SWAT and the
   higher levels' units, route-finding pursuit) and the rest of the original gameplay HUD.
-- The GPS's world markers along the road and the PDA map's route, mission/location blips, a control for the rotating-map setting (the rotation itself is ported), HUD fades,
-  the stats screen and the full pause/PDA layout. The radar work is a subset of the HUD, not complete UI parity.
+- The GPS's 3D world markers along the road, Email / Trade Info / Ammu-Nation PDA apps, and HUD fades. The radar
+  work is a subset of the HUD, not complete UI parity.
 - Pedestrians do not talk, or use building doors or attractors; armed peds (such as gang members carrying Uzis) whose `cPed::HandleReaction` rolls `Attack` now fight back against the player with `cKill` instead of fleeing, while unarmed `Attack` reactions still flee.
   Traffic is cars only.
 - Pedestrian physics still needs the full collision-cache ordering/limits, collision flags that stop AI movement,
