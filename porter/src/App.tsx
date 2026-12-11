@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, ArrowLeft, Check as CheckIcon, FileArchive, FolderOpen, Gamepad2, Minus, Play, RotateCcw, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Check as CheckIcon, Download, ExternalLink, FileArchive, FolderOpen, Gamepad2, Minus, Play, RefreshCw, RotateCcw, X } from 'lucide-react'
 import { AsciiBar, Button, Caption, Check, Label } from '@/ui'
 import { AsciiArt } from '@/ui/ascii/AsciiArt'
 import { WORDMARK } from '@/ui/ascii/cells'
@@ -9,12 +9,15 @@ import {
   bundledGame,
   bundledMods,
   cancelPort,
+  checkUpdate,
   freeFolder,
   inspectApk,
   inspectLcsApk,
+  installUpdate,
   minimize,
   onFileDrop,
   onPortEvents,
+  onUpdateEvents,
   openLink,
   overall,
   pickApk,
@@ -28,6 +31,8 @@ import {
   type PortProgress,
   type PortResult,
   type Stage,
+  type UpdateInfo,
+  type UpdateProgress,
 } from '@/lib/porter'
 
 const REPO = 'https://github.com/official-kryo-to/ctw-native'
@@ -42,6 +47,12 @@ type Screen =
   | { kind: 'working'; apk: ApkSummary; folder: string; progress: PortProgress | null }
   | { kind: 'done'; result: PortResult }
   | { kind: 'error'; message: string; apk: ApkSummary | null; folder: string | null }
+
+type UpdateState =
+  | { kind: 'idle' }
+  | { kind: 'available'; info: UpdateInfo; dismissed: boolean }
+  | { kind: 'installing'; info: UpdateInfo; progress: UpdateProgress | null }
+  | { kind: 'error'; info: UpdateInfo; message: string }
 
 function errorText(e: unknown): string {
   if (typeof e === 'string') return e
@@ -61,11 +72,56 @@ export function App() {
     void bundledMods().then(setAvailable).catch(() => setAvailable([]))
   }, [])
   const [lcsApk, setLcsApk] = useState<string | null>(null)
+  const [updateState, setUpdateState] = useState<UpdateState>({ kind: 'idle' })
+  const [checkStatus, setCheckStatus] = useState<'idle' | 'checking' | 'up-to-date' | 'failed'>('idle')
   const screenRef = useRef(screen)
   screenRef.current = screen
 
   useEffect(() => {
     void bundledGame().then(setHasGame)
+    void checkUpdate()
+      .then((info) => {
+        if (info.available) {
+          setUpdateState((prev) => (prev.kind === 'installing' ? prev : { kind: 'available', info, dismissed: false }))
+        }
+      })
+      .catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    const off = onUpdateEvents({
+      progress: (progress) =>
+        setUpdateState((s) => (s.kind === 'installing' ? { ...s, progress } : s)),
+      failed: (message) =>
+        setUpdateState((s) => (s.kind === 'installing' ? { kind: 'error', info: s.info, message } : s)),
+    })
+    return () => void off.then((f) => f())
+  }, [])
+
+  const runManualUpdateCheck = useCallback(async () => {
+    if (updateState.kind === 'installing' || checkStatus === 'checking') return
+    setCheckStatus('checking')
+    try {
+      const info = await checkUpdate()
+      if (info.available) {
+        setUpdateState({ kind: 'available', info, dismissed: false })
+        setCheckStatus('idle')
+      } else {
+        setCheckStatus('up-to-date')
+      }
+    } catch {
+      setCheckStatus('failed')
+    }
+  }, [updateState.kind, checkStatus])
+
+  const startSelfUpdate = useCallback(async (info: UpdateInfo) => {
+    if (screenRef.current.kind === 'working') return
+    setUpdateState({ kind: 'installing', info, progress: null })
+    try {
+      await installUpdate(info)
+    } catch (e) {
+      setUpdateState({ kind: 'error', info, message: errorText(e) })
+    }
   }, [])
 
   const choose = useCallback(async (path: string | null) => {
@@ -131,6 +187,20 @@ export function App() {
         <Hero />
         <section className="relative z-10 -mt-24 px-10 pb-5">
           {!hasGame ? <NoGameNotice /> : null}
+          <UpdateBanner
+            state={updateState}
+            porting={screen.kind === 'working'}
+            onInstall={(info) => void startSelfUpdate(info)}
+            onDismiss={() =>
+              setUpdateState((s) =>
+                s.kind === 'available'
+                  ? { ...s, dismissed: true }
+                  : s.kind === 'error'
+                    ? { kind: 'available', info: s.info, dismissed: true }
+                    : s,
+              )
+            }
+          />
           <div className="kryo-radius max-h-[70vh] overflow-y-auto border border-border bg-card/95 p-6 shadow-2xl shadow-black/70 backdrop-blur">
             {screen.kind === 'mods' ? <div className="grid gap-4">
               <ModPicker available={available} selected={mods} onChange={setMods} />
@@ -170,7 +240,7 @@ export function App() {
               onReset={() => setScreen({ kind: 'idle' })}
             />}
           </div>
-          <Footer />
+          <Footer checkStatus={checkStatus} onCheckUpdates={() => void runManualUpdateCheck()} />
         </section>
       </main>
       {dragging && screen.kind !== 'working' ? <DropOverlay /> : null}
@@ -235,6 +305,107 @@ function DropOverlay() {
   )
 }
 
+function UpdateBanner(props: {
+  state: UpdateState
+  porting: boolean
+  onInstall: (info: UpdateInfo) => void
+  onDismiss: () => void
+}) {
+  const { state, porting } = props
+  if (state.kind === 'idle') return null
+  if (state.kind === 'available' && state.dismissed) return null
+
+  if (state.kind === 'installing') {
+    const p = state.progress
+    const total = p && p.bytesTotal > 0 ? p.bytesTotal : state.info.assetSize
+    const fraction =
+      p?.stage === 'downloading'
+        ? total > 0
+          ? Math.min(1, p.bytesDone / total)
+          : null
+        : p?.stage === 'verifying' || p?.stage === 'installing'
+          ? 1
+          : null
+    const statusLine =
+      p?.stage === 'installing'
+        ? `Installing v${state.info.latestVersion} and restarting…`
+        : p?.stage === 'verifying'
+          ? `Verifying v${state.info.latestVersion} checksum…`
+          : p && p.bytesDone > 0 && total > 0
+            ? `Downloading Porter v${state.info.latestVersion} · ${size(p.bytesDone)} of ${size(total)}`
+            : `Downloading Porter v${state.info.latestVersion}…`
+    return (
+      <div className="kryo-radius mb-3 flex flex-wrap items-center justify-between gap-3 border border-primary/40 bg-card/95 px-4 py-2.5 text-xs shadow-lg">
+        <div className="flex items-center gap-2.5">
+          <RefreshCw className="size-3.5 animate-spin text-primary" />
+          <span className="font-medium">{statusLine}</span>
+        </div>
+        <AsciiBar fraction={fraction} cells={24} className="text-[11px] text-foreground" />
+      </div>
+    )
+  }
+
+  if (state.kind === 'error') {
+    return (
+      <div className="kryo-radius mb-3 flex flex-wrap items-center justify-between gap-3 border border-destructive/50 bg-destructive/10 px-4 py-2.5 text-xs text-destructive">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <AlertTriangle className="size-3.5 shrink-0" />
+          <span className="truncate" title={state.message}>
+            Update failed: {state.message}
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button size="sm" variant="primary" disabled={porting} onClick={() => props.onInstall(state.info)}>
+            Retry
+          </Button>
+          <Button size="sm" onClick={() => void openLink(state.info.htmlUrl)}>
+            <ExternalLink className="size-3" />
+            Download manually
+          </Button>
+          <button
+            type="button"
+            aria-label="Dismiss update error"
+            onClick={props.onDismiss}
+            className="kryo-pill grid size-6 place-items-center text-muted-foreground hover:bg-secondary hover:text-foreground"
+          >
+            <X className="size-3" />
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  const { info } = state
+  return (
+    <div className="kryo-radius mb-3 flex flex-wrap items-center justify-between gap-3 border border-primary/40 bg-card/95 px-4 py-2.5 text-xs shadow-lg">
+      <div className="flex items-center gap-2.5">
+        <Download className="size-3.5 shrink-0 text-primary" />
+        <span>
+          <strong>Porter v{info.latestVersion}</strong> is available
+          {info.assetSize > 0 ? <span className="text-muted-foreground"> · {size(info.assetSize)}</span> : null}
+        </span>
+      </div>
+      <div className="flex items-center gap-2">
+        <Button size="sm" onClick={() => void openLink(info.htmlUrl)}>
+          <ExternalLink className="size-3" />
+          Release notes
+        </Button>
+        <Button size="sm" variant="primary" disabled={porting} onClick={() => props.onInstall(info)}>
+          Update &amp; Restart
+        </Button>
+        <button
+          type="button"
+          aria-label="Dismiss update"
+          onClick={props.onDismiss}
+          className="kryo-pill grid size-6 place-items-center text-muted-foreground hover:bg-secondary hover:text-foreground"
+        >
+          <X className="size-3" />
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function NoGameNotice() {
   return (
     <p className="kryo-radius mb-3 flex items-center gap-2 border border-warning/50 bg-warning/10 px-4 py-2 text-[11px] text-warning">
@@ -244,8 +415,19 @@ function NoGameNotice() {
   )
 }
 
-function Footer() {
+function Footer(props: {
+  checkStatus: 'idle' | 'checking' | 'up-to-date' | 'failed'
+  onCheckUpdates: () => void
+}) {
   const link = 'no-drag text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline'
+  const updateLabel =
+    props.checkStatus === 'checking'
+      ? 'Checking…'
+      : props.checkStatus === 'up-to-date'
+        ? 'Up to date'
+        : props.checkStatus === 'failed'
+          ? 'Update check failed'
+          : 'Check for updates'
   return (
     <footer className="mt-4 flex items-end justify-between gap-6 text-[10px] leading-relaxed text-muted-foreground">
       <p className="max-w-xl">
@@ -257,6 +439,15 @@ function Footer() {
         {' · '}
         <button type="button" className={link} onClick={() => void openLink(DISCORD)}>
           Discord
+        </button>
+        {' · '}
+        <button
+          type="button"
+          className={link}
+          disabled={props.checkStatus === 'checking'}
+          onClick={props.onCheckUpdates}
+        >
+          {updateLabel}
         </button>
       </p>
       <button type="button" aria-label="kryo.to" className="no-drag shrink-0" onClick={() => void openLink('https://kryo.to')}>

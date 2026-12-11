@@ -5,5 +5,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    ctw_native_porter_lib::cleanup_on_startup();
     ctw_native_porter_lib::run()
 }

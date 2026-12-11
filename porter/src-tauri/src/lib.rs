@@ -4,7 +4,10 @@
 //! The Porter's window and the commands behind it. The work itself is `ctw-porter-core`; this file runs it on a
 //! background thread and reports progress to the page as events.
 
+mod updater;
+
 use ctw_porter_core::export::{write_shortcut, ExportOptions};
+use ctw_porter_core::updater::UpdateInfo;
 use ctw_porter_core::{check_apk, export, payload_has_game, payload_mods, PortError, Progress};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -12,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
+pub use updater::cleanup_on_startup;
 
 /// GTACTW.exe and the mod kit, packed by build.rs.
 static PAYLOAD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/payload.zip"));
@@ -22,6 +26,11 @@ const SHORTCUT_NAME: &str = "GTA Chinatown Wars.url";
 struct Porting {
     running: AtomicBool,
     cancel: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct Updating {
+    running: AtomicBool,
 }
 
 #[derive(Serialize)]
@@ -139,6 +148,7 @@ async fn inspect_lcs_apk(path: String, version: String) -> Result<usize, String>
 fn start_port(
     app: AppHandle,
     state: State<'_, Porting>,
+    updating: State<'_, Updating>,
     apk: String,
     folder: String,
     with_modkit: bool,
@@ -146,6 +156,9 @@ fn start_port(
     lcs_apk: Option<String>,
     shortcut: bool,
 ) -> Result<(), String> {
+    if updating.running.load(Ordering::SeqCst) {
+        return Err("An update is currently installing.".into());
+    }
     if state.running.swap(true, Ordering::SeqCst) {
         return Err("A port is already running.".into());
     }
@@ -238,11 +251,40 @@ fn play(exe: String) -> Result<(), String> {
         .map_err(|e| format!("Could not start the game: {e}"))
 }
 
+#[tauri::command]
+async fn check_update() -> Result<UpdateInfo, String> {
+    tauri::async_runtime::spawn_blocking(updater::check_for_update).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn install_update(
+    app: AppHandle,
+    porting: State<'_, Porting>,
+    updating: State<'_, Updating>,
+    info: UpdateInfo,
+) -> Result<(), String> {
+    if porting.running.load(Ordering::SeqCst) {
+        return Err("Wait until porting finishes before updating.".into());
+    }
+    if updating.running.swap(true, Ordering::SeqCst) {
+        return Err("An update is already installing.".into());
+    }
+    let app_handle = app.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = updater::install_update(&app_handle, &info) {
+            app_handle.state::<Updating>().running.store(false, Ordering::SeqCst);
+            let _ = app_handle.emit("porter://update-failed", e);
+        }
+    });
+    Ok(())
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(Porting::default())
+        .manage(Updating::default())
         .invoke_handler(tauri::generate_handler![
             bundled_game,
             bundled_mods,
@@ -251,7 +293,9 @@ pub fn run() {
             inspect_lcs_apk,
             start_port,
             cancel_port,
-            play
+            play,
+            check_update,
+            install_update
         ])
         .on_window_event(|window, event| {
             // Closing mid-port: stop first, so the half-written staging folder is removed before the process ends.
