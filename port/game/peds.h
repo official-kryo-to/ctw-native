@@ -294,6 +294,9 @@ public:
     // Ped::SetKill(cPlayer, flags): the same scripted cKill order on the local player. The unprovoked order the gang
     // family and scripted enemies give; the provoked reactive attack (react) keeps its own path and guards.
     bool setKillPlayer(Ped& p, uint32_t flags);
+    // cPed::HandleReaction's Attack path, forced: a cKill order on the local player. setKill cannot target the
+    // player (find() has no player ped), so a mission can call this to make a ranged-armed ped engage the player.
+    void attackPlayer(Ped& p);
     // Ped::SetDive(direction, flags, no entity) for a ped in a vehicle: it jumps out and rolls. False when not taken.
     bool setDive(Ped& p, uint32_t flags);
     enum ReactionKind { None = 0, Flee = 1, Attack = 2, VehicleReaction = 3, FleeOrGetIn = 4, Roll = 5, Idle = 6 };
