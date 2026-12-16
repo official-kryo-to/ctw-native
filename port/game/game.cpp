@@ -262,6 +262,40 @@ int Game::spawnBoat(int infoId, const int32_t at[3], int16_t heading, int palett
     return (int)boats.size() - 1;
 }
 
+bool Game::openWater(float x, float y, float radius) {
+    if (!collision.ok()) return true;   // no world loaded: the open sea, as Boat::waterSurfaceZ takes it
+    if (collision.ground(x, y, 3.f).surface != 2) return false;
+    for (int a = 0; a < 8; ++a) {
+        const float ang = a * (6.2831853f / 8.f);
+        if (collision.ground(x + std::cos(ang) * radius, y + std::sin(ang) * radius, 3.f).surface != 2) return false;
+    }
+    return true;
+}
+
+int Game::spawnBoatNear(int infoId, const int32_t from[3], int16_t heading) {
+    if (infoId < 0 || infoId >= (int)vehicleInfos.size() || (vehicleInfos[infoId].type() & 0xFFFE) != 2) return -1;
+    const VehicleInfo& vi = vehicleInfos[infoId];
+    // the hull's half width and half length (record +0x28 / +0x2A, Boat::hx / hy) and a little room round it
+    const float radius = std::max(std::abs(vi.s16(0x28)), std::abs(vi.s16(0x2A))) / 4096.f + 1.5f;
+    const float ang = heading * (6.2831853f / 65536.f);   // headings turn clockwise: forward = (sin h, cos h)
+    const float x0 = from[0] / 4096.f, y0 = from[1] / 4096.f;
+    for (float d = radius + 3.f; d <= 60.f; d += 3.f)
+        for (int k = 0; k < 16; ++k) {   // straight ahead, then 22.5 degrees either side in turn, round to behind
+            const float a = ang + (k & 1 ? 1 : -1) * ((k + 1) / 2) * (6.2831853f / 16.f);
+            const float x = x0 + std::sin(a) * d, y = y0 + std::cos(a) * d;
+            if (!openWater(x, y, radius)) continue;
+            bool taken = false;   // clear of the boats already there (a second spawn does not land on the first)
+            for (const Boat& o : boats) {
+                const float ox = o.pos[0] / 4096.f - x, oy = o.pos[1] / 4096.f - y, room = radius + o.boundRadius() / 4096.f;
+                if (ox * ox + oy * oy < room * room) { taken = true; break; }
+            }
+            if (taken) continue;
+            const int32_t at[3] = {(int32_t)lroundf(x * 4096.f), (int32_t)lroundf(y * 4096.f), from[2]};
+            return spawnBoat(infoId, at, heading);
+        }
+    return -1;
+}
+
 void Game::stepBoat(Boat& b) {
     if (!scriptedBoatYoke.empty()) {   // testing: a scripted yoke for every boat (the player's too)
         b.yoke = Boat::Controls{};

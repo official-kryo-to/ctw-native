@@ -145,6 +145,11 @@ public:
 
     int spawnCar(int infoId, const int32_t pos[3], int16_t heading, int palette = -1);   // index or -1
     int spawnBoat(int infoId, const int32_t pos[3], int16_t heading, int palette = -1);  // a boat (type 2), on water
+    // The spawn menus (the mods' spawn_vehicle, the dev menu): a boat put on open water near `from`, the nearest spot
+    // ahead of `heading` first, facing it. Index or -1 when there is no open water within 60 units. Tooling, not a
+    // routine of the original (it creates boats from mission scripts and cAmbientBoatManager only).
+    int spawnBoatNear(int infoId, const int32_t from[3], int16_t heading);
+    bool openWater(float x, float y, float radius);   // water under the point and all round it at radius
     // a boat's frame: cVehicle::Process -> cBoat::Act with its yoke, the water splash it raised, then the integrator
     void stepBoat(Boat& b);
     struct BoatYokeSpan { int from = 0, to = 0; int32_t throttle = 0, steer = 0; };

@@ -195,23 +195,33 @@ void DevMenu::build(Game& g) {
             g.gameSpeed = steps[std::clamp(i + d, 0, 5)];
         };
         rows_.push_back(std::move(sp));
-        action("Spawn boat on water", [this, &g] {   // Bateaux B: a boat appears on the water and floats
-            int boatId = -1;   // the police boat (infoId 0x25) if it is a boat, else the first boat record (type 2/3)
-            if (0x25 < (int)g.vehicleInfos.size() && (g.vehicleInfos[0x25].type() & 0xFFFE) == 2) boatId = 0x25;
-            else for (int i = 0; i < (int)g.vehicleInfos.size(); ++i)
-                if ((g.vehicleInfos[i].type() & 0xFFFE) == 2) { boatId = i; break; }
-            if (boatId < 0) { status_ = "No boat in the vehicle table."; return; }
-            const int32_t px = g.player.pos[0], py = g.player.pos[1];
-            int spawned = -1;
-            for (int r = 6; r <= 48 && spawned < 0; r += 4)   // scan an outward ring for open water near the player
-                for (int a = 0; a < 16 && spawned < 0; ++a) {
-                    const float ang = a * (6.2831853f / 16.f);
-                    int32_t at[3] = {px + (int32_t)(std::cos(ang) * r * 4096.f), py + (int32_t)(std::sin(ang) * r * 4096.f), 0};
-                    if (g.collision.ground(at[0] / 4096.f, at[1] / 4096.f, 3.f).surface != 2) continue;
-                    spawned = g.spawnBoat(boatId, at, 0);
-                }
-            status_ = spawned >= 0 ? "Boat spawned on the water." : "No water near the player.";
-        });
+        // Every boat record (vehicle types 2 boat and 3 jet ski), Left / Right to pick, Enter to put it on the water.
+        std::vector<int> boatIds;
+        for (int i = 0; i < (int)g.vehicleInfos.size(); ++i)
+            if ((g.vehicleInfos[i].type() & 0xFFFE) == 2) boatIds.push_back(i);
+        if (boatIds.empty()) break;
+        if (std::find(boatIds.begin(), boatIds.end(), boatPick_) == boatIds.end())   // the police boat first
+            boatPick_ = std::find(boatIds.begin(), boatIds.end(), 0x25) != boatIds.end() ? 0x25 : boatIds[0];
+        auto boatName = [&g](int id) {
+            std::string n = g.vehicleInfos[id].name();
+            const size_t dot = n.rfind(".vehicle");
+            if (dot != std::string::npos) n.erase(dot);
+            return n;
+        };
+        Row boat;
+        boat.label = "Spawn boat on water";
+        boat.value = [this, boatName] { return boatName(boatPick_); };
+        boat.change = [this, boatIds](int d) {
+            const int i = (int)(std::find(boatIds.begin(), boatIds.end(), boatPick_) - boatIds.begin());
+            boatPick_ = boatIds[(size_t)((i + d + (int)boatIds.size()) % (int)boatIds.size())];
+        };
+        boat.run = [this, &g, boatName] {
+            const bool inBoat = g.playerBoat >= 0;
+            const int spawned = inBoat ? g.spawnBoatNear(boatPick_, g.boats[g.playerBoat].pos, g.boats[g.playerBoat].heading())
+                                       : g.spawnBoatNear(boatPick_, g.player.pos, g.player.heading());
+            status_ = spawned >= 0 ? boatName(boatPick_) + " spawned on the water." : "No open water near the player.";
+        };
+        rows_.push_back(std::move(boat));
         break;
     }
     case 5: {   // Player
