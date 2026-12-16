@@ -9,6 +9,7 @@
 #include "game.h"
 #include "vehicle.h"
 #include "boat.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <cmath>
@@ -57,6 +58,20 @@ static VehicleInfo makeBoatInfo() {
 
 static void settle(Boat& b, int frames) { for (int i = 0; i < frames; ++i) { b.act(nullptr); b.process(nullptr); } }
 
+// Settled, the hull rides the swell (cBoat::GetWaterHeight's wave, 1.0 high, on each corner's phase): over two wave
+// periods its height stays inside a band narrower than the wave and it never runs off up or down.
+static bool ridesTheSwell(Boat& b, double& mid) {
+    double lo = 1e9, hi = -1e9, vmax = 0;
+    for (int i = 0; i < 102; ++i) {
+        settle(b, 1);
+        lo = std::min(lo, b.pos[2] / 4096.0); hi = std::max(hi, b.pos[2] / 4096.0);
+        vmax = std::max(vmax, std::fabs(b.vel[2] / 4096.0));
+    }
+    mid = (lo + hi) / 2;
+    std::fprintf(stderr, "swell: z %.3f .. %.3f, |vz| <= %.3f\n", lo, hi, vmax);
+    return hi - lo < 1.0 && vmax < 2.0;
+}
+
 int main() {
     const int32_t sea = (int32_t)0xFFFF8800;   // -7.5, the open-sea surface cBoat::GetGroundForBoat synthesises
     const double surf = sea / 4096.0;
@@ -86,7 +101,7 @@ int main() {
                      restZ, surf - restZ, restZ + kHullHeight - surf, b.vel[2] / 4096.0, b.up[2]);
         check(restZ < surf, "the keel settles below the surface (the hull floats in the water)");
         check(restZ + kHullHeight > surf + 0.3, "the deck stays above the water (it does not sink away)");
-        check(std::abs(b.vel[2]) < 0x200, "the boat comes to rest vertically");
+        check(ridesTheSwell(b, restZ), "the boat rides the swell at its waterline");
         check(b.up[2] > 0x0F00, "the boat stays upright");
         check(b.inWater, "a floating boat is in the water");
     }
@@ -97,10 +112,10 @@ int main() {
         int32_t p[3] = {0, 0, sea - 0x3000};   // 3 units under the surface
         b.init(vi, 0x25, p, 0);
         settle(b, 2500);
-        const double z = b.pos[2] / 4096.0;
+        double z = b.pos[2] / 4096.0;
         std::fprintf(stderr, "rise:  z=%.3f vel=%.5f\n", z, b.vel[2] / 4096.0);
         check(z + kHullHeight > surf + 0.3, "a submerged boat rises back so its deck clears the water");
-        check(std::abs(b.vel[2]) < 0x200, "it comes to rest");
+        check(ridesTheSwell(b, z), "it settles into riding the swell");
         check(std::abs(z - restZ) < 0.3, "both starts settle at the same waterline (one stable equilibrium)");
     }
 

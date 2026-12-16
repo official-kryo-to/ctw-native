@@ -115,7 +115,7 @@ int main(int argc, char** argv) {
                  strcmp(option, "--frames") && strcmp(option, "--keys") && strcmp(option, "--export-textures") && strcmp(option, "--loading-shot") && strcmp(option, "--movie-shot") && strcmp(option, "--ui") && strcmp(option, "--state") &&
                  strcmp(option, "--enter") && strcmp(option, "--handbrake") && strcmp(option, "--burnout") && strcmp(option, "--hour") &&
                  strcmp(option, "--weather") && strcmp(option, "--weapon") && strcmp(option, "--fire") && strcmp(option, "--throw") && strcmp(option, "--wanted") && strcmp(option, "--die") && strcmp(option, "--money") && strcmp(option, "--seq") && strcmp(option, "--mission") && strcmp(option, "--teleport") && strcmp(option, "--swap") &&
-                 strcmp(option, "--shot-every") && strcmp(option, "--capture") && strcmp(option, "--capture-from") &&
+                 strcmp(option, "--shot-every") && strcmp(option, "--capture") && strcmp(option, "--capture-from") && strcmp(option, "--boat-yoke") &&
                  strcmp(option, "--render-distance")) {
             fprintf(stderr, "Unknown option: %s\n", option);
             return 4;
@@ -161,6 +161,11 @@ int main(int argc, char** argv) {
             extraCars.push_back({(float)atof(argv[i + 1]), (float)atof(argv[i + 2]), (float)atof(argv[i + 3])});
         if (!strcmp(argv[i], "--veh") && i + 4 < argc)   // testing: an extra vehicle of this info id (id x y heading-degrees)
             extraCars.push_back({(float)atof(argv[i + 2]), (float)atof(argv[i + 3]), (float)atof(argv[i + 4]), atoi(argv[i + 1])});
+        if (!strcmp(argv[i], "--boat-yoke")) {   // testing: every boat's throttle and steer over frames A:B (A:B:T:S)
+            Game::BoatYokeSpan s;
+            if (sscanf(argv[i + 1], "%d:%d:%d:%d", &s.from, &s.to, &s.throttle, &s.steer) == 4)
+                TheGame().scriptedBoatYoke.push_back(s);
+        }
         if (!strcmp(argv[i], "--hour")) hour = (float)atof(argv[i + 1]);   // testing: start at this time of day
         if (!strcmp(argv[i], "--weather")) forceWeather = atoi(argv[i + 1]);   // testing: ForceWeather(0..7)
         if (!strcmp(argv[i], "--wanted")) forceWanted = atoi(argv[i + 1]);     // testing: SetLevel(0..6)

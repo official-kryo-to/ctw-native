@@ -236,6 +236,21 @@ int Game::spawnBoat(int infoId, const int32_t at[3], int16_t heading, int palett
     return (int)boats.size() - 1;
 }
 
+void Game::stepBoat(Boat& b) {
+    if (!scriptedBoatYoke.empty()) {   // testing: a scripted yoke (nobody drives a boat yet - the player is Bateaux D)
+        b.yoke = Boat::Controls{};
+        for (const BoatYokeSpan& s : scriptedBoatYoke)
+            if (boatFrame >= s.from && boatFrame < s.to) { b.yoke.throttle = s.throttle; b.yoke.steer = s.steer; }
+    }
+    b.act(&collision);
+    if (b.waterSplashed) {   // Explosion::AddExplosion(boat, pos, 8, 1.0, vel) from cBoat::CalcForces
+        b.waterSplashed = false;
+        addWaterSplash(b.pos, 8, b.vel, b.mass());
+    }
+    b.process(&collision);
+    if (&b == &boats.back()) ++boatFrame;
+}
+
 bool Game::removeCar(int index) {
     if (index < 0 || index >= (int)cars.size() || index == playerCar ||
         (task.op != CarTask::None && index == task.car)) return false;
@@ -1905,7 +1920,7 @@ void Game::tick() {
                 c.processDamage(frame, !multiplayerWorld.client());
                 if (!multiplayerWorld.client()) c.checkForDriverFallingOut();
             }
-            for (Boat& b : boats) { b.act(&collision); b.process(&collision); }   // Bateaux B: appear and float
+            for (Boat& b : boats) stepBoat(b);
         }
         if (!multiplayerWorld.client()) traffic.afterPhysics(*this);
         projectiles.process(*this);
@@ -2086,7 +2101,7 @@ void Game::tick() {
             c.processDamage(frame, !multiplayerWorld.client());
             if (!multiplayerWorld.client()) c.checkForDriverFallingOut();
         }
-        for (Boat& b : boats) { b.act(&collision); b.process(&collision); }   // Bateaux B: appear and float
+        for (Boat& b : boats) stepBoat(b);
     }
     if (!multiplayerWorld.client()) traffic.afterPhysics(*this);
     projectiles.process(*this);
