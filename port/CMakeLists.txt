@@ -108,6 +108,7 @@ target_sources(ctw_gameplay PRIVATE game/vehicledebris.cpp game/vehicleskids.cpp
     game/wanted.cpp game/crimes.cpp game/deathscreen.cpp game/actstructure.cpp)
 target_sources(ctw_gameplay PRIVATE game/explosions.cpp)
 target_sources(ctw_gameplay PRIVATE game/boat.cpp)   # cBoat (Bateaux B): boats appear on the water and float
+target_sources(ctw_gameplay PRIVATE game/boatcam.cpp)   # cFollowBoatCam (Bateaux D): the camera behind the player's boat
 target_sources(ctw_gameplay PRIVATE game/mapscreen.cpp game/maplegend.cpp)
 target_sources(ctw_gameplay PRIVATE game/pda.cpp game/pdastats.cpp)
 target_sources(ctw_gameplay PRIVATE game/pdamap.cpp game/pdacontacts.cpp)
@@ -308,6 +309,9 @@ if(BUILD_TESTING)
     add_executable(boatdrivetest ../tests/boat_drive_test.cpp)
     target_link_libraries(boatdrivetest PRIVATE ctw_gameplay)
     add_test(NAME boat_propulsion COMMAND boatdrivetest)
+    add_executable(boatplayertest ../tests/boat_player_test.cpp)
+    target_link_libraries(boatplayertest PRIVATE ctw_gameplay)
+    add_test(NAME boat_player COMMAND boatplayertest)
     add_executable(soundmathtest ../tests/sound_math_test.cpp)
     target_link_libraries(soundmathtest PRIVATE ctw_gameplay)
     add_test(NAME sound_math COMMAND soundmathtest)

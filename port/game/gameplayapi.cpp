@@ -431,6 +431,6 @@ void GameplayApi_Fill(CtwHostApi& api) {
     };
     api.get_player_vehicle_task = [](int* seat) -> CtwVehicle {
         const auto& g = TheGame(); if (seat) *seat = g.task.seat;
-        return g.task.op != Game::CarTask::None && g.task.car >= 0 && g.task.car < (int)g.cars.size() ? g.cars[g.task.car].uid : 0;
+        return g.task.op != Game::CarTask::None && !g.task.boat && g.task.car >= 0 && g.task.car < (int)g.cars.size() ? g.cars[g.task.car].uid : 0;
     };
 }

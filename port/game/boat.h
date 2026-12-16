@@ -69,6 +69,16 @@ public:
     bool inWater = false;          // cEntity +0x64 bit 1 (cEntity::SetInWater)
     bool waterSplashed = false;    // pending Explosion::AddExplosion(this, pos, 8, ...): it hit the water falling fast
 
+    // cVehicle's seats and doors, which the player's getting in and out read (Bateaux D)
+    int numSeats() const { return numSeats_; }                      // info +0x10C
+    bool openTop() const { return infoFlags8e_ >> 2 & 1; }          // cVehicle::IsOpenTop: info +0x8E bit 2
+    bool jetSki() const { return type_ == 3; }                      // cJetSki (ClassId 0x2A), vehicle type 3
+    // cVehicle::GetDoorSpawnPointLocalPosition, with its boat branch (ClassId 0x29..0x2B)
+    void doorSpawnPoint(int seat, int32_t out[3]) const;
+    void seatOffset(int seat, int32_t out[3]) const { for (int k = 0; k < 3; ++k) out[k] = seatOff_[seat & 3][k]; }
+    void localToWorld(const int32_t l[3], int32_t out[3]) const { worldPosition(l, out); }   // TransformCoords
+    int seatUser[4] = {-1, -1, -1, -1};   // cSeats: -1 free, -2 the player
+
     const BoatEngine& engine() const { return engine_; }   // cBoat::Engine
     int32_t steering() const { return steer_; }            // +0xA34, radians
     // cBoat::GetSteeringLockForCurrentSpeed: half the lock, less BoatSteeringReduction for each mph
@@ -117,6 +127,11 @@ private:
     int32_t placeTimer_ = 0;        // +0xA80
     bool justPlaced_ = true;        // +0xA84 (cBoat::cBoat sets it)
     int32_t analogSteer_ = 0;       // +0xA88
+    int type_ = 2;                  // the vehicle type (2 boat, 3 jet ski)
+    int numSeats_ = 1;              // info +0x10C
+    uint16_t infoFlags8e_ = 0;      // info +0x8E
+    int32_t doorOff_[4][2] = {};    // info +0x98 + seat * 8
+    int32_t seatOff_[4][3] = {};    // info +0xDC + seat * 12
 
     friend struct BoatTestAccess;
     friend struct BoatDriveTestAccess;

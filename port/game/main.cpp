@@ -381,6 +381,10 @@ int main(int argc, char** argv) {
                     if ((int)k != game.playerCar && game.cars[k].physicsActive())
                         printf("      car%zu %.2f %.2f %.2f speed %.2f head %d\n", k, game.cars[k].pos[0] / 4096.f, game.cars[k].pos[1] / 4096.f,
                                game.cars[k].pos[2] / 4096.f, game.cars[k].speed() / 4096.f, game.cars[k].heading());
+            } else if (trace && game.playerBoat >= 0) {
+                const Boat& b = game.boats[game.playerBoat];
+                printf("f%3d boat %.2f %.2f %.2f speed %.2f head %d water %d exit %d\n", f, b.pos[0] / 4096.f, b.pos[1] / 4096.f,
+                       b.pos[2] / 4096.f, b.speed() / 4096.f, b.heading(), b.inWater, game.task.exitState);
             } else if (trace) {
                 float p[3];
                 game.player.posf(p);

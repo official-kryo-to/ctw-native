@@ -5,6 +5,7 @@
 // cGame::Process, and renders every display frame.
 #pragma once
 #include "carcam.h"
+#include "boatcam.h"
 #include "cargens.h"
 #include "followcam.h"
 #include "gamehud.h"
@@ -136,6 +137,8 @@ public:
     int playerSeat = 0;                      // shared vehicles: 0 drives, 1..3 ride as passengers
     MultiplayerWorld multiplayerWorld;
     FollowCarCam carCam;
+    int playerBoat = -1;                     // the boat the player drives (index into boats), -1 = none (Bateaux D)
+    FollowBoatCam boatCam;                   // cFollowBoatCam: the camera while the player drives a boat
     bool enterPressed = false;               // the enter/exit button this frame
 
     int spawnCar(int infoId, const int32_t pos[3], int16_t heading, int palette = -1);   // index or -1
@@ -231,7 +234,7 @@ public:
     // door, the door opens, the get-in animation slides him into the seat; getting out brakes first, opens the door
     // and plays the get-out animation.
     struct CarTask {
-        enum Op { None, GotoDoor, OpenDoor, SlideIn, Braking, ClimbOut } op = None;
+        enum Op { None, GotoDoor, OpenDoor, SlideIn, Braking, ClimbOut, LeaveBoat } op = None;
         int car = -1, seat = 0;
         int door = 0;                   // the door spawn point walked to (bikes: the nearer side)
         int32_t off[3] = {0, 0, 0};     // attached offset (car space)
@@ -242,7 +245,21 @@ public:
         bool shuffle = false;           // plan {6, 1}: in by the passenger door, then across to the driver's seat
         int32_t waypoints[3][3]{};       // multiplayer passenger approach, in the moving car's local frame
         int waypointCount = 0, waypointIndex = 0;
+        bool boat = false;              // `car` indexes boats (a boat's getting in or out)
+        int exitState = 0, exitOp = 0;  // cExitCar for a boat: its state (+0x2C) and exit op (+0x24)
     } task;
+    // A boat (Bateaux D): getting in (cNewGetInVehicle), the player's yoke (cPlayer::FillInDrivingYoke) and getting
+    // out (cExitCarPlayer / cExitCar)
+    void startEnterBoat(int index);
+    bool boatDoorClear(const Boat& b, int seat);   // the world part of cVehicle::IsDoorValid, its boat branch
+    void finishEnterBoat(Boat& b);
+    void startExitBoat();
+    bool tickBoatTask(bool stickHeld, int16_t stickHeading);
+    Boat::Controls boatControls();                // cPlayer::FillInDrivingYoke's fields cBoat::Act reads
+    bool boatExitValid(const Boat& b, int op, bool boatRule);   // cExitCar::CheckExitValidity
+    // cExitCar::CanGetOutOfCarInThisPosition
+    bool boatExitClear(const Boat& b, int op, const int32_t seat[3], const int32_t exit[3], bool boatRule);
+    int boatExitOp(const Boat& b);                // cExitCar::GetExitOffset's plan: the first valid exit op
     void startEnter(int target = -1);
     void carDoorTarget(int32_t out[3]);   // next approach waypoint, then the actual door
     bool doorClear(const Vehicle& c, int seat);   // the world part of cVehicle::IsDoorValid
