@@ -287,7 +287,11 @@ int main(int argc, char** argv) {
     }
     for (const XC& c : extraCars) {
         int32_t at[3] = {(int32_t)(c.x * 4096), (int32_t)(c.y * 4096), 0};
-        game.spawnCar(c.id, at, (int16_t)(c.h * 65536 / 360));
+        if (c.id >= 0 && c.id < (int)game.vehicleInfos.size() &&
+            (game.vehicleInfos[c.id].type() & 0xFFFE) == 2)   // a boat info: float it on the water
+            game.spawnBoat(c.id, at, (int16_t)(c.h * 65536 / 360));
+        else
+            game.spawnCar(c.id, at, (int16_t)(c.h * 65536 / 360));
     }
     if (shot && playMovie) {
         if (missionName) game.startupScreens = true;   // (Game::startupScreens: missions play their movies)

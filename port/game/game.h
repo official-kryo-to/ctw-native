@@ -26,6 +26,7 @@
 #include "scriptswaps.h"
 #include "gpsroute.h"
 #include "vehicle.h"
+#include "boat.h"
 #include "gfx/model.h"
 #include "gfx/pedsprites.h"
 #include "world/collision.h"
@@ -132,6 +133,7 @@ public:
     Player player;
     std::vector<VehicleInfo> vehicleInfos;   // resource 1994
     std::vector<Vehicle> cars;
+    std::vector<Boat> boats;                 // cBoat entities (Bateaux B: they appear on the water and float)
     int playerCar = -1;                      // the car the player drives (index into cars), -1 = on foot
     int playerSeat = 0;                      // shared vehicles: 0 drives, 1..3 ride as passengers
     MultiplayerWorld multiplayerWorld;
@@ -139,6 +141,7 @@ public:
     bool enterPressed = false;               // the enter/exit button this frame
 
     int spawnCar(int infoId, const int32_t pos[3], int16_t heading, int palette = -1);   // index or -1
+    int spawnBoat(int infoId, const int32_t pos[3], int16_t heading, int palette = -1);  // a boat (type 2), on water
     bool removeCar(int index);               // maintains task/player indices, releases effects and emits removal
     CarGenManager carGens;
     RoadNetwork roads;   // ai.bin
