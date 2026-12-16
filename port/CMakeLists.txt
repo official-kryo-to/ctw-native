@@ -66,7 +66,7 @@ if(MINGW)   # windres run from the build folder with relative names (it breaks o
         DEPENDS ${CMAKE_BINARY_DIR}/gtactw.rc)
     set(CTW_RES ${CMAKE_BINARY_DIR}/gtactw_res.o)
 endif()
-add_library(ctw_gameplay STATIC game/game.cpp game/followcam.cpp game/player.cpp game/hud.cpp game/plugins.cpp game/vehicle.cpp game/carcam.cpp game/cargens.cpp game/random.cpp game/peds.cpp game/interpolation.cpp game/debughud.cpp game/postfx.cpp game/weather.cpp game/localarea.cpp game/weapons.cpp game/flamethrower.cpp game/fire.cpp game/taser.cpp game/sniper.cpp game/projectiles.cpp game/targeting.cpp game/weaponhud.cpp game/roads.cpp game/aispline.cpp game/traffic.cpp game/particles.cpp game/sound.cpp game/skidmarks.cpp game/lookups.cpp game/watercannon.cpp game/smoke.cpp game/propdynamics.cpp game/rigidbody.cpp game/radio.cpp game/stats.cpp)
+add_library(ctw_gameplay STATIC game/game.cpp game/followcam.cpp game/player.cpp game/hud.cpp game/plugins.cpp game/physical.cpp game/vehicle.cpp game/carcam.cpp game/cargens.cpp game/random.cpp game/peds.cpp game/interpolation.cpp game/debughud.cpp game/postfx.cpp game/weather.cpp game/localarea.cpp game/weapons.cpp game/flamethrower.cpp game/fire.cpp game/taser.cpp game/sniper.cpp game/projectiles.cpp game/targeting.cpp game/weaponhud.cpp game/roads.cpp game/aispline.cpp game/traffic.cpp game/particles.cpp game/sound.cpp game/skidmarks.cpp game/lookups.cpp game/watercannon.cpp game/smoke.cpp game/propdynamics.cpp game/rigidbody.cpp game/radio.cpp game/stats.cpp)
 target_sources(ctw_gameplay PRIVATE game/pedsocial.cpp game/damage.cpp)
 target_sources(ctw_gameplay PRIVATE game/limbs.cpp)
 target_sources(ctw_gameplay PRIVATE game/zones.cpp)
