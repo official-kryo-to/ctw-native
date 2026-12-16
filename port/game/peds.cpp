@@ -1382,6 +1382,7 @@ bool Pedestrians::setKillPlayer(Ped& p, uint32_t flags) {
     o.flags = flags;
     p.script.pending = o;
     return true;
+}
 
 void Pedestrians::setMale(Ped& p, bool male) {   // cPed::SetMale
     const Record* info = record(p.type, p.subtype);
