@@ -33,6 +33,12 @@ public:
     bool purchase(Game& game, int index, bool free);
     void disable(Game& game, bool on);
     void setOnMission(Game& game, bool on);
+    int count() const { return count_; }
+    bool markerPos(int i, int32_t out[3]) const {
+        if (!loaded_ || i < 0 || i >= count_) return false;
+        out[0] = info_[i].marker[0]; out[1] = info_[i].marker[1]; out[2] = info_[i].marker[2];
+        return true;
+    }
 
 private:
     enum State { kIdle, kWatching, kEntering, kSaving, kLeaving, kForSale, kBuyBoundary, kGarageBoundary,

@@ -100,11 +100,13 @@ int main(int argc, char** argv) {
     int fireFrom = -1, throwFrom = -1, throwTo = -1;
     float freeCam[5] = {0, 0, 0, 0, 0}, renderDistance = -1.f;
     bool freeCamSet = false;
+    bool startFullscreen = false;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--collision")) { TheGame().showDebug = TheGame().showCollision = true; continue; }
         if (!strcmp(argv[i], "--trace")) { trace = true; continue; }
         if (!strcmp(argv[i], "--play-movie")) { playMovie = true; continue; }
         if (!strcmp(argv[i], "--newgame")) { newGame = true; continue; }   // shot mode: start as Game::run does
+        if (!strcmp(argv[i], "--fullscreen")) { startFullscreen = true; continue; }
         const char* option = argv[i];
         int values = 1;
         if (!strcmp(option, "--walk") || !strcmp(option, "--drive") || !strcmp(option, "--pos")) values = 2;
@@ -200,6 +202,7 @@ int main(int argc, char** argv) {
     if (mods.empty()) mods = base + "mods";
     OS_SetDocumentsRoot((base + "saves").c_str());
     if (!Host_Init("GTA: Chinatown Wars (PC port)", 1280, 720)) return 1;
+    if (startFullscreen && !shot) Host_SetFullscreen(true);
     OS_SetResourceRoot(data.c_str());
     if (movieShot) {   // plays the intro's sound and picture in real time up to the requested point
         Audio_Init();
@@ -248,7 +251,10 @@ int main(int argc, char** argv) {
         if (game.quitRequested) { Host_Shutdown(); return 0; }
         std::string msg = "Could not find the game files.\n\nPut the files from your own copy of GTA: Chinatown Wars in:\n" + data;
         fprintf(stderr, "%s\n", msg.c_str());
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "GTA: Chinatown Wars", msg.c_str(), nullptr);
+        const char* hl = std::getenv("CTW_HEADLESS");
+        bool headless = shot != nullptr || (hl && *hl && std::strcmp(hl, "0") != 0);
+        if (!headless)
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "GTA: Chinatown Wars", msg.c_str(), nullptr);
         Host_Shutdown();
         return 2;
     }

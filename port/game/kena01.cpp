@@ -1660,7 +1660,8 @@ private:
         if (garageOpened_) g_->garages.close(garage_);
         g_->removeBlip(4);
         // WorldImpl::PurchaseSafehouse((377.63, 22.86), true): the first safehouse, free (cSafehouseManager::Purchase)
-        if (!g_->safehouses.purchase(*g_,0,true)) return; // stop at an unavailable required dependency
+        // Always complete cutscene cleanup even if safehouse 0 was already owned or tables are absent, so control returns to the player.
+        g_->safehouses.purchase(*g_, 0, true);
         // the apartment's building (group 13) bought: WorldImpl::SetSwapState(13, 1), its entry's state too
         if (g_->scriptSwaps.has(13, 1)) g_->scriptSwaps.set(*g_, 13, 1);
         g_->cutscene = g_->scriptCutscene = false;

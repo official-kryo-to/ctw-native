@@ -12,7 +12,9 @@ class Game;
 class GameFs;
 class Radio {
 public:
-    bool init(const std::string& dataDir, const std::function<bool()>& loadingFrame = {});
+    bool init(const std::string& dataDir, const std::function<bool()>& loadingFrame = {},
+              const SpriteSet* alwaysLoadedSet = nullptr, unsigned alwaysLoadedTexture = 0,
+              int alwaysLoadedWidth = 0, int alwaysLoadedHeight = 0);
     void shutdown();
     void update(Game& game);
     bool key(int scancode, Game& game);
@@ -53,6 +55,7 @@ private:
     // the PDA's own pieces: the heading bar (SS_PdaSprites 13) and the task bar's back button (SS_AlwaysLoaded 96)
     struct PdaSprite { unsigned texture = 0; SpriteDef def{}; float u0 = 0, v0 = 0, u1 = 0, v1 = 0; };
     PdaSprite headingBar_, backButton_;
+    bool ownsBackTexture_ = true;
     bool loadPdaSprite(GameFs& fs, const std::string& dir, const char* bin, const char* png, int index, PdaSprite& out);
     static void drawPdaSprite(const PdaSprite& s, float x, float y);
     int selected_ = 0, playing_ = -1, volume_ = 8;

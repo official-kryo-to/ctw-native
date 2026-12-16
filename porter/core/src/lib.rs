@@ -13,6 +13,7 @@ pub mod export;
 pub mod lcs;
 pub mod manifest;
 pub mod tables;
+pub mod updater;
 
 use std::fmt;
 use std::path::PathBuf;

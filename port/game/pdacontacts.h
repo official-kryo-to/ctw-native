@@ -109,6 +109,12 @@ public:
     void init(uint16_t encounteredMask, TextProvider text,
               NameIdFn nameId = {}, AddressKeyFn addressKey = {});
 
+    // The per-contact address/phone string provider: AppText("PDA_CO")[appTextId] (e_pda_co.gxt). The address key
+    // for a row is Gui::GetContactAddressKey(contactId); the AppText id = (key & 0xffff) - 0x52f. When unset, the
+    // address line is omitted. (Separate from the GlobalText `text` provider because the ids are a different bank.)
+    using AddressTextFn = std::function<std::u16string(uint16_t appTextId)>;
+    void setAddressProvider(AddressTextFn f) { addrText_ = std::move(f); }
+
     // Load the contacts avatar sprite sheet the same way GameplayHud::init loads SS_AlwaysLoaded and Pda::loadTheme
     // loads SS_PdaSprites: the definitions come from "SS_Contacts.bin" (the cSpriteDataSet name the binary passes in
     // cContactsApp::Init 0x00758d94 -> cSpriteDataSet::cSpriteDataSet, string at 0x00476287) read through GameFs
@@ -172,6 +178,7 @@ private:
     TextProvider text_;
     NameIdFn nameId_;
     AddressKeyFn addressKey_;
+    AddressTextFn addrText_;   // AppText PDA_CO resolver for the address line (e_pda_co.gxt)
     std::vector<ContactRow> rows_;
     int selected_ = -1;
     bool bound_ = false;

@@ -1,6 +1,6 @@
 [package]
 name = "ctw-native-porter"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "CTW-Native Porter: turns your GTA: Chinatown Wars APK into the PC port."
@@ -17,6 +17,11 @@ zip = { version = "8", default-features = false, features = ["deflate"] }
 [dependencies]
 ctw-porter-core = { path = "../core" }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_System_Threading"] }

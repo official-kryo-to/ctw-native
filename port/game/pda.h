@@ -41,17 +41,21 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace pda {
 
 // A handful of ePdaApp ids seen in the binary; the full enum is the orchestrator's. 0 is "no app".
 enum : int {
-    kAppNone = 0x00,
-    kAppHud  = 0x10,   // cPda::Process / FlashClock gate on this and the map
-    kAppMap  = 0x4a,
-    // Appended: the shell's other two hosted apps, used by the HOME gallery launcher (openHome). Ids observed from
-    // the binary (cPauseStatsApp 0x30 via the orchestrator; cContactsApp 0x4b, the map's neighbour).
+    kAppNone     = 0x00,
+    kAppHud      = 0x10,   // cPda::Process / FlashClock gate on this and the map
+    kAppLoadSave = 0x20,   // Save / Load / New Game / Quit app
+    kAppSettings = 0x21,   // Graphics / Controls / Controller / Audio settings app
+    kAppEmail    = 0x22,   // cEmailApp
+    kAppBrief    = 0x23,   // Recent mission objectives & help history
+    kAppRadio    = 0x24,   // Music Player launcher
     kAppStats    = 0x30,
+    kAppMap      = 0x4a,
     kAppContacts = 0x4b,
 };
 
@@ -191,6 +195,14 @@ public:
     void drawPdaSprite(int index, float x, float y, float scale, float alpha = 1.f,
                        uint32_t tint = 0xFFFFFFFFu) const;
 
+    // Load SS_Icons.bin + ss_icons.png (the HOME app-launcher icon atlas; cDesktopEx::Init 0x75ce8c builds a
+    // cSpriteDataSet("SS_Icons.bin") and draws each app's icon by a sprite index) the same way loadTheme loads
+    // SS_PdaSprites. The home gallery draws its app icons from this sheet by index.
+    bool loadIcons(const std::string& dataDir);
+    bool iconsLoaded() const { return iconTexture_ != 0 && !iconSheet_.sprites().empty(); }
+    void drawIconSprite(int index, float x, float y, float scale, float alpha = 1.f,
+                        uint32_t tint = 0xFFFFFFFFu) const;
+
     // Load the PDA device body/frame -- the phone bezel cPda::RenderPhoneSurround (0x7a1b98) draws from its
     // per-theme cTexture (+0x17dc). The orchestrator reported this art is a DXT-compressed texture inside game.pak
     // (NOT a loose PNG), so it is loaded through the engine's resource/texture loader at runtime, exactly as the
@@ -253,12 +265,64 @@ public:
     // closes the PDA) for keys this leaves unhandled (returns false).
     bool galleryInput(int scancode);
 
+    // Mouse/touch input for the open PDA (coords already in the 1024x768 PDA space). When the HOME is showing, a
+    // click on an app icon in the carousel selects it and opens it (if the app is ported); otherwise the touch is
+    // routed to the hosted app's onInput. Call once per frame while the PDA is open.
+    void handleTouch(const Touch& t);
+
     // Back/Esc from an open app: drop the app and return to the gallery (re-enter gallery mode). The orchestrator
     // calls this when an app is open and the player presses Back/Esc, instead of closing the PDA.
     void returnToHome();
 
+    // Dynamic plugin/mod entries surfaced alongside native CTW apps in the Home carousel (e.g. MULTIPLAYER).
+    struct PluginEntry {
+        std::string label;
+        int icon = 15;
+        int buttonIndex = -1;
+    };
+    void setPluginEntries(std::vector<PluginEntry> plugins);
+    int takeActivatedPluginIndex();
+    void setCloseCallback(std::function<void()> fn) { onClose_ = std::move(fn); }
+
     // The ePdaApp id of the currently highlighted gallery tile (for the orchestrator / tests).
     int gallerySelectedApp() const;
+
+    // The PDA title-bar text (the app's heading, resolved from GXT by the orchestrator each frame): drawn centred in
+    // the white title bar at the top of the screen (home = "Bureau", Contacts, Map, Stats, Boite de reception...).
+    void setTitle(std::u16string t) { title_ = std::move(t); }
+
+    // ----- cPdaHelpManager (cPda+0x15a0): the contextual help overlay toggled by the title-bar "i" ---------------
+    // The original is a retained-sprite system (cSprite objects + a 9-state transition machine, per the disassembly:
+    // AllocateHelpButtons 0x7a6ac8, ActivateHelp 0x7a802c, AddHelpTip 0x7a98a0, ChangeHelpTip 0x7a838c,
+    // ShowActivateHelpButton 0x7a7b04, Process/ProcessTransitions 0x7a7434/0x7a874c). The shell reproduces it in
+    // EFFECT within its immediate-mode draw: the "i" button (SS_PdaHelp frame 4) arms when the app registers tips,
+    // toggling it fades a help bubble in/out (SFX 0x19d) showing the tip's real GXT text, and multi-tip apps cycle
+    // through their tips (SFX 0x1e6), numbered markers (frames 1/8). The per-tip SPATIAL anchor (x,y from the binary)
+    // is NOT placed over the app: the port's apps render full-screen 1024x768 while the original's tips are in its
+    // smaller content space, so the markers would point at the wrong place (documented deviation); the real help
+    // TEXT and the cycle are faithful.
+
+    // Load SS_PdaHelp.bin + ss_pdahelp.png (same pipeline as loadIcons). Frames (cSpriteData byte-offset/0x10, from
+    // the binary): 0 bg, 1 marker, 2 bubble body, 3 bubble tail, 4 "i" glyph, 8 selected marker.
+    bool loadHelp(const std::string& dataDir);
+    bool helpLoaded() const { return helpTexture_ != 0 && !helpSheet_.sprites().empty(); }
+
+    // cPdaHelpManager::AddHelpTip (0x7a98a0): register a help tip for the current app. gxtId resolves through the
+    // help-text provider (e_pda.gxt[gxtId-0x52f]); pos = HelpPos (1 = upper/centred bubble, else lower). Dedupes by
+    // gxtId. The first tip "arms" the "i" button. clearHelpTips() is called on app switch before re-registering.
+    void addHelpTip(int screen, float x, float y, uint16_t gxtId, int pos);
+    void clearHelpTips();
+    void setHelpTextProvider(std::function<std::u16string(uint16_t)> f) { helpText_ = std::move(f); }
+    bool helpArmed() const { return !helpTips_.empty(); }   // the "i" shows only when the app registered tips
+
+    // cPdaHelpManager::ActivateHelp (0x7a802c) / ActivateHelp_OnClick (0x7a6fe4): toggle the overlay (SFX 0x19d).
+    void toggleHelp();
+    void activateHelp(bool on);
+    bool helpShown() const { return helpOn_; }
+    // cPdaHelpManager::ChangeHelpTip (0x7a838c): select tip idx (clamped), re-display its text (SFX 0x1e6).
+    void selectHelpTip(int idx);
+    int helpTipCount() const { return (int)helpTips_.size(); }
+    int helpCurrentTip() const { return helpSel_; }
 
 private:
     void processTransitions();             // step the transition, run the midpoint switch
@@ -269,6 +333,11 @@ private:
     void updateLoadingOverlay();           // the +0x17c8 fade stepped each frame in Process
     void drawBody() const;                 // draw the loadBody() bezel over the 1024x768 PDA centre (RenderPhoneSurround)
     void drawGallery(int width, int height) const;  // draw the HOME gallery's labelled app tiles + selection
+    void drawTitleBar() const;                       // the white top title bar (title + back + info), over the app
+    void drawHelpSprite(int index, float x, float y, float scale, float alpha = 1.f,
+                        uint32_t tint = 0xFFFFFFFFu) const;   // one SS_PdaHelp frame
+    void drawHelpOverlay(int width, int height) const;        // the help bubble + text + cycle markers, over the app
+    void processHelp();                                       // step the help fade each frame (from process())
 
     std::unique_ptr<PdaApp> app_;          // +0x08
     std::unique_ptr<PdaTransition> transition_;  // +0x1718
@@ -301,6 +370,11 @@ private:
     unsigned pdaTexture_ = 0;
     int pdaTexW_ = 0, pdaTexH_ = 0;
 
+    // The HOME launcher icon atlas owned by loadIcons(): SS_Icons.bin defs + ss_icons.png as a GL texture.
+    SpriteSet iconSheet_;
+    unsigned iconTexture_ = 0;
+    int iconTexW_ = 0, iconTexH_ = 0;
+
     // The PDA device body/frame bezel (loadBody): a game.pak DXT texture resolved by resource id through the
     // engine's Assets_Texture cache. NON-OWNED (the engine owns the GL texture, so the destructor must not delete
     // it); 0 when no body is loaded, in which case render() keeps the current background look.
@@ -315,6 +389,33 @@ private:
     // highlighted tile index into the fixed app list (see pda.cpp). Entries are drawn as labelled tiles (openHome()).
     bool homeOpen_ = false;
     int gallerySel_ = 0;
+    std::u16string title_;   // the current app's title-bar text (set by the orchestrator from GXT)
+
+    // cPdaHelpManager state (adapted to immediate-mode draw). helpTips_ are the current app's +0x238 records; the
+    // fade (helpAlpha_ toward 1 when on, 0 when off) reproduces the ActivateHelp fade-in/out; helpSel_ is +0x305.
+    struct HelpTip { float x = 0, y = 0; uint16_t gxtId = 0; int pos = 0; };
+    SpriteSet helpSheet_;                 // SS_PdaHelp.bin defs (loadHelp)
+    unsigned helpTexture_ = 0;
+    int helpTexW_ = 0, helpTexH_ = 0;
+    std::vector<HelpTip> helpTips_;       // +0x238 records for the current app
+    std::function<std::u16string(uint16_t)> helpText_;   // gxtId -> e_pda.gxt[gxtId-0x52f] (set by the orchestrator)
+    bool helpOn_ = false;                 // +0x234 != 0: the overlay is active (or fading out)
+    int helpSel_ = 0;                     // +0x305: the selected tip
+    float helpAlpha_ = 0.f;               // +0x808: overlay fade alpha (target 1 when on, 0 when off)
+
+    std::vector<PluginEntry> pluginEntries_;
+    int activatedPlugin_ = -1;
+    std::function<void()> onClose_;
+
+    struct ResolvedEntry {
+        std::string name;
+        int icon = -1;
+        int labelGxt = 0;
+        int appId = 0;
+        bool ported = false;
+        int pluginButton = -1;
+    };
+    std::vector<ResolvedEntry> galleryEntries() const;
 
     friend struct PdaTestAccess;
 };

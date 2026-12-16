@@ -640,14 +640,17 @@ checksum = "914a755b7c2d4af2bdcff7ce1739e2db9a1b81a9b07123d8015786ae03c0980d"
 
 [[package]]
 name = "ctw-native-porter"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "ctw-porter-core",
  "serde",
+ "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
+ "windows-sys 0.61.2",
  "zip",
 ]
 
@@ -659,6 +662,9 @@ dependencies = [
  "fs4",
  "image",
  "roxmltree",
+ "serde",
+ "serde_json",
+ "sha2",
  "tempfile",
  "windows-sys 0.61.2",
  "zip",

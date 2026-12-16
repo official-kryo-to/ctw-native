@@ -17,7 +17,12 @@ namespace fs = std::filesystem;
 
 static SDL_Window* g_win;
 static SDL_GLContext g_gl;
-static bool g_relativeRequested = false, g_inputFocused = false;
+static bool g_relativeRequested = false, g_inputFocused = false, g_fullscreen = false, g_headless = false;
+static bool g_vsync = true, g_touchEnabled = true, g_touchDown = false;
+static int g_touchX = 0, g_touchY = 0;
+static int g_testTouchX = -1, g_testTouchY = -1, g_testTouchDown = -1;
+static int g_controllerLayout = 0;
+static float g_stickDeadzone = 0.24f;
 static int g_w = 1280, g_h = 720;
 static std::string g_resRoot = "data", g_docRoot = "saves";
 static auto g_t0 = std::chrono::steady_clock::now();
@@ -142,6 +147,8 @@ bool Host_Init(const char* title, int w, int h) {
     // CTW_HEADLESS=1 (automated runs): no window on screen and no sound, the frames still drawn and read back
     const char* headlessEnv = SDL_getenv("CTW_HEADLESS");
     const bool headless = headlessEnv && *headlessEnv && strcmp(headlessEnv, "0") != 0;
+    g_headless = headless;
+    g_fullscreen = false;
     if (headless) SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER | SDL_INIT_TIMER) != 0) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
@@ -165,7 +172,7 @@ bool Host_Init(const char* title, int w, int h) {
                 glGetString(GL_VERSION), glGetString(GL_RENDERER));
         return false;
     }
-    SDL_GL_SetSwapInterval(1);
+    SDL_GL_SetSwapInterval(g_vsync ? 1 : 0);
     SDL_GL_GetDrawableSize(g_win, &g_w, &g_h);
     printf("GL: %s | %s\n", glGetString(GL_VERSION), glGetString(GL_RENDERER));
     return true;
@@ -190,7 +197,7 @@ static void padRead() {
         auto stick = [](float& x, float& y, SDL_GameControllerAxis ax, SDL_GameControllerAxis ay) {
             x = padStick(SDL_GameControllerGetAxis(g_pad, ax));
             y = -padStick(SDL_GameControllerGetAxis(g_pad, ay));
-            const float m = std::sqrt(x * x + y * y), dead = 0.24f;
+            const float m = std::sqrt(x * x + y * y), dead = std::clamp(g_stickDeadzone, 0.05f, 0.50f);
             if (m <= dead) { x = y = 0; return; }
             const float k = std::min(1.f, (m - dead) / (1.f - dead)) / m;
             x *= k; y *= k;
@@ -207,10 +214,29 @@ static void padRead() {
         p.a = held(SDL_CONTROLLER_BUTTON_A); p.b = held(SDL_CONTROLLER_BUTTON_B);
         p.x = held(SDL_CONTROLLER_BUTTON_X); p.y = held(SDL_CONTROLLER_BUTTON_Y);
         p.lb = held(SDL_CONTROLLER_BUTTON_LEFTSHOULDER); p.rb = held(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+        p.rsClick = held(SDL_CONTROLLER_BUTTON_RIGHTSTICK);
     }
     g_padState = p;
 }
 static int padKey(int button) {   // the keyboard key a controller button stands for
+    if (g_controllerLayout == 1) {   // PSP Classic (Cross/A = sprint/gas/menu confirm, Circle/B = back/fire, Square/X = throw/brake)
+        switch (button) {
+        case SDL_CONTROLLER_BUTTON_A: return SDL_SCANCODE_KP_ENTER;   // menu/PDA confirm without triggering enter-car
+        case SDL_CONTROLLER_BUTTON_Y: return SDL_SCANCODE_F;
+        case SDL_CONTROLLER_BUTTON_B: return SDL_SCANCODE_BACKSPACE;
+        case SDL_CONTROLLER_BUTTON_X: return 0;
+        case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: return SDL_SCANCODE_Q;
+        case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return SDL_SCANCODE_E;
+        case SDL_CONTROLLER_BUTTON_BACK: return SDL_SCANCODE_M;
+        case SDL_CONTROLLER_BUTTON_START: return SDL_SCANCODE_ESCAPE;
+        case SDL_CONTROLLER_BUTTON_DPAD_LEFT: return SDL_SCANCODE_LEFT;
+        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return SDL_SCANCODE_RIGHT;
+        case SDL_CONTROLLER_BUTTON_DPAD_UP: return SDL_SCANCODE_UP;
+        case SDL_CONTROLLER_BUTTON_DPAD_DOWN: return SDL_SCANCODE_DOWN;
+        case SDL_CONTROLLER_BUTTON_RIGHTSTICK: return SDL_SCANCODE_Z;
+        default: return 0;
+        }
+    }
     switch (button) {
     case SDL_CONTROLLER_BUTTON_Y: return SDL_SCANCODE_F;
     case SDL_CONTROLLER_BUTTON_B: return SDL_SCANCODE_BACKSPACE;
@@ -252,6 +278,7 @@ int Host_PopWheel() { if (g_wheel.empty()) return 0; int w = g_wheel.front(); g_
 static int g_testHeld = -1;
 void Host_TestMouseHeld(int buttons) { g_testHeld = buttons; }
 bool Host_MouseDown(int b) {
+    if (b == 0 && g_touchEnabled && (g_testTouchDown == 1 || (g_testTouchDown < 0 && g_touchDown))) return true;
     if (g_testHeld >= 0) return (g_testHeld >> b & 1) != 0;
     return (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON(b + 1)) != 0;
 }
@@ -262,8 +289,47 @@ int Host_PopKey() {
     return k;
 }
 void Host_SetTitle(const char* t) { SDL_SetWindowTitle(g_win, t); }
+bool Host_IsFullscreen() {
+    if (!g_win || g_headless) return g_fullscreen;
+    return (SDL_GetWindowFlags(g_win) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0;
+}
+void Host_SetFullscreen(bool fullscreen) {
+    if (!g_win || g_headless) { g_fullscreen = fullscreen; return; }
+    SDL_SetWindowFullscreen(g_win, fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+    g_fullscreen = Host_IsFullscreen();
+    SDL_GL_GetDrawableSize(g_win, &g_w, &g_h);
+    Host_SetRelativeMouse(g_relativeRequested);
+    g_dx = g_dy = 0;
+}
+void Host_ToggleFullscreen() { Host_SetFullscreen(!Host_IsFullscreen()); }
+bool Host_IsVSync() { return g_vsync; }
+void Host_SetVSync(bool vsync) {
+    g_vsync = vsync;
+    if (g_gl) SDL_GL_SetSwapInterval(vsync ? 1 : 0);
+}
+void Host_SetControllerLayout(int layout) { g_controllerLayout = layout == 1 ? 1 : 0; }
+int Host_GetControllerLayout() { return g_controllerLayout; }
+void Host_SetStickDeadzone(float deadzone) { g_stickDeadzone = std::clamp(deadzone, 0.05f, 0.50f); }
+float Host_GetStickDeadzone() { return g_stickDeadzone; }
+void Host_SetTouchEnabled(bool on) {
+    g_touchEnabled = on;
+    if (!on) { g_touchDown = false; g_testTouchDown = -1; }
+}
+bool Host_IsTouchEnabled() { return g_touchEnabled; }
+bool Host_TouchActive() {
+    if (!g_touchEnabled) return false;
+    return g_testTouchDown == 1 || (g_testTouchDown < 0 && g_touchDown);
+}
+void Host_TestTouch(int x, int y, bool down) {
+    if (x < 0 || y < 0) { g_testTouchX = g_testTouchY = -1; g_testTouchDown = -1; return; }
+    g_testTouchX = x; g_testTouchY = y;
+    if (down && g_testTouchDown != 1) g_clicks |= 1;
+    g_testTouchDown = down ? 1 : 0;
+}
 void Host_GetMouse(int* x, int* y) {
+    if (g_touchEnabled && g_testTouchX >= 0) { *x = g_testTouchX; *y = g_testTouchY; return; }
     if (g_testX >= 0) { *x = g_testX; *y = g_testY; return; }
+    if (g_touchEnabled && g_touchDown) { *x = g_touchX; *y = g_touchY; return; }
     int wx, wy, ww, wh, dw, dh;
     SDL_GetMouseState(&wx, &wy);
     SDL_GetWindowSize(g_win, &ww, &wh);
@@ -279,10 +345,26 @@ bool Host_PumpEvents() {
             const int direction = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1;
             for (int i = 0; i < std::abs(e.wheel.y); ++i) g_wheel.push_back((e.wheel.y > 0 ? 1 : -1) * direction);
         }
-        if (e.type == SDL_KEYDOWN && !e.key.repeat) g_keys.push_back((int)e.key.keysym.scancode);
+        if (e.type == SDL_KEYDOWN && !e.key.repeat) {
+            if (e.key.keysym.scancode == SDL_SCANCODE_F11 ||
+                ((e.key.keysym.scancode == SDL_SCANCODE_RETURN || e.key.keysym.scancode == SDL_SCANCODE_KP_ENTER) &&
+                 (e.key.keysym.mod & KMOD_ALT) != 0)) {
+                Host_ToggleFullscreen();
+                continue;
+            }
+            g_keys.push_back((int)e.key.keysym.scancode);
+        }
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_BACKSPACE) g_text += '\b';
         if (e.type == SDL_TEXTINPUT) g_text += e.text.text;
         if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button >= 1 && e.button.button <= 3) g_clicks |= 1 << (e.button.button - 1);
+        if (g_touchEnabled && (e.type == SDL_FINGERDOWN || e.type == SDL_FINGERMOTION || e.type == SDL_FINGERUP)) {
+            const float fx = std::clamp(e.tfinger.x, 0.f, 1.f);
+            const float fy = std::clamp(e.tfinger.y, 0.f, 1.f);
+            g_touchX = (int)std::lround(fx * (float)g_w);
+            g_touchY = (int)std::lround(fy * (float)g_h);
+            if (e.type == SDL_FINGERDOWN) { g_touchDown = true; g_clicks |= 1; }
+            else if (e.type == SDL_FINGERUP) { g_touchDown = false; }
+        }
         if (e.type == SDL_MOUSEMOTION && SDL_GetRelativeMouseMode()) {
             int ww, wh, dw, dh;
             SDL_GetWindowSize(g_win, &ww, &wh);
@@ -290,7 +372,9 @@ bool Host_PumpEvents() {
             g_dx += ww ? (float)e.motion.xrel * dw / ww : (float)e.motion.xrel;
             g_dy += wh ? (float)e.motion.yrel * dh / wh : (float)e.motion.yrel;
         }
-        if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED)
+        if (e.type == SDL_WINDOWEVENT &&
+            (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED || e.window.event == SDL_WINDOWEVENT_RESIZED ||
+             e.window.event == SDL_WINDOWEVENT_MAXIMIZED || e.window.event == SDL_WINDOWEVENT_RESTORED))
             SDL_GL_GetDrawableSize(g_win, &g_w, &g_h);
         if (e.type == SDL_WINDOWEVENT && e.window.windowID == SDL_GetWindowID(g_win) &&
             (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST || e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED)) {
@@ -315,6 +399,11 @@ bool Host_PumpEvents() {
 void Host_Shutdown() {
     Host_SetRelativeMouse(false);
     g_inputFocused = false;
+    g_fullscreen = false;
+    g_headless = false;
+    g_touchDown = false;
+    g_testTouchX = g_testTouchY = -1;
+    g_testTouchDown = -1;
     if (g_pad) SDL_GameControllerClose(g_pad);
     g_pad = nullptr;
     g_padState = HostPad{};

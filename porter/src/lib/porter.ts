@@ -35,6 +35,30 @@ export type PortProgress = {
 
 export type PortResult = { exe: string; folder: string; shortcut: string | null }
 
+export type UpdateInfo = {
+  available: boolean
+  currentVersion: string
+  latestVersion: string
+  htmlUrl: string
+  downloadUrl: string
+  checksumsUrl: string | null
+  assetSize: number
+  notes: string
+}
+
+export type UpdateStage = 'downloading' | 'verifying' | 'installing'
+
+export type UpdateProgress = {
+  stage: UpdateStage
+  bytesDone: number
+  bytesTotal: number
+}
+
+export type UpdateEvents = {
+  progress: (p: UpdateProgress) => void
+  failed: (message: string) => void
+}
+
 export type PortOptions = { apk: string; folder: string; withModkit: boolean; shortcut: boolean; mods: string[]; lcsApk: string | null }
 
 /** 0..1 for the whole run: the copying is nearly all of the time. */
@@ -119,6 +143,42 @@ export async function cancelPort(): Promise<void> {
 export async function play(exe: string): Promise<void> {
   if (!isTauri()) return
   return invoke('play', { exe })
+}
+
+export async function checkUpdate(): Promise<UpdateInfo> {
+  if (!isTauri()) {
+    await sleep(300)
+    return {
+      available: false,
+      currentVersion: __APP_VERSION__,
+      latestVersion: __APP_VERSION__,
+      htmlUrl: 'https://github.com/official-kryo-to/ctw-native/releases/latest',
+      downloadUrl: '',
+      checksumsUrl: null,
+      assetSize: 0,
+      notes: '',
+    }
+  }
+  return invoke<UpdateInfo>('check_update')
+}
+
+export async function installUpdate(info: UpdateInfo): Promise<void> {
+  if (!isTauri()) return mockUpdate(info)
+  return invoke('install_update', { info })
+}
+
+export async function onUpdateEvents(handlers: UpdateEvents): Promise<UnlistenFn> {
+  if (!isTauri()) {
+    mockUpdateHandlers = handlers
+    return () => {
+      if (mockUpdateHandlers === handlers) mockUpdateHandlers = null
+    }
+  }
+  const off = await Promise.all([
+    listen<UpdateProgress>('porter://update-progress', (e) => handlers.progress(e.payload)),
+    listen<string>('porter://update-failed', (e) => handlers.failed(e.payload)),
+  ])
+  return () => off.forEach((f) => f())
 }
 
 export async function showFolder(path: string): Promise<void> {
@@ -206,6 +266,7 @@ export async function quit(): Promise<void> {
 /* ── The browser stand-in ─────────────────────────────────── */
 
 let mockHandlers: PortEvents | null = null
+let mockUpdateHandlers: UpdateEvents | null = null
 let mockCancelled = false
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -240,4 +301,15 @@ async function mockPort(options: PortOptions): Promise<void> {
       shortcut: options.shortcut ? 'C:\\Users\\you\\Desktop\\GTA Chinatown Wars.url' : null,
     })
   })()
+}
+
+async function mockUpdate(info: UpdateInfo): Promise<void> {
+  const total = info.assetSize || 24_000_000
+  for (let i = 0; i <= 10; i++) {
+    mockUpdateHandlers?.progress({ stage: 'downloading', bytesDone: Math.round((total * i) / 10), bytesTotal: total })
+    await sleep(120)
+  }
+  mockUpdateHandlers?.progress({ stage: 'verifying', bytesDone: total, bytesTotal: total })
+  await sleep(300)
+  mockUpdateHandlers?.progress({ stage: 'installing', bytesDone: total, bytesTotal: total })
 }

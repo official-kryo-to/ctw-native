@@ -3,6 +3,17 @@
 What changed in each release of CTW-Native. A release is the Porter exe with the game inside, so every entry
 covers both. The newest is on top; the release workflow publishes the entry of the version it builds.
 
+## 0.7.0
+
+- **In-game PDA menu (`Esc` / `P` / `Start`)**: Replaced the bare pause menu with the real Chinatown Wars PDA desktop, featuring the carousel home screen, interactive GPS Map (`M` to open, click to set waypoint, right-click or `C` to clear, drag/wheel to pan & zoom), Stats (`cStatsApp`), Contacts (`cContactsApp`), Brief, Load/Save slots, Music Player, Multiplayer launcher, and `"i"` contextual help overlays.
+- **In-game Graphics, Keyboard & Mouse, Controller & Touch settings**: Saved persistently to `saves/settings.ini`:
+  - **Graphics**: Fullscreen toggle (`F11`), VSync, Draw Distance, optional **Weapon HUD Icon** hide/show toggle, and PDA theme.
+  - **Keyboard & Mouse**: Native **Top-Down Mouse Aim**, optional mouse crosshair, aim assist, sensitivity slider, mouse-wheel weapon cycling, and live key rebinding with reset defaults.
+  - **Controller & Touch**: Optional **PSP Classic** Xbox/PlayStation button layout alongside the Modern layout, analog stick deadzone, and optional touchscreen input + on-screen button overlay.
+- **Story progression & Mission 2**: Fixed the story progression blocker after Mission 1 (`KEN_A01` safehouse cleanup + keeping Mission 2's restaurant marker visible while driving) and added the Mission 2 dojo lesson (`KEN_A02`) with melee combos and special moves.
+- **Gameplay, world & minigame parity**: Added Ammu-Nation shops, drug dealers, safe cracking, drug-van slashing, bomb disposal, empty-the-boot, magnetic cranes, checkpoint races, gang hostility/turf behavior, flashbang whiteout/daze, underwater explosions, and script pickups.
+- **Faster loading, fullscreen & Porter auto-update**: Sped up startup loading with the original animated ring, fixed fullscreen scaling, and gave `CTW-Native-Porter.exe` a built-in self-updater (checks GitHub Releases, verifies SHA-256, updates in place, and restarts).
+
 ## 0.6.0
 
 - **Hotwiring minigames**: All three difficulty tiers — easy screwdriver ignition, medium unscrew-panel-and-wire-twist,

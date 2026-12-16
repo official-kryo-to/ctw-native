@@ -37,7 +37,9 @@ bool inCar(const Game& game) {
 }
 }
 
-bool Radio::init(const std::string& dir, const std::function<bool()>& loadingFrame) {
+bool Radio::init(const std::string& dir, const std::function<bool()>& loadingFrame,
+                 const SpriteSet* alwaysLoadedSet, unsigned alwaysLoadedTexture,
+                 int alwaysLoadedWidth, int alwaysLoadedHeight) {
     shutdown();
     GameFs fs;
     std::vector<uint8_t> data, png;
@@ -55,7 +57,19 @@ bool Radio::init(const std::string& dir, const std::function<bool()>& loadingFra
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, textureW_, textureH_, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     stbi_image_free(pixels);
     loadPdaSprite(fs, dir, "SS_PdaSprites.bin", "ss_pdasprites.png", 13, headingBar_);
-    loadPdaSprite(fs, dir, "SS_AlwaysLoaded.bin", "ss_alwaysloaded.png", 96, backButton_);
+    if (alwaysLoadedSet && alwaysLoadedTexture && alwaysLoadedWidth > 0 && alwaysLoadedHeight > 0 &&
+        alwaysLoadedSet->sprites().size() > 96) {
+        backButton_.def = alwaysLoadedSet->sprites()[96];
+        backButton_.texture = alwaysLoadedTexture;
+        backButton_.u0 = backButton_.def.x * 2.f / alwaysLoadedWidth;
+        backButton_.v0 = backButton_.def.y * 2.f / alwaysLoadedHeight;
+        backButton_.u1 = (backButton_.def.x + backButton_.def.w) * 2.f / alwaysLoadedWidth;
+        backButton_.v1 = (backButton_.def.y + backButton_.def.h) * 2.f / alwaysLoadedHeight;
+        ownsBackTexture_ = false;
+    } else {
+        loadPdaSprite(fs, dir, "SS_AlwaysLoaded.bin", "ss_alwaysloaded.png", 96, backButton_);
+        ownsBackTexture_ = true;
+    }
     GxtFile labels, names;
     labels.load(dir + "/e_pda.gxt"); names.load(dir + "/e_main.gxt");
     appHeading_ = text(names, 0x3F);   // cRadioApp::Init: AddHeading(GlobalText()->GetString(0x3F)), "Music Player"
@@ -175,7 +189,11 @@ void Radio::shutdown() {
     Audio_StopMusic();
     Audio_SetSfxPaused(false);
     if (texture_) glDeleteTextures(1, &texture_);
-    for (PdaSprite* s : {&headingBar_, &backButton_}) { if (s->texture) glDeleteTextures(1, &s->texture); *s = PdaSprite{}; }
+    if (headingBar_.texture) glDeleteTextures(1, &headingBar_.texture);
+    headingBar_ = PdaSprite{};
+    if (ownsBackTexture_ && backButton_.texture) glDeleteTextures(1, &backButton_.texture);
+    backButton_ = PdaSprite{};
+    ownsBackTexture_ = true;
     texture_ = 0; stations_.clear(); playing_ = -1;
     app_ = appTuning_ = false; pointerDown_ = pointerSwiped_ = false; listenClock_ = 0;
     ambience_ = -1; ambienceLevel_ = 0; fadeTo_ = 0; fadeSpeed_ = 10;

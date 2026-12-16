@@ -11,8 +11,9 @@ name: Release
 #   CTW-Native-Porter.exe   the Porter, with GTACTW.exe, the mod menu and the example mods inside
 #   CTW-Native-Linux-x86_64.tar.gz   the Linux game, the mod menu and the examples, and port-apk.sh, which makes
 #                           the data from the APK with the Python setup (built on Ubuntu 22.04 for older glibcs)
+#   SHA256SUMS.txt                 SHA-256 checksums used by the Porter's built-in updater
 # plus GitHub's source archives of the tagged commit, which are the corresponding source for the GPL.
-# There is no auto-update: the Porter shows its version, and people download a new one from Releases.
+# On Windows, the Porter checks GitHub Releases for newer versions and can download, verify, and restart itself.
 on:
   push:
     branches: [main]
@@ -163,5 +164,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "v$VERSION" CTW-Native-Porter.exe CTW-Native-Linux-x86_64.tar.gz \
+          sha256sum CTW-Native-Porter.exe CTW-Native-Linux-x86_64.tar.gz > SHA256SUMS.txt
+          gh release create "v$VERSION" CTW-Native-Porter.exe CTW-Native-Linux-x86_64.tar.gz SHA256SUMS.txt \
             --target "$GITHUB_SHA" --title "CTW-Native v$VERSION" --notes-file notes.md
