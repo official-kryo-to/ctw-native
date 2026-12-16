@@ -47,11 +47,17 @@ public:
     TakedownHud& takedownHud() { return takedown_; }
     const TakedownHud& takedownHud() const { return takedown_; }
     // SS_AlwaysLoaded (cTaskBar's always-loaded sheet): its definitions, texture and the PNG's size
+    const RadarMap& map() const { return map_; }
     const SpriteSet& alwaysLoaded() const { return sprites_; }
     unsigned alwaysLoadedTexture() const { return texture_; }
     int alwaysLoadedWidth() const { return textureWidth_; }
     int alwaysLoadedHeight() const { return textureHeight_; }
     const RadarMap& radarMap() const { return map_; }   // the radar overview tiles, reused by the full-screen map
+    // Draw one radar/HUD blip sprite by index (the SS_AlwaysLoaded blip icons, e.g. the safehouse house = 0x74) at a
+    // screen position, so the full-screen + PDA maps show the REAL blip icons instead of plain markers. tint 0xRRGGBBAA.
+    void drawBlipSprite(int index, float x, float y, float scale, uint32_t tint = 0xFFFFFFFFu) const {
+        sprite(index, x, y, scale, 0.f, 1.f, tint);
+    }
 private:
     // cRadar::Render's cAreaManager::RenderRadarBlips: iPosition::DrawBlip for each blip with a sprite
     void processBlips(Game& game);

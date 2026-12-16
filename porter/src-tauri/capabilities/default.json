@@ -16,6 +16,7 @@
       "allow": [
         { "url": "https://kryo.to" },
         { "url": "https://github.com/official-kryo-to/ctw-native" },
+        { "url": "https://github.com/official-kryo-to/ctw-native/*" },
         { "url": "https://discord.gg/*" }
       ]
     }

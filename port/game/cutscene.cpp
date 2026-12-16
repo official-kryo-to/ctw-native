@@ -243,6 +243,24 @@ std::u16string Game::mainText(int id) const {
     return s;
 }
 
+std::u16string Game::pdaCoText(uint16_t id) const {   // e_pda_co.gxt (AppText PDA_CO): contact address strings
+    if (id >= pdaCoText_.size()) return {};
+    std::u16string s = pdaCoText_[id];
+    while (!s.empty() && s.back() == 0) s.pop_back();
+    return s;
+}
+
+// e_pda.gxt (AppText "PDAText") by GLOBAL id: the table is keyed from 0x52f, so index = gid - 0x52f. Used for the
+// cPdaHelpManager contextual-help tips (e.g. home 0x618 -> index 0xe9). Returns empty if the id is out of range.
+std::u16string Game::pdaText(uint16_t gid) const {
+    if (gid < 0x52f) return {};
+    const size_t idx = (size_t)(gid - 0x52f);
+    if (idx >= pdaText_.size()) return {};
+    std::u16string s = pdaText_[idx];
+    while (!s.empty() && s.back() == 0) s.pop_back();
+    return s;
+}
+
 // cCamera::DrawWideScreenBars: two 1024 x 133 quads, at y 0 and 643, in OrthoCorrectionBeforeRender's mode 0x20 (the
 // 1024 x 768 space at the screen's width a unit, about the screen's middle; y up)
 void Game::renderWidescreenBars(int W, int H) const {

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "checkpoints.h"
+#include <cstddef>
 #include <cstdint>
 
 namespace checkpoints {
@@ -71,11 +72,11 @@ bool Checkpoint::collect() {
 
 void CheckpointRace::setup(const Vec3* centres, int count) {
     cps_.clear();
-    cps_.resize(count < 0 ? 0 : (size_t)count);
+    cps_.resize(count < 0 ? 0 : (std::size_t)count);
     total_ = (int)cps_.size();   // +0x118
     collectedCount_ = 0;
     lockout_ = false;
-    for (size_t i = 0; i < cps_.size(); ++i)
+    for (std::size_t i = 0; i < cps_.size(); ++i)
         cps_[i].init(centres[i], this);
 }
 

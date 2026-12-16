@@ -1365,6 +1365,24 @@ bool Pedestrians::setKill(Ped& p, uint32_t target, uint32_t flags) {
     return true;
 }
 
+// Ped::SetKill(cPlayer, flags): cKill(cTarget::Set(player), flags | 0x41B, false), the pending order, exactly as setKill
+// builds it for a ped target. The engine's Ped::SetKill takes any cEntity and does not special-case the player; the
+// player is a valid kill target (cKill asks cPlayer::IsArrestedOrDead of it, which killOver/killStep honour for
+// kPlayerTarget) and the task iterates with the same cKill::Process the port already runs. The port keeps the same
+// gate as setKill: only the ported cKill flavour (task flags 0x10000000 and 0x400000; without them cKill weighs cover
+// or reads cWeaponManager +3, neither ported), and a ped with its own weapon manager (cPed::GetWeaponManager). The
+// target is kPlayerTarget, so the ped-existence check setKill makes (find(target)) does not apply.
+// Not ported: nothing beyond what setKill leaves out; this is setKill with the player as the cTarget entity.
+bool Pedestrians::setKillPlayer(Ped& p, uint32_t flags) {
+    flags |= 0x41B;
+    if ((flags & 0x10400000u) != 0x10400000u || !p.script.weapons) return false;
+    Ped::Script::Order o;
+    o.kind = Ped::Script::Order::Kill;
+    o.target = kPlayerTarget;
+    o.flags = flags;
+    p.script.pending = o;
+    return true;
+
 void Pedestrians::setMale(Ped& p, bool male) {   // cPed::SetMale
     const Record* info = record(p.type, p.subtype);
     if (info && info->maleOnly && male) return;

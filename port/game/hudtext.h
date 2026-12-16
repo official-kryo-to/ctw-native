@@ -333,7 +333,10 @@ public:
     }
     void setTextBoxTouchedRequired(bool on) { touchRequired_ = on; }   // HUDText::SetTextBoxTouchedRequired
     bool isTextBoxBeingTouched() const { return beingTouched_; }       // HUDText::IsTextBoxBeingTouched
+    const std::vector<std::u16string>& briefHistory() const { return briefHistory_; }
 private:
+    void recordBrief(const std::u16string& text);
+    std::vector<std::u16string> briefHistory_;
     void addMiscText(std::unique_ptr<ScriptText> text, const std::u16string& value,
                      uint32_t screenWidth, uint32_t heightDivisor);
     void addInfoText(const std::u16string& text, int x, int y, int font, unsigned frames, int wrapWidth, unsigned ortho);

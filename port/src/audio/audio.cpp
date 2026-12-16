@@ -427,6 +427,71 @@ double Audio_MusicPosition() {
 }
 
 bool Audio_Probe(const std::string& path, AudioTrackInfo* out) {
+    if (!out) return false;
+    *out = AudioTrackInfo{};
+    DataFile file;
+    if (file.open(path) && file.size() >= 4) {
+        const uint64_t fileSize = file.size();
+        uint64_t audioStart = 0;
+        uint8_t id3[10]{};
+        if (file.read(id3, 10) == 10 && id3[0] == 'I' && id3[1] == 'D' && id3[2] == '3' &&
+            (id3[6] | id3[7] | id3[8] | id3[9]) < 0x80) {
+            const uint64_t tagSize = ((uint64_t)id3[6] << 21) | ((uint64_t)id3[7] << 14) |
+                                     ((uint64_t)id3[8] << 7) | (uint64_t)id3[9];
+            audioStart = 10 + tagSize + ((id3[5] & 0x10) ? 10 : 0);
+            if (audioStart >= fileSize) audioStart = 0;
+        }
+        if (file.seek(audioStart)) {
+            const size_t cap = (size_t)std::min<uint64_t>(65536, fileSize - audioStart);
+            std::vector<uint8_t> buf(cap);
+            const size_t got = file.read(buf.data(), cap);
+            int freeFormatBytes = 0, frameBytes = 0;
+            const int off = mp3d_find_frame(buf.data(), (int)got, &freeFormatBytes, &frameBytes);
+            if (off < (int)got && frameBytes >= 4 && off + frameBytes <= (int)got) {
+                mp3dec_t dec;
+                mp3dec_init(&dec);
+                mp3dec_frame_info_t info{};
+                mp3dec_decode_frame(&dec, buf.data() + off, (int)got - off, nullptr, &info);
+                if (info.hz > 0 && info.channels > 0) {
+                    out->sampleRate = info.hz;
+                    out->channels = info.channels;
+                    const uint8_t* hdr = buf.data() + off;
+                    const bool mpeg1 = HDR_TEST_MPEG1(hdr) != 0;
+                    const int samplesPerFrame = HDR_IS_LAYER_1(hdr) ? 384 : (HDR_IS_FRAME_576(hdr) ? 576 : 1152);
+                    const auto be32 = [](const uint8_t* p) -> uint32_t {
+                        return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+                    };
+                    uint64_t totalSamples = 0;
+                    const size_t xingOff = (size_t)off + 4 + (size_t)(mpeg1 ? (info.channels == 1 ? 17 : 32)
+                                                                            : (info.channels == 1 ? 9 : 17));
+                    if (xingOff + 12 <= got &&
+                        (!std::memcmp(buf.data() + xingOff, "Xing", 4) || !std::memcmp(buf.data() + xingOff, "Info", 4))) {
+                        const uint32_t flags = be32(buf.data() + xingOff + 4);
+                        if (flags & 1u) totalSamples = (uint64_t)be32(buf.data() + xingOff + 8) * (uint64_t)samplesPerFrame;
+                    } else {
+                        const size_t vbriOff = (size_t)off + 4 + 32;
+                        if (vbriOff + 18 <= got && !std::memcmp(buf.data() + vbriOff, "VBRI", 4))
+                            totalSamples = (uint64_t)be32(buf.data() + vbriOff + 14) * (uint64_t)samplesPerFrame;
+                    }
+                    if (totalSamples > 0) {
+                        out->seconds = (double)totalSamples / out->sampleRate;
+                        return true;
+                    }
+                    uint64_t id3v1 = 0;
+                    if (fileSize >= 128 && file.seek(fileSize - 128)) {
+                        uint8_t tag[3]{};
+                        if (file.read(tag, 3) == 3 && tag[0] == 'T' && tag[1] == 'A' && tag[2] == 'G') id3v1 = 128;
+                    }
+                    if (info.bitrate_kbps > 0 && fileSize > audioStart + (uint64_t)off + id3v1) {
+                        const uint64_t audioBytes = fileSize - (audioStart + (uint64_t)off) - id3v1;
+                        out->seconds = (double)audioBytes * 8.0 / (info.bitrate_kbps * 1000.0);
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    file.close();
     Mp3Source source;
     mp3dec_ex_t d;
     if (!source.open(path) || mp3dec_ex_open_cb(&d, &source.io, MP3D_SEEK_TO_SAMPLE) != 0) return false;

@@ -7,10 +7,23 @@
 // drag-to-pan + fling touch behaviour on top of it.
 #include "pdamap.h"
 #include "game.h"
+#include "hud.h"
+#include "sound.h"
+#include "os/os.h"   // OS_ScreenGetWidth/Height: render the PDA map stretched over the real window (full screen)
 #include <cmath>
 
 MapPdaApp::MapPdaApp(const RadarMap& map, const Game& game, int appId)
     : pda::PdaApp(appId), map_(map), game_(&game) {}
+
+MapPdaApp::MapPdaApp(const RadarMap& map, Game& game, int appId)
+    : pda::PdaApp(appId), map_(map), game_(&game), mutableGame_(&game) {}
+
+void MapPdaApp::clearWaypoint() {
+    if (mutableGame_) {
+        mutableGame_->gps.clearPlayerDestination();
+        TheSound().playHud(0x19d, 0x7F);
+    }
+}
 
 // cMapApp::Init (0x78f014) + InitMap (0x78f2c4): the real routine hooks the map into cRadar
 // (StartupFromPDA, full-screen mode 1, Rotate(0) -> north-up, fixed scale) once its resources are ready. The port's
@@ -62,12 +75,14 @@ void MapPdaApp::onInput(const pda::Touch& t) {
     if (press) {
         momentum_.stop();                         // DragStarted stops any running fling
         dragging_ = true;
-        prevX_ = t.x;
-        prevY_ = t.y;
+        dragMoved_ = false;
+        pressX_ = prevX_ = t.x;
+        pressY_ = prevY_ = t.y;
         lastDxQ12_ = lastDyQ12_ = 0;
     } else if (down && dragging_) {               // cTouchScreen::IsBeingDragged
         const float dx = t.x - prevX_;
         const float dy = t.y - prevY_;
+        if (std::hypot(t.x - pressX_, t.y - pressY_) > 8.f) dragMoved_ = true;
         screen_.pan(dx, dy);
         lastDxQ12_ = (int32_t)std::lround(dx) << 12;   // stored at +0x1ac/+0x1b0 (Q12) for ApplyForce
         lastDyQ12_ = (int32_t)std::lround(dy) << 12;
@@ -75,7 +90,15 @@ void MapPdaApp::onInput(const pda::Touch& t) {
         prevY_ = t.y;
     } else if (!down && dragging_) {              // cTouchScreen::DragEnded
         dragging_ = false;
-        momentum_.applyForce(lastDxQ12_, lastDyQ12_);
+        if (!dragMoved_ && mutableGame_ && screen_.built() && pressY_ > 64.f && pressY_ < 732.f) {
+            int32_t wp[3]{};
+            if (screen_.screenToWorld(pressX_, pressY_, wp)) {
+                mutableGame_->gps.setPlayerDestination(*mutableGame_, wp);
+                TheSound().playHud(0x145, 0x7F);
+            }
+        } else {
+            momentum_.applyForce(lastDxQ12_, lastDyQ12_);
+        }
     }
 
     prevDown_ = down;
@@ -90,5 +113,8 @@ bool MapPdaApp::onLeave() {
 // Draw the map into the PDA content area. cMapApp::Render draws the radar/blips through cRadar; the port reuses
 // MapScreen::render, which sets up its own full-screen ortho and runs Lane B's blip/legend hooks.
 void MapPdaApp::onRender(int w, int h) const {
-    if (game_ && screen_.built()) screen_.render(*game_, w, h);
+    // Render the map's w x h ortho STRETCHED over the full window (vpW/vpH), so it fills the PDA screen like the other
+    // apps (the shell set Hud_BeginOrtho for them; MapScreen sets its own ortho, so it needs the real window size too).
+    if (game_ && screen_.built())
+        screen_.render(*game_, w, h, (int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight());
 }

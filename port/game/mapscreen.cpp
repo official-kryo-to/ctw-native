@@ -131,7 +131,15 @@ bool MapScreen::worldToScreen(const int32_t pos[3], float& sx, float& sy) const 
     return true;
 }
 
-void MapScreen::render(const Game& game, int width, int height) const {
+bool MapScreen::screenToWorld(float sx, float sy, int32_t outWorld[3]) const {
+    if (viewW_ <= 0 || viewH_ <= 0 || zoom_ <= 0.f) return false;
+    const double mx = centreMapX_ + (sx - viewW_ * 0.5f) / zoom_;
+    const double my = centreMapY_ + (sy - viewH_ * 0.5f) / zoom_;
+    mapToWorld(mx, my, outWorld);
+    return true;
+}
+
+void MapScreen::render(const Game& game, int width, int height, int vpW, int vpH) const {
     if (!built() || width <= 0 || height <= 0) return;
     viewW_ = width;
     viewH_ = height;
@@ -139,7 +147,8 @@ void MapScreen::render(const Game& game, int width, int height) const {
     const float cmx = centreMapX_, cmy = centreMapY_;
     const float halfW = width * 0.5f, halfH = height * 0.5f;
 
-    Hud_Begin(width, height);
+    if (vpW > 0 && vpH > 0) Hud_BeginOrtho(width, height, vpW, vpH);   // stretch the map ortho over the full window
+    else Hud_Begin(width, height);
     glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_CURRENT_BIT | GL_TEXTURE_BIT);
     glDisable(GL_ALPHA_TEST);
 
@@ -178,6 +187,29 @@ void MapScreen::render(const Game& game, int width, int height) const {
     }
     glDisable(GL_TEXTURE_2D);
 
+    // Active GPS route polyline + destination target
+    if (game.gps.active()) {
+        std::vector<std::array<int32_t, 3>> pts;
+        game.gps.routePoints(game, pts);
+        if (pts.size() >= 2) {
+            glColor4ub(0xF2, 0xD4, 0x30, 0xFF);
+            glLineWidth(4.f);
+            glBegin(GL_LINE_STRIP);
+            for (const auto& pt : pts) {
+                float sx, sy;
+                if (worldToScreen(pt.data(), sx, sy)) glVertex2f(sx, sy);
+            }
+            glEnd();
+            glLineWidth(1.f);
+            glColor4f(1.f, 1.f, 1.f, 1.f);
+        }
+        float dx, dy;
+        if (worldToScreen(game.gps.destination(), dx, dy)) {
+            fillDisc(dx, dy, 8.f, 0.95f, 0.2f, 0.2f, 1.f);
+            fillDisc(dx, dy, 3.5f, 1.f, 1.f, 1.f, 1.f);
+        }
+    }
+
     // Lane B draws the mission/dealer blips over the tiles.
     drawBlips(game, width, height);
 
@@ -192,6 +224,18 @@ void MapScreen::render(const Game& game, int width, int height) const {
 
     // Lane B draws the legend last, on top of everything.
     drawLegend(game, width, height);
+
+    if (vpW > 0 && vpH > 0) {
+        const float barW = (width > 1024) ? 936.f : ((width > 120) ? (float)(width - 88) : (float)width);
+        const float barX = ((float)width - barW) * 0.5f;
+        const float barH = 38.f;
+        const float barY = (float)height - 64.f;
+        Hud_Rect(barX, barY, barW, barH, 0x0A0E14D8u);
+        Hud_Rect(barX, barY, barW, 2.f, 0xC01820D0u);
+        const char* mapTip = "Click: Set GPS  -  Right-Click / C: Clear  -  Drag / Wheel: Pan & Zoom  -  Esc: Back";
+        const float scale = (width >= 900) ? 0.90f : 0.78f;
+        Hud_Text((float)width * 0.5f - Hud_TextWidth(mapTip, scale) * 0.5f, barY + 9.f, scale, 0xDCE2E8FFu, mapTip);
+    }
 
     glPopAttrib();
     Hud_End();

@@ -163,12 +163,12 @@ std::u16string ContactsPdaApp::addressLine(const ContactRow& r) const {
     // wraps it. The port resolves the underlying AppText id through the text provider; the format wrapping (0x2c)
     // is left to the provider, which owns the GXT substitution. No text is baked here.
     // key - 0x52f is the AppText id of the raw address string (AddContact 0x759278).
-    uint16_t appTextId = (uint16_t)(r.addressKey - 0x52f);
-    if (!text_) {
-        std::string k = "#" + std::to_string(appTextId);   // neutral key, like PdaStats_FormatValue
-        return std::u16string(k.begin(), k.end());
-    }
-    return text_(appTextId);
+    // The address/phone line is AppText("PDA_CO")[addressKey - 0x52f] (e_pda_co.gxt), resolved by addrText_. The
+    // addressKey is Gui::GetContactAddressKey(contactId) = B[contactId-1] (+ a runtime position offset the port does
+    // not track, so the contact's default-location address). When no provider is bound the line is omitted.
+    if (addrText_ && r.addressKey >= 0x52f)
+        return addrText_((uint16_t)(r.addressKey - 0x52f));
+    return std::u16string();
 }
 
 ContactsPdaApp::~ContactsPdaApp() {

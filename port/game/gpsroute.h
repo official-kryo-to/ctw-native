@@ -129,6 +129,10 @@ public:
     // the world markers the last Process drew, each the five strips of Gps::WorldPolyVerts
     const std::vector<WorldMarker>& worldMarkers() const { return markers_; }
     bool active() const { return active_; }
+    bool setPlayerDestination(Game& g, const int32_t dest[3]);
+    void clearPlayerDestination();
+    const int32_t* destination() const { return finalDest_; }
+    void routePoints(const Game& g, std::vector<std::array<int32_t, 3>>& out) const;
     int nodeCount() const { return count_; }
     bool direct() const { return direct_; }
     int currentSegment() const { return current_; }

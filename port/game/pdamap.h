@@ -87,12 +87,15 @@ public:
     // The orchestrator supplies the radar overview tiles (RadarMap) and the Game. The RadarMap is copied into the
     // owned MapScreen in onLoad (MapScreen::build). appId defaults to kAppMap (0x4a).
     MapPdaApp(const RadarMap& map, const Game& game, int appId = pda::kAppMap);
+    MapPdaApp(const RadarMap& map, Game& game, int appId = pda::kAppMap);
     // Or default-construct and wire with setMap/setGame before the app loads.
     explicit MapPdaApp(int appId = pda::kAppMap) : pda::PdaApp(appId) {}
 
     // Optional setters if the factory would rather default-construct and wire afterwards.
     void setMap(const RadarMap& map) { map_ = map; }
-    void setGame(const Game& game) { game_ = &game; }
+    void setGame(const Game& game) { game_ = &game; mutableGame_ = nullptr; }
+    void setGame(Game& game) { game_ = &game; mutableGame_ = &game; }
+    void clearWaypoint();
 
     // Access to the adapted MapScreen (for Lane B's blip/legend hooks, or a port-only zoom binding).
     MapScreen& screen() { return screen_; }
@@ -114,6 +117,7 @@ private:
     RadarMap map_;
     MapScreen screen_;
     const Game* game_ = nullptr;
+    Game* mutableGame_ = nullptr;
 
     // ProcessIntro alpha fade (+0x874 in the binary): 0 -> 1 at 0.1/frame. Behaviourally it delays "Running" ~10
     // frames, as the real app does while the radar fades in.
@@ -123,7 +127,8 @@ private:
     MapPanMomentum momentum_;    // cMapApp +0x190 (cScrollMomentum)
     bool dragging_ = false;      // cMapApp +0x1b4
     bool prevDown_ = false;
-    float prevX_ = 0.f, prevY_ = 0.f;
+    bool dragMoved_ = false;
+    float prevX_ = 0.f, prevY_ = 0.f, pressX_ = 0.f, pressY_ = 0.f;
     int32_t lastDxQ12_ = 0, lastDyQ12_ = 0;   // cMapApp +0x1ac/+0x1b0: last frame's drag delta, Q12
 
     friend struct MapPdaTestAccess;
