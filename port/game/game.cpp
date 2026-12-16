@@ -1182,8 +1182,9 @@ static int boatExitOffset(const Boat& b, int op, int32_t o[3]) {
 
 bool Game::boatExitClear(const Boat& b, int op, const int32_t seat[3], const int32_t exit[3], bool boatRule) {
     // cExitCar::CanGetOutOfCarInThisPosition: nothing at the exit point (GetSphereCollision 0x8000000C, not the boat),
-    // nothing on the way from the seat (0x80000F08). Not ported: the 0x8000000C query's flag 4 entities and the
-    // sweep's cylinders, meshes and ground - the port's sphere queries take boxes and the vehicles.
+    // nothing on the way from the seat (0x80000F08: its boxes include CCollision::mBox, the slab on the ground or
+    // water under the seat, as GenerateBoxCandidateList adds it). Not ported: the 0x8000000C query's flag 4 entities
+    // and the sweep's cylinders and meshes - the port's sphere queries take boxes and the vehicles.
     if (sphereHitsVehicle(*this, nullptr, exit, kEnterExitRadius, &b)) return false;
     int32_t contact[3], n[3];
     if (collision.ok() && collision.sweptSphereHitsBoxes(seat, exit, kEnterExitRadius, contact, n)) return false;
