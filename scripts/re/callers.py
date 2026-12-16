@@ -27,7 +27,7 @@ if __name__ == '__main__':
     sym = sys.argv[1]
     flt = sys.argv[2].lower() if len(sys.argv) > 2 else ''
     label = re.compile(r'^([A-Za-z_.$][\w.$]*)\s*(;.*)?$')
-    branch = re.compile(r'^\s+(BL|B)\s+\.' + re.escape(sym) + r'(\s|$)')
+    branch = re.compile(r'^\s+(BL|B)\s+\.?' + re.escape(sym) + r'(\s|$)')
     current = None
     counts = {}
     with ASM.open(errors='ignore') as f:

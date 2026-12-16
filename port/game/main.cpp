@@ -117,7 +117,7 @@ int main(int argc, char** argv) {
                  strcmp(option, "--frames") && strcmp(option, "--keys") && strcmp(option, "--export-textures") && strcmp(option, "--loading-shot") && strcmp(option, "--movie-shot") && strcmp(option, "--ui") && strcmp(option, "--state") &&
                  strcmp(option, "--enter") && strcmp(option, "--handbrake") && strcmp(option, "--burnout") && strcmp(option, "--hour") &&
                  strcmp(option, "--weather") && strcmp(option, "--weapon") && strcmp(option, "--fire") && strcmp(option, "--throw") && strcmp(option, "--wanted") && strcmp(option, "--die") && strcmp(option, "--money") && strcmp(option, "--seq") && strcmp(option, "--mission") && strcmp(option, "--teleport") && strcmp(option, "--swap") &&
-                 strcmp(option, "--shot-every") && strcmp(option, "--capture") && strcmp(option, "--capture-from") &&
+                 strcmp(option, "--shot-every") && strcmp(option, "--capture") && strcmp(option, "--capture-from") && strcmp(option, "--boat-yoke") &&
                  strcmp(option, "--render-distance")) {
             fprintf(stderr, "Unknown option: %s\n", option);
             return 4;
@@ -163,6 +163,11 @@ int main(int argc, char** argv) {
             extraCars.push_back({(float)atof(argv[i + 1]), (float)atof(argv[i + 2]), (float)atof(argv[i + 3])});
         if (!strcmp(argv[i], "--veh") && i + 4 < argc)   // testing: an extra vehicle of this info id (id x y heading-degrees)
             extraCars.push_back({(float)atof(argv[i + 2]), (float)atof(argv[i + 3]), (float)atof(argv[i + 4]), atoi(argv[i + 1])});
+        if (!strcmp(argv[i], "--boat-yoke")) {   // testing: every boat's throttle and steer over frames A:B (A:B:T:S)
+            Game::BoatYokeSpan s;
+            if (sscanf(argv[i + 1], "%d:%d:%d:%d", &s.from, &s.to, &s.throttle, &s.steer) == 4)
+                TheGame().scriptedBoatYoke.push_back(s);
+        }
         if (!strcmp(argv[i], "--hour")) hour = (float)atof(argv[i + 1]);   // testing: start at this time of day
         if (!strcmp(argv[i], "--weather")) forceWeather = atoi(argv[i + 1]);   // testing: ForceWeather(0..7)
         if (!strcmp(argv[i], "--wanted")) forceWanted = atoi(argv[i + 1]);     // testing: SetLevel(0..6)
@@ -287,7 +292,11 @@ int main(int argc, char** argv) {
     }
     for (const XC& c : extraCars) {
         int32_t at[3] = {(int32_t)(c.x * 4096), (int32_t)(c.y * 4096), 0};
-        game.spawnCar(c.id, at, (int16_t)(c.h * 65536 / 360));
+        if (c.id >= 0 && c.id < (int)game.vehicleInfos.size() &&
+            (game.vehicleInfos[c.id].type() & 0xFFFE) == 2)   // a boat info: float it on the water
+            game.spawnBoat(c.id, at, (int16_t)(c.h * 65536 / 360));
+        else
+            game.spawnCar(c.id, at, (int16_t)(c.h * 65536 / 360));
     }
     if (shot && playMovie) {
         if (missionName) game.startupScreens = true;   // (Game::startupScreens: missions play their movies)
@@ -378,6 +387,10 @@ int main(int argc, char** argv) {
                     if ((int)k != game.playerCar && game.cars[k].physicsActive())
                         printf("      car%zu %.2f %.2f %.2f speed %.2f head %d\n", k, game.cars[k].pos[0] / 4096.f, game.cars[k].pos[1] / 4096.f,
                                game.cars[k].pos[2] / 4096.f, game.cars[k].speed() / 4096.f, game.cars[k].heading());
+            } else if (trace && game.playerBoat >= 0) {
+                const Boat& b = game.boats[game.playerBoat];
+                printf("f%3d boat %.2f %.2f %.2f speed %.2f head %d water %d exit %d\n", f, b.pos[0] / 4096.f, b.pos[1] / 4096.f,
+                       b.pos[2] / 4096.f, b.speed() / 4096.f, b.heading(), b.inWater, game.task.exitState);
             } else if (trace) {
                 float p[3];
                 game.player.posf(p);

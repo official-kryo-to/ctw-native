@@ -5,7 +5,9 @@
 #include "audio/audio.h"
 #include "os/datafile.h"
 #include <cstddef>
+#include <cstdlib>
 #include <algorithm>
+#include <cmath>
 
 #ifdef _WIN32
 #if !defined(_WIN32_WINNT) || _WIN32_WINNT < 0x0601   // MFCreateMFByteStreamOnStream: Windows 7

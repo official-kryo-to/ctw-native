@@ -5,6 +5,7 @@
 #include "random.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace {
 int64_t distanceSquared(const int32_t a[3],const int32_t b[3]) {

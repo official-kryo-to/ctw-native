@@ -291,6 +291,9 @@ public:
     // Ped::SetKill(target, flags): a cKill order. False when the order is not taken.
     static constexpr uint32_t kPlayerTarget = 0xFFFFFFFFu;   // cKill targeting the local cPlayer
     bool setKill(Ped& p, uint32_t target, uint32_t flags);
+    // Ped::SetKill(cPlayer, flags): the same scripted cKill order on the local player. The unprovoked order the gang
+    // family and scripted enemies give; the provoked reactive attack (react) keeps its own path and guards.
+    bool setKillPlayer(Ped& p, uint32_t flags);
     // cPed::HandleReaction's Attack path, forced: a cKill order on the local player. setKill cannot target the
     // player (find() has no player ped), so a mission can call this to make a ranged-armed ped engage the player.
     void attackPlayer(Ped& p);

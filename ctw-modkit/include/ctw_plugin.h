@@ -83,8 +83,8 @@ typedef struct CtwHostApi {
     /* --- version 2 (check `size` before using) --- */
     int (*vehicle_count)(void);                           /* vehicle ids are 0 .. count-1 */
     const char* (*vehicle_name)(int id);                  /* the game's internal name, NULL for a bad id */
-    int (*vehicle_spawnable)(int id);                     /* 1 = a car or bike the player can drive */
-    int (*spawn_vehicle)(int id);                         /* in front of the player; 1 = ok */
+    int (*vehicle_spawnable)(int id);                     /* 1 = a car, bike or boat the player can drive */
+    int (*spawn_vehicle)(int id);                         /* in front of the player (a boat: open water nearby); 1 = ok */
     void (*set_speed_scale)(float scale);                 /* player speed on foot and in a vehicle, 1 = normal */
     float (*get_speed_scale)(void);
     void (*set_game_speed)(float scale);                  /* simulation speed including the clock, 1 = normal */
