@@ -107,6 +107,7 @@ target_sources(ctw_gameplay PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated/uifont
 target_sources(ctw_gameplay PRIVATE game/vehicledebris.cpp game/vehicleskids.cpp game/trails.cpp game/vehiclereactions.cpp
     game/wanted.cpp game/crimes.cpp game/deathscreen.cpp game/actstructure.cpp)
 target_sources(ctw_gameplay PRIVATE game/explosions.cpp)
+target_sources(ctw_gameplay PRIVATE game/boat.cpp)   # cBoat (Bateaux B): boats appear on the water and float
 target_sources(ctw_gameplay PRIVATE game/mapscreen.cpp game/maplegend.cpp)
 target_sources(ctw_gameplay PRIVATE game/pda.cpp game/pdastats.cpp)
 target_sources(ctw_gameplay PRIVATE game/pdamap.cpp game/pdacontacts.cpp)
@@ -301,6 +302,9 @@ if(BUILD_TESTING)
     add_executable(firewatertest ../tests/fire_water_test.cpp)
     target_link_libraries(firewatertest PRIVATE ctw_gameplay)
     add_test(NAME fire_water COMMAND firewatertest)
+    add_executable(boattest ../tests/boat_test.cpp)
+    target_link_libraries(boattest PRIVATE ctw_gameplay)
+    add_test(NAME boat_flotation COMMAND boattest)
     add_executable(soundmathtest ../tests/sound_math_test.cpp)
     target_link_libraries(soundmathtest PRIVATE ctw_gameplay)
     add_test(NAME sound_math COMMAND soundmathtest)
