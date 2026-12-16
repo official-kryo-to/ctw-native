@@ -3,6 +3,7 @@
 // See LICENSE in the repository root.
 #include "boat.h"
 #include "vehicle.h"
+#include "lookups.h"
 #include "gfx/assets.h"
 #include "gfx/model.h"
 #include "world/collision.h"
@@ -106,6 +107,25 @@ void Boat::init(const VehicleInfo& info, int id, const int32_t p[3], int16_t h) 
     // places through placeUpright, not cBoat::SetPos/SetHeading, which clear and set it)
     inWater = true;
     justPlaced_ = true;
+    // cVehicle::SetPropertiesFromVehicleInfo's seats and doors (the same record fields Vehicle::init reads)
+    type_ = info.type();
+    numSeats_ = info.s32(0x10C);
+    infoFlags8e_ = (uint16_t)info.s16(0x8E);
+    for (int i = 0; i < 4; ++i) {
+        doorOff_[i][0] = info.s32(0x98 + i * 8); doorOff_[i][1] = info.s32(0x9C + i * 8);
+        for (int k = 0; k < 3; ++k) seatOff_[i][k] = info.s32(0xDC + i * 12 + k * 4);
+    }
+}
+
+// cVehicle::GetDoorSpawnPointLocalPosition: the door's offset plus the spawn offset by side (forward of it too unless
+// the vehicle is open-topped). A boat's door inside 1.5 of its hull side moves out to 1.5 beyond the side.
+void Boat::doorSpawnPoint(int seat, int32_t o[3]) const {
+    seat &= 3;
+    o[0] = doorOff_[seat][0] + TheGameplayTables().spawnOffset[seat & 1][0];
+    o[1] = doorOff_[seat][1] + (!openTop() ? TheGameplayTables().spawnOffset[seat & 1][1] : 0);
+    const int32_t side = hx + 0x1800;
+    if ((o[0] < 0 ? -o[0] : o[0]) < side) o[0] = o[0] < 0 ? -0x1800 - hx : side;
+    o[2] = 0;
 }
 
 int16_t Boat::heading() const { return (int16_t)-atan2q(-fwd[0], fwd[1]); }
