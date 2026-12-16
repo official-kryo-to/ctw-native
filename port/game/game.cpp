@@ -212,6 +212,45 @@ int Game::spawnCar(int infoId, const int32_t at[3], int16_t heading, int palette
     return (int)cars.size() - 1;
 }
 
+int Game::spawnBoat(int infoId, const int32_t at[3], int16_t heading, int palette) {
+    if (!nextUid) return -1;
+    if (infoId < 0 || infoId >= (int)vehicleInfos.size()) return -1;
+    if (palette < -1 || palette > 26) return -1;
+    const VehicleInfo& vi = vehicleInfos[infoId];
+    if ((vi.type() & 0xFFFE) != 2) return -1;   // boats are vehicle types 2 and 3 (cVehicleInfoManager: "sea wants boats")
+    if (palette < 0) {               // cVehicleInfo::RandomPalette: bits 0..24 of the allowed mask, else 26
+        std::vector<int> allowed;
+        for (int b = 0; b < 25; ++b)
+            if (vi.paletteMask() >> b & 1) allowed.push_back(b);
+        palette = allowed.empty() ? 26 : allowed[Rand32Critical((uint32_t)allowed.size())];
+    }
+    // Rest the hull on the water surface (Collision::ground reports surface 2 over water, g.z the water height).
+    Collision::Ground g = collision.ground(at[0] / 4096.f, at[1] / 4096.f, at[2] / 4096.f + 3.f);
+    int32_t surfaceZ = (int32_t)lroundf(g.z * 4096.f);
+    int32_t p[3] = {at[0], at[1], surfaceZ};   // it settles to its waterline by buoyancy
+    boats.emplace_back();
+    boats.back().init(vi, infoId, p, heading);
+    boats.back().palette = palette;
+    boats.back().uid = nextUid++;
+    Plugins_EmitEvent(CTW_EVENT_VEHICLE_SPAWNED, boats.back().uid, infoId);
+    return (int)boats.size() - 1;
+}
+
+void Game::stepBoat(Boat& b) {
+    if (!scriptedBoatYoke.empty()) {   // testing: a scripted yoke (nobody drives a boat yet - the player is Bateaux D)
+        b.yoke = Boat::Controls{};
+        for (const BoatYokeSpan& s : scriptedBoatYoke)
+            if (boatFrame >= s.from && boatFrame < s.to) { b.yoke.throttle = s.throttle; b.yoke.steer = s.steer; }
+    }
+    b.act(&collision);
+    if (b.waterSplashed) {   // Explosion::AddExplosion(boat, pos, 8, 1.0, vel) from cBoat::CalcForces
+        b.waterSplashed = false;
+        addWaterSplash(b.pos, 8, b.vel, b.mass());
+    }
+    b.process(&collision);
+    if (&b == &boats.back()) ++boatFrame;
+}
+
 bool Game::removeCar(int index) {
     if (index < 0 || index >= (int)cars.size() || index == playerCar ||
         (task.op != CarTask::None && index == task.car)) return false;
@@ -1881,6 +1920,7 @@ void Game::tick() {
                 c.processDamage(frame, !multiplayerWorld.client());
                 if (!multiplayerWorld.client()) c.checkForDriverFallingOut();
             }
+            for (Boat& b : boats) stepBoat(b);
         }
         if (!multiplayerWorld.client()) traffic.afterPhysics(*this);
         projectiles.process(*this);
@@ -2061,6 +2101,7 @@ void Game::tick() {
             c.processDamage(frame, !multiplayerWorld.client());
             if (!multiplayerWorld.client()) c.checkForDriverFallingOut();
         }
+        for (Boat& b : boats) stepBoat(b);
     }
     if (!multiplayerWorld.client()) traffic.afterPhysics(*this);
     projectiles.process(*this);
@@ -2133,6 +2174,7 @@ void Game::render(int W, int H) {
     }
     TheSkidmarks().render();
     for (const Vehicle& c : cars) c.render(carModel(c.infoId));   // (lit by the world renderer's lights)
+    for (const Boat& b : boats) b.render(carModel(b.infoId));     // Bateaux B: boats share the vehicle model cache
     renderScriptProps();
     projectiles.render(*this);
     {   // the head lights as UpdateHeadLights and the alarm left them (Vehicle::headLights)
