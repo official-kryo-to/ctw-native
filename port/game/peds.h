@@ -291,6 +291,9 @@ public:
     // Ped::SetKill(target, flags): a cKill order. False when the order is not taken.
     static constexpr uint32_t kPlayerTarget = 0xFFFFFFFFu;   // cKill targeting the local cPlayer
     bool setKill(Ped& p, uint32_t target, uint32_t flags);
+    // Ped::SetKill(cPlayer, flags): the same scripted cKill order on the local player. The unprovoked order the gang
+    // family and scripted enemies give; the provoked reactive attack (react) keeps its own path and guards.
+    bool setKillPlayer(Ped& p, uint32_t flags);
     // Ped::SetDive(direction, flags, no entity) for a ped in a vehicle: it jumps out and rolls. False when not taken.
     bool setDive(Ped& p, uint32_t flags);
     enum ReactionKind { None = 0, Flee = 1, Attack = 2, VehicleReaction = 3, FleeOrGetIn = 4, Roll = 5, Idle = 6 };
