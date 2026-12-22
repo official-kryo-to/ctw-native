@@ -102,6 +102,9 @@ void DevMenu::build(Game& g) {
             g.blips.erase(std::remove_if(g.blips.begin(), g.blips.end(), [](const RadarBlip& b) { return b.id < Game::kPluginBlips; }),
                           g.blips.end());
             g.hudText.deleteQueue();
+            g.actStructure.setStory(false);          // KEN_A01 is not started again
+            g.actStructure.setOnMission(g, true);    // (the halos off, to be placed again)
+            g.actStructure.setOnMission(g, false);
             status_ = "Mission stopped.";
         });
         break;
