@@ -770,7 +770,7 @@ void Pickups::lionFrame(Game& g) {
 // Not ported: then the water beam, CWaterCannons::UpdateOne(the lion, its position, 1 unit a frame up, +0x72, false),
 // Not ported: with the cannon's +0x1A4 = 0 and CWaterCannon::GetCurrentPoint: the port's cannons belong to the
 // fountains and the fire truck (no CWaterCannons pool).
-// Not ported: after the second lion cScriptEmailManager::SendMissionEmails(0): the port has no emails.
+// Not ported: after the second lion cScriptEmailManager::SendMissionEmails(0): the missions' list of emails (its Init) is not extracted.
 void Pickups::collectingFrame(Game& g, Pickup& p) {
     if (!lionCollecting_) return;
     if (lionCollectDelay_ >= 0x10)

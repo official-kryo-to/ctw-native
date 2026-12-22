@@ -191,6 +191,10 @@ void SaveGame::restore(Game& game) {
     }
     std::memcpy(game.hotwireLearnt, data_ + 0x154, 16);   // cHotWire::Load
     std::memcpy(game.hotwireAttempts, data_ + 0x101, 4);
+    game.trade.reset();   // (cGame::Shutdown has emptied it by the time another save is loaded)
+    game.trade.loadInventory();
+    if (!data_[kCode + 0xC3]) game.emails.newGame();   // (a new game, or a save from before the port had emails)
+    game.emails.setAlert(0);
     TimeCycle& tc = game.world.timeCycle();
     tc.setTime((uint32_t)get<int32_t>(data_, 0x44));   // cTimeCycle::SetTime(t, false)
     tc.day = get<int32_t>(data_, 0x48);                // SetDay

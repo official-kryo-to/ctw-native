@@ -5,6 +5,8 @@
 #include "pdamap.h"
 #include "pdacontacts.h"
 #include "pdasettings.h"
+#include "script/tradeapp.h"
+#include "script/emailapp.h"
 #include "damage.h"
 #include "loadingscreen.h"
 #include "intro.h"
@@ -75,6 +77,9 @@ bool Game::init(const std::string& data, const std::string& mods) {
     Hud_Init(dataDir);
     if (!GameText::Fonts().load(dataDir)) fprintf(stderr, "game fonts or font_tables.bin missing: no HUD text\n");
     if (!saveGame.init(dataDir)) fprintf(stderr, "save_tables.bin missing or invalid: run scripts/setup_game.py\n");
+    // The player carries 50 (PDAImpl::SetPlayerCommodityCapacity as the stock market starts).
+    // Not ported: cActStructure::CheckOJRewards' bag for 100 (the odd jobs that earn it are not in the port)
+    trade.setPlayerCapacity(50);
     if (!scriptSwaps.tables.load(dataDir)) fprintf(stderr, "interior_tables.bin missing or invalid: run scripts/setup_game.py\n");
     scriptSwaps.init(*this);   // CScriptMain::Setup: cScriptSwapManager::Init
     if (!safehouses.load(dataDir)) fprintf(stderr, "safehouse_tables.bin missing or invalid: other safehouses unavailable\n");
@@ -1515,7 +1520,7 @@ void Game::shakeNearExplosion(const int32_t at[3]) {
 }
 
 void Game::processTimeCycle() {   // cTimeCycle::Process: the clock, the weather each hour, rain and lightning
-    // Not ported: Process RenderLightShadows toggles and email/PDA clock notifications (native shadow chains and phone/email systems are absent).
+    // Not ported: Process RenderLightShadows toggles and PDA clock notifications (native shadow chains are absent).
     TimeCycle& tc = world.timeCycle();
     if (clockRunning && !script.timeFrozen) {
         const uint32_t before = tc.time();
@@ -1524,6 +1529,7 @@ void Game::processTimeCycle() {   // cTimeCycle::Process: the clock, the weather
         if (now >> 12 != before >> 12) {   // the end of an hour
             weather.hourChanged(*this);
             stats.processEndOfHour(wanted.level());   // cStatsManager::ProcessEndOfHour
+            emails.processEndOfHour();
             if (now < before) {   // past midnight: cTimeCycle::ProcessEndOfDay
                 tc.day = tc.day + 1 == 7 ? 0 : tc.day + 1;
                 stats.incDaysPassedInGame();
@@ -1595,6 +1601,7 @@ void Game::updateDeath() {
         deathTimer_ = 0;
         deathState_ = 0;
         bustedDisplay_ = arrested_;
+        if (arrested_) trade.deathArrestClearInventory(*this);
         if (arrested_) stats.incNumberOfTimesBusted();
         else stats.incNumberOfTimesWasted();
     }
@@ -1748,6 +1755,7 @@ void Game::tick() {
         drugVanSlash.process();
         if (drugVanSlash.game().isFinished()) { drugVanSlash.stop(); restoreCam(); }
     }
+    emails.process(world.timeCycle().time());
     gameplayHud.process(*this);   // (this frame's HUD state, as the game left it last frame)
     gps.process(*this);           // cGame::Render: cGPS::Process
     for (auto& c : contrails) c->process(frame);
@@ -2376,10 +2384,15 @@ void Game::render(int W, int H) {
             t.y = (float)py;
             pdaTouchPrev_ = down;
             pda.handleTouch(t);
+            // leaving the trade app, by its exit button or the title bar's, goes back to the HUD
+            auto* trader = dynamic_cast<TradePdaApp*>(pda.app());
+            if (trade.isTrading() && (pda.homeOpen() || (trader && trader->leaving()))) closePda();
             if (Plugins_HostApi().mouse_clicked(2) != 0 && pda.targetApp() == pda::kAppMap) {
                 if (auto* m = dynamic_cast<MapPdaApp*>(pda.app())) m->clearWaypoint();
             }
         }
+    }
+    if (pdaOpen_) {
         const float tod = Plugins_HostApi().get_time_of_day();
         const int hour = (int)tod, minute = (int)((tod - (float)hour) * 60.f);
         pda.process(minute, hour);
@@ -2397,6 +2410,7 @@ void Game::render(int W, int H) {
                         : helpApp == (int)pda::kAppMap      ? 0x49
                         : helpApp == (int)pda::kAppContacts ? 0x3e
                         : helpApp == (int)pda::kAppEmail    ? 0x47
+                        : helpApp == (int)pda::kAppTrade    ? 0x44
                         : helpApp == (int)pda::kAppLoadSave ? 0x42
                         : helpApp == (int)pda::kAppSettings ? 0x4A
                         : helpApp == (int)pda::kAppBrief    ? 0x40
@@ -2460,6 +2474,8 @@ void Game::newGameOrLoad() {
         safehouses.forcePlayerStart(*this);  // (cSafehouseManager::LoadSaveInfo: the current safehouse)
         return;
     }
+    if (!saveGame.codeSection()[0xC3]) emails.newGame();   // cEmailManager::OnNewGame
+    emails.setAlert(0);
     saveGame.loadComplete();
     startMission("kena01");   // WorldImpl::LaunchMission: the first mission and its intro
 }
@@ -2643,6 +2659,8 @@ void Game::openPda(int initialApp) {
             });
             return m;
         }
+        if (id == pda::kAppEmail) return std::make_unique<EmailPdaApp>(pda::kAppEmail, *this);
+        if (id == pda::kAppTrade) return std::make_unique<TradePdaApp>(pda::kAppTrade, *this);
         if (id == pda::kAppSettings) return std::make_unique<SettingsPdaApp>(*this, pda::kAppSettings);
         if (id == pda::kAppLoadSave) return std::make_unique<LoadSavePdaApp>(*this, pda::kAppLoadSave);
         if (id == pda::kAppBrief)    return std::make_unique<BriefPdaApp>(*this, pda::kAppBrief);
@@ -2678,6 +2696,7 @@ void Game::closePda() {
     uiPaused = false;
     Plugins_RefreshMouseCapture();
     Audio_SetSfxPaused(false);
+    if (trade.isTrading()) trade.endTrading(*this);   // cHudApp::Init
 }
 
 void Game::cyclePdaApp() {   // Tab: Stats -> Map -> Contacts -> Settings -> Stats
@@ -2688,6 +2707,12 @@ void Game::cyclePdaApp() {   // Tab: Stats -> Map -> Contacts -> Settings -> Sta
 }
 
 bool Game::pdaKey(int k) {   // the PDA is open: switch app, drive the current app, or close
+    if (trade.isTrading()) {   // the trade app has the keyboard, and no other app comes after it
+        auto* trader = dynamic_cast<TradePdaApp*>(pda.app());
+        if (trader) trader->key(k);
+        if (trader ? trader->leaving() : k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_BACKSPACE) closePda();
+        return true;
+    }
     if (pda.targetApp() == pda::kAppSettings) {
         if (auto* s = dynamic_cast<SettingsPdaApp*>(pda.app())) {
             if (s->capturingKey()) return s->key(k);
@@ -2710,6 +2735,7 @@ bool Game::pdaKey(int k) {   // the PDA is open: switch app, drive the current a
         return true;
     }
     if (k == pcSettings.keyPda) { closePda(); return true; }
+    if (auto* mail = dynamic_cast<EmailPdaApp*>(pda.app()); mail && mail->key(k)) return true;
     if (k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_BACKSPACE) { pda.returnToHome(); return true; }
     if (k == SDL_SCANCODE_TAB) { cyclePdaApp(); return true; }
     if (pda.targetApp() == pda::kAppLoadSave) {

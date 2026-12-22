@@ -258,6 +258,24 @@ void DevMenu::build(Game& g) {
         action("Ammu-Zone: buy a pistol ($300)", [buy] { buy(5, 300, "pistol"); });
         action("Ammu-Zone: buy an SMG ($900)", [buy] { buy(9, 900, "SMG"); });
 
+        // The trade app with a dealer selling a little of everything at the standard prices (missions open it so)
+        action("Trade with a dealer", [this, &g] {
+            g.trade.clearTrades();
+            for (int i = 0; i < TradeInventory::kSlots; ++i) {
+                const TradeItem& item = g.trade.item(g.trade.offer(TradeManager::kDealerOffers, (uint32_t)i));
+                g.trade.addTrade(item.nameId, 5, item.stdPrice);
+            }
+            toggle();
+            g.trade.startTrading(g, [] {}, 0x3F7, 1);
+        });
+
+        // The third mission's tip-off (sent as that mission sends it) and one of the spam, to see the email app
+        action("Send two emails", [this, &g] {
+            g.emails.send(5, 0x572, 0x538, 0xA8, false, false, false);
+            g.emails.send(0x3F9, 0x5CD, 0x56B, 0, true, true, false);
+            toggle();
+        });
+
         // Drug market (cStockMarket + cTradeManager): buy/sell the mid-tier commodity and tick the prices.
         Row drug;
         drug.label = "Drug (mid tier): price / held";

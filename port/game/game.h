@@ -24,6 +24,8 @@
 #include "gototask.h"
 #include "savegame.h"
 #include "safehouse.h"
+#include "script/trade.h"
+#include "script/emails.h"
 #include "scriptswaps.h"
 #include "gpsroute.h"
 #include "vehicle.h"
@@ -97,6 +99,9 @@ public:
     int pdaHelpApp_ = -2;                    // the app whose cPdaHelpManager tips are currently registered (-2 = none)
     void openPda(int initialApp = 0);        // open the PDA (Esc/P/Start -> Home; M -> Map)
     void closePda();
+    bool pdaAppUp() const {   // an app other than the HUD's is on the PDA (a minigame's too)
+        return pdaOpen_ || mapScreen.isOpen() || hotwiring.active() || sinkingCar.active() || dumpsterApp.active();
+    }
     bool pdaKey(int scancode);               // drive the current app / close while the PDA is open
     void cyclePdaApp();                      // Tab: cycle Stats -> Map -> Contacts
     std::u16string pdaGxt(uint16_t id) const; // PDA text: e_main.gxt, else a neutral "#id" (no baked strings)
@@ -346,6 +351,8 @@ public:
     HudText::Hud hudText;                // HUDText: g_ObjectiveText and g_HelpText in g_DynamicHud
     ContextHelp contextHelp;             // gpContextHelp: the help box's owner
     SaveGame saveGame;                   // cSaveGameMgr / SaveGameImpl
+    TradeManager trade{saveGame};        // gTradeManager: the player's and the stash's drugs
+    Emails emails{saveGame};             // PDAImpl's emails, Gui::cEmailManager and the new mail icon
     GpsRoute gps;                        // cGPS (gRadar + 0xA0): the route on the radar
     Safehouses safehouses;               // cSafehouseManager and its handler (the save at the safehouse)
     ScriptSwaps scriptSwaps;             // cScriptSwapManager

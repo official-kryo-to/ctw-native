@@ -394,13 +394,18 @@ static void take() {
           sfx[0] == std::make_pair(0x22A, 0x7F) && app.state() == 3, "health: min(0x70, 0x5F) + 0x20, sample 0x22A");
     app.stop(g);
 
-    // random stuff 9, the drugs: their sample (the trade inventory is not in the port), no text, searched
+    // random stuff 9, the drugs: one or two of a commodity in the player's bag for nothing, as there is room
+    for (int id : {TradeManager::kEcstasy, TradeManager::kAcid, TradeManager::kWeed, TradeManager::kDowners})
+        GameTestAccess::text(g, id, u"drugs");
+    GameTestAccess::text(g, 0x198, u"\xFEFE x \xFEFF");
+    g.trade.setPlayerCapacity(1);
     searchOpen(g, ts, app, t, {0, 0x21, 0, 4 * 4096, 0, 0}, 9);
     sfx.clear();
     tapPickup(g, ts, app);
-    check(!app.found() && !sfx.empty() && sfx[0] == std::make_pair(0x354, 0x7F) && app.state() == 3 && g.money == 10,
-          "drugs: the sample, nothing else given");
+    check(app.found() && app.found()->text == u"1 x drugs" && !sfx.empty() && sfx[0] == std::make_pair(0x354, 0x7F) &&
+          app.state() == 3 && g.money == 10 && g.trade.player().currStorage() == 1, "drugs: in the bag, no more than fit");
     app.stop(g);
+    g.trade.player().empty();
 
     // a pistol (pickup type 7, weapon 5) with no ammo of its own: twice its pickup ammo, the weapon unloaded
     g.playerWeapons = WeaponManager{};
