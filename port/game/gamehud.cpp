@@ -282,6 +282,9 @@ void GameplayHud::render(const Game& game, int width, int height) const {
     }
     renderWantedStars(game, k, width, height);
     renderTakedownHud(k);
+    // Not ported: the number on it from two mails up (cTaskBar::ManageUnreadEmailsString: a text sprite's size)
+    if (game.emails.iconVisible())   // cTaskBar::PositionEmailAlertButton: beside the radar
+        sprite(game.emails.iconSprite(), (220.f + 15.f + 17.f) * k, (14.f + 17.f) * k, 2.25f * k);
     renderCash(game, k);
     glPopAttrib();
 }

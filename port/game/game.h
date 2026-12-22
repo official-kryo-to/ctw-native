@@ -24,6 +24,7 @@
 #include "savegame.h"
 #include "safehouse.h"
 #include "script/trade.h"
+#include "script/emails.h"
 #include "scriptswaps.h"
 #include "gpsroute.h"
 #include "vehicle.h"
@@ -344,6 +345,7 @@ public:
     ContextHelp contextHelp;             // gpContextHelp: the help box's owner
     SaveGame saveGame;                   // cSaveGameMgr / SaveGameImpl
     TradeManager trade{saveGame};        // gTradeManager: the player's and the stash's drugs
+    Emails emails{saveGame};             // PDAImpl's emails, Gui::cEmailManager and the new mail icon
     GpsRoute gps;                        // cGPS (gRadar + 0xA0): the route on the radar
     Safehouses safehouses;               // cSafehouseManager and its handler (the save at the safehouse)
     ScriptSwaps scriptSwaps;             // cScriptSwapManager

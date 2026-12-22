@@ -6,6 +6,7 @@
 #include "pdacontacts.h"
 #include "pdasettings.h"
 #include "script/tradeapp.h"
+#include "script/emailapp.h"
 #include "damage.h"
 #include "loadingscreen.h"
 #include "intro.h"
@@ -1511,7 +1512,7 @@ void Game::shakeNearExplosion(const int32_t at[3]) {
 }
 
 void Game::processTimeCycle() {   // cTimeCycle::Process: the clock, the weather each hour, rain and lightning
-    // Not ported: Process RenderLightShadows toggles and email/PDA clock notifications (native shadow chains and phone/email systems are absent).
+    // Not ported: Process RenderLightShadows toggles and PDA clock notifications (native shadow chains are absent).
     TimeCycle& tc = world.timeCycle();
     if (clockRunning && !script.timeFrozen) {
         const uint32_t before = tc.time();
@@ -1520,6 +1521,7 @@ void Game::processTimeCycle() {   // cTimeCycle::Process: the clock, the weather
         if (now >> 12 != before >> 12) {   // the end of an hour
             weather.hourChanged(*this);
             stats.processEndOfHour(wanted.level());   // cStatsManager::ProcessEndOfHour
+            emails.processEndOfHour();
             if (now < before) {   // past midnight: cTimeCycle::ProcessEndOfDay
                 tc.day = tc.day + 1 == 7 ? 0 : tc.day + 1;
                 stats.incDaysPassedInGame();
@@ -1745,6 +1747,7 @@ void Game::tick() {
         drugVanSlash.process();
         if (drugVanSlash.game().isFinished()) { drugVanSlash.stop(); restoreCam(); }
     }
+    emails.process(world.timeCycle().time());
     gameplayHud.process(*this);   // (this frame's HUD state, as the game left it last frame)
     gps.process(*this);           // cGame::Render: cGPS::Process
     for (auto& c : contrails) c->process(frame);
@@ -2478,6 +2481,8 @@ void Game::newGameOrLoad() {
         safehouses.forcePlayerStart(*this);  // (cSafehouseManager::LoadSaveInfo: the current safehouse)
         return;
     }
+    if (!saveGame.codeSection()[0xC3]) emails.newGame();   // cEmailManager::OnNewGame
+    emails.setAlert(0);
     saveGame.loadComplete();
     startMission("kena01");   // WorldImpl::LaunchMission: the first mission and its intro
 }
@@ -2661,6 +2666,7 @@ void Game::openPda(int initialApp) {
             });
             return m;
         }
+        if (id == pda::kAppEmail) return std::make_unique<EmailPdaApp>(pda::kAppEmail, *this);
         if (id == pda::kAppTrade) return std::make_unique<TradePdaApp>(pda::kAppTrade, *this);
         if (id == pda::kAppSettings) return std::make_unique<SettingsPdaApp>(*this, pda::kAppSettings);
         if (id == pda::kAppLoadSave) return std::make_unique<LoadSavePdaApp>(*this, pda::kAppLoadSave);
@@ -2736,6 +2742,7 @@ bool Game::pdaKey(int k) {   // the PDA is open: switch app, drive the current a
         return true;
     }
     if (k == pcSettings.keyPda) { closePda(); return true; }
+    if (auto* mail = dynamic_cast<EmailPdaApp*>(pda.app()); mail && mail->key(k)) return true;
     if (k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_BACKSPACE) { pda.returnToHome(); return true; }
     if (k == SDL_SCANCODE_TAB) { cyclePdaApp(); return true; }
     if (pda.targetApp() == pda::kAppLoadSave) {

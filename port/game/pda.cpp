@@ -748,7 +748,7 @@ constexpr GalleryEntry kGallery[] = {
     { "BRIEF",         7, 0x40, kAppBrief,    true  },
     { "MUSIC PLAYER", 17, 0x3f, kAppRadio,    true  },
     { "TRADE INFO",   20, 0x44, 0,            false },
-    { "EMAIL",        10, 0x46, kAppEmail,    false },
+    { "EMAIL",        10, 0x46, kAppEmail,    true  },
     { "AMMU-NATION",   5, 0x04, 0,            false },
 };
 constexpr int kGalleryCount = static_cast<int>(sizeof(kGallery) / sizeof(kGallery[0]));
