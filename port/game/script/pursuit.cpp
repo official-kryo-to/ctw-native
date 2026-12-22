@@ -49,7 +49,7 @@ const int32_t* PursuitMonitor::targetPos(bool& alive) const {
         if (p) alive = !p->body.dead;
         return p ? p->body.pos : nullptr;
     }
-    for (const Vehicle& c : g_->cars) if (c.uid == target_) { alive = !c.dead(); return c.pos; }
+    for (const ::Vehicle& c : g_->cars) if (c.uid == target_) { alive = !c.dead(); return c.pos; }
     return nullptr;
 }
 
@@ -123,7 +123,7 @@ bool PretendCop::useSpecificPed(Game& g, uint32_t uid) {
     return true;
 }
 
-bool PretendCop::create(Game& g, int pedType, Vehicle& car, int seat) {   // WorldImpl::CreatePedInVehicle, then as above
+bool PretendCop::create(Game& g, int pedType, ::Vehicle& car, int seat) {   // WorldImpl::CreatePedInVehicle, then as above
     g_ = &g;
     ped_ = 0;
     const uint32_t uid = g.peds.createMissionPed(g, pedType, car.pos);
@@ -174,8 +174,8 @@ void PretendCop::exitCar() {
 
 PForceCarBase::~PForceCarBase() { releaseVehicle(); }
 
-Vehicle* PForceCarBase::vehicle() const {
-    if (g_ && vehicle_) for (Vehicle& c : g_->cars) if (c.uid == vehicle_) return &c;
+::Vehicle* PForceCarBase::vehicle() const {
+    if (g_ && vehicle_) for (::Vehicle& c : g_->cars) if (c.uid == vehicle_) return &c;
     return nullptr;
 }
 
@@ -184,7 +184,7 @@ bool PForceCarBase::playerInIt() const {
 }
 
 void PForceCarBase::releaseVehicle() {   // Entity::Release (a car the player has driven stays his)
-    Vehicle* car = vehicle();
+    ::Vehicle* car = vehicle();
     if (car && !playerUsed_ && !playerInIt()) car->keep = false;
     vehicle_ = 0;
     playerUsed_ = false;
@@ -194,7 +194,7 @@ void PForceCarBase::releaseVehicle() {   // Entity::Release (a car the player ha
 // light: the port attaches no dynamic prop to a car), Entity::SetTargetPriority (see PretendCop::arm)
 void PForceCarBase::removeTeam() {
     for (PretendCop& cop : cops) cop.cleanup();
-    Vehicle* car = vehicle();
+    ::Vehicle* car = vehicle();
     if (car && !car->dead() && !playerInIt()) g_->traffic.setWandering(*g_, *car, 0x21, 0x1000);
     releaseVehicle();
 }
@@ -231,10 +231,10 @@ void PretendCopCar::tick(Game& g) {
     for (PretendCop& cop : cops) if (cop.g_) cop.poll();
 }
 
-void PretendCopCar::clearPursuit() { if (Vehicle* car = vehicle()) if (!car->dead()) car->pursuitLevel = 0; }   // SetPursuitStatus(0)
+void PretendCopCar::clearPursuit() { if (::Vehicle* car = vehicle()) if (!car->dead()) car->pursuitLevel = 0; }   // SetPursuitStatus(0)
 
 void PretendCopCar::setDefaultCallbacks() {   // Event_Dead: SetState(State_Dead)
-    const Vehicle* car = vehicle();
+    const ::Vehicle* car = vehicle();
     if (!car || car->dead()) return;
     listen([this] { return vehicle() && vehicle()->dead(); }, [this] { setState([this] { stateDead(); }); }, 3);
     listen([this] { return vehicle() && vehicle()->inWater; }, [this] { setState([this] { stateDead(); }); });
@@ -249,7 +249,7 @@ bool PretendCopCar::create() {
     vehicle_ = 0;
     playerUsed_ = false;
     if (index < 0) return false;
-    Vehicle& car = g_->cars[index];
+    ::Vehicle& car = g_->cars[index];
     vehicle_ = car.uid;
     car.keep = true;   // the script's reference
     g_->traffic.setSpeedValue(car.uid, 0x78);
@@ -280,7 +280,7 @@ void PretendCopCar::stateAutoCreate() {
 void PretendCopCar::listenChase() {
     // Vehicle::WhenDespawn -> Event_WaitForRespawn: a car the player has not driven, out of sight 74 units away
     listen([this] {
-        const Vehicle* car = vehicle();
+        const ::Vehicle* car = vehicle();
         if (!car || playerUsed_ || g_->view.canSee(car->pos, 0x5000)) return false;
         int32_t focus[3];
         g_->focus(focus);
@@ -290,7 +290,7 @@ void PretendCopCar::listenChase() {
 }
 
 void PretendCopCar::stateNull() {
-    Vehicle* car = vehicle();
+    ::Vehicle* car = vehicle();
     if (car && !car->dead()) {
         listenChase();
         car->whenPursuitOccupantsWouldExit(process().call([this] { setState([this] { pedsGetOut(); }); }));
@@ -300,7 +300,7 @@ void PretendCopCar::stateNull() {
 }
 
 void PretendCopCar::updateNull() {
-    const Vehicle* car = vehicle();
+    const ::Vehicle* car = vehicle();
     if (car && !car->dead() && playerInIt()) {   // State_PlayerInVehicle
         setState([this] { clearPursuit(); pedsGetOut(); });
         return;
@@ -310,7 +310,7 @@ void PretendCopCar::updateNull() {
 
 void PretendCopCar::stateStuck() {
     stuckFrame_ = g_->frame;
-    Vehicle* car = vehicle();
+    ::Vehicle* car = vehicle();
     if (car && !car->dead()) {
         listenChase();
         car->whenPursuitOccupantsWouldExit(process().call([this] { setState([this] { pedsGetOut(); }); }));
@@ -359,7 +359,7 @@ void PretendCopCar::takenDown() {
 }
 
 void PretendCopCar::stateTakeDown() {
-    if (const Vehicle* car = vehicle()) TheSound().scriptSfx(car->pos, 0x175, 0x7F, 0x3E8);
+    if (const ::Vehicle* car = vehicle()) TheSound().scriptSfx(car->pos, 0x175, 0x7F, 0x3E8);
     for (PretendCop& cop : cops) cop.wait(1, [&cop] { cop.exitCar(); });
     wait(2, [this] { updateTakeDown(); });
 }

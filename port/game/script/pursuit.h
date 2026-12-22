@@ -79,7 +79,7 @@ private:
     friend class PretendCopCar;
     friend class PForceCarBase;
     bool useSpecificPed(Game& g, uint32_t uid);
-    bool create(Game& g, int pedType, Vehicle& car, int seat);
+    bool create(Game& g, int pedType, ::Vehicle& car, int seat);
     void arm(Pedestrians::Ped& p);
     void cleanup();
     void exitCar();                      // Event_ActuallyExitCar
@@ -100,7 +100,7 @@ public:
     void setBurstTime(int frames) { for (PretendCop& cop : cops) cop.setBurstTime(frames); }   // (inlined at every caller)
     void setFireChance(int chance) { for (PretendCop& cop : cops) cop.setFireChance(chance); }
     uint32_t vehicleUid() const { return vehicle_; }   // +0x338 (0: none)
-    Vehicle* vehicle() const;            // null: no longer valid
+    ::Vehicle* vehicle() const;            // null: no longer valid
 protected:
     void removeTeam();                   // Remove()
     void releaseVehicle();
