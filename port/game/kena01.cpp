@@ -16,6 +16,7 @@
 #include "hud.h"
 #include "sound.h"
 #include "text/gxt.h"
+#include "script/world.h"
 #include <cstddef>
 #include <cmath>
 
@@ -26,17 +27,10 @@ enum { kPlane = 1, kShadow = 2 };                // the script's props
 
 class KenA01 : public Mission {
 public:
-    ~KenA01() override {   // sAreaPrimitive's destructor: the road nodes come back with the mission's end
-        if (g_) {
-            setRoadNodesOff(roadsA_, false);
-            setRoadNodesOff(roadsB_, false);
-            releaseSetupArea();                          // (Area::~Area of +0x1568)
-            setRoadNodesOff(apartmentRoads_, false);     // (Area::~Area of +0x1578)
-        }
-    }
     int id() const override { return SaveGame::kKenA01Id; }
     void start(Game& game) override {
         g_ = &game;
+        makeAreas();
         loadText(game.dataDir, "KEN_A01");   // DoneIntro's InitMissionText("KEN_A01")
         init();
     }
@@ -843,9 +837,9 @@ private:
         if (!c) return false;
         int32_t p[3];
         g_->focus(p);
-        const int64_t dx = (int32_t)((uint32_t)p[0] - (uint32_t)c->pos[0]), dy = (int32_t)((uint32_t)p[1] - (uint32_t)c->pos[1]);
-        const int64_t r = (int32_t)(((int64_t)0x1000 * 0x50000) >> 12);
-        return r * r >= dy * dy + dx * dx;
+        script::Area circle;
+        circle.SetToCircularArea(*g_, c->pos, 0x50000);
+        return circle.Contains(p, 0x1000);
     }
 
     // setup: the first car (its car to steal), then cCarInWater::Start(EscapeCar)
@@ -853,11 +847,11 @@ private:
         TheSound().splashActive = true;   // SoundImpl::SetSplashActive(true)
         // Setup's areas: the docks and the streets behind them (+0x1568) lose their car generators, road nodes and
         // ped nodes until GetToKennys; the street at the apartment (+0x1578) its road nodes until GetToKennysComplete
-        setCarGensOff(setupArea_, true);
-        setRoadNodesOff(setupArea_, true);
-        setPedNodesOff(setupArea_, true);
-        clearEntities(setupArea_);   // Area::ClearEntities(true, true, false, false, false)
-        setRoadNodesOff(apartmentRoads_, true);
+        setupArea_.SetCarGensOff(true);
+        setupArea_.SetRoadNodesOff(true);
+        setupArea_.SetPedNodesOff(true);
+        setupArea_.ClearEntities(true, true);
+        apartmentRoads_.SetRoadNodesOff(true);
         makeCarToSteal();
         // Setup's wanted level: crimes count a twentieth (ScriptPlayer::SetWantedMultiplier(5)), one star at most
         // (ScriptPlayer::SetMaxWantedLevel(1)) and none now (ScriptPlayer::SetWantedLevel(0, false, true, true)).
@@ -1026,7 +1020,8 @@ private:
     // have no script-set state in the port. A refused lock stops inside ScriptGarages (see scriptgarages.cpp).
     void getToShore() {
         const int32_t shore[3] = {fx(-307.74f), fx(-40.05f), fx(-6.5f)};
-        g_->addBlip(shore, 0xFFE000FF, 4, 1);
+        shore_.SetToCircularArea(*g_, shore, 0x5000);
+        shoreMark_ = script::HUD(*g_).AddBlip(shore, script::kMarker3D);
         const int32_t garage[3] = {1555210, 131768, 0};   // qword_47B910 = (379.7, 32.17)
         g_->scriptGarages.setSafehouseLock(garage, true);
         shoreWatch_.stop();
@@ -1038,13 +1033,8 @@ private:
         // Not ported: ScriptPlayer::SetIgnoredBy(false, false) (the port has no ignored-by flag on the player; the
         // SetIgnoredBy(true, true) of StartCutscene is not ported either)
     }
-    bool inShoreCircle() const {   // Location::Contains(player): the circle at +0x1530, radius 5 (0x5000)
-        const int32_t shore[3] = {fx(-307.74f), fx(-40.05f), fx(-6.5f)};
-        int32_t p[3];
-        g_->focus(p);
-        const int64_t dx = (int64_t)p[0] - shore[0], dy = (int64_t)p[1] - shore[1];
-        return dx * dx + dy * dy <= (int64_t)0x5000 * 0x5000;
-    }
+    script::Area shore_;         // +0x1530
+    script::Marker shoreMark_;   // +0x1540
     ScriptProcess shoreWatch_;   // the Call()s of GetToShore, LeftWater and BackInWater, which Stop drops
     // LeftWater: out of the water in a vehicle, he waits to be in the water again (BackInWater) or in the circle
     // (OutOfWaterInHalo: PlayLeftWaterSequence); on foot, the current help goes and PlayLeftWaterSequence follows
@@ -1053,13 +1043,8 @@ private:
         if (inVehicle()) {
             setDefaultCallbacks();   // Stop, then the virtual SetDefaultCallbacks
             shoreWatch_.when([this] { return g_->player.inWater; }, [this] { backInWater(); });   // WhenInWater
-            // Entity::WhenEnters(Location): only the step from outside to inside counts
-            auto inside = std::make_shared<bool>(inShoreCircle());
-            shoreWatch_.when([this, inside] {
-                const bool now = inShoreCircle(), entered = now && !*inside;
-                *inside = now;
-                return entered;
-            }, [this] { playLeftWaterSequence(); });   // OutOfWaterInHalo
+            script::WhenEnters(*g_, script::EntityRef::player(), shore_,
+                               shoreWatch_.call([this] { playLeftWaterSequence(); }));   // OutOfWaterInHalo
         } else {
             g_->hudText.deleteCurrentHelp();   // HUDImpl::DeleteCurrentHelp
             playLeftWaterSequence();
@@ -1076,17 +1061,15 @@ private:
     // CSS_KEN_A01_LeaveWater sequence (his words as he climbs out) plays: cLeaveWater::Begin deletes the queue;
     // PlayedWaterSequence -> WaitBeforeGetToShoreComplete: 30 frames -> GetToShoreComplete
     // Not ported: HUDImpl::SetElementStatus(2, 0) when the help process's +0xEC is set (element 2 has no handler in
-    // HUDImpl::SetElementStatus; only 0 and 1 do something), and cLeaveWater's EndCutscene(0, false), which
-    // getToShoreComplete's cutscene flags cover
+    // HUDImpl::SetElementStatus; only 0 and 1 do something)
     void playLeftWaterSequence() {
         shoreWatch_.stop();
         setDefaultCallbacks();
         inWaterHelp_.stop();               // cInWaterHelpText: cScriptProcessBase::Stop
         g_->hudText.clearHelp();           // PlayLeftWaterSequence: HUDImpl::ClearHelp
-        g_->removeBlip(4);                 // Location::Delete, Marker::Delete
-        g_->cutscene = g_->scriptCutscene = true;
-        g_->hudText.deleteQueue();         // StartCutscene: HUDImpl::DeleteQueue (and ClearHelp for the bars case)
-        g_->hudText.clearHelp();
+        shore_.Delete();
+        shoreMark_.Delete();
+        script::StartCutscene(*g_, true);
         leftWaterWaitForFade();
     }
     // LeftWaterWaitForFade: a frame at a time while the screen is black or fading, then the sequence
@@ -1095,15 +1078,17 @@ private:
             wait(1, [this] { leftWaterWaitForFade(); });
             return;
         }
-        g_->hudText.deleteQueue();         // cLeaveWater::Begin: StartCutscene(true) again, HUDImpl::DeleteQueue
-        play("CSS_KEN_A01_LeaveWater.seq", [this] { wait(0x1E, [this] { getToShoreComplete(); }); }, false);
+        script::StartCutscene(*g_, true);  // cLeaveWater::Begin: again
+        g_->hudText.deleteQueue();
+        play("CSS_KEN_A01_LeaveWater.seq", [this] {
+            script::EndCutscene(*g_, 0, false);   // cLeaveWater::IntroEndFinished
+            wait(0x1E, [this] { getToShoreComplete(); });
+        }, false);
     }
     // GetToShoreComplete: the brief's "Meet with your Uncle Kenny to explain what happened.", the police chase set up
     // (FindACar does that), then FindACar
     void getToShoreComplete() {
         inWaterHelpCleanUp();   // (WaitBeforeGetToShoreComplete: HUDImpl::ClearHelp)
-        g_->cutscene = g_->scriptCutscene = false;
-        g_->seqCamera.active = false;
         // (SetPrimaryObjective(0x543): the mission brief, not on screen)
         // Not ported: WorldImpl::EnableAmbientBoats(true) (the port has no ambient boats)
         // +0x14E8 (the car's slot) is 0 for the one car Setup makes; +0x28D1 down so FindACar's first objective is the
@@ -1133,9 +1118,10 @@ private:
         g_->onHotwire = nullptr;
         chaseCleanUp();
         g_->weather.force(*g_, 8);   // ReleaseWeather: gTimeCycle's forced weather back to 8 (none)
-        g_->removeBlip(4);
+        shoreMark_.Delete();
+        shore_.Delete();
         releaseSetupArea();
-        g_->cutscene = g_->scriptCutscene = false;
+        script::EndCutscene(*g_, 0, true);   // (it can fail inside a cutscene: the controls, camera and clock come back)
         g_->showWinLose(g_->mainText(0x5C), 0x46);   // "MISSION FAILED" (cActStructure::UnloadCurrentMission)
         finish();
     }
@@ -1145,25 +1131,23 @@ private:
     // Not ported: Entity::~Entity's ped handle (the driver stays in the car, nothing else holds it) and
     // Entity::SetTimeSlicing(false) (the port steps every vehicle every frame).
     enum { kChaseCar, kCop1, kCop2, kChaseCars };
-    struct ScriptArea {   // Area::SetToRectangularArea(centre, half sizes): sAreaPrimitive::IsInArea looks at x and y
-        int32_t cx, cy, hx, hy;
-        bool roadsOff = false;   // +0x68 bit 2
-        bool carGensOff = false, pedNodesOff = false;   // +0x68 bits 3 and 4
-        bool contains(const int32_t p[3]) const {
-            const int32_t dx = (int32_t)((uint32_t)p[0] - (uint32_t)cx), dy = (int32_t)((uint32_t)p[1] - (uint32_t)cy);
-            return dx >= -hx && dx <= hx && dy >= -hy && dy <= hy;
-        }
-    };
     static constexpr int32_t kChaseSpeed = 0x78;
     SceneCar chaseCars_[kChaseCars];                                        // +0xE8, the peds at +0x118
-    ScriptArea roadsA_{-288440, -414207, 31457, 394465};                    // +0x158 (qword_478CE8, qword_47CFF0)
-    ScriptArea roadsB_{189296, -794255, 490679, 27197};                     // +0x168 (qword_47DB80, qword_47B918)
-    ScriptArea chaseTrigger_{-492175, -530861, 25887, 59207};               // +0x178 (qword_47A038, qword_47E348)
-    ScriptArea chaseTurn_{-273408, -811274, 102277, 82637};                 // +0x188 (qword_47F910, qword_47F5F0)
-    // Setup's areas (cKEN_A01 +0x1568 and +0x1578). SetToRectangularArea takes the half sizes' absolute values: the
-    // binary has them negative.
-    ScriptArea setupArea_{-1790627, -13127, 1436119, 1212231};              // (qword_47ACE0, qword_47CBC8)
-    ScriptArea apartmentRoads_{1471918, -205762, 180695, 56545};            // (qword_47B908, qword_47A920)
+    script::Area roadsA_, roadsB_;            // +0x158, +0x168
+    script::Area chaseTrigger_, chaseTurn_;   // +0x178, +0x188
+    script::Area setupArea_, apartmentRoads_; // Setup's (cKEN_A01 +0x1568 and +0x1578)
+    void makeAreas() {   // (their switches do nothing yet; what each is for says where the original makes it)
+        auto make = [this](script::Area& a, int32_t x, int32_t y, int32_t hx, int32_t hy) {
+            const int32_t centre[3] = {x, y, 0}, half[3] = {hx, hy, 0};
+            a.SetToRectangularArea(*g_, centre, half);
+        };
+        make(roadsA_, -288440, -414207, 31457, 394465);              // qword_478CE8, qword_47CFF0
+        make(roadsB_, 189296, -794255, 490679, 27197);               // qword_47DB80, qword_47B918
+        make(chaseTrigger_, -492175, -530861, 25887, 59207);         // qword_47A038, qword_47E348
+        make(chaseTurn_, -273408, -811274, 102277, 82637);           // qword_47F910, qword_47F5F0
+        make(setupArea_, -1790627, -13127, 1436119, 1212231);        // qword_47ACE0, qword_47CBC8
+        make(apartmentRoads_, 1471918, -205762, 180695, 56545);      // qword_47B908, qword_47A920
+    }
     ScriptProcess chase_;
     bool chaseStarted_ = false;
     bool chaseOver_ = false;      // +0x198: past the turn
@@ -1173,103 +1157,19 @@ private:
         for (Vehicle& c : g_->cars) if (c.uid == chaseCars_[which].uid) return &c;
         return nullptr;
     }
-    // Area::SetRoadNodesOff (sAreaPrimitive::SetRoadNodesOff): every road node in the area, counted
-    void setRoadNodesOff(ScriptArea& area, bool off) {
-        if (area.roadsOff == off) return;
-        area.roadsOff = off;
-        for (int i = 0; i < g_->roads.count(); ++i) {
-            int32_t at[3];
-            g_->roads.pos(i, at);
-            if (!area.contains(at)) continue;
-            if (off) g_->roads.incOffRef(i);
-            else g_->roads.decOffRef(i);
-        }
-    }
-    // sAreaPrimitive::SetCarSpawnersOff and sAreaPrimitive::SetPedNodesOff: nothing when the area is that way already;
-    // else its bit, and the world's count for the kind stepped in every sector of the square around the centre
-    // (GetCentre) that reaches the area's radius each way (GetXYRadius: the larger half size of a rectangle),
-    // the far corner's sector not included. The corners wrap as 32-bit sums.
-    void setSectorsOff(const ScriptArea& area, bool& flag, WorldSectors::OffKind kind, bool off) {
-        if (flag == off) return;
-        flag = off;
-        const uint32_t r = (uint32_t)std::max(area.hx, area.hy);
-        int lo[2], hi[2];
-        WorldSectors::sectorOf((int32_t)((uint32_t)area.cx - r), (int32_t)((uint32_t)area.cy - r), lo[0], lo[1]);
-        WorldSectors::sectorOf((int32_t)((uint32_t)area.cx + r), (int32_t)((uint32_t)area.cy + r), hi[0], hi[1]);
-        if (off) g_->sectors.incOff(kind, lo, hi);
-        else g_->sectors.decOff(kind, lo, hi);
-    }
-    void setCarGensOff(ScriptArea& area, bool off) {   // Area::SetCarGensOff
-        setSectorsOff(area, area.carGensOff, WorldSectors::kCarSpawnersOff, off);
-    }
-    void setPedNodesOff(ScriptArea& area, bool off) {   // Area::SetPedNodesOff
-        setSectorsOff(area, area.pedNodesOff, WorldSectors::kPedNodesOff, off);
-    }
-    // Area::ClearEntities(vehicles, peds, .., .., ..) with both set: iPosition::ClearEntities goes over the sectors of
-    // the area's square and, in each, the vehicles (the sector's list 4) and the peds (list 0);
-    // sClearPositionInArea::operator() destroys each one that is inside the area (sAreaPrimitive::IsInArea: a
-    // rectangle takes no margin) and does not hold its sector (cEntity +0x38: the player, and the vehicle he is in).
-    // Not ported: of iPosition::ClearEntities, the sector's list 5, which the first flag selects with the vehicles (no
-    // constructor in the listing puts an entity on it); cEntity::Destroy for an entity a script holds (it leaves the
-    // process list and is deleted
-    // when the script lets go): the port leaves a script's cars and peds and the multiplayer mod's puppets as they
-    // are; the pickups and props of the third and fourth flags, the ped type of iPosition::ClearEntities and
-    // sClearVirtualPeds of the fifth, which this mission does not ask for.
-    void clearEntities(const ScriptArea& area) {
-        if (g_->multiplayerWorld.client()) return;   // (the world's cars and people are the host's)
-        for (int i = (int)g_->cars.size() - 1; i >= 0; --i) {
-            Vehicle& c = g_->cars[i];
-            if (i == g_->playerCar || c.keep || !area.contains(c.pos)) continue;
-            g_->peds.discardOccupants(c);   // (its people are on the peds' list and inside the area with it)
-            g_->removeCar(i);
-        }
-        auto& peds = g_->peds.peds;
-        for (size_t i = peds.size(); i-- > 0;) {
-            const Pedestrians::Ped& p = peds[i];
-            if (p.puppet.on || p.script.on || !area.contains(p.body.pos)) continue;
-            for (Vehicle& c : g_->cars)
-                for (int& user : c.seatUser) if (user == (int)p.uid) user = -1;
-            peds.erase(peds.begin() + (long)i);
-        }
-    }
     // the Setup area given back (Failed and GetToKennys: the three switches off, then Location::Delete, whose
     // sAreaPrimitive destructor does the same three again and finds nothing left to undo)
     void releaseSetupArea() {
-        setCarGensOff(setupArea_, false);
-        setRoadNodesOff(setupArea_, false);
-        setPedNodesOff(setupArea_, false);
-    }
-    // cEntity's callbacks, polled by the script process as the entity's listener polls them. cAreaCallback: WhenEnters
-    // and WhenLeaves note whether it is inside when asked, and only a change from there counts; cVicinityCallback: on x
-    // and y, at the radius squared in Q12.
-    void whenEnters(int which, const ScriptArea& area, std::function<void()> fn) {
-        const Vehicle* c = chaseCar(which);
-        if (!c || area.contains(c->pos)) return;
-        chase_.when([this, which, &area] { const Vehicle* v = chaseCar(which); return v && area.contains(v->pos); }, std::move(fn));
-    }
-    void whenLeaves(int which, const ScriptArea& area, std::function<void()> fn) {
-        const Vehicle* c = chaseCar(which);
-        if (!c || !area.contains(c->pos)) return;
-        chase_.when([this, which, &area] { const Vehicle* v = chaseCar(which); return v && !area.contains(v->pos); }, std::move(fn));
-    }
-    static int64_t vicinity(int32_t radius) {
-        return (int64_t)(int32_t)(uint32_t)((uint64_t)((int64_t)radius * radius) >> 12) << 12;
-    }
-    static int64_t flatDistance(const int32_t a[3], const int32_t b[3]) {
-        const int64_t dx = (int32_t)((uint32_t)a[0] - (uint32_t)b[0]), dy = (int32_t)((uint32_t)a[1] - (uint32_t)b[1]);
-        return dy * dy + dx * dx;
+        setupArea_.SetCarGensOff(false);
+        setupArea_.SetRoadNodesOff(false);
+        setupArea_.SetPedNodesOff(false);
     }
     void whenDead(int which, std::function<void()> fn) {
         chase_.when([this, which] { const Vehicle* v = chaseCar(which); return v && v->dead(); }, std::move(fn));
     }
-    void whenLeavesPlayer(int which, int32_t radius, std::function<void()> fn) {   // WhenLeavesVicinityOf(gScriptPlayer, ..)
-        chase_.when([this, which, radius] {
-            const Vehicle* v = chaseCar(which);
-            if (!v) return false;
-            int32_t me[3];
-            g_->focus(me);
-            return vicinity(radius) < flatDistance(me, v->pos);
-        }, std::move(fn));
+    script::EntityRef chaseEntity(int which) const { return script::EntityRef::vehicle(chaseCars_[which].uid); }
+    void whenLeavesPlayer(int which, int32_t radius, std::function<void()> fn) {
+        script::WhenLeavesVicinityOf(*g_, chaseEntity(which), script::EntityRef::player(), radius, chase_.call(std::move(fn)));
     }
     // Vehicle::SetGoTo(target, true, sensible, flags, 0x28000, 0x1000); WhenEntersVicinityOf and SetSpeed are the caller's
     void chaseGoTo(int which, const int32_t point[3], bool sensible, uint32_t flags) {
@@ -1315,13 +1215,9 @@ private:
     void policeChaseInit() {   // Init: its vehicles load (the port's are there), then WaitForTrigger
         chaseStarted_ = true;
         chase_.stop();
-        setRoadNodesOff(roadsA_, true);
-        setRoadNodesOff(roadsB_, true);
-        chase_.when([this] {   // gScriptPlayer.WhenFullyInside(+0x178)
-            int32_t p[3];
-            g_->focus(p);
-            return chaseTrigger_.contains(p);
-        }, [this] { policeChaseCreate(); });
+        roadsA_.SetRoadNodesOff(true);
+        roadsB_.SetRoadNodesOff(true);
+        script::WhenFullyInside(*g_, script::EntityRef::player(), chaseTrigger_, chase_.call([this] { policeChaseCreate(); }));
     }
     void chaseCreateCar(int which, int info, int pedType) {   // CreateACar
         static const int32_t at[kChaseCars][3] = {{-297943, -396410, 0}, {-277913, -319651, 0}, {-295526, -150159, 0}};   // dword_495B8C
@@ -1355,7 +1251,7 @@ private:
         chaseCreateCar(kCop1, 0x12, 0xA);
         chaseCreateCar(kCop2, 0x12, 0xA);
         chaseDefaultCallbacks();
-        whenEnters(kChaseCar, chaseTurn_, [this] { chaseTurn(); });
+        script::WhenEnters(*g_, chaseEntity(kChaseCar), chaseTurn_, chase_.call([this] { chaseTurn(); }));
     }
     void chaseDefaultCallbacks() {   // DefaultCallbacks
         if (chaseCar(kChaseCar)) {
@@ -1378,11 +1274,11 @@ private:
         if (chaseCar(kChaseCar)) {
             chaseCars_[kChaseCar].speed = 0xF;
             chaseGoTo(kChaseCar, east, false, 0);
-            whenLeaves(kChaseCar, chaseTurn_, [this] { chaseTurnOver(); });
+            script::WhenLeaves(*g_, chaseEntity(kChaseCar), chaseTurn_, chase_.call([this] { chaseTurnOver(); }));
         }
         if (chaseCar(kCop1)) chaseCars_[kCop1].speed = 6;
         if (chaseCar(kCop2)) {
-            whenEnters(kChaseCar, chaseTurn_, [this] { chaseSlowSecondCop(); });
+            script::WhenEnters(*g_, chaseEntity(kChaseCar), chaseTurn_, chase_.call([this] { chaseSlowSecondCop(); }));
             chaseCars_[kCop2].speed = 0x2D;
         }
     }
@@ -1394,10 +1290,7 @@ private:
         if (chaseCar(kChaseCar)) {
             chaseGoTo(kChaseCar, east, true, 0x20000021);
             chaseCars_[kChaseCar].speed = kChaseSpeed;
-            chase_.when([this] {   // WhenEntersVicinityOf(the point, 10)
-                const Vehicle* v = chaseCar(kChaseCar);
-                return v && vicinity(0xA000) >= flatDistance(east, v->pos);
-            }, [this] { chaseCarWander(); });
+            script::WhenEntersVicinityOf(*g_, chaseEntity(kChaseCar), east, 0xA000, chase_.call([this] { chaseCarWander(); }));
         }
         if (chaseCar(kCop1)) { chaseGoToCar(kCop1, 0x20000021); chaseCars_[kCop1].speed = kChaseSpeed; }
         if (chaseCar(kCop2)) { chaseGoToCar(kCop2, 0x20000021); chaseCars_[kCop2].speed = kChaseSpeed; }
@@ -1433,8 +1326,8 @@ private:
         chaseRelease(kCop1);
         chaseWander(kCop2);
         chaseRelease(kCop2);
-        setRoadNodesOff(roadsA_, false);
-        setRoadNodesOff(roadsB_, false);
+        roadsA_.SetRoadNodesOff(false);
+        roadsB_.SetRoadNodesOff(false);
         chase_.stop();
     }
 
@@ -1454,8 +1347,8 @@ private:
     // there is no marker; the help process starts once (+0x28D0). Entering a vehicle, or the car dying, is
     // FindACarComplete.
     // Not ported: ScriptPlayer::EnableMoreTextForEasyHotwire (it stores Pda +0x1738, which no code in the listing
-    // reads), Entity::WhenInWater of the car (see carToStealStart), and the marker following the car (the port's blip is
-    // a point; the car is parked until the player is in it, when FindACarComplete deletes it).
+    // reads) and Entity::WhenInWater of the car (see carToStealStart).
+    script::Marker carMark_;             // +0x14C8
     bool findCarHelpStarted_ = false;    // +0x28D0
     bool findCarObjectiveShown_ = false; // +0x28D1
     bool hotwireFailed_ = false;         // +0x28D2
@@ -1466,13 +1359,9 @@ private:
             return;
         }
         g_->suppressHotwireTimer = true;   // ScriptPlayer::SuppressHotwireTimelimit(true)
-        bool marked = false;
-        for (const RadarBlip& b : g_->blips) marked |= b.id == 1;
-        if (!marked) {
-            g_->addBlip(c->pos, 0x4080FFFF, 1, 4);   // HUDImpl::AddBlip(car, 4, 1)
-            RadarBlip& mark = g_->blips.back();      // ChangeBlipStyle(marker, 9, 0, 1.0, false): palette 9, colour 9 - 5
-            mark.palette = 9;
-            mark.markerColour = 4;
+        if (!carMark_.IsValid()) {
+            carMark_ = script::HUD(*g_).AddBlip(script::EntityRef::vehicle(c->uid), script::kRadarOnly);
+            script::HUD(*g_).ChangeBlipStyle(carMark_, 9, 0);
             g_->showObjective(text(findCarObjectiveShown_ ? 0x53D : 0x53B));   // "Get back in the car." / "Get a car."
             findCarObjectiveShown_ = true;
         }
@@ -1518,7 +1407,7 @@ private:
 
     // cKEN_A01::FindACarComplete: the car's marker, the queue and the help go; in a vehicle CheckForHotwiring, else GetToKennys
     void findACarComplete() {
-        g_->removeBlip(1);
+        carMark_.Delete();
         g_->hudText.deleteQueue();
         findCarHelp_.stop();
         g_->hudText.clearHelp();
@@ -1537,7 +1426,7 @@ private:
         const int32_t kenny[3] = {fx(325.86f), fx(-57.59f), 0};
         g_->addChevron(kenny, 0xFFE000FF, 2, 180, 2, 7, 0);   // CreateChevron(.., 180, two, palette 7, style 0)
         const int32_t restaurant[3] = {0x145DC2, -0x39970, 0};   // qword_47C1B0
-        g_->gps.plot(*g_, restaurant, false, 0x545);              // HUDImpl::PlotGPSRoute(restaurant, false, 0x545)
+        script::HUD(*g_).PlotGPSRoute(restaurant, false, 0x545);
         g_->showObjective(text(0x53E));   // DisplayObjective(0x53E): "Meet Uncle Kenny at his restaurant."
         secondCount_ = 0;                 // GetToKennys: cSecondHelpText::Pause(210)
         secondHelpPause(0xD2);
@@ -1557,14 +1446,13 @@ private:
     // restaurant (cDoorHandler::CreateDoor at heading 0, DoMainStuff(enter, true)), then IntroSetup
     void getToKennysComplete() {
         g_->removeBlip(2);
-        setRoadNodesOff(apartmentRoads_, false);   // (Area::SetRoadNodesOff(false) of the area at +0x1578)
-        g_->gps.clearScripted(true);   // HUDImpl::ClearScriptedGPSRoute(true)
+        apartmentRoads_.SetRoadNodesOff(false);
+        script::HUD(*g_).ClearScriptedGPSRoute(true);
         secondHelp_.stop();
         g_->contextHelp.clearHelp(*g_);
         if (g_->playerCar >= 0) g_->setStop(g_->cars[g_->playerCar], false);
         g_->hudText.deleteQueue();
-        g_->cutscene = g_->scriptCutscene = true;
-        g_->widescreen.set(true);   // cCutscene_AtKennys::Begin: StartCutscene(true)
+        script::StartCutscene(*g_, true);   // cCutscene_AtKennys::Begin
         door_.start(*g_, kKennysDoor, 0, DoorHandler::kEnter, [this] { atKennysIntroSetup(); }, true);
     }
 
@@ -1585,13 +1473,12 @@ private:
 
     // CutsceneAtKennysDoFadeIn: the apartment (364.08, 25.02), arrived at within 5 units
     void cutsceneAtKennysDoFadeIn() {
-        g_->cutscene = g_->scriptCutscene = false;
-        g_->seqCamera.active = false;
+        script::EndCutscene(*g_, 0, false);   // cCutscene_AtKennys::Finish
         const int32_t home[3] = {fx(364.08f), fx(25.02f), 0};
         g_->addBlip(home, 0xFFE000FF, 3, 1);
         g_->showObjective(text(0x53F));   // "Go to your apartment."
         const int32_t apartment[3] = {0x16C147, 0x19051, 0};   // qword_47A928
-        g_->gps.plot(*g_, apartment, false, 0x546);              // HUDImpl::PlotGPSRoute
+        script::HUD(*g_).PlotGPSRoute(apartment, false, 0x546);
         goToSafehouse();                  // (CutsceneAtKennysComplete)
     }
 
@@ -1599,12 +1486,10 @@ private:
     // is black already, and 60 frames on StartSafehouseCutscene; the player's car is told to stop (Vehicle::SetStop)
     void parkAtSafehouseComplete() {
         g_->removeBlip(3);
-        g_->gps.clearScripted(true);   // HUDImpl::ClearScriptedGPSRoute(true)
+        script::HUD(*g_).ClearScriptedGPSRoute(true);
         if (g_->playerCar >= 0) g_->setStop(g_->cars[g_->playerCar], false);
-        g_->hudText.deleteQueue();
         g_->hudText.clearHelp();
-        g_->cutscene = g_->scriptCutscene = true;
-        g_->widescreen.set(false);   // StartCutscene(false)
+        script::StartCutscene(*g_, false);
         if (brightness() != 0) fadeToBlack(15);
         wait(0x3C, [this] { startSafehouseCutscene(); });
     }
@@ -1619,13 +1504,15 @@ private:
     static constexpr int32_t kGarage[3] = {0x179A14, 0x16DC2, 0};   // qword_479CC0: (377.63, 22.86)
     int garage_ = -1;                // cCutscene_AtSafehouse_Sequence +0x578 (Garage)
     bool garageOpened_ = false;      // +0x584
+    script::Marker garageMark_;
 
     // Start (the apartment's building in its unbought state: group 13 to 0) -> Setup: StartCutscene, the garage
     // nearest the apartment, the player on foot put at (360.00, 25.07), the wanted level cleared, the tour's
     // callbacks; PlayTheSequence fades in at once if the screen is black
     void safehouseSetup() {
         if (g_->scriptSwaps.has(13, 1)) g_->world.swaps().setState(13, 0);   // WorldImpl::SetSwapState(13, 0)
-        g_->hudText.deleteQueue();   // cCutscene_AtSafehouse_Sequence::Setup
+        script::StartCutscene(*g_, true);   // cCutscene_AtSafehouse_Sequence::Setup
+        g_->hudText.deleteQueue();
         garage_ = g_->garages.closest(kGarage);
         garageOpened_ = false;
         if (g_->playerCar < 0) placePlayer(360.f, 25.07f, 0.f);   // qword_47D3A0
@@ -1637,11 +1524,12 @@ private:
         auto click = [] { TheSound().playResident(0x22E, 0x7F); };   // SoundImpl::PlaySimpleSFX(0x22E, 0x7F, 2, ..)
         s->setCallback(0, click);   // Callback_TextLoad
         s->setCallback(1, click);   // Callback_TextSave
-        s->setCallback(2, [this, click] {   // Callback_TextRadar: the garage's blip (sprite 0x74, drawn as a dot)
+        s->setCallback(2, [this, click] {   // Callback_TextRadar: the garage's blip
             click();
-            g_->addBlip(kGarage, 0x30D010FF, 4);   // AddBlip(.., 4, short range), ChangeBlipStyle(.., 11, 1), SetBlipSprite(0x74)
-            for (RadarBlip& b : g_->blips)
-                if (b.id == 4) { b.palette = 11; b.sprite = 0x74; b.longRange = false; }
+            const script::HUDImpl hud = script::HUD(*g_);
+            garageMark_ = hud.AddBlip(kGarage, script::kRadarOnly, script::kShortRange);
+            hud.ChangeBlipStyle(garageMark_, 11, 1);
+            hud.SetBlipSprite(garageMark_, 0x74);
         });
         s->setCallback(3, click);   // Callback_TextSafehouse
         s->setCallback(4, [this, click] {   // Callback_TextGarage: it is bought, and opens
@@ -1658,16 +1546,14 @@ private:
     void safehouseTidyUp() {
         g_->hudText.deleteQueue();
         if (garageOpened_) g_->garages.close(garage_);
-        g_->removeBlip(4);
+        garageMark_.Delete();
         // WorldImpl::PurchaseSafehouse((377.63, 22.86), true): the first safehouse, free (cSafehouseManager::Purchase)
         // Always complete cutscene cleanup even if safehouse 0 was already owned or tables are absent, so control returns to the player.
         g_->safehouses.purchase(*g_, 0, true);
         // the apartment's building (group 13) bought: WorldImpl::SetSwapState(13, 1), its entry's state too
         if (g_->scriptSwaps.has(13, 1)) g_->scriptSwaps.set(*g_, 13, 1);
-        g_->cutscene = g_->scriptCutscene = false;
-        g_->widescreen.set(false);   // EndCutscene
+        script::EndCutscene(*g_, 0, false);
         g_->radio.enableRadio(true);   // SoundImpl::EnableRadio(true)
-        g_->seqCamera.active = false;
         wait(0x3C, [this] { passed(); });
     }
 
@@ -1716,6 +1602,7 @@ void Mission_KenA01Enter(Mission& mission, Game& game, KenA01Entry entry) {
     KenA01* m = dynamic_cast<KenA01*>(&mission);
     if (!m) return;
     m->g_ = &game;
+    m->makeAreas();
     switch (entry) {
         case KenA01Entry::PlayerSurfaces: m->playerSurfaces(); break;
         case KenA01Entry::GetToShore: m->getToShore(); break;

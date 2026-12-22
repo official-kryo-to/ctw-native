@@ -398,13 +398,16 @@ bool Pedestrians::advance(Game& g, Ped& p) {
 
 void Pedestrians::generate(Game& g, const Traffic::ZoneInfo& z) {
     if (records_.empty()) return;
+    int fields[20];
+    std::copy(z.fields, z.fields + 20, fields);
+    g.population.scale(fields, 1, g.wanted.level() != 0);   // cPopulationManager::GetPedNeed's (network 1)
     int total = 0;
-    for (int v : z.fields) total += v;
+    for (int v : fields) total += v;
     if (!total) return;
     int r = (int)Rand32Critical((uint32_t)total), type = -1;
     for (int i = 0; i < 20; ++i) {
-        if (r < z.fields[i]) { type = i; break; }
-        r -= z.fields[i];
+        if (r < fields[i]) { type = i; break; }
+        r -= fields[i];
     }
     if (type >= 0) spawn(g, type, z);
 }
@@ -1188,9 +1191,6 @@ bool Pedestrians::vehicleAbove(const Game& g, const Player& body) {
 
 void Pedestrians::render(const PedSprites* sprites, const PedLight* light, float alpha,
                          const std::vector<Vehicle>* cars, const int32_t* camera) const {
-    // the limbs (cSegregatedLimb::ManagedRender, cEffectManager::Render's alpha pass), after the port's other effects
-    // (Game::render draws TheParticles, the fires and the pickups just before) and with the depth test on
-    limbs.render();
     for (const Ped& p : peds) {
         if (p.body.hidden) continue;
         auto pose=p.body.renderPose(sprites,p.uid,p.type,p.body.dead ? CTW_CHARACTER_DEAD : 0,alpha);

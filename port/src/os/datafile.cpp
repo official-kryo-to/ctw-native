@@ -14,14 +14,44 @@
 namespace fs = std::filesystem;
 
 namespace {
+char lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c | 0x20) : c; }
+
 FILE* openReal(const std::string& path) {
 #ifdef _WIN32
     return _wfopen(fs::u8path(path).wstring().c_str(), L"rb");
 #else
-    return std::fopen(path.c_str(), "rb");
+    if (FILE* f = std::fopen(path.c_str(), "rb")) return f;
+    const std::string found = Data_FindFile(path);
+    return found.empty() ? nullptr : std::fopen(found.c_str(), "rb");
 #endif
 }
 }  // namespace
+
+const std::string* Data_MatchName(const std::vector<std::string>& names, const std::string& name) {
+    const std::string* found = nullptr;
+    for (const std::string& n : names) {
+        if (n == name) return &n;
+        if (n.size() == name.size() &&
+            std::equal(n.begin(), n.end(), name.begin(), [](char a, char b) { return lower(a) == lower(b); }) &&
+            (!found || n < *found))
+            found = &n;   // (the directory's order is not defined: always the same one of several)
+    }
+    return found;
+}
+
+std::string Data_FindFile(const std::string& path) {
+    std::error_code ec;
+    const fs::path wanted = fs::u8path(path);
+    if (fs::is_regular_file(wanted, ec)) return path;
+    std::vector<std::string> names;
+    const fs::path dir = wanted.has_parent_path() ? wanted.parent_path() : fs::path(".");
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code type;
+        if (it->is_regular_file(type)) names.push_back(it->path().filename().u8string());
+    }
+    const std::string* name = Data_MatchName(names, wanted.filename().u8string());
+    return name ? (wanted.parent_path() / fs::u8path(*name)).generic_u8string() : std::string();
+}
 
 bool DataFile::open(const std::string& path) {
     close();
@@ -60,8 +90,7 @@ size_t DataFile::read(void* out, size_t bytes) {
 }
 
 bool Data_Exists(const std::string& path) {
-    std::error_code ec;
-    return fs::is_regular_file(fs::u8path(path), ec);
+    return !Data_FindFile(path).empty();
 }
 
 bool Data_ReadAll(const std::string& path, std::vector<uint8_t>& out) {

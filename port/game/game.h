@@ -56,6 +56,8 @@
 #include "doors.h"
 #include "garages.h"
 #include "scriptgarages.h"
+#include "script/area.h"
+#include "script/population.h"
 #include "markers.h"
 #include "hudtext.h"
 #include "contexthelp.h"
@@ -108,6 +110,10 @@ public:
     int16_t blipStagger_ = 0;                // cAreaManager +8: how long the next new blip waits to pop in
     // The props around the camera: draw = false collects their lights for the world renderer, true draws them.
     void renderProps(const WorldCamera& cam, bool draw);
+    void renderModels(const WorldCamera& cam, int passes);   // PropLibrary::Pass: the props, vehicles and projectiles
+    void renderGroundMarks();
+    void renderCharacters();
+    void renderEffects(const WorldCamera& cam);
     void updateCityEmitters();               // cCityEmitters: steam and fountains from the cells around the player
     void updateWorldObjects();               // city emitters, fountains and knocked-over props
     // cPed::Damage's blood: count calls of cGeneralParticleController::AddBlood for a victim at pos
@@ -394,6 +400,8 @@ public:
     bool suppressHotwireTimer = false;
     void updateHotwire();   // cPlayer::ApplyDefaultOrders' hotwire task, once a frame
     std::vector<RadarBlip> blips;
+    PopulationSettings population;       // what the script set of cPopulationManager
+    script::State script;                // the scripts' callbacks and markers; after all it touches, so that it goes first
     static constexpr int kPluginBlips = 0x40000000;   // ids from here on are the plugins' (set_radar_blip)
     // HUDImpl::DisplayObjective(id, 0, 210, true, true, ..) as the missions call it: the queue cleared first
     void showObjective(const std::u16string& text, int frames = 0xD2);

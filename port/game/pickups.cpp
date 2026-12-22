@@ -797,11 +797,7 @@ void Pickups::collectingFrame(Game& g, Pickup& p) {
     lionCollectDelay_ = (int8_t)((uint8_t)delay - 1);
 }
 
-void Pickups::render(Game& g, const WorldCamera& cam) {   // cBasePickup::ManagedRender
-    if (g.frame != lionFrame_) {   // (once a game frame, drawn after the trails as the original's effect list)
-        lionFrame_ = g.frame;
-        lionFrame(g);
-    }
+void Pickups::renderModels(Game& g) const {
     // the statues: the prop's model at the matrix SetMatrix gave it, the rotation part MakeScale's diagonal
     for (const Pickup& p : pickups_) {
         if (!p.statue || !p.statueShown) continue;
@@ -812,6 +808,13 @@ void Pickups::render(Game& g, const WorldCamera& cam) {   // cBasePickup::Manage
         PropLibrary::drawModel(*m, M);
     }
     for (const DumpsterProp& d : props_) g.props.draw(d.prop);   // the dumpsters (cPhysical::Render)
+}
+
+void Pickups::render(Game& g, const WorldCamera& cam) {   // cBasePickup::ManagedRender
+    if (g.frame != lionFrame_) {   // (once a game frame, drawn after the trails as the original's effect list)
+        lionFrame_ = g.frame;
+        lionFrame(g);
+    }
     int texture = 0;
     uint16_t rect[4];
     if (!Assets_PickupSprite(0, texture, rect)) return;

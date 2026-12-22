@@ -218,6 +218,8 @@ void PropLibrary::draw(const Collision::Prop& p) {
     drawModel(*m, M);
 }
 
+int PropLibrary::passes = PropLibrary::Opaque | PropLibrary::Translucent;
+
 void PropLibrary::drawModel(const Model& model, const float M[16]) {
     const Model* m = &model;
     if (m->verts.empty()) return;
@@ -227,7 +229,7 @@ void PropLibrary::drawModel(const Model& model, const float M[16]) {
     const float sc = m->scale;
     for (int pass = 0; pass < 2; ++pass)
         for (const ModelBatch& b : m->batches) {
-            if (((b.flags & 0x08) != 0) != (pass == 1)) continue;
+            if (((b.flags & 0x08) != 0) != (pass == 1) || !(passes & (pass == 1 ? Translucent : Opaque))) continue;
             if (b.flags & 0x10) glDisable(GL_CULL_FACE); else glEnable(GL_CULL_FACE);
             if (b.flags & 0x07) glEnable(GL_LIGHTING); else glDisable(GL_LIGHTING);
             glDepthMask((b.flags & 0x20) ? GL_FALSE : GL_TRUE);

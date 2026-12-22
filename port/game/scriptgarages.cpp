@@ -105,9 +105,27 @@ int ScriptGarages::closest(const int32_t p[3],bool includeActive,bool includeLoc
 // GarageManager::GetGarageIdForSafehouse
 int ScriptGarages::forSafehouse(const int32_t p[3]) const { return closest(p,true,false,0,0xE10); }
 
-int ScriptGarages::lockTarget(const int32_t p[3]) const {
-    const int id = closest(p,true,true,0,0xE10);
+int ScriptGarages::lockTarget(const int32_t p[3],int type) const {
+    const int id = closest(p,true,true,type,0xE10);
     return id<0 || (int64_t)squareDistance(records_[id].centre,p)>0x23FFFFFF ? -1 : id;
+}
+
+int ScriptGarages::closestPhysical(const int32_t p[3],int type) const {
+    const int id = closest(p,true,true,type,0xE10);
+    return id<0 ? -1 : records_[id].physical;
+}
+int ScriptGarages::physicalNear(const int32_t p[3],int type) const {
+    const int id = lockTarget(p,type);
+    return id<0 ? -1 : records_[id].physical;
+}
+// Not ported: GarageHandler::LockGarage and GarageHandler::SetupClosedGarage for a garage with a live handler (the port
+// makes none for a mission garage).
+bool ScriptGarages::setMissionLock(const int32_t p[3],bool locked) {
+    const int id = lockTarget(p,3);
+    if (id<0) return false;
+    records_[id].locked = locked;
+    if (locked) remove(id); else reinstate(id);
+    return true;
 }
 
 bool ScriptGarages::canSetSafehouseLock(const int32_t p[3],bool locked) const {

@@ -342,6 +342,7 @@ void Game::updateCityEmitters() {   // cWorldSector::DataLoaded -> cCityEmitters
 }
 
 void Game::updateWorldObjects() {   // once per game frame, after the vehicles moved
+    script.process(*this);   // the entities' listeners (cEntity::UpdateListener)
     traces.update();
     pickups.update(*this);
     fires.process(*this);
@@ -554,9 +555,9 @@ void Game::updatePopulationAtFocus() {
     const auto* centre = populationPosition();
     const Traffic::ZoneInfo& z = traffic.zoneOrDefault(centre[0], centre[1], t - 0x14000u < 0xFFFF3000u);
     const int pedCount = pedPopulation();
-    int pedCap = std::min(16, (int)(20u * (uint32_t)z.pedDensity * 100u / 7500u));
+    int pedCap = std::min(16, (int)(20u * (uint32_t)z.pedDensity * population.ped / 7500u));
     pedCap = std::min(64, (int)(pedCap * peds.densityScale));   // PC mod API (1 = the original)
-    int carCap = std::min(14, (int)((uint32_t)((1145325ULL * (16u * (uint32_t)z.carDensity * 100u)) >> 32) >> 1));
+    int carCap = std::min(14, (int)((uint32_t)((1145325ULL * (16u * (uint32_t)z.carDensity * population.car)) >> 32) >> 1));
     carCap = std::min(56, (int)(carCap * traffic.densityScale));
     peds.maxPeds = pedCap;
     traffic.maxCars = carCap;
@@ -1508,7 +1509,7 @@ void Game::shakeNearExplosion(const int32_t at[3]) {
 void Game::processTimeCycle() {   // cTimeCycle::Process: the clock, the weather each hour, rain and lightning
     // Not ported: Process RenderLightShadows toggles and email/PDA clock notifications (native shadow chains and phone/email systems are absent).
     TimeCycle& tc = world.timeCycle();
-    if (clockRunning) {
+    if (clockRunning && !script.timeFrozen) {
         const uint32_t before = tc.time();
         tc.advanceFrames(1);
         const uint32_t now = tc.time();
@@ -2152,29 +2153,17 @@ void Game::tick() {
     Plugins_Tick();
 }
 
-void Game::render(int W, int H) {
-    {   // the debug overlay's frame rate, smoothed
-        static double previous = 0;
-        const double now = OS_TimeAccurate();
-        if (previous > 0 && now > previous) fps += ((float)(1.0 / (now - previous)) - fps) * 0.05f;
-        previous = now;
-    }
-    applyInterpolation();
-    Plugins_BeginFrame(W, H);   // input, then mods that place their camera before the world is drawn
-    WorldCamera cam;
-    viewCamera(cam);
-    if (freeCam.on && !gameCameraForced()) world.stream(cam.eye[0], cam.eye[1], 2);   // also while paused
-    world.propLights.clear();
-    world.lightPools = renderStyle.lightPools;
-    world.freeView = freeCam.on && !gameCameraForced();   // (a mod's camera: lights sized for any distance)
-    renderProps(cam, false);   // their lights, drawn by the world renderer with its own
-    world.drawBeforeLights = [&] { renderProps(cam, true); };
-    world.render(cam, W, H);
-    // the world renderer leaves the view matrix set: draw the player in the same space
-    glEnable(GL_DEPTH_TEST);
-    TimeCycle& tc = world.timeCycle();
-    uint32_t t = tc.time();
-    PedLight light = PedLight::fromTimeCycle(tc);
+void Game::renderModels(const WorldCamera& cam, int passes) {
+    PropLibrary::passes = passes;
+    renderProps(cam, true);
+    pickups.renderModels(*this);
+    for (const Vehicle& c : cars) c.render(carModel(c.infoId));   // (lit by the world renderer's lights)
+    renderScriptProps();
+    projectiles.render(*this);
+    PropLibrary::passes = PropLibrary::Opaque | PropLibrary::Translucent;
+}
+
+void Game::renderGroundMarks() {   // after the opaque models, before the water and the peds
     for (const RadarBlip& b : blips) {   // the area manager's markers (cAreaManager::Render: those the camera can see)
         const int32_t size = b.markerSize ? b.markerSize : b.marker == 1 ? 0x3000 : 0x2000;
         if (!b.inWorld || (b.marker != 1 && b.marker != 5) || !canSee(b.pos, size / 4096.f)) continue;
@@ -2182,44 +2171,13 @@ void Game::render(int W, int H) {
         else markers.renderChevrons(b.pos, b.markerColour, b.markerAngle, b.chevronType, size, frame);
     }
     TheSkidmarks().render();
-    for (const Vehicle& c : cars) c.render(carModel(c.infoId));   // (lit by the world renderer's lights)
-    renderScriptProps();
-    projectiles.render(*this);
-    {   // the head lights as UpdateHeadLights and the alarm left them (Vehicle::headLights)
-        for (const Vehicle& c : cars) c.renderLights(cam, frame, &collision);
-        if (renderStyle.headlightPools > 0.f) {   // PC render style: the road lit ahead of a car with its lights on
-            std::vector<WorldRenderer::GroundGlow> glows;
-            const uint32_t alpha = (uint32_t)std::min(255.f, 75.f * renderStyle.headlightPools);
-            for (const Vehicle& c : cars) {
-                if (c.dead() || !c.headLights()) continue;
-                const float f[2] = {c.fwd[0] / 4096.f, c.fwd[1] / 4096.f}, len = std::sqrt(f[0] * f[0] + f[1] * f[1]);
-                if (len < 0.5f) continue;
-                const float ax[2] = {f[0] / len, f[1] / len}, reach = c.hy / 4096.f + (c.isBike() ? 4.f : 6.5f);
-                const float at[2] = {c.pos[0] / 4096.f + ax[0] * reach, c.pos[1] / 4096.f + ax[1] * reach};
-                const float z = collision.ground(at[0], at[1], c.pos[2] / 4096.f + 1.5f).z;
-                glows.push_back({{at[0], at[1], z + 0.06f}, {ax[0], ax[1]}, c.isBike() ? 5.f : 7.f, c.isBike() ? 2.2f : 3.4f,
-                                 alpha << 24 | 0xFFF2DCu});
-            }
-            world.drawGlows(glows);
-        }
-    }
-    {   // fountains, tinted by the time cycle's ambient colour (cTimeCycle::Colour(0xD))
-        const uint32_t ambient = world.timeCycle().ok() ? world.timeCycle().colour(13) : 0x808080u;
-        for (auto& kv : fountains)
-            for (auto& f : kv.second) f->render(cam, ambient);
-        fireTruckCannon.render(cam, ambient);
-        for (const auto& c : contrails) c->render(cam);
-    }
-    TheParticles().render(cam);
-    traces.render();
-    muzzleFlashes.render();
-    fires.render(cam);
-    pickups.render(*this, cam);
+    // the player's weapon, which the original draws with the peds' own Render, before the water
     if (playerCar < 0) FlameThrower_RenderJet(*playerWeapons.current());   // cFlameThrower::Render
     if (playerCar < 0) Tazer_RenderWire(*playerWeapons.current());          // cTazer::Render
-    Weapons_RenderThrowArc(*this);
-    targeting.render(*this);
-    glEnable(GL_DEPTH_TEST);
+}
+
+void Game::renderCharacters() {
+    PedLight light = PedLight::fromTimeCycle(world.timeCycle());
     const float characterAlpha = interpolate && interp_.valid ? renderAlpha : 1.f;
     peds.render(&pedSprites, &light, characterAlpha, &cars, view.pos);
     for (const Pedestrians::Ped& p : peds.peds) {   // mods' puppets riding bikes, drawn as the player is below
@@ -2267,6 +2225,43 @@ void Game::render(int W, int H) {
         pose.attachment_vehicle = cars[playerCar].uid;
         if (!Plugins_RenderCharacter(pose)) player.renderRiding(&pedSprites, &light, up, legs, cars[playerCar].heading());
     }
+}
+
+void Game::renderEffects(const WorldCamera& cam) {
+    {   // the head lights as UpdateHeadLights and the alarm left them (Vehicle::headLights)
+        for (const Vehicle& c : cars) c.renderLights(cam, frame, &collision);
+        if (renderStyle.headlightPools > 0.f) {   // PC render style: the road lit ahead of a car with its lights on
+            std::vector<WorldRenderer::GroundGlow> glows;
+            const uint32_t alpha = (uint32_t)std::min(255.f, 75.f * renderStyle.headlightPools);
+            for (const Vehicle& c : cars) {
+                if (c.dead() || !c.headLights()) continue;
+                const float f[2] = {c.fwd[0] / 4096.f, c.fwd[1] / 4096.f}, len = std::sqrt(f[0] * f[0] + f[1] * f[1]);
+                if (len < 0.5f) continue;
+                const float ax[2] = {f[0] / len, f[1] / len}, reach = c.hy / 4096.f + (c.isBike() ? 4.f : 6.5f);
+                const float at[2] = {c.pos[0] / 4096.f + ax[0] * reach, c.pos[1] / 4096.f + ax[1] * reach};
+                const float z = collision.ground(at[0], at[1], c.pos[2] / 4096.f + 1.5f).z;
+                glows.push_back({{at[0], at[1], z + 0.06f}, {ax[0], ax[1]}, c.isBike() ? 5.f : 7.f, c.isBike() ? 2.2f : 3.4f,
+                                 alpha << 24 | 0xFFF2DCu});
+            }
+            world.drawGlows(glows);
+        }
+    }
+    {   // fountains, tinted by the time cycle's ambient colour (cTimeCycle::Colour(0xD))
+        const uint32_t ambient = world.timeCycle().ok() ? world.timeCycle().colour(13) : 0x808080u;
+        for (auto& kv : fountains)
+            for (auto& f : kv.second) f->render(cam, ambient);
+        propDynamics.renderFountains(*this);
+        fireTruckCannon.render(cam, ambient);
+        for (const auto& c : contrails) c->render(cam);
+    }
+    TheParticles().render(cam);
+    traces.render();
+    muzzleFlashes.render();
+    fires.render(cam);
+    pickups.render(*this, cam);
+    peds.limbs.render();   // cSegregatedLimb::ManagedRender, in the alpha pass
+    Weapons_RenderThrowArc(*this);
+    targeting.render(*this);
     {   // cGame::Render's cGPS::Process, after the peds and the player: the GPS markers on the road, each its five
         // strips (cGlInterface::DrawTristrip) under its LoadModelMatrix, without culling (Cull(0)). (The GL state cGame::Render has
         // here is not read: the port blends by the vertices' alpha, the arrowhead's 0xD8 and the edges fading out.)
@@ -2294,6 +2289,30 @@ void Game::render(int W, int H) {
         glColor4f(1, 1, 1, 1);
         glPopAttrib();
     }
+}
+
+void Game::render(int W, int H) {
+    {   // the debug overlay's frame rate, smoothed
+        static double previous = 0;
+        const double now = OS_TimeAccurate();
+        if (previous > 0 && now > previous) fps += ((float)(1.0 / (now - previous)) - fps) * 0.05f;
+        previous = now;
+    }
+    applyInterpolation();
+    Plugins_BeginFrame(W, H);   // input, then mods that place their camera before the world is drawn
+    WorldCamera cam;
+    viewCamera(cam);
+    if (freeCam.on && !gameCameraForced()) world.stream(cam.eye[0], cam.eye[1], 2);   // also while paused
+    world.propLights.clear();
+    world.lightPools = renderStyle.lightPools;
+    world.freeView = freeCam.on && !gameCameraForced();   // (a mod's camera: lights sized for any distance)
+    renderProps(cam, false);   // their lights, drawn by the world renderer with its own
+    world.drawOpaque = [&] { renderModels(cam, PropLibrary::Opaque); renderGroundMarks(); };
+    world.drawCharacters = [&] { renderCharacters(); };
+    world.drawTranslucent = [&] { renderModels(cam, PropLibrary::Translucent); };
+    world.drawEffects = [&] { renderEffects(cam); };
+    world.render(cam, W, H);
+    glEnable(GL_DEPTH_TEST);
     float p[3];
     player.posf(p);
     if (showCollision) { collision.debugDraw(p[0], p[1], 40.f); roads.debugDraw(p[0], p[1], 80.f); }

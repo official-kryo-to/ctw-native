@@ -358,6 +358,32 @@ void WorldRenderer::renderLights(const WorldCamera& cam) {
 }
 
 // ---------------------------------------------------------------------------------------------- frame
+// One of the game's draws inside the lists: plain state for it, and the lists' state back afterwards.
+void WorldRenderer::drawAmongLists(const std::function<void()>& draw) {
+    if (!draw) return;
+    glDisableClientState(GL_VERTEX_ARRAY);
+    glDisableClientState(GL_NORMAL_ARRAY);
+    glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_CURRENT_BIT | GL_LIGHTING_BIT |
+                 GL_POLYGON_BIT | GL_TRANSFORM_BIT);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_ALPHA_TEST);
+    glDisable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+    glColor4f(1.f, 1.f, 1.f, 1.f);
+    draw();
+    glPopAttrib();
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glEnableClientState(GL_VERTEX_ARRAY);
+    glEnableClientState(GL_NORMAL_ARRAY);
+    glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+}
+
 void WorldRenderer::render(const WorldCamera& cam, int W, int H) {
     glViewport(0, 0, W, H);
     float sky[3] = {0.10f, 0.12f, 0.16f};
@@ -410,8 +436,16 @@ void WorldRenderer::render(const WorldCamera& cam, int W, int H) {
     glEnableClientState(GL_TEXTURE_COORD_ARRAY);
 
     static const char* onlyTex = getenv("CTW_ONLYTEX");   // debug: draw a single texture
-    // Render lists 0..11 in order, like cGame: Render(0,1), [water], Render(2,7), Render(8,11).
+    // Render lists 0..11 in order, like cGame: Render(0,1), [markers, skid marks, water, peds], Render(2,7), [effects],
+    // Render(8,11).
     for (int list = 0; list <= 11; ++list) {
+        if (list == 2) drawAmongLists(drawOpaque);
+        // The vehicles and the props are in list 5 with the world's own models (eRenderList 5: the vehicle's constructor
+        // and the dynamic props' UpdateVisibility).
+        // Not ported: the order inside a list, by texture and material (cBucketManager's buckets): the port draws a
+        // list block by block, and the vehicles and props before the blocks
+        if (list == 5) drawAmongLists(drawTranslucent);
+        if (list == 8) drawAmongLists(drawEffects);
         if (list == 2) {   // cEffectManager::PreWorldAlphaRender: water, blended, no depth writes, no culling
             glDisableClientState(GL_VERTEX_ARRAY);
             glDisableClientState(GL_NORMAL_ARRAY);
@@ -432,6 +466,7 @@ void WorldRenderer::render(const WorldCamera& cam, int W, int H) {
             glEnableClientState(GL_VERTEX_ARRAY);
             glEnableClientState(GL_NORMAL_ARRAY);
             glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+            drawAmongLists(drawCharacters);
         }
         if (list == 0) glDisable(GL_BLEND);
         else {
@@ -478,10 +513,6 @@ void WorldRenderer::render(const WorldCamera& cam, int W, int H) {
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
 
-    if (drawBeforeLights) {
-        glEnable(GL_DEPTH_TEST);
-        drawBeforeLights();
-    }
     renderLightPools(cam);
     renderLights(cam);
 
