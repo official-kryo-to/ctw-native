@@ -56,6 +56,8 @@
 #include "doors.h"
 #include "garages.h"
 #include "scriptgarages.h"
+#include "script/area.h"
+#include "script/population.h"
 #include "markers.h"
 #include "hudtext.h"
 #include "contexthelp.h"
@@ -393,6 +395,8 @@ public:
     bool suppressHotwireTimer = false;
     void updateHotwire();   // cPlayer::ApplyDefaultOrders' hotwire task, once a frame
     std::vector<RadarBlip> blips;
+    PopulationSettings population;       // what the script set of cPopulationManager
+    script::State script;                // the scripts' callbacks and markers; after all it touches, so that it goes first
     static constexpr int kPluginBlips = 0x40000000;   // ids from here on are the plugins' (set_radar_blip)
     // HUDImpl::DisplayObjective(id, 0, 210, true, true, ..) as the missions call it: the queue cleared first
     void showObjective(const std::u16string& text, int frames = 0xD2);

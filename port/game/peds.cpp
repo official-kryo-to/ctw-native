@@ -398,13 +398,16 @@ bool Pedestrians::advance(Game& g, Ped& p) {
 
 void Pedestrians::generate(Game& g, const Traffic::ZoneInfo& z) {
     if (records_.empty()) return;
+    int fields[20];
+    std::copy(z.fields, z.fields + 20, fields);
+    g.population.scale(fields, 1, g.wanted.level() != 0);   // cPopulationManager::GetPedNeed's (network 1)
     int total = 0;
-    for (int v : z.fields) total += v;
+    for (int v : fields) total += v;
     if (!total) return;
     int r = (int)Rand32Critical((uint32_t)total), type = -1;
     for (int i = 0; i < 20; ++i) {
-        if (r < z.fields[i]) { type = i; break; }
-        r -= z.fields[i];
+        if (r < fields[i]) { type = i; break; }
+        r -= fields[i];
     }
     if (type >= 0) spawn(g, type, z);
 }
