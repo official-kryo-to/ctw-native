@@ -191,9 +191,17 @@ void HUDImpl::DisplayObjectiveWithParam(unsigned id, std::initializer_list<Objec
 }
 bool HUDImpl::IsObjectiveBeingDisplayed() const { return g.hudText.isObjectiveBeingDisplayed(); }
 void HUDImpl::DeleteQueue() const { g.hudText.deleteQueue(); }
+void HUDImpl::DeleteCurrentObjective() const { g.hudText.deleteCurrentObjective(); }
 void HUDImpl::DeleteQueue(unsigned id) const { g.hudText.deleteQueue(scriptText(g, id)); }
 void HUDImpl::ClearHelp() const { g.hudText.clearHelp(); }
 void HUDImpl::PlotGPSRoute(const int32_t to[3], bool keep, uint32_t text) const { g.gps.plot(g, to, keep, text); }
+void HUDImpl::PlotGPSRoute(const int32_t to[3], bool keep, uint32_t text, uint32_t palette, const Marker& marker) const {
+    int32_t at[3];
+    marker.Position(at);
+    g.gps.plot(g, to, keep, text, palette, at);
+}
+void HUDImpl::RemoveAllGPSDestinations() const { g.gps.removeAllScripted(); }
+void HUDImpl::ClearAllGPSRoutes() const { g.gps.clearRoute(); }
 void HUDImpl::RemoveGPSDestination(const int32_t at[3]) const { g.gps.removeScripted(at); }
 void HUDImpl::ClearScriptedGPSRoute(bool all) const { g.gps.clearScripted(all); }
 
@@ -270,13 +278,14 @@ void WorldImpl::SetNearestSafehouseBlipped(bool on, bool secluded) const {
     g.safehouses.setNearestSafehouseBlipped(g, on, secluded);
 }
 void WorldImpl::SetGarageOpenForCutscene(const int32_t by[3], bool open) const {
-    const int garage = g.scriptGarages.physicalNear(by, 4);
-    if (garage < 0) return;
-    if (open) g.garages.open(garage);
-    else g.garages.close(garage);
+    g.missionGarages.setOpenForCutscene(g, by, open);
 }
 bool WorldImpl::SetMissionGarageLocked(const int32_t by[3], bool locked) const {
-    return g.scriptGarages.setMissionLock(by, locked);
+    return g.missionGarages.setLocked(g, by, locked);
+}
+void WorldImpl::SetAllMissionGaragesLocked() const { g.missionGarages.lockAll(g); }
+bool WorldImpl::SetMissionGarageCallBack(const int32_t by[3], const CallBack& done, const Vehicle& vehicle, const CallBack& closing) const {
+    return g.missionGarages.setCallBack(g, by, done, vehicle, closing);
 }
 // GarageManager::CreateMarkerForMissionGarage: a chevron three and a half units out from the door
 Marker WorldImpl::CreateMarkerForMissionGarage(const int32_t by[3]) const {
@@ -330,6 +339,7 @@ void ScriptPlayer::MakeSafeForCutscene(bool on) const {
     WorldImpl{g}.FreezeTime(on);
 }
 int ScriptPlayer::GetWantedLevel() const { return g.wanted.level(); }
+void ScriptPlayer::SetDisableExitCar(bool on) const { g.exitCarDisabled = on; }
 int ScriptPlayer::GetMoney() const { return g.money; }
 void ScriptPlayer::SetWantedMultiplier(int percent) const {
     g.wanted.setMultiplier((uint32_t)percent < 100u ? percent : 100);

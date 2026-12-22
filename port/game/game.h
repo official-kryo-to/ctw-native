@@ -60,6 +60,7 @@
 #include "garages.h"
 #include "scriptgarages.h"
 #include "script/area.h"
+#include "script/missiongarage.h"
 #include "script/population.h"
 #include "markers.h"
 #include "hudtext.h"
@@ -421,6 +422,9 @@ public:
     std::vector<RadarBlip> blips;
     PopulationSettings population;       // what the script set of cPopulationManager
     script::State script;                // the scripts' callbacks and markers; after all it touches, so that it goes first
+    script::MissionGarages missionGarages;   // GarageManager's live handlers
+    bool exitCarDisabled = false;        // cPlayer +0x1184 bit 15 (ScriptPlayer::SetDisableExitCar): cExitCarPlayer does nothing
+    uint32_t scriptDrive = 0;            // the car whose goto (carGoTos) drives the player in it; 0 none
     static constexpr int kPluginBlips = 0x40000000;   // ids from here on are the plugins' (set_radar_blip)
     // HUDImpl::DisplayObjective(id, 0, 210, true, true, ..) as the missions call it: the queue cleared first
     void showObjective(const std::u16string& text, int frames = 0xD2);

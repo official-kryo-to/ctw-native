@@ -598,13 +598,13 @@ void GpsRoute::addScriptedDestination(const int32_t pos[3], uint32_t text, uint3
     d.palette = (uint8_t)palette;
 }
 
-void GpsRoute::plot(Game& g, const int32_t dest[3], bool keepRoute, uint32_t text) {
+void GpsRoute::plot(Game& g, const int32_t dest[3], bool keepRoute, uint32_t text, uint32_t palette, const int32_t* markerPos) {
     // PlotGPSRoute -> PlotGPSRouteWithStart(the player, dest, keepRoute, text, palette 7, an empty Marker, whose
-    // position is zero)
+    // position is zero), unless the script gives them
     int32_t start[3];
     playerPos(g, start);
     const int32_t marker[3] = {0, 0, 0};
-    addScriptedDestination(dest, text, 7, marker);
+    addScriptedDestination(dest, text, palette, markerPos ? markerPos : marker);
     if (keepRoute) return;
     scriptedRoute_ = scriptedCount_ - 1;   // SetIsAScripteGPSRoute
     setupSpritePalettes();

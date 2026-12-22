@@ -317,6 +317,11 @@ bool DirectVehicleControl::process(const Vehicle& vehicle, uint32_t frameCounter
         yoke.alignToMotion = yoke.noReverse = true;
         return speed < 0x199;
     }
+    case Forward:
+    case Reverse:
+        yoke.throttle = action_ == Forward ? 0x1000 : -0x1000;
+        yoke.steer = 0;
+        break;
     case HandbrakeRight:
         yoke.steer = 0x1000;
         yoke.handbrake = true;

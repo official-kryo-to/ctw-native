@@ -21,6 +21,8 @@ struct RadarBlip;
 
 namespace script {
 
+class Vehicle;
+
 enum MarkerRepresentation {   // eMarkerRepresentation
     kPosition = 0, kMarker3D = 1, kRaceMarker = 2, kDoorMarker = 3, kRadarOnly = 4, kChevron = 5
 };
@@ -74,9 +76,13 @@ struct HUDImpl {
                                    bool clear = true) const;
     bool IsObjectiveBeingDisplayed() const;
     void DeleteQueue() const;
+    void DeleteCurrentObjective() const;
     void DeleteQueue(unsigned id) const;   // that text alone
     void ClearHelp() const;
     void PlotGPSRoute(const int32_t to[3], bool keepRoute, uint32_t text = 0x4D) const;
+    void PlotGPSRoute(const int32_t to[3], bool keepRoute, uint32_t text, uint32_t palette, const Marker& marker) const;
+    void RemoveAllGPSDestinations() const;   // the route shown stays
+    void ClearAllGPSRoutes() const;          // the route shown goes, the destinations stay
     void RemoveGPSDestination(const int32_t at[3]) const;
     void ClearScriptedGPSRoute(bool removeDestinations) const;
 };
@@ -113,6 +119,10 @@ struct WorldImpl {
     void SetNearestSafehouseBlipped(bool on, bool secludedOnly) const;
     void SetGarageOpenForCutscene(const int32_t by[3], bool open) const;
     bool SetMissionGarageLocked(const int32_t by[3], bool locked) const;   // false: no mission garage there
+    void SetAllMissionGaragesLocked() const;
+    // For the garage while he is near it (false: he is not): `closing` once he is inside, `done` once `vehicle`, the only
+    // one it then takes, stands in it and the door is shut (or held open by SetGarageOpenForCutscene)
+    bool SetMissionGarageCallBack(const int32_t by[3], const CallBack& done, const Vehicle& vehicle, const CallBack& closing) const;
     Marker CreateMarkerForMissionGarage(const int32_t by[3]) const;        // empty: there is none
     EntityRef CreatePickup(int type, const int32_t pos[3], int amount, int lifetime = -1) const;   // kNone: none made
     bool DisplayMissionHelp(int item) const;   // eHelpItems
@@ -135,6 +145,7 @@ struct ScriptPlayer {
     void WhenNoCrimePeriodSucceeded(const CallBack& cb) const;   // ahead of the two above
     void WhenRadarGoesBlue(const CallBack& cb) const;
     void WhenCollectsPoliceBribe(const CallBack& cb) const;
+    void SetDisableExitCar(bool on) const;         // he cannot get out of his vehicle
 };
 
 void StartCutscene(Game& g, bool bars, int display = 0);   // eHudCutsceneDisplay
