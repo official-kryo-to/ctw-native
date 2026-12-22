@@ -676,7 +676,7 @@ void Game::removeFarCars() {   // cVehicle::ShouldBeDestroyed: more than ~74 uni
 void Game::enterOrExit() {
     if (player.dead || player.reacting() || arrested_ || arrestGrabbed) return;
     if (task.op != CarTask::None) return;
-    if (playerCar >= 0) startExit();
+    if (playerCar >= 0) { if (!exitCarDisabled) startExit(); }
     else startEnter();
 }
 
@@ -1765,6 +1765,7 @@ void Game::tick() {
     // the events raised since the last frame, then the waits that are due) before the mission's own process runs
     gEventManager().frameCounter++;
     gEventManager().process();
+    missionGarages.update(*this);   // GarageManager::CheckGarages, on its Wait
     // CScriptMain::Run's cActStructure::Update. Where the main script runs among a frame's script processes is not
     // established from the listing; here it is before the mission's, so a mission that ends this frame has its
     // world defaults given back on the next.
@@ -1863,7 +1864,11 @@ void Game::tick() {
         if (const auto order = directControls.find(cars[playerCar].uid); order != directControls.end()) {
             dc = Vehicle::Controls{};
             if (order->second.process(cars[playerCar], frame, dc)) directControls.erase(order);
+        } else if (const auto go = carGoTos.find(scriptDrive); go != carGoTos.end() && scriptDrive == cars[playerCar].uid) {
+            dc = Vehicle::Controls{};   // (Vehicle::SetGoTo on his own car: once there he has the controls again)
+            if (go->second.process(*this, cars[playerCar], cars[playerCar].scriptSpeed, dc)) carGoTos.erase(go);
         }
+        else if (playerSeat != 0 && carGoTos.count(cars[playerCar].uid)) dc = carControls(cars[playerCar]);   // a script's driver has the wheel
         if (task.op == CarTask::Braking) {   // cExitCar OP 2: brake against the motion (handbrake when going forward)
             Vehicle& c = cars[playerCar];
             bool back = (int64_t)c.vel[0] * c.fwd[0] + (int64_t)c.vel[1] * c.fwd[1] + (int64_t)c.vel[2] * c.fwd[2] < 0;
@@ -2889,7 +2894,7 @@ void Game::updateHotwire() {
         // camera (SwitchToCam, one frame); otherwise the minigame camera stays until the player is out
         if (success) restoreCam();
         (void)quit;
-        if (!success && playerCar >= 0 && cars[playerCar].uid == uid) startExit();   // cExitCarPlayer
+        if (!success && playerCar >= 0 && cars[playerCar].uid == uid && !exitCarDisabled) startExit();   // cExitCarPlayer
         if (onHotwire) {
             auto callback = onHotwire;
             callback(success);

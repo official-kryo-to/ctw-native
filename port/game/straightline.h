@@ -17,6 +17,7 @@ public:
     void set(const int32_t p[3]);                     // Set(tv3d)
     void set2d(const int32_t p[2], int32_t radius);   // Set(tv2d, radius)
     void setEntity(uint32_t uid);                     // Set(cEntity)
+    void setEntity(uint32_t uid, const int32_t offset[3]);   // Set(cEntity, tv3d): x to its right, y ahead, z up
     void setLinkTarget(const LinkTarget& link);       // what cAISpline::ShuffleDown leaves in its T2
     void setRadius(int32_t radius);                   // SetRadius
     bool isEntity() const { return kind_ == Kind::Entity; }
@@ -30,12 +31,14 @@ public:
     // The time slice is 0: the port steps every vehicle every frame (cEntity::SetTimeSlice is not ported).
     bool willComplete(const Game& game, const Vehicle& vehicle, bool noSample = false);
 private:
+    static void meet(const Vehicle& target, const Vehicle* mover, int32_t out[3]);
     enum class Kind { None, Point, Entity, Link };
     Kind kind_ = Kind::None;
     int32_t pos_[3] = {0, 0, 0};
     bool hasRadius_ = false;
     int32_t radius_ = 0;         // +8 with flag bit 0
     uint32_t entity_ = 0;        // +0x10
+    bool hasOffset_ = false;     // flag bits 2 and 3: pos_ is the offset from the entity
     LinkTarget link_;
     int16_t lastX_ = -1, lastY_ = -1;
     uint16_t flags_ = 0x7800;

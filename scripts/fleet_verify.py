@@ -110,6 +110,43 @@ def take_slot():
         time.sleep(30)
 
 
+def take_screen():
+    """One slot at a time opens windows: they take the keyboard focus from each other."""
+    lock = FLEET / 'screen.lock'
+    while True:
+        try:
+            lock.mkdir()
+            return lock
+        except FileExistsError:
+            try:
+                if time.time() - lock.stat().st_mtime > 10 * 60:
+                    lock.rmdir()
+            except OSError:
+                pass
+            time.sleep(2)
+
+
+def window_tests(listing):
+    """The tests of `ctest --show-only=json-v1` that hold the resource sdl_window."""
+    return [t['name'] for t in json.loads(listing).get('tests', [])
+            if any(p['name'] == 'RESOURCE_LOCK' and 'sdl_window' in p['value'] for p in t.get('properties', []))]
+
+
+def ctest(build, jobs):
+    """Every test: those without a window first, then the others with the screen to themselves. (passed, output)"""
+    base = ['ctest', '--output-on-failure', '--timeout', '300']
+    listing = run(['ctest', '--show-only=json-v1'], cwd=str(build)).stdout
+    names = '^(' + '|'.join(window_tests(listing[listing.index('{'):])) + ')$'
+    first = run(base + [f'-j{jobs}', '-E', names], cwd=str(build), timeout=20 * 60)
+    lock = take_screen()
+    try:
+        second = run(base + ['--no-tests=error', '-R', names], cwd=str(build), timeout=20 * 60)
+    finally:
+        lock.rmdir()
+    tail = [line for part in (first, second) for line in part.stdout.splitlines()[-25:]]
+    return not first.returncode and not second.returncode, '\n'.join(tail)
+
+
 def verify(fix=False):
     here = root()
     head = run(['git', 'rev-parse', 'HEAD']).stdout.strip()
@@ -137,9 +174,9 @@ def verify(fix=False):
             print('\n'.join(lines[:40]))
             print('NOT VERIFIED: the build failed')
             return 1
-        tests = run(['ctest', '--output-on-failure', '-j4', '--timeout', '300'], cwd=str(build), timeout=20 * 60)
-        print('\n'.join(tests.stdout.splitlines()[-25:]))
-        if tests.returncode:
+        passed, output = ctest(build, 4)
+        print(output)
+        if not passed:
             print('NOT VERIFIED: tests failed')
             return 1
         env = dict(os.environ, CTW_HEADLESS='1')

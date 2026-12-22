@@ -157,6 +157,16 @@ void Garages::insidePosition(int i, int32_t out[3]) const {
     std::copy(garages_[i].inside.centre,garages_[i].inside.centre+3,out);
 }
 
+void Garages::frontArea(int i, int32_t centre[3], int32_t half[3]) const {
+    std::copy(garages_[i].front.centre,garages_[i].front.centre+3,centre);
+    std::copy(garages_[i].front.half,garages_[i].front.half+3,half);
+}
+
+void Garages::insideArea(int i, int32_t centre[3], int32_t half[3]) const {
+    std::copy(garages_[i].inside.centre,garages_[i].inside.centre+3,centre);
+    std::copy(garages_[i].inside.half,garages_[i].inside.half+3,half);
+}
+
 void Garages::draw(Game& game, int i) const {
     const Garage& g = garages_[i];
     const Model* model = game.props.model(g.door.prop);
