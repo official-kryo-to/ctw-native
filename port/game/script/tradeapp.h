@@ -24,7 +24,7 @@ public:
     void onProcess() override;
     void onInput(const pda::Touch& t) override;
     void onRender(int w, int h) const override;
-    bool key(int scancode);          // true when the app took the key
+    virtual bool key(int scancode);  // true when the app took the key
     void leave() { exit_ = true; }   // cBaseTradeApp::Exit: the game closes the PDA, which ends the trade
     bool leaving() const { return exit_; }
 
@@ -32,14 +32,16 @@ public:
     TradeManager::Side bag() const { return bag_; }
     void openBag(TradeManager::Side side);
     int cursor() const { return cursor_; }
-    void click(int item);            // cBaseTradeApp::BaseItemOnClick on the open bag's goods
+    virtual void click(int item);    // cBaseTradeApp::BaseItemOnClick on the open bag's goods
     bool boxOpen() const { return box_.open; }
     int quantity() const { return box_.value; }
     void step(int by);               // cTradeQuantity::IncValue, cTradeQuantity::DecValue
     void confirm();                  // cTradeQuantity::ComfirmClick
     void cancel();                   // cTradeQuantity::CancelClick
 
-private:
+protected:
+    struct Shell {};                 // the bags and the box alone, with no dealer (script/tradestorageapp.h)
+    TradePdaApp(int id, Game& game, Shell) : pda::PdaApp(id), game_(game) { load(); }
     enum Refusal { kNone, kNoMoney, kNoneToTrade };   // cTradeQuantity +0x6D8
     struct Box {
         bool open = false, closing = false;
@@ -54,7 +56,7 @@ private:
     };
     TradeManager::Offer& boxOffer() const;
     bool buttonsReady() const { return box_.open && !box_.closing && box_.age >= 11; }
-    void close();                     // cTradeQuantity::Close, cBaseTradeApp::QuantityConfirm_OnClick
+    virtual void close();             // cTradeQuantity::Close, cBaseTradeApp::QuantityConfirm_OnClick
     void load();
     void sprite(int index, float x, float y, float scale, float alpha = 1.f) const;
     void background(int index, float x, float w) const;

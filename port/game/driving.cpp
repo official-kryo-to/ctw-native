@@ -290,6 +290,11 @@ bool DirectVehicleControl::process(const Vehicle& vehicle, uint32_t frameCounter
     const int32_t speed = vehicle.speed();             // cSimpleMover::GetSpeed
     bool forced = false;
     switch (action_) {
+    case Handbrake:
+    case HandbrakeLeft:
+        yoke.steer = action_ == HandbrakeLeft ? -0x1000 : 0;
+        yoke.handbrake = true;
+        break;
     case Stop: {
         // harder the further it has gone past the point, up to 5 units: -1 to -10 (UpdatePhysics takes the speed
         // down for anything past -1)
