@@ -15,17 +15,6 @@
 #include <cstring>
 
 namespace {
-// the virtual screen: 768 high, as wide as the display's aspect makes it, 0..1024 centred (y up, as the game's
-// ortho matrix has it)
-struct Virtual {
-    float scale, left;   // pixels per unit; the virtual x at the window's left edge
-    Virtual(int W, int H) {
-        scale = H / 768.f;
-        const float width = H > 0 ? W * 768.f / H : 1024.f;
-        left = -(width - 1024.f) * 0.5f;
-    }
-};
-
 void vertex(float x, float y, float u, float v, uint32_t abgr) {
     glColor4ub((GLubyte)abgr, (GLubyte)(abgr >> 8), (GLubyte)(abgr >> 16), (GLubyte)(abgr >> 24));
     glTexCoord2f(u, v);
@@ -137,15 +126,13 @@ void ComicScreen::buildText(int string, int style) {
 // screen less a margin of a hundredth of its width a side; otherwise the aspect-corrected page's width, or its left
 // or right half (the track's justify 0 and 2), less the margins. It sits a font height and a fifth over the comic
 // strip's bottom edge on a wide screen (wider than 1.34), else centred on that edge.
-void ComicScreen::createSubtitle(const Sequence::TextTrack& t) {
-    buildText(t.string, t.style);
-    if (text_.empty()) return;
-    const unsigned W = OS_ScreenGetWidth(), H = std::max(OS_ScreenGetHeight(), 1u);
+ComicScreen::SubtitleBox ComicScreen::subtitleBox(unsigned screenW, unsigned screenH, int style, int justify, int spriteH,
+                                                  int fontH) {
+    const unsigned H = std::max(screenH, 1u), W = Page::width(screenW, H);
     const float aspect = (float)W / (float)H;
     float band = (aspect + -1.3333334f) / -0.66666663f + 1.f;
     band *= 133.f;
     const float bottomEdge = 768.f - band, middleEdge = band * -0.5f + 768.f;   // S8, S9
-    const float cutSceneScale = W >= 0x5DD ? 2.f : 1.5f;
     const float margin = (float)(W * 10) / 1024.f;
     const float less = (float)(W * 10) * -0.0009765625f;
     auto spread = [](unsigned w, unsigned h) {   // the aspect-corrected page's extra width
@@ -156,33 +143,42 @@ void ComicScreen::createSubtitle(const Sequence::TextTrack& t) {
     };
     int x;
     unsigned width;
-    if (t.style) {
+    if (style) {
         x = (int)margin;
         width = (unsigned)std::fmaf(less, 2.f, 1024.f);
     } else {
         const int e = spread(W, H);
         x = (int)(margin + (float)(-(e >> 1)));
         const int full = (e >> 1) + 0x400 + (e >> 1);
-        if (t.justify == 1) {
+        if (justify == 1) {
             width = (unsigned)std::fmaf(less, 2.f, (float)full);
         } else {
             const float half = (float)((full < 0 ? full + 1 : full) >> 1);
             width = (unsigned)std::fmaf(less, 2.f, half);
-            if (t.justify == 2) x = (int)((float)x + (margin + half));
+            if (justify == 2) x = (int)((float)x + (margin + half));
         }
     }
+    const float y = aspect > 1.34f ? std::fmaf((float)fontH, -1.2f, bottomEdge - (float)spriteH)
+                                   : middleEdge - (float)((unsigned)spriteH >> 1);
+    return {x, (int)y, width};
+}
+
+void ComicScreen::createSubtitle(const Sequence::TextTrack& t) {
+    buildText(t.string, t.style);
+    if (text_.empty()) return;
+    const unsigned W = OS_ScreenGetWidth(), H = OS_ScreenGetHeight();
+    const float cutSceneScale = W >= 0x5DD ? 2.f : 1.5f;
+    const SubtitleBox box = subtitleBox(W, H, t.style, t.justify, 0, 0);
     GameText::FontManager& m = GameText::Fonts();
     const unsigned justification = m.justification;
     m.justification = 0x4000;
     m.printing = true;
     m.textScale = cutSceneScale;
-    subtitle_ = HudText::AddText(text_, 2, x, 0x2A6, 0x11, width, 1, 0, 0xFFFF);
+    subtitle_ = HudText::AddText(text_, 2, box.x, 0x2A6, 0x11, box.width, 1, 0, 0xFFFF);
     if (subtitle_) {
         subtitle_->ortho = 8;   // (its own 0: the app's projection, the page's aspect-corrected 1024 x 768)
         const int spriteH = subtitle_->text->maxY(), fontH = m.fontHeight(2);
-        const float y = aspect > 1.34f ? std::fmaf((float)fontH, -1.2f, bottomEdge - (float)spriteH)
-                                       : middleEdge - (float)((unsigned)spriteH >> 1);
-        subtitle_->setPos(subtitle_->x, (int)y);
+        subtitle_->setPos(subtitle_->x, subtitleBox(W, H, t.style, t.justify, spriteH, fontH).y);
         subtitle_->show(t.shown != 0);
     }
     m.textScale = 1.f;
@@ -264,9 +260,9 @@ void ComicScreen::process(Sequence& seq) {
 void ComicScreen::scissor(int layer) const {
     GLint vp[4];
     glGetIntegerv(GL_VIEWPORT, vp);
-    const Virtual v(vp[2], vp[3]);
+    const Page v(vp[2], vp[3]);
     const uint16_t* r = rects_[layer - 2];
-    glScissor((GLint)((r[0] - v.left) * v.scale), (GLint)(r[1] * v.scale), (GLsizei)(r[2] * v.scale),
+    glScissor((GLint)((r[0] - v.left) * v.scale), (GLint)((r[1] - v.bottom) * v.scale), (GLsizei)(r[2] * v.scale),
               (GLsizei)(r[3] * v.scale));
 }
 
@@ -328,12 +324,12 @@ void ComicScreen::drawSprite(const Quad& q) const {
 
 void ComicScreen::render(int W, int H) const {
     if (!loaded_ || W <= 0 || H <= 0) return;
-    const Virtual v(W, H);
+    const Page v(W, H);
     if (fade_ != 0.f) {
         glViewport(0, 0, W, H);
         glMatrixMode(GL_PROJECTION);
         glLoadIdentity();
-        glOrtho(v.left, v.left + W / v.scale, 0, 768, -1, 1);
+        glOrtho(v.left, v.left + W / v.scale, v.bottom, v.bottom + H / v.scale, -1, 1);
         glMatrixMode(GL_MODELVIEW);
         glLoadIdentity();
         glDisable(GL_DEPTH_TEST);
@@ -344,10 +340,10 @@ void ComicScreen::render(int W, int H) const {
         glDisable(GL_TEXTURE_2D);
         // the black page behind the panels (the phone's 1024-unit page; the display's wider sides are blacked too,
         // as the world is not drawn on a phone's screen around it)
-        const float right = v.left + W / v.scale;
+        const float right = v.left + W / v.scale, top = v.bottom + H / v.scale;
         glColor4f(0, 0, 0, fade_);
         glBegin(GL_QUADS);
-        glVertex2f(v.left, 0); glVertex2f(right, 0); glVertex2f(right, 768); glVertex2f(v.left, 768);
+        glVertex2f(v.left, v.bottom); glVertex2f(right, v.bottom); glVertex2f(right, top); glVertex2f(v.left, top);
         glEnd();
         glEnable(GL_SCISSOR_TEST);
         scissor(3);

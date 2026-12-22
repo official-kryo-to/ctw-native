@@ -17,6 +17,7 @@ void Hud_Text(float x, float y, float scale, uint32_t rgba, const std::string& u
 // Game strings (UTF-16 with the game's colour tags): the line breaks for maxWidth pixels, and drawing
 std::u16string Hud_Wrap16(const std::u16string& s, float maxWidth, float scale);
 void Hud_Text16(float x, float y, float scale, uint32_t rgba, const std::u16string& s);
+void Hud_TextCentred16(float middle, float y, float scale, uint32_t rgba, const std::u16string& s);   // each line about x = middle
 float Hud_TextWidth(const std::string& utf8, float scale);
 float Hud_LineHeight(float scale);
 void Hud_Rect(float x, float y, float w, float h, uint32_t rgba);
