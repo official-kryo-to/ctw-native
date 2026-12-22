@@ -92,6 +92,7 @@ struct HostPad {
     float lt = 0, rt = 0;                   // 0..1
     bool a = false, b = false, x = false, y = false, lb = false, rb = false, rsClick = false;
     bool any = false;                       // OS_GamepadAnyButton: any button at all is down
+    bool up = false;                        // the D-pad's up, held
 };
 const HostPad& Host_Pad();
 void Host_TestPad(const HostPad* pad);   // testing: replace the controller's state (nullptr: the real one again)

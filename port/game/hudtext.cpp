@@ -709,7 +709,7 @@ void ZoneTextProjection(int width, int height, float out[16]) {
     multiply(out,transform,projection);
 }
 
-void Layout::updateAndLayout(bool paused, const int* touch, const int* runningAppBottom) {
+void Layout::updateAndLayout(bool paused, const int* touch, const int* runningAppBottom, bool padTouch) {
     // Not ported: UpdateAndLayout's wanted-star top adjustment and kudos-text placement
     // (native app visibility ownership and kudos layout interfaces are absent).
     if (state_ == 1) {   // collapse everything for the new alignment
@@ -771,9 +771,11 @@ void Layout::updateAndLayout(bool paused, const int* touch, const int* runningAp
                 break;
         }
         e->reposition(d.x, d.y, d.w, d.h);
-        // PerfomTouchScreenCheck: a press this frame within the element's box
-        if (e->areTouchesToBeHeeded() && !paused && touch && touch[0] >= d.x && touch[1] >= d.y &&
-            d.x + d.w > touch[0] && d.y + d.h > touch[1])
+        // PerfomTouchScreenCheck: a press this frame within the element's box, or the pad's buttons for it
+        // Not ported: Gui::cPda::TsCommand's 4 with those buttons and no thrown weapon in hand (types 0x14 to 0x17): on
+        // foot it does nothing then; in the vehicles 6, 7 and 0x25 it is their own virtual at +0x3C0
+        if (e->areTouchesToBeHeeded() && !paused &&
+            (padTouch || (touch && touch[0] >= d.x && touch[1] >= d.y && d.x + d.w > touch[0] && d.y + d.h > touch[1])))
             e->heedTouchEvent();
     }
     firstUse_ = false;
