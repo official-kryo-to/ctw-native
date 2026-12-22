@@ -7,6 +7,7 @@
 #include "game.h"
 #include "random.h"
 #include "script/pursuit.h"
+#include "weapons.h"
 #include <SDL.h>
 #include <cstdio>
 #include <cstring>
@@ -18,7 +19,10 @@ static void check(bool ok, const char* why) { if (!ok) { std::fprintf(stderr, "F
 
 struct PedsTestAccess {
     static void records(Pedestrians& peds) {
-        for (int type : {0xE, 0xB}) for (int sub : {0, 1}) {
+        peds.records_.clear();
+        peds.firstRecord_.assign(0xF, 0);   // (type 0xB from record 0, 0xE from record 2)
+        peds.firstRecord_[0xE] = 2;
+        for (int type : {0xB, 0xE}) for (int sub : {0, 1}) {
             Pedestrians::Record r{};
             r.type = (uint8_t)type;
             r.subtype = (uint8_t)sub;
@@ -73,6 +77,17 @@ static void drivingTable(const std::filesystem::path& file) {
     out.write((const char*)remap, sizeof remap); out.write((const char*)speeds, sizeof speeds);
 }
 
+static void weaponTable(const std::filesystem::path& file) {
+    WeaponTables w{};
+    for (int32_t& life : w.traceLife) life = 3;
+    for (int type : {5, 8}) { w.info[type].maxAmmo = 100; w.info[type].clip = 3; w.info[type].slot = type == 5 ? 2 : 3; }
+    std::ofstream out(file, std::ios::binary);
+    out.write("CTWWPN01", 8);
+    out.write((const char*)w.info, sizeof w.info);
+    out.write((const char*)w.defaultAmmo, sizeof w.defaultAmmo);
+    out.write((const char*)w.traceLife, sizeof w.traceLife);
+}
+
 static Vehicle* find(Game& g, uint32_t uid) { for (Vehicle& v : g.cars) if (v.uid == uid) return &v; return nullptr; }
 
 static void world(Game& g, const std::string& props) {
@@ -86,7 +101,7 @@ static void world(Game& g, const std::string& props) {
     g.player.pos[0] = 30 * 4096; g.player.pos[1] = g.player.pos[2] = 0;
     std::fill(g.player.vel, g.player.vel + 3, 0);
     g.player.setHeading(0);
-    g.sectors.hold(0, 62 * 4096);
+    g.sectors.setAdditionalAreas({{0, 62 * 4096, 0}});   // (the road's lanes lie on both sides of a sector's edge)
     g.frame = 1000;
 }
 
@@ -166,7 +181,11 @@ static void takeDownAndEnd(const std::string& props) {
     const uint32_t takeDowns = g.wanted.takeDowns();
     check(g.signalPossibleTakeDown(*car, true) && car->takenDown, "with nobody wanting the player its own level will do");
     check(told == 1 && g.wanted.takeDowns() == takeDowns, "its script is told at once, and it does not count for the police");
-    frames(g, script, 3);
+    frames(g, script, 20);
+    check(script.vehicleUid() == uid, "its people count as near the player from the start, up to 80 units away");
+    g.player.pos[1] = -100 * 4096;
+    for (int i = 0; i < 10 && script.vehicleUid(); ++i) frames(g, script, 1);
+    g.player.pos[1] = 0;
     check(script.vehicleUid() == 0 && !find(g, uid)->keep && find(g, uid)->pursuitLevel == 0 &&
           g.peds.find((uint32_t)find(g, uid)->seatUser[0]) && !g.peds.find((uint32_t)find(g, uid)->seatUser[0])->script.on,
           "with its people out of the player's range it is let go");
@@ -245,6 +264,7 @@ static void force(const std::string& props) {
 
 static void monitor() {
     Game g;
+    std::fill(g.player.pos, g.player.pos + 3, 0);
     g.cars.emplace_back();
     g.cars[0].uid = 5;
     g.cars[0].pos[1] = 10 * 4096;
@@ -284,6 +304,8 @@ int main() {
     std::filesystem::create_directories(dir);
     const auto props = dir / "driving_props.bin";
     drivingTable(props);
+    weaponTable(dir / "weapon_tables.bin");
+    check(Weapons_Init(dir.string()), "the synthetic weapon table loads");
     pretendCar(props.string());
     takeDownAndEnd(props.string());
     stuckAndDriven(props.string());
