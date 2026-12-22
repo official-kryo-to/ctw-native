@@ -361,8 +361,8 @@ void Boss::passenger() {
 
 void Boss::attack() { state_ = kAttack; }   // (without its order: see kena11_people.h)
 
-// SetEscape: the other one is dead. In a car he fights on; else he makes for one in the alley, or runs when there is none
-// but the player's
+// SetEscape: the other one is dead. In a car he fights on; else he makes for one in the alley, failing that the one they
+// came in, and runs only when that is gone or the player has it
 void Boss::setEscape(std::function<void()> onEscaped) {
     onEscaped_ = std::move(onEscaped);
     if (ped_.GetVehicle()) { setState([this] { attack(); }); return; }
