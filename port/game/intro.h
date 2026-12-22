@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #pragma once
+#include "os/os.h"
 #include <functional>
 #include <string>
 
@@ -16,5 +17,7 @@ bool play(const std::string& dataDir);
 bool play(const std::string& dataDir, const std::function<void(double, int, int)>& overlay);
 // UpdateMovieCallback's skip timer: `held` is whether anything is held this tick, `nowMs` the time (OS_TimeMS).
 // Returns true when the movie should stop.
+// Whether the controller counts as held for it: any button (OS_GamepadAnyButton) or a trigger.
+bool padHeld(const HostPad& pad);
 bool skipHeld(bool held, unsigned nowMs, unsigned& startMs);
 }

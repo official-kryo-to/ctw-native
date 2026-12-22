@@ -538,6 +538,8 @@ private:
     int deathState_ = 0, deathTimer_ = -1;
     void processDeathWatcher();
     bool seqTap_ = false, seqSkip_ = false;   // cutscene input since the last frame
+    bool seqSkipEarly_ = false;               // Escape in a cutscene whose sequence has yet to start
+    bool seqPadDown_ = false;                 // BButtonDown: a face button was down last frame
     // sequences that ended, freed at the start of the next frame (their callbacks may still be running)
     std::vector<std::unique_ptr<Sequence>> retiredSequences_;
     void retireSequence();

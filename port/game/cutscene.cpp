@@ -5,6 +5,7 @@
 #include "game.h"
 #include "hud.h"
 #include "os/gamefs.h"
+#include "os/os.h"
 #include <cstring>
 #include "sound.h"
 #include <SDL.h>
@@ -65,9 +66,17 @@ void Game::stopSequence() {
 
 void Game::updateSequence() {
     retiredSequences_.clear();
-    const bool tapped = seqTap_, skip = seqSkip_;
+    // cSequenceManager::Update: BPressed is any of the pad's face buttons (0xC03) going down
+    const HostPad& pad = Host_Pad();
+    const bool face = pad.connected && (pad.a || pad.b || pad.x || pad.y);
+    const bool tapped = seqTap_ || (face && !seqPadDown_), skip = seqSkip_ || seqSkipEarly_;
+    seqPadDown_ = face;
     seqTap_ = seqSkip_ = false;
-    if (!sequence) return;
+    if (!sequence) {
+        if (!cutscene) seqSkipEarly_ = false;
+        return;
+    }
+    seqSkipEarly_ = false;
     bool held = false;
     if (!scriptedInput) {   // the touch held down: Space or the left mouse button
         const Uint8* ks = SDL_GetKeyboardState(nullptr);
@@ -82,7 +91,11 @@ void Game::updateSequence() {
 }
 
 bool Game::cutsceneKey(int k) {
-    if (!sequence) return false;
+    if (!sequence) {   // PC: a script's cutscene waiting for its sequence: Escape skips that, not the PDA over it
+        if (!cutscene || k != SDL_SCANCODE_ESCAPE) return false;
+        seqSkipEarly_ = true;
+        return true;
+    }
     if (k == SDL_SCANCODE_ESCAPE) { seqSkip_ = true; return true; }   // the pad's Start: skips to the end
     if (k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER || k == SDL_SCANCODE_SPACE || k == SDL_SCANCODE_F) {
         seqTap_ = true;   // cTouchScreen::SingleClicked / the B button

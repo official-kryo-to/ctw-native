@@ -15,23 +15,28 @@ bool IntroMovie::skipHeld(bool held, unsigned nowMs, unsigned& startMs) {
     return nowMs - startMs > 1000;
 }
 
+bool IntroMovie::padHeld(const HostPad& pad) {
+    return pad.connected && (pad.any || pad.a || pad.b || pad.x || pad.y || pad.lb || pad.rb || pad.lt > .5f || pad.rt > .5f);
+}
+
 namespace {
 bool anythingHeld() {   // the PC's touches and pad buttons: any key, mouse button or controller button
     int count = 0;
     const Uint8* keys = SDL_GetKeyboardState(&count);
     for (int i = 0; i < count; ++i) if (keys[i]) return true;
     if (Host_MouseDown(0) || Host_MouseDown(1) || Host_MouseDown(2)) return true;
-    const HostPad& pad = Host_Pad();
-    return pad.connected && (pad.a || pad.b || pad.x || pad.y || pad.lb || pad.rb || pad.lt > .5f || pad.rt > .5f);
+    return IntroMovie::padHeld(Host_Pad());
 }
 
-void discardInput() {
-    while (Host_PopKey()) {}
+bool discardInput() {   // true if Escape (the pad's Start) was among it
+    bool escape = false;
+    while (const int k = Host_PopKey()) escape = escape || k == SDL_SCANCODE_ESCAPE;
     Host_PopClicks();
     while (Host_PopWheel()) {}
     Host_PopText();
     float dx, dy;
     Host_PopMouseDelta(&dx, &dy);
+    return escape;
 }
 
 void drawPicture(unsigned texture, bool picture);
@@ -91,8 +96,10 @@ bool IntroMovie::play(const std::string& dataDir, const std::function<void(doubl
     double nextTick = start;
     unsigned heldSince = 0;
     unsigned shown = 0;
+    discardInput();   // (what was pressed before the movie)
     while ((open = Host_PumpEvents())) {
-        discardInput();
+        // PC: Escape and Start end the movie at once, as they end the cutscenes before it; the hold is the original's
+        if (discardInput()) break;
         const double now = OS_TimeAccurate();
         if (!movie.update(now - start)) break;
         if (now >= nextTick) {   // the skip check runs with the game's 30 Hz ticks
