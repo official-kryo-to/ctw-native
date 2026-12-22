@@ -191,6 +191,7 @@ void HUDImpl::DisplayObjectiveWithParam(unsigned id, std::initializer_list<Objec
 }
 bool HUDImpl::IsObjectiveBeingDisplayed() const { return g.hudText.isObjectiveBeingDisplayed(); }
 void HUDImpl::DeleteQueue() const { g.hudText.deleteQueue(); }
+void HUDImpl::DeleteQueue(unsigned id) const { g.hudText.deleteQueue(scriptText(g, id)); }
 void HUDImpl::ClearHelp() const { g.hudText.clearHelp(); }
 void HUDImpl::PlotGPSRoute(const int32_t to[3], bool keep, uint32_t text) const { g.gps.plot(g, to, keep, text); }
 void HUDImpl::RemoveGPSDestination(const int32_t at[3]) const { g.gps.removeScripted(at); }

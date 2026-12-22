@@ -75,6 +75,7 @@ public:
     // SimpleMover, Physical
     int GetHeading() const;                         // degrees
     bool SetHeading(int degrees) const;
+    bool TurnTo(const int32_t point[3]) const;      // Entity's
     void GetForward(int32_t out[3]) const;
     void GetRight(int32_t out[3]) const;
     void SetVelocity(const int32_t v[3]) const;
@@ -127,6 +128,7 @@ public:
     bool HasDriver() const;
     uint32_t GetPedInSeat(int seat) const;
     uint32_t GetDriver() const { return GetPedInSeat(0); }
+    bool AllOccupantsLeave(bool delay) const;       // false: somebody in it did not take the order
     void GetSeatPositionWorldSpace(int seat, int32_t out[3]) const;
     void CanFallOffBike(bool on) const;             // bikes only
     void CanFallOffVehicle(bool on) const;

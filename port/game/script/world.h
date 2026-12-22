@@ -74,6 +74,7 @@ struct HUDImpl {
                                    bool clear = true) const;
     bool IsObjectiveBeingDisplayed() const;
     void DeleteQueue() const;
+    void DeleteQueue(unsigned id) const;   // that text alone
     void ClearHelp() const;
     void PlotGPSRoute(const int32_t to[3], bool keepRoute, uint32_t text = 0x4D) const;
     void RemoveGPSDestination(const int32_t at[3]) const;
