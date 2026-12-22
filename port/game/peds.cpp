@@ -1300,11 +1300,11 @@ bool Pedestrians::removePuppet(Game& g, uint32_t uid) {
 // made where the script says, as Ped::Create would be (the script sets its position or warps it into a vehicle next).
 // Not ported: cPed::SetUmbrella, ClearAllEnemies and ClearAllFriends (the port's peds hold no umbrella and no threat or
 // friend lists) and cPed::cPed's ownership by the script's reference count (+0x38): the ped stays until removeMissionPed.
-uint32_t Pedestrians::createMissionPed(Game& g, int type, const int32_t pos[3]) {
+uint32_t Pedestrians::createMissionPed(Game& g, int type, const int32_t pos[3], int subtype) {
     Ped p;
     p.uid = nextUid_++;
     p.type = type;
-    p.subtype = 0;
+    p.subtype = subtype;
     dress(p, 0);   // cPed::cPed and cPed::SetPedType (the looks and the rolls they make)
     p.body.playerControlled = false;
     p.ambientDisabled = true;   // WorldImpl::CreatePed clears cPed +0xE6 (IsAmbientBehaviourAllowed): cWanderPath's chats
@@ -1416,6 +1416,7 @@ bool Pedestrians::warpIntoVehicle(Game& g, Ped& p, Vehicle& car, int seat) {
     p.body.setHeading(car.heading());
     p.body.hidden = p.body.attached = true;
     car.seatUser[seat] = (int)p.uid;
+    if (seat == 0) car.copDriver = p.type == 10;
     return true;
 }
 

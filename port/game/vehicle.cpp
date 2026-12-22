@@ -92,7 +92,7 @@ static uint32_t LampResource(bool bike) {
 
 // ============================================================================================== setup
 void Vehicle::init(const VehicleInfo& info, int id, const int32_t p[3], int16_t h, int pal) {
-    infoId = id;
+    infoId = handlingId = id;
     bike_ = info.type() == 1;   // cPopulationManager: type 1 -> cBike
     hotwireClass = ((uint16_t)info.s16(0x8E) >> 3) & 3;   // cVehicle::cVehicle: +0x944 bits 12-13
     carGenerated = immobiliserFired = false;
@@ -112,35 +112,15 @@ void Vehicle::init(const VehicleInfo& info, int id, const int32_t p[3], int16_t 
     hx = (info.s16(0x28) * 0x2332 >> 12) >> 1;
     hy = (info.s16(0x2A) * 0x2332 >> 12) >> 1;
     hz = (info.s16(0x2C) * 2) >> 1;
-    mass_ = info.s32(0x50);
     canBurnout_ = ((info.raw[0x8E] | info.raw[0x8F] << 8) >> 9 & 1) != 0;
     neverFallOut_ = ((info.raw[0x8E] | info.raw[0x8F] << 8) >> 10 & 1) != 0;
-    int16_t cgx = info.s16(0x2E), cgy = info.s16(0x30), cgz = info.s16(0x32);
-    if (cgx == 0 && cgy == 0 && cgz == 0) { cgLocal_[0] = 0; cgLocal_[1] = 0x1000; cgLocal_[2] = (int32_t)(((int64_t)info.s16(0x2C) * 0x332) >> 12); }
-    else { cgLocal_[0] = cgx; cgLocal_[1] = cgy; cgLocal_[2] = cgz; }
     collOffset_[0] = 0; collOffset_[1] = 0; collOffset_[2] = info.s16(0x2C);
-    driveSplit_ = info.s16(0x34);
-    brakeSplit_ = info.s16(0x36);
-    wheelRadius_ = info.s16(0x38);
-    drag_ = info.s16(0x3E);
-    brakeForce_ = info.s32(0x54);
-    auto deg = [](int32_t v) { return (int32_t)((int64_t)v * 0x3244 / 0xB4000); };   // degrees -> radians (x pi/180)
-    steerLock_ = deg(info.s32(0x60));
-    steerRate_ = deg(info.s32(0x64));
-    steerSpeedRed_ = deg(info.s32(0x68));
     for (int i = 0; i < 2; ++i) {
-        Tyre& t = tyre_[i];
-        t = Tyre{};
-        t.front = i == 0;
-        t.axleY = info.s16(i == 0 ? 0x3A : 0x3C);
-        t.k0 = info.s16(i == 0 ? 0x40 : 0x44);
-        t.k4 = info.s16(i == 0 ? 0x42 : 0x46);
-        t.gripMax = t.grip = info.s16(0x48);
-        t.k18 = info.s32(i == 0 ? 0x58 : 0x5C);
-        t.onGround = true;   // spawned resting on its wheels
+        tyre_[i] = Tyre{};
+        tyre_[i].front = i == 0;
+        tyre_[i].onGround = true;   // spawned resting on its wheels
     }
-    gripBase_ = info.s16(0x48);
-    for (int i = 0; i < 6; ++i) swayK_[i] = info.s32(0x74 + i * 4);
+    setHandling(info);
     for (int i = 0; i < 6; ++i) info_[i] = info.s32(0xC4 + i * 4);   // +0xC4 rear lamps, +0xD0 headlamps
     for (int i = 0; i < 3; ++i) roof_[i] = info.s32(0xB8 + i * 4);   // +0xB8 the roof light
     for (int i = 0; i < 4; ++i) {
@@ -163,6 +143,55 @@ void Vehicle::init(const VehicleInfo& info, int id, const int32_t p[3], int16_t 
     bootReverse_ = false;
     doorOpenBits_ = 0;
     for (int& u : seatUser) u = -1;
+    // cPhysical::CalcSpheres (vehicles: spheres of radius hx along the length)
+    int32_t r = std::max(hx, 0x800);
+    sphereR_ = r;
+    int32_t den = (int32_t)(((uint64_t)(uint32_t)r * 0x1A6700000ULL) >> 32);
+    int32_t cnt = den ? (int32_t)(((int64_t)r * -0x599 + (int64_t)hy * 0x2000) / den) : 0;
+    int n = (cnt + 0x1000) >> 12;
+    n = std::clamp(n, 2, 6);
+    sphereCount_ = n;
+    sphereStep_[0] = 0; sphereStep_[1] = (int32_t)((r - hy) - (hy - r)) / (n - 1); sphereStep_[2] = 0;
+    sphereFirst_[0] = collOffset_[0];
+    sphereFirst_[1] = hy - r + collOffset_[1];
+    sphereFirst_[2] = r - collOffset_[2] + collOffset_[2];
+    placeUpright(p, h);
+    physics_ = false;
+    simple_ = false;
+    gear_ = 1;
+    inWater = false;
+    waterSplashed = false;
+    waterKillPending = false;
+    diedInWater = false;
+    waterTimer_ = 0;
+}
+
+// cWheeledVehicle::SetPropertiesFromVehicleInfo without the collision box: the mass, centre of gravity, axles, steering,
+// tyres, sway, engine and gears of a vehicle's record, and cPhysical::LockPhysicalProperites with the box in hx, hy, hz
+void Vehicle::setHandling(const VehicleInfo& info) {
+    mass_ = info.s32(0x50);
+    int16_t cgx = info.s16(0x2E), cgy = info.s16(0x30), cgz = info.s16(0x32);
+    if (cgx == 0 && cgy == 0 && cgz == 0) { cgLocal_[0] = 0; cgLocal_[1] = 0x1000; cgLocal_[2] = (int32_t)(((int64_t)info.s16(0x2C) * 0x332) >> 12); }
+    else { cgLocal_[0] = cgx; cgLocal_[1] = cgy; cgLocal_[2] = cgz; }
+    driveSplit_ = info.s16(0x34);
+    brakeSplit_ = info.s16(0x36);
+    wheelRadius_ = info.s16(0x38);
+    drag_ = info.s16(0x3E);
+    brakeForce_ = info.s32(0x54);
+    auto deg = [](int32_t v) { return (int32_t)((int64_t)v * 0x3244 / 0xB4000); };   // degrees -> radians (x pi/180)
+    steerLock_ = deg(info.s32(0x60));
+    steerRate_ = deg(info.s32(0x64));
+    steerSpeedRed_ = deg(info.s32(0x68));
+    for (int i = 0; i < 2; ++i) {
+        Tyre& t = tyre_[i];
+        t.axleY = info.s16(i == 0 ? 0x3A : 0x3C);
+        t.k0 = info.s16(i == 0 ? 0x40 : 0x44);
+        t.k4 = info.s16(i == 0 ? 0x42 : 0x46);
+        t.gripMax = t.grip = info.s16(0x48);
+        t.k18 = info.s32(i == 0 ? 0x58 : 0x5C);
+    }
+    gripBase_ = info.s16(0x48);
+    for (int i = 0; i < 6; ++i) swayK_[i] = info.s32(0x74 + i * 4);
     maxRpm_ = info.s32(0x70);
     maxTorque_ = info.s32(0x6C);
     engK10_ = info.s16(0x4A);
@@ -196,27 +225,25 @@ void Vehicle::init(const VehicleInfo& info, int id, const int32_t p[3], int16_t 
     invInertia_[1] = iy ? (int32_t)((0x100000000000LL / iy) >> 20) : 0;
     invInertia_[2] = iz ? (int32_t)((0x100000000000LL / iz) >> 20) : 0;
     for (int i = 0; i < 3; ++i) if (invInertia_[i] > 0x2000) invInertia_[i] = 0x1FD7;
-    // cPhysical::CalcSpheres (vehicles: spheres of radius hx along the length)
-    int32_t r = std::max(hx, 0x800);
-    sphereR_ = r;
-    int32_t den = (int32_t)(((uint64_t)(uint32_t)r * 0x1A6700000ULL) >> 32);
-    int32_t cnt = den ? (int32_t)(((int64_t)r * -0x599 + (int64_t)hy * 0x2000) / den) : 0;
-    int n = (cnt + 0x1000) >> 12;
-    n = std::clamp(n, 2, 6);
-    sphereCount_ = n;
-    sphereStep_[0] = 0; sphereStep_[1] = (int32_t)((r - hy) - (hy - r)) / (n - 1); sphereStep_[2] = 0;
-    sphereFirst_[0] = collOffset_[0];
-    sphereFirst_[1] = hy - r + collOffset_[1];
-    sphereFirst_[2] = r - collOffset_[2] + collOffset_[2];
-    placeUpright(p, h);
-    physics_ = false;
-    simple_ = false;
-    gear_ = 1;
-    inWater = false;
-    waterSplashed = false;
-    waterKillPending = false;
-    diedInWater = false;
-    waterTimer_ = 0;
+}
+
+// Vehicle::SetProperties: another vehicle's handling. The new box gives the inertia, then the vehicle's own box comes
+// back (its offset, +0x198, is half that box's height, as it was) and CalcSpheres finds what it had.
+void Vehicle::setProperties(const VehicleInfo& info, int id) {
+    if (handlingId == id) return;
+    handlingId = id;
+    const int32_t box[3] = {hx, hy, hz};
+    hx = (info.s16(0x28) * 0x2332 >> 12) >> 1;
+    hy = (info.s16(0x2A) * 0x2332 >> 12) >> 1;
+    hz = (info.s16(0x2C) * 2) >> 1;
+    setHandling(info);
+    hx = box[0]; hy = box[1]; hz = box[2];
+    for (int i = 0; i < 3; ++i)   // LockPhysicalProperites: +0x170, the inverse inertia in the world
+        for (int j = 0; j < 3; ++j) {
+            float sum = 0;
+            for (int k = 0; k < 3; ++k) sum += rot_[k][i] * (invInertia_[k] / 4096.f) * rot_[k][j];
+            invIWorld_[i][j] = sum;
+        }
 }
 
 void Vehicle::placeUpright(const int32_t p[3], int16_t h) {
@@ -259,9 +286,125 @@ void Vehicle::setPose(const int32_t p[3], const float q[4], const int32_t veloci
     std::copy(velocity, velocity + 3, vel);
 }
 
-void Vehicle::deadStop() {   // cPhysical::DeadStop -> cSimpleMover::DeadStop
+// cPhysical::DeadStop (no speed, acceleration, force or torque), then no spin, the front wheels at the ground's speed
+// (none), first gear and 1000 rpm. The listing stores the rear wheels' speed over the front ones' (+0xA14 twice), so the
+// rear tyre keeps its spin.
+// Not ported: the engine flag +0x9FF going down (the port's engineOn also cuts the gas, which the original's does not)
+void Vehicle::deadStop() {
     vel[0] = vel[1] = vel[2] = 0;
     for (int k = 0; k < 3; ++k) accel_[k] = force_[k] = torque_[k] = 0;   // +0xF8..+0x11B
+    angVel[0] = angVel[1] = angVel[2] = 0;
+    tyre_[0].spin = 0;
+    gear_ = 1;
+    rpm_ = 0x3E8000;
+}
+
+void Vehicle::rebase(bool fromMatrix) {
+    if (fromMatrix) {   // Quat::FromMatrix of the rows right, fwd, up
+        float m[3][3];
+        for (int k = 0; k < 3; ++k) { m[k][0] = right[k] / 4096.f; m[k][1] = fwd[k] / 4096.f; m[k][2] = up[k] / 4096.f; }
+        const float trace = m[0][0] + m[1][1] + m[2][2];
+        if (trace > 0) {
+            const float t = std::sqrt(trace + 1.f) * 2.f;
+            q_[3] = t / 4.f;
+            q_[0] = (m[2][1] - m[1][2]) / t; q_[1] = (m[0][2] - m[2][0]) / t; q_[2] = (m[1][0] - m[0][1]) / t;
+        } else {
+            int i = m[1][1] > m[0][0] ? 1 : 0;
+            if (m[2][2] > m[i][i]) i = 2;
+            const int j = (i + 1) % 3, k = (i + 2) % 3;
+            const float t = std::sqrt(std::max(0.f, m[i][i] - m[j][j] - m[k][k] + 1.f)) * 2.f;
+            if (t > 0) {
+                q_[i] = t / 4.f;
+                q_[j] = (m[j][i] + m[i][j]) / t; q_[k] = (m[k][i] + m[i][k]) / t;
+                q_[3] = (m[k][j] - m[j][k]) / t;
+            }
+        }
+        const float n = std::sqrt(q_[0] * q_[0] + q_[1] * q_[1] + q_[2] * q_[2] + q_[3] * q_[3]);
+        if (n > 0) for (float& v : q_) v /= n;
+    }
+    const bool on = physics_;   // the centre of gravity follows the entity, not the entity it
+    physics_ = false;
+    syncFromIntegrator();
+    physics_ = on;
+}
+
+// Entity::SetPosition: cVehicle::SetPos, the flat matrix when asked for, DeadStop. For `upright` the listing calls
+// SetForward, then SetRight, then SetUp; cEntity::SetRight writes the forward row as SetForward does, so what is left is
+// the right vector as the forward one: the vehicle stands a quarter turn clockwise of where it pointed.
+// Not ported: cWorld::IsPositionSafe (its answer is dropped)
+void Vehicle::setPosition(const int32_t p[3], bool upright) {
+    std::copy(p, p + 3, pos);
+    if (upright) {
+        const bool down = fwd[2] == -0x1000;
+        const int32_t f[3] = {down ? -right[0] : fwd[1], down ? -right[1] : -fwd[0], 0};
+        const int32_t u[3] = {up[0], up[1], up[2]};
+        right[0] = (int16_t)((f[1] * u[2] - f[2] * u[1]) >> 12);
+        right[1] = (int16_t)((f[2] * u[0] - f[0] * u[2]) >> 12);
+        right[2] = (int16_t)((f[0] * u[1] - f[1] * u[0]) >> 12);
+        for (int k = 0; k < 3; ++k) fwd[k] = (int16_t)f[k];
+        up[0] = up[1] = 0; up[2] = 0x1000;
+    }
+    rebase(upright);
+    deadStop();
+}
+
+// cEntity::SetHeading: a level nose is turned flat (the up row stays); a pitched one keeps its pitch (SetForward, then
+// CMatrix43::OrthoNormalise, which straightens the columns x and y and rebuilds z). The motion is kept.
+void Vehicle::setHeading(int16_t h) {
+    const int s = fastsin(h), c = fastsin(h + 0x4000);
+    if (fwd[2] == 0) {
+        fwd[0] = (int16_t)s; fwd[1] = (int16_t)c; fwd[2] = 0;
+        right[0] = (int16_t)c; right[1] = (int16_t)-s; right[2] = 0;
+    } else {
+        const int32_t len = (int32_t)isqrt((int64_t)fwd[0] * fwd[0] + (int64_t)fwd[1] * fwd[1]);
+        const int32_t f[3] = {(int16_t)((uint32_t)(len * s) >> 12), (int16_t)((uint32_t)(len * c) >> 12), fwd[2]};
+        const int32_t u[3] = {up[0], up[1], up[2]};
+        const int32_t w[3] = {(int16_t)((f[1] * u[2] - f[2] * u[1]) >> 12), (int16_t)((f[2] * u[0] - f[0] * u[2]) >> 12),
+                              (int16_t)((f[0] * u[1] - f[1] * u[0]) >> 12)};
+        if (!u[0] && !u[1] && u[2] == 0x1000) {
+            int32_t n[3] = {f[0], f[1], f[2]};
+            Normalise3(n);
+            for (int k = 0; k < 3; ++k) fwd[k] = (int16_t)n[k];
+            right[0] = (int16_t)n[1]; right[1] = (int16_t)-n[0]; right[2] = (int16_t)n[2];
+        } else {
+            int32_t x[3] = {w[0], f[0], u[0]};
+            const int32_t y[3] = {w[1], f[1], u[1]};
+            Normalise3(x);
+            int32_t z[3] = {(int32_t)(((int64_t)x[1] * y[2] - (int64_t)x[2] * y[1]) >> 12),
+                            (int32_t)(((int64_t)x[2] * y[0] - (int64_t)x[0] * y[2]) >> 12),
+                            (int32_t)(((int64_t)x[0] * y[1] - (int64_t)x[1] * y[0]) >> 12)};
+            Normalise3(z);
+            const int32_t yy[3] = {(z[1] * x[2] - z[2] * x[1]) >> 12, (z[2] * x[0] - z[0] * x[2]) >> 12,
+                                   (z[0] * x[1] - z[1] * x[0]) >> 12};
+            right[0] = (int16_t)x[0]; right[1] = (int16_t)yy[0]; right[2] = (int16_t)z[0];
+            fwd[0] = (int16_t)x[1]; fwd[1] = (int16_t)yy[1]; fwd[2] = (int16_t)z[1];
+            up[0] = (int16_t)x[2]; up[1] = (int16_t)yy[2]; up[2] = (int16_t)z[2];
+        }
+    }
+    rebase(true);
+}
+
+// cWheeledVehicle::MakeWheelsSameSpeedAsGround writes the front tyre alone (+0xA14 twice), as DeadStop does
+void Vehicle::setVelocity(const int32_t v[3]) {
+    std::copy(v, v + 3, vel);
+    if (!wheelRadius_) return;
+    const int64_t along = ((int64_t)vel[0] * fwd[0] + (int64_t)vel[1] * fwd[1] + (int64_t)vel[2] * fwd[2]) * 0x100000;
+    tyre_[0].spin = (int32_t)(((along & (int64_t)0xFFFFFFFF00000000ULL) / wheelRadius_) >> 20);
+}
+
+// cVehicle::BlowDoorsOff: the doors from 0 up to `which` (1..3), from -which (-1..-3) to the boot, or all five; each
+// with 254 chances in 255
+void Vehicle::blowDoorsOff(int which) {
+    const int end = (uint32_t)(which - 1) < 3u ? which : 5;
+    const int start = which >= -3 && which <= -1 ? -which : 0;
+    for (int slot = start; slot < end; ++slot)
+        if (Rand16Critical(0xFF) & 0xFFFF) pendingDebris_[slot] = 0x4000;
+}
+
+void Vehicle::clearCallbacks() {
+    for (CallBackList* list : {&alarmCallbacks, &damagedCallbacks, &deadCallbacks, &inWaterCallbacks, &outOfWaterCallbacks,
+                               &resprayedCallbacks, &setOnFireCallbacks})
+        list->clear();
 }
 
 int16_t Vehicle::heading() const { return (int16_t)-atan2q(-fwd[0], fwd[1]); }
@@ -374,6 +517,16 @@ void Vehicle::recalcKinematics() {   // cPhysical::RecalcKinematics
             vel[i] += (int32_t)((((a * 0x100000) >> 32) + (int64_t)ai * 0x10) >> 9);
             force_[i] = 0;
         }
+    }
+    // cVehicle::RecalcKinematics (+0x9A3, Vehicle::SetAutoLevel): tilted (up z 0xF32 or less), it spins back upright.
+    // The original's spin is the port's negated (see applyWorldForce).
+    if (autoLevel && up[2] <= 0xF32) {
+        const int32_t a = (int32_t)(((int64_t)(int16_t)-up[1] * 0xFCD00000LL) >> 32), b = (int32_t)(((int64_t)up[0] * 0xFCD00000LL) >> 32);
+        const int32_t wx = -angVel[0], wy = -angVel[1];
+        const int32_t dot = (int32_t)(((int64_t)a * wx + (int64_t)b * wy) >> 12);
+        const int32_t t = (int32_t)((0x100000000000LL - (int64_t)dot * 0xD0000000LL) >> 32);
+        angVel[0] = -(wx + (int32_t)(((int64_t)t * a) >> 12));
+        angVel[1] = -(wy + (int32_t)(((int64_t)t * b) >> 12));
     }
 }
 
@@ -643,10 +796,12 @@ void Vehicle::onEnteringWater() {   // cVehicle::OnEnteringWater
 }
 
 void Vehicle::setInWater(bool on) {   // cEntity::SetInWater
-    // Not ported: cEventManager::Event water-entry/exit script callback lists (+0x80 +0x20/+0x24)
     const bool prev = inWater;
     inWater = on;
-    if (on && !prev) onEnteringWater();
+    if (on && !prev) {
+        gEventManager().event(inWaterCallbacks);   // before the vtable +0x198
+        onEnteringWater();
+    } else if (!on && prev) gEventManager().event(outOfWaterCallbacks);
 }
 
 void Vehicle::updateIsInWater(int32_t waterZ) {   // cWheeledVehicle::UpdateIsInWater
@@ -1740,14 +1895,15 @@ void Vehicle::onCollision(const int32_t F[3], const Vehicle* other, const int32_
     // cVehicle::Damage (type 8) begins with TryToTriggerAlarm(false), before its CanBeHit: a parked generated car run
     // into hard enough to take damage sets its alarm off (see damage.cpp's damageCar for the other types)
     tryToTriggerAlarm(false);
-    // cVehicle::CanBeHit: with SetPlayerDamageStatus(1), only something the player drives can hurt it
-    if (playerDamageOnly && !(other && other->playerDriving_)) return;
+    if (!collisionHurts(other)) return;   // cVehicle::CanBeHit
+    gEventManager().event(damagedCallbacks);   // cEntity::Damage
     if (other && (int)(dmg >> 12) > 0 && (int)(dmg >> 12) >= hitBy.damage)
         hitBy = {true, other->uid, (int)(dmg >> 12)};
     // cVehicle::Damage, type 8: a cop's car rammed by the player takes 0x3B33 / 4096 of it and is left with 0x1F health
     // at least; anything else takes the scale of SetCollisionDamageMultiplier, one at least
-    const int amount = (int)(dmg >> 12);
+    int amount = (int)(dmg >> 12);
     if (dead_ || amount <= 0) return;
+    amount = (int)percentDamage((uint32_t)amount);   // +0x9A2
     damageDoors((unsigned)amount);
     int hit;
     if (driverIsCop() && other && other->playerDriving_) {
@@ -1770,6 +1926,16 @@ void Vehicle::onCollision(const int32_t F[3], const Vehicle* other, const int32_
         signalTakeDown(*this, false, signalTakeDownContext);
 }
 
+// cEntity::CanBeHit on a collision: +0x6E bit 10 refuses it, bit 4 anything but a vehicle the player drives, and bit 5 what
+// he drives; with either of those two a hit with no source is refused
+bool Vehicle::collisionHurts(const Vehicle* other) const {
+    const uint16_t f = hitFlags();
+    if (f & 0x400) return false;
+    if (!(f & 0x30)) return true;
+    if (!other) return false;
+    return !(f & (other->playerDriving_ ? 0x20 : 0x10));
+}
+
 void Vehicle::damage(int amount) {   // cVehicle::Damage (collision damage, 100 %)
     if (dead_ || amount <= 0) return;
     damageDoors((unsigned)amount);
@@ -1777,6 +1943,11 @@ void Vehicle::damage(int amount) {   // cVehicle::Damage (collision damage, 100 
 }
 
 bool Vehicle::damageForTakeDown(uint32_t amount, bool counts, bool direct, int type) {
+    if (type == 15 && !dead_ && !playerDriving_) {   // always critical, whatever is left of the amount
+        damageDoors(amount);
+        loseHealth(std::max(1, (int)health_));
+        return false;
+    }
     if (!takeDownTimer) {
         if (dead_ || (int)amount <= 0) return false;
         damageDoors(amount);
@@ -2051,6 +2222,7 @@ void Vehicle::respray() {   // cVehicle::Respray
     if (dead_) return;
     repair();
     palette = (uint8_t)(palette + 1 > 0x18 ? 0 : palette + 1);
+    gEventManager().event(resprayedCallbacks);
 }
 
 bool Vehicle::isValidResprayCar(int id) {   // GarageHandler::IsValidResprayCar
@@ -2105,6 +2277,7 @@ void Vehicle::setDead() {   // cVehicle::SetDead: the burnt wreck, black smoke a
     railBraking = false;
     setToPhysics(true);
     justDied = true;
+    gEventManager().event(deadCallbacks);   // cEntity::SetDead
     palette = 25;
     burnTimer_ = 0x2D0;
     if (smoke_) { TheParticles().remove(smoke_); smoke_ = nullptr; }
@@ -2145,12 +2318,16 @@ bool Vehicle::isOnRoof(Collision* col) const {
 bool Vehicle::processRoof(uint32_t frame, Collision* col, bool authoritative, int32_t sparkPos[3], int16_t sparkDir[3]) {
     if (health_ == 0 || dead_ || !isOnRoof(col)) return false;
     if (authoritative && (((frame + uid) & 1u) == 0)) {
-        damageDoors(1);
-        const int32_t scaled = (int32_t)(uint32_t)((uint64_t)((int64_t)(1 << 12) * collisionDamageScale) >> 24);
-        const int hit = scaled > 1 ? scaled : 1;
-        if (!takeDownTimer) loseHealth(hit);
-        else if (takeDownHealthDamage((uint32_t)hit, false, false, 8, (uint32_t)hit) && signalTakeDown)
-            signalTakeDown(*this, false, signalTakeDownContext);
+        if (collisionHurts(nullptr)) {
+            gEventManager().event(damagedCallbacks);
+            const int amount = (int)percentDamage(1);   // +0x9A2
+            damageDoors((unsigned)amount);
+            const int32_t scaled = (int32_t)(uint32_t)((uint64_t)((int64_t)(amount << 12) * collisionDamageScale) >> 24);
+            const int hit = scaled > 1 ? scaled : 1;
+            if (!takeDownTimer) loseHealth(hit);
+            else if (takeDownHealthDamage((uint32_t)hit, false, false, 8, (uint32_t)hit) && signalTakeDown)
+                signalTakeDown(*this, false, signalTakeDownContext);
+        }
         const int64_t v2 = (int64_t)vel[0] * vel[0] + (int64_t)vel[1] * vel[1] + (int64_t)vel[2] * vel[2];
         if (v2 <= 0xFFFFFFFLL && signalTakeDown) signalTakeDown(*this, false, signalTakeDownContext);
     }

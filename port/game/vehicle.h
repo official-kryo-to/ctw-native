@@ -182,6 +182,29 @@ public:
     uint8_t alarmTimer = 0;
     CallBackList alarmCallbacks;
     void whenAlarmTriggers(const CallBack& cb) { alarmCallbacks.add(cb); }   // cVehicle::WhenAlarmTriggers
+    // The rest of the listener's lists that the port raises, and what the scripts' handles set (script/vehicle.h).
+    CallBackList damagedCallbacks;      // +0x08: every hit the vehicle accepts
+    CallBackList deadCallbacks;         // Entity::WhenDead: setDead
+    CallBackList inWaterCallbacks;      // +0x20: setInWater, going in
+    CallBackList outOfWaterCallbacks;   // +0x24: ... and coming out
+    CallBackList resprayedCallbacks;    // +0x52: respray
+    CallBackList setOnFireCallbacks;    // +0x56: Fires_SetVehicleOnFire
+    void clearCallbacks();              // the listener deleted with the last handle
+    uint16_t scriptRefs = 0;            // cEntity +0x38: the scripts' handles on it
+    bool scriptKeeps = false;           // `keep` is those handles' doing, not the player's or a mod's
+    uint8_t scriptSpeed = 6;            // +0x955: the speed of its orders (cVehicle::ApplyDefaultOrders' 6 at first)
+    uint8_t damagePercent = 100;        // +0x9A2
+    int handlingId = 0;                 // +0x96E: whose handling it has (Vehicle::SetProperties)
+    bool autoLevel = false;             // +0x9A3: recalcKinematics turns it back upright
+    uint16_t proofs = 0;                // +0x6E: Entity::SetProofs' bits, and 0x20 (nothing the player does hurts it);
+                                        // 0x10 is playerDamageOnly
+    uint16_t hitFlags() const {         // cVehicle::CanBeHit: +0x6E, its bit 4 ignored while the player drives it
+        return (uint16_t)(proofs | (playerDamageOnly && !playerDriving_ ? 0x10 : 0));
+    }
+    uint32_t percentDamage(uint32_t amount) const {   // cVehicle::Damage: x +0x9A2 / 100, one at least
+        amount = amount * damagePercent / 100;
+        return amount ? amount : 1;
+    }
     void tryToTriggerAlarm(bool fromHotwire);   // cVehicle::TryToTriggerAlarm
     // cCar::UpdateAlarm (vtable +0x470, after UpdateHeadLights in ProcessAlways): the horn event this frame for the
     // caller to sound (0x46 or 0x50; 0 for none)
@@ -282,8 +305,14 @@ private:
     void placeUpright(const int32_t p[3], int16_t heading);
 public:
     void setToPhysics(bool on);
-    // cPhysical::DeadStop: no speed (cSimpleMover's), and no acceleration, force or torque; the spin is kept
-    void deadStop();
+    void deadStop();                                  // cWheeledVehicle::DeadStop
+    void setPosition(const int32_t p[3], bool upright);   // Entity::SetPosition on a vehicle
+    void setHeading(int16_t h);                       // cPhysical::SetHeading
+    void setVelocity(const int32_t v[3]);             // SimpleMover::SetVelocity on a vehicle
+    void setProperties(const VehicleInfo& info, int id);   // cWheeledVehicle::SetPropertiesFromVehicleInfo
+    void blowDoorsOff(int which);                     // cVehicle::BlowDoorsOff(0, 4.0, which)
+    // cWheeledVehicle::IsScriptAIUsable: not in water, taken down or on its roof, and above 0x1E health
+    bool usableByAI(Collision* col) const { return !inWater && !takenDown && !isOnRoof(col) && health_ > 0x1E; }
     void collisionSpheres(int32_t (*out)[4], int& n) const { spheres(out, n); }   // cPhysical::CalcSpheres
 private:
     void setToSimple(bool on);
@@ -291,6 +320,9 @@ private:
     void spheres(int32_t (*out)[4], int& n) const;
     void bboxVerts(int32_t out[8][3]) const;
     void syncFromIntegrator();
+    void rebase(bool fromMatrix);   // the integrator's state from the entity matrix (or the position alone)
+    void setHandling(const VehicleInfo& info);
+    bool collisionHurts(const Vehicle* other) const;   // cEntity::CanBeHit for type 8
     int32_t impactTerm(const int32_t n[3], const int32_t r[3]) const;
     // cWheeledVehicle
     void updateSteering();

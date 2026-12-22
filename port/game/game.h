@@ -21,6 +21,7 @@
 #include "roads.h"
 #include "traffic.h"
 #include "driving.h"
+#include "gototask.h"
 #include "savegame.h"
 #include "safehouse.h"
 #include "scriptswaps.h"
@@ -138,6 +139,9 @@ public:
     Player player;
     std::vector<VehicleInfo> vehicleInfos;   // resource 1994
     std::vector<Vehicle> cars;
+    // The scripts' goto orders, by the car's uid (Vehicle::SetGoTo, thread 0 of its hub): carControls runs them. What is
+    // here outlives the script's handle on the car, as the hub's order does. (Before `mission`, whose handles let go last.)
+    std::map<uint32_t, VehicleGoTo> carGoTos;
     int playerCar = -1;                      // the car the player drives (index into cars), -1 = on foot
     int playerSeat = 0;                      // shared vehicles: 0 drives, 1..3 ride as passengers
     MultiplayerWorld multiplayerWorld;
@@ -215,7 +219,8 @@ public:
     // cPlayer::GetPopulation(network 0) as sPopStats: the vehicles by their driver's ped type (cVehicle +0x964; 1
     // for a car without one). Returns the total.
     int carPopulationByType(int out[20]) const;
-    bool forceFreeVehicle();                 // cGlobalPopulationManager::ForceFreeVehicle(false, false)
+    bool forceFreeVehicle(bool cops = false);   // cGlobalPopulationManager::ForceFreeVehicle(false, cops)
+    int randomPalette(const VehicleInfo& info) const;
     uint16_t cameraYaw() const;
     uint32_t nextUid = 1;
     bool populationOverride_ = false;
@@ -424,7 +429,7 @@ public:
     std::map<uint32_t, Vehicle::Controls> scriptCarControls;
     struct ScriptWalk { bool on = false; int32_t target[3] = {0, 0, 0}; bool walking = true; } scriptWalk;
     bool scriptAnim = false;
-    Vehicle::Controls carControls(const Vehicle& car);   // its order's, else a script's, else the traffic AI's
+    Vehicle::Controls carControls(Vehicle& car);   // its order's, else a script's, else the traffic AI's
     // A script's cDirectVehicleControl on a vehicle (on its driver's orders, when someone drives it): it works the
     // controls until it is done. Vehicle::SetStop(false) on thread 0, Vehicle::SetTempAction on thread 2, above the
     // vehicle's own orders, which carry on after it; both only with a driver in it, as at each of kena01's calls.
@@ -434,6 +439,9 @@ public:
     void setStop(Vehicle& car, bool now);
     void setTempAction(Vehicle& car, DirectVehicleControl::Action action, uint32_t frames);   // Vehicle::SetTempAction
     void clearCarOrders(const Vehicle& car);   // Vehicle::ClearAllOrders
+    VehicleGoTo& newCarGoTo(Vehicle& car);     // thread 0's order goes and the car is under physics: set the goto on this
+    // Vehicle::SetWandering(true, flags, factor) for thread 0. False: no driver to give the order to.
+    bool setCarWandering(Vehicle& car, uint32_t flags, int32_t factor, int speed);
     static constexpr int kScriptFountains = -1;         // fountains' key for FXImpl::CreateFountain from scripts
     std::vector<ScriptProp> scriptProps;
     bool garageDoor(int garage, Collision::Prop& out);   // its door, when the world has it

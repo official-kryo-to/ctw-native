@@ -274,7 +274,7 @@ public:
     const Ped* find(uint32_t uid) const;
     // The script's Ped (kena01 and the other missions): WorldImpl::CreatePed(type, player), Ped::SetMale / SetColour,
     // Ped::WarpIntoVehicle, Ped::SetExitVehicle, Ped::SetGoTo and Ped::SetWalking. uid 0: no ped.
-    uint32_t createMissionPed(Game& g, int type, const int32_t pos[3]);
+    uint32_t createMissionPed(Game& g, int type, const int32_t pos[3], int subtype = 0);
     // cRoadBlocks::CreateCop: spawns a type-10 subtype-0 cop at pos facing heading, armed with a pistol (5, -1)
     uint32_t spawnRoadBlockCop(Game& g, const int32_t pos[3], int16_t heading);
     void setMale(Ped& p, bool male);                        // cPed::SetMale
