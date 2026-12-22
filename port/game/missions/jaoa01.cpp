@@ -505,7 +505,7 @@ private:
     void carParkedInGarage() { setState([this] { playSabotageMiniGame(); }); }   // cJAO_A01::CarParkedInGarage
     // From cJAO_A01::PlaySabotageMiniGame: up to the minigame, which would be running from here on
     void playSabotageMiniGame() {
-        g_->wanted.scriptSetLevel(0, false, true, true);
+        script::ScriptPlayer{*g_}.SetWantedLevel(0, false, true, true);
         if (car_.alive()) car_.car.SetHealth(0xFF);
         sabotaging_ = true;
     }
@@ -527,10 +527,7 @@ private:
         else script::GetCamera(*g_).FadeToBlack(0xF, process().call([this] { outOfTimeRespotOutsideGarage(); }), true, true);
     }
     void outOfTimeRespotOutsideGarage() {   // cJAO_A01::OutOfTimeRespotOutsideGarage
-        g_->pullPlayerOutOfCar();   // Ped::WarpToPosition
-        std::copy(kOutside, kOutside + 3, g_->player.pos);
-        std::fill(g_->player.vel, g_->player.vel + 3, 0);
-        g_->player.placeOnGround(&g_->collision);
+        script::ScriptPlayer{*g_}.WarpToPosition(kOutside);
         g_->player.setHeading(0);
         wait(0xA, [this] { outOfTimeFadeInAfterRespot(); });
     }
