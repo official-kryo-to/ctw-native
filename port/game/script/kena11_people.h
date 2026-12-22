@@ -105,7 +105,8 @@ public:
     void release();
     const script::Ped& ped() const { return ped_; }
     const script::Vehicle& vehicle() const { return vehicle_; }
-    enum State { kNone, kEnter, kPassenger, kAttack, kEscapeToCar, kEscapeOnFoot, kFleeOnFoot };
+    enum State { kNone, kEnter, kPassenger, kAttack, kEscapeToCar, kEscapeInCar, kFleeInCar, kSwerve,
+                 kEscapeOnFoot, kFleeOnFoot };
     State state() const { return state_; }
 private:
     void setDefaultCallbacks() override;
@@ -115,6 +116,12 @@ private:
     void passenger();
     void attack();
     void escapeToCar();
+    void escapeInCar();
+    void nextInCar();
+    void fleeInCar();
+    void carDamaged();
+    void swerve();
+    void fightWithoutCar();
     void escapeOnFoot();
     void atPoint();
     void fleeOnFoot();
@@ -127,6 +134,7 @@ private:
     int spawn_ = 0;                         // +0x170
     const int32_t (*route_)[3] = nullptr;   // +0x178
     int count_ = 0, index_ = 0;             // +0x180, +0x184
+    int health_ = 0;                        // +0x188: the vehicle's, when last looked at
     State state_ = kNone;
 };
 

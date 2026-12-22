@@ -97,10 +97,12 @@ public:
 
 // cDirectVehicleControl: a script's order that works the vehicle's controls itself for a while (Vehicle::SetStop(false)
 // on thread 0, Vehicle::SetTempAction on thread 2, above whatever the vehicle was doing). It keeps where the vehicle
-// was (+0x18) and its heading (+0x28) when told. Ported: the actions kena01 gives.
+// was (+0x18) and its heading (+0x28) when told. Ported: the actions kena01 and KEN_A11 give.
 class DirectVehicleControl {
 public:
     enum Action {
+        HandbrakeLeft = 1,   // on the handbrake, wheels hard to one side, until its frames are over
+        HandbrakeRight = 2,  // ... and to the other
         HandbrakeTurn = 4,   // full throttle on the handbrake, wheels hard left, until it has turned (+0x2A) a quarter
         Stop = 11,           // brake to a standstill where it was told, holding the heading (Vehicle::SetStop)
         BrakeStop = 12,      // brake at one and a half, nudging the heading straight every 8th frame

@@ -377,14 +377,93 @@ void Boss::setEscape(std::function<void()> onEscaped) {
 }
 
 // ESCAPETOCAR: the car is only the player's to hurt, and he fights on if the player takes it or it is wrecked
-// Not ported: Ped::SetEnterVehicle (cNewGetInVehicle, a ped's way into a car: the port has the player's only)
-// Not ported: cBoss::ESCAPEINCAR, cBoss::FLEEINCAR and cBoss::SWERVE, his flight in it (he does not get in)
 void Boss::escapeToCar() {
     state_ = kEscapeToCar;
     ped_.SetDamageTakenMultiplier(0x4B);
     vehicle_.SetPlayerDamageStatus(1);
+    health_ = vehicle_.GetHealth();
+    ped_.SetEnterVehicle(vehicle_.uid(), 0, true, false, true, true);
+    ped_.WhenEntersVehicle(process().call([this] { setState([this] { escapeInCar(); }); }));   // ESCAPETOCAR_InCar
     whenPlayerEntersVehicle([this] { if (playerDrives(vehicle_)) setState([this] { attack(); }); });
     vehicle_.WhenDead(process().call([this] { setState([this] { attack(); }); }));
+}
+
+// ESCAPEINCAR_Abort, FLEEINCAR_Abort and SWERVE_AttackOnFoot: the car wrecked, or he is out of it
+void Boss::fightWithoutCar() {
+    vehicle_.WhenDead(process().call([this] { setState([this] { attack(); }); }));
+    whenOutOfVehicle(ped_, [this] { setState([this] { attack(); }); });
+}
+
+// ESCAPEINCAR: out by the end of the alley the car faces, at 60 miles an hour, a point at a time
+void Boss::escapeInCar() {
+    state_ = kEscapeInCar;
+    if (!route_) {
+        if (const auto told = onEscaped_) told();
+        int32_t at[3] = {0, 0, 0}, ahead[3];
+        vehicle_.GetPosition(at);
+        vehicle_.GetForward(ahead);
+        const auto facing = [&](const int32_t point[3]) {
+            int32_t way[3];
+            for (int k = 0; k < 3; ++k) way[k] = less(point[k], at[k]);
+            Normalise3(way);
+            int64_t sum = 0;
+            for (int k = 0; k < 3; ++k) sum += (int64_t)way[k] * ahead[k];
+            return (int32_t)(uint32_t)((uint64_t)sum >> 12);
+        };
+        const bool north = facing(kSouthWay[0]) < facing(kNorthWay[0]);
+        index_ = 0;
+        route_ = north ? kNorthWay : kSouthWay;
+        count_ = north ? 2 : 3;
+    }
+    if (playerDrives(vehicle_)) { setState([this] { attack(); }); return; }
+    vehicle_.SetGoTo(route_[index_], false, false, 0x20000021, 0x28000, 0x1000);
+    vehicle_.SetSpeed(MPHToMPS(0x3C));
+    target_.SetToCircularArea(*g_, route_[index_], 0xC000);
+    const auto car = script::EntityRef::vehicle(vehicle_.uid());
+    if (target_.Contains(*g_, car)) nextInCar();
+    else script::WhenEnters(*g_, car, target_, process().call([this] { nextInCar(); }));
+    fightWithoutCar();
+    whenPlayerEntersVehicle([this] { if (playerDrives(vehicle_)) setState([this] { attack(); }); });
+}
+
+void Boss::nextInCar() {   // ESCAPEINCAR_AtPoint
+    if (++index_ < count_) setState([this] { escapeInCar(); });
+    else setState([this] { fleeInCar(); });
+}
+
+void Boss::fleeInCar() {   // FLEEINCAR: anywhere, at 45 miles an hour
+    state_ = kFleeInCar;
+    health_ = vehicle_.GetHealth();
+    ped_.SetDamageTakenMultiplier(0x78);
+    vehicle_.SetWandering(0x21, 0x1000);
+    vehicle_.SetSpeed(MPHToMPS(0x2D));
+    vehicle_.WhenDamaged(process().call([this] { carDamaged(); }));
+    fightWithoutCar();
+}
+
+// FLEEINCAR_Damaged: run into, he loses hold of the car; with the car nearly done for he gives it up for a fight
+void Boss::carDamaged() {
+    const bool rammed = vehicle_.GetLastDamageType() == 8;
+    const int health = vehicle_.GetHealth();
+    if (health > 0x73) {
+        if (!rammed || health > health_ - 2) { health_ = health; return; }
+        vehicle_.SetHealth(std::max(health - 0x1E, 0x73));
+    } else if (!rammed) {
+        setState([this] { attack(); });
+        return;
+    }
+    setState([this] { swerve(); });
+}
+
+void Boss::swerve() {   // SWERVE: a second and a half on the handbrake, to one side or the other
+    state_ = kSwerve;
+    vehicle_.SetStop(false);
+    vehicle_.SetTempAction(RandomInt(0, 2) == 0 ? DirectVehicleControl::HandbrakeRight : DirectVehicleControl::HandbrakeLeft, 0x2D);
+    fightWithoutCar();
+    wait(0x2D, [this] { setState([this] { fleeInCar(); }); });   // SWERVE_TimeOut
+    const auto check = [this] { if (vehicle_.GetHealth() <= 0x73) setState([this] { attack(); }); };   // SWERVE_CheckCarDamage
+    vehicle_.WhenDamaged(process().call(check));
+    check();
 }
 
 // ESCAPEONFOOT: out by the nearer end of the alley, a point at a time, then away from the player

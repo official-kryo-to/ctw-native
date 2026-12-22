@@ -6,6 +6,7 @@
 #define SDL_MAIN_HANDLED
 #include "damage.h"
 #include "game.h"
+#include "lookups.h"
 #include "mission.h"
 #include "script/ped.h"
 #include "script/vehicle.h"
@@ -45,6 +46,7 @@ VehicleInfo info() {
     const auto s32 = [&](int off, int32_t n) { std::memcpy(i.raw + off, &n, 4); };
     s16(0x28, 2 * 4096); s16(0x2A, 4 * 4096); s16(0x2C, 4096); s16(0x38, 0x800);
     s32(0x50, 4096); s32(0x60, 40 * 4096); s32(0x64, 4 * 4096); s32(0x10C, 4);
+    for (int seat = 0; seat < 4; ++seat) s32(0x98 + seat * 8, seat & 1 ? 0x1800 : -0x1800);   // the doors, beside it
     return i;
 }
 
@@ -67,6 +69,11 @@ void files(const std::filesystem::path& dir) {
     wanted.write((const char*)levels.copCarCrimes, sizeof levels.copCarCrimes);
     const int32_t zeros[12 * 7 + 1]{};   // (cCopProperties' columns)
     wanted.write((const char*)zeros, sizeof zeros);
+    SeatTables ways;   // (made up: into each front seat by its own door)
+    for (auto& side : ways.plans) { side[0][0][0] = 1; side[1][0][0] = 2; }
+    std::ofstream seats(dir / "seat_tables.bin", std::ios::binary);
+    seats.write("CTWSEAT1", 8);
+    seats.write((const char*)ways.plans, sizeof ways.plans);
     std::ofstream text(dir / "e_ken_a11.gxt", std::ios::binary);   // the mission's strings: a letter for each
     const uint16_t count = 14, length = 1;
     text.write("DS_GXT", 6);
@@ -339,7 +346,68 @@ void bosses() {   // to the end, the last one going on foot
     check(r.outcome() == Mission::kPassed && g.actStructure.isMissionPassed(g, 0x3BB), "a second later the mission is passed");
 }
 
-void bossTakesCar() {   // with a car in the alley he goes for it; lost, the mission is failed
+void bossDrivesOff() {   // with a car in the alley he gets in and is off in it
+    Run r;
+    Game& g = r.g;
+    const auto men = r.toBosses();
+    if (men.size() != 2) return;
+    r.frames(0xB4 + 14);
+    r.frames(80, true);
+    r.kill(men[0]);
+    Vehicle* car = nullptr;   // the first in the alley: the gang's
+    for (Vehicle& c : g.cars) if (!car && c.infoId == 0) car = &c;
+    check(car, "the gang's car stands there");
+    if (!car) return;
+    const uint32_t uid = car->uid;
+    const auto his = [&]() -> Vehicle& { for (Vehicle& c : g.cars) if (c.uid == uid) return c; return g.cars[0]; };
+    r.move(men[1], his().pos[0] / 4096. - 5, his().pos[1] / 4096.);
+    r.put(80, 340);
+    r.frames(3);
+    check(r.order(men[1]).kind == Order::EnterVehicle && r.order(men[1]).getIn.vehicle == uid &&
+          his().seatBooked[0] == men[1], "the last boss is told to get in at the wheel");
+    for (int i = 0; i < 300 && g.peds.find(men[1])->vehicle != uid; ++i) r.frames(1, true);
+    check(his().seatUser[0] == (int)men[1], "he walks to the car and gets in");
+    check(!r.says(0x539) && r.outcome() == Mission::kRunning, "and the player is still after him");
+    r.frames(3);
+    check(g.carGoTos.count(uid) && his().scriptSpeed == 26, "then he drives for the end of the alley");
+    const auto carTo = [&](double x, double y) { his().pos[0] = (int32_t)(x * 4096); his().pos[1] = (int32_t)(y * 4096); };
+    const bool north = his().fwd[1] > 0;
+    r.put(80, north ? 420 : 350);
+    if (north) carTo(75.25, 411.49); else carTo(74.42, 352.44);
+    r.frames(4);
+    check(g.carGoTos.count(uid), "past the first point he makes for the next");
+    if (north) carTo(75.41, 443.81); else carTo(75.30, 327.36);
+    r.frames(4);
+    if (!north) { check(g.carGoTos.count(uid), "and the third"); carTo(144.32, 325.89); r.frames(4); }
+    check(!g.carGoTos.count(uid) && script::Ped::Of(g, men[1]).GetDamageTakenMultiplier() == 0x78, "and then anywhere");
+
+    const auto hit = [&](int type, int health) {
+        his().setHealth((unsigned)health, true);
+        his().lastDamageType = (uint8_t)type;
+        gEventManager().event(his().damagedCallbacks);
+        r.frames(2);
+    };
+    const int whole = his().health();
+    hit(1, whole - 10);
+    check(!g.directControls.count(uid) && his().health() == whole - 10, "a shot does not throw him");
+    hit(8, whole - 20);
+    check(g.directControls.count(uid) && his().health() == whole - 50, "run into, he loses hold of the car, which suffers for it");
+    Vehicle::Controls yoke;
+    if (g.directControls.count(uid)) g.directControls.at(uid).process(his(), 1, yoke);
+    check(yoke.handbrake && (yoke.steer == 0x1000 || yoke.steer == -0x1000), "on the handbrake with the wheels hard over");
+    g.directControls.clear();
+    r.frames(0x30);
+    hit(8, 0x78);
+    check(g.directControls.count(uid) && his().health() == 0x73, "a second and a half later he can be again, never below 0x73 by it");
+    g.directControls.clear();
+    r.frames(0x30);
+    check(!g.directControls.count(uid), "but with the car so far gone he stops for a fight instead");
+    r.kill(men[1]);
+    r.frames(40);
+    check(r.outcome() == Mission::kPassed, "killed in it, he passes the mission as on foot");
+}
+
+void bossTakesCar() {   // lost on the way to it, the mission is failed
     Run r;
     const auto men = r.toBosses();
     if (men.size() != 2) return;
@@ -363,12 +431,14 @@ int main() {
     files(dir);
     dataDir = dir.string();
     check(Weapons_Init(dataDir), "the synthetic weapon table loads");
+    check(LoadSeatTables(dataDir), "the made-up ways into a car load");
     gEventManager().init();
     drive();
     chaseFails();
     runnerFights();
     gangFight();
     bosses();
+    bossDrivesOff();
     bossTakesCar();
     std::filesystem::remove_all(dir);
     SDL_Quit();
