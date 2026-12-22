@@ -228,6 +228,81 @@ static void story() {
     check(offered(g) == 0x3BA && g.actStructure.state() == 4, "then Kenny offers KEN_A10");
 }
 
+// The second contact, 0x3A5: his door, and where he goes as his missions are passed
+static void second_contact() {
+    auto game = std::make_unique<Game>();
+    Game& g = *game;
+    ActStructure& a = g.actStructure;
+    Mission_Register("jaoa01", make<0x3BF>);
+    Mission_Register("jaoa02", make<0x3C0>);
+    Mission_Register("jaoa03", make<0x3C1>);
+    Mission_Register("jaoa04", make<0x3C2>);
+    Mission_Register("jaob01", make<0x3C4>);
+    Mission_Register("jaob03", make<0x3C6>);
+    Mission_Register("jaob06", make<0x3C9>);
+    Mission_Register("jaoc02", make<0x3CA>);
+    // the launcher of that mission's halo, and its marker
+    const auto haloOf = [&](int id) -> const RadarBlip* {
+        for (int i = 0; i < a.launcherCount(); ++i) {
+            if (a.launcher(i).mission() != id) continue;
+            for (const RadarBlip& b : g.blips) if (b.id == 0x7F02 + i) return &b;
+        }
+        return nullptr;
+    };
+    const auto at = [](const RadarBlip* b, int marker, int32_t x, int32_t y) {
+        return b && b->marker == marker && b->pos[0] == x && b->pos[1] == y && b->pos[2] == 0 && b->sprite == 8;
+    };
+    a.initialise(g, false);
+    put(g, kAway, 0);
+    a.passMission(g, 0x3BC);
+    again(g);
+    check(!haloOf(0x3BF), "JAO_A01 waits for KEN_A03");
+    a.passMission(g, 0x3B3);
+    again(g);
+    check(at(haloOf(0x3BF), 5, 313958, 584499), "then its chevron stands in front of the contact's door");
+
+    const int32_t inside[3] = {313958, 584499, 0};
+    order = kRun;
+    started = starts = 0;
+    put(g, inside, 180);
+    frames(g, 90);
+    check(!started && !a.onMission(), "with his back to that door nothing starts");
+    put(g, inside, 0);
+    frames(g, 160);
+    check(started == 0x3BF && starts == 1 && g.mission, "facing it he goes in and JAO_A01 starts");
+    const int64_t before = g.money;
+    order = kPass;
+    frame(g);
+    order = kRun;
+    check(!g.mission && g.money == before + 50 && a.isMissionAvailable(0x3C0), "it pays 50 dollars and opens JAO_A02");
+
+    put(g, kAway, 0);
+    again(g);
+    check(at(haloOf(0x3C0), 5, 313958, 584499), "JAO_A02 is behind the same door");
+    a.passMission(g, 0x3C0);
+    again(g);
+    check(at(haloOf(0x3C1), 1, 274309, 563814), "JAO_A03 starts in the street by it");
+    a.passMission(g, 0x3C1);
+    a.passMission(g, 0x3B5);
+    again(g);
+    check(at(haloOf(0x3C2), 1, -5993922, 4085022), "after JAO_A03 he has moved");
+    a.passMission(g, 0x3C2);
+    a.passMission(g, 0x3BD);
+    again(g);
+    check(at(haloOf(0x3C4), 1, -7904501, -4892426), "and again after JAO_A04");
+    a.passMission(g, 0x3C4);
+    a.passMission(g, 0x3C8);
+    again(g);
+    check(at(haloOf(0x3C6), 1, 274309, 563814), "JAO_B01 brings him back");
+    a.passMission(g, 0x3C6);
+    again(g);
+    check(at(haloOf(0x3C9), 5, -5411840, -3921100), "JAO_B06 is behind his fifth door");
+    a.passMission(g, 0x3C9);
+    a.passMission(g, 0x3BE);
+    again(g);
+    check(at(haloOf(0x3CA), 1, -1047715, -3382272), "and JAO_C02 at his last place");
+}
+
 static void saves() {
     auto game = std::make_unique<Game>();
     Game& g = *game;
@@ -267,6 +342,7 @@ int main(int, char**) {
     launch_from_a_car();
     story();
     saves();
+    second_contact();
     if (!failures) std::puts("actstructure: ok");
     return failures ? 1 : 0;
 }
