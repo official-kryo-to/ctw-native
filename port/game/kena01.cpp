@@ -750,12 +750,12 @@ private:
         int lines = 1;
         for (char16_t c : wrapped) lines += c == u'\n';
         const float lineH = Hud_LineHeight(scale), y = H - 40.f * k - lines * lineH;
-        Hud_Text16(W * 0.15f + 2.f * k, y + 2.f * k, scale, 0x000000C0u, [&] {
+        Hud_TextCentred16(W * 0.5f + 2.f * k, y + 2.f * k, scale, 0x000000C0u, [&] {
             std::u16string shadow;
             for (char16_t c : wrapped) if (c < 0xFE00) shadow += c;
             return shadow;
         }());
-        Hud_Text16(W * 0.15f, y, scale, 0xFFFFFFFFu, wrapped);
+        Hud_TextCentred16(W * 0.5f, y, scale, 0xFFFFFFFFu, wrapped);
         Hud_End();
     }
 

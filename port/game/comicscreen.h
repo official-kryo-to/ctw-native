@@ -32,6 +32,22 @@ public:
     void end();
     bool hidesWorld() const { return hidesWorld_; }        // cRenderWorld::DisableRendering while a panel is up
     bool active() const { return active_; }
+    // The page: cTwoDSequenceApp::Render draws under OrthoAdjust(0x20), its 1024 units over the screen's whole width and
+    // scaled alike up and down about the middle, so the panels' strip reaches both edges and the subtitle's halves lie
+    // under the panels' halves. On a screen wider than 2:1, which no phone the original ran on had, that strip would be
+    // higher than the screen and the subtitle under its bottom edge: the page stays 2:1 there, in the middle.
+    struct Page {
+        float scale, left, bottom;   // pixels per unit; the page's x and y (up) at the window's bottom left
+        Page(int W, int H) {
+            scale = (float)width(W, H) / 1024.f;
+            left = 512.f - (float)W * 0.5f / scale;
+            bottom = 384.f - (float)H * 0.5f / scale;
+        }
+        static unsigned width(unsigned W, unsigned H) { return W < 2 * H ? W : 2 * H; }
+    };
+    // Where the subtitle goes (units of the aspect-corrected 1024 x 768, y down) for its height and the font's
+    struct SubtitleBox { int x, y; unsigned width; };
+    static SubtitleBox subtitleBox(unsigned W, unsigned H, int style, int justify, int spriteH, int fontH);
 
 private:
     struct Image { uint16_t texture, x, y, w, h, w2, h2, pad; };

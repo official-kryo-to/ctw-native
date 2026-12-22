@@ -25,6 +25,11 @@ public:
     void forcePlayerStart(Game& game);      // the existing partial save/load continuation starts here
     bool busy() const { return state_ == kEntering || state_ == kSaving || state_ == kLeaving; }
     void reset();                           // native initialization state
+    // The save app a safehouse opens (SaveSlot, and what else its menu can do from in there)
+    bool saving() const { return state_ == kSaving; }
+    void slotSaved(Game& game);             // after its save: health, wanted level and six hours
+    void slotLoaded(Game& game);            // after its load: he comes out of the loaded game's safehouse
+    void leaveForNewGame(Game& game);       // before its new game: nobody walks out of the old one
     bool initializeGarageLocks(Game& game);
     void render(Game& game) const;
     void updateBlips(Game& game, bool on);

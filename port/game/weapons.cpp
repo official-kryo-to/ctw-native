@@ -1123,7 +1123,10 @@ void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld, bool
     // cPlayer::HandleAiming without a target: the fire direction is the facing. A mod's aim point replaces it (PC).
     g.player.upperAim = false;
     if (!g.aimOverride.on && g.playerCar < 0 && !g.player.dead) {   // the original's auto-aim (targeting.cpp)
-        if (g.targeting.handleAiming(g, fire)) g.player.upperAim = true;
+        // (cPed::Act sets the ped's +0x338 bit 30 from the yoke's +0x71, so only while he fires at a target: a person who is
+        // merely in front of him turns the fire direction but not his stance)
+        g.targeting.handleAiming(g, fire);
+        g.player.upperAim = g.targeting.strafing;
     } else {
         g.targeting.reset();
         for (int k = 0; k < 3; ++k) g.player.fireDir[k] = g.player.fwd[k];
@@ -1135,7 +1138,7 @@ void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld, bool
             g.player.fireDir[0] = (int16_t)d[0];
             g.player.fireDir[1] = (int16_t)d[1];
             g.player.fireDir[2] = 0;
-            g.player.upperAim = true;
+            g.player.upperAim = fire || !m.current()->melee();   // (fists and clubs: no fighting stance until he swings)
         }
     }
     if (gYoke.held != fire) {

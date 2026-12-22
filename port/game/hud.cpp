@@ -5,6 +5,7 @@
 #include "gfx/font.h"
 #include "gfx/uifont.h"
 #include "os/gamefs.h"
+#include <algorithm>
 #include <cstddef>
 #include <glad/gl.h>
 #include <vector>
@@ -88,6 +89,20 @@ void Hud_Text16(float x, float y, float scale, uint32_t rgba, const std::u16stri
     glColor4ub((GLubyte)(rgba >> 24), (GLubyte)(rgba >> 16), (GLubyte)(rgba >> 8), (GLubyte)rgba);
     int colour = 0;
     g_font.draw(s, x, y, scale, &colour);
+}
+
+void Hud_TextCentred16(float middle, float y, float scale, uint32_t rgba, const std::u16string& s) {
+    if (!g_fontOk) return;
+    glColor4ub((GLubyte)(rgba >> 24), (GLubyte)(rgba >> 16), (GLubyte)(rgba >> 8), (GLubyte)rgba);
+    int colour = 0;
+    for (size_t from = 0; from <= s.size();) {
+        const size_t end = std::min(s.find(u'\n', from), s.size());
+        std::u16string line = s.substr(from, end - from);
+        while (!line.empty() && line.back() == u' ') line.pop_back();   // (the wrap leaves the space it broke at)
+        g_font.draw(line, middle - g_font.textWidth(line) * scale * 0.5f, y, scale, &colour);
+        y += Hud_LineHeight(scale);
+        from = end + 1;
+    }
 }
 
 float Hud_TextWidth(const std::string& utf8, float scale) {

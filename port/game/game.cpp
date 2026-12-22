@@ -2356,12 +2356,11 @@ void Game::render(int W, int H) {
             mgPrevDown_ = down;
         }
     }
-    renderMissionHud(W, H);     // the screen fade and the objective line
+    renderMissionHud(W, H);     // the screen fade and the cutscene bars
 
-    Hud_Begin(W, H);
     // cDeathArrestWatcher hides the mini HUD; so does a cutscene (eHudCutsceneDisplay)
     const bool hudShown = !pauseOpen && !deathScreen.active() && !cutscene;
-    if (hudShown) gameplayHud.render(*this, W, H);
+    renderHudAndText(W, H, hudShown);
     if (showDebug) drawDebug(W, H);
     if (hudShown && !pdaOpen_ && !mapScreen.isOpen()) renderCoreAimAndTouch(W, H);
     if (hudShown) WeaponHud_Render(*this, W, H);   // the game's HUD, under the mods' windows
@@ -2690,6 +2689,12 @@ void Game::openPda(int initialApp) {
     Audio_SetSfxPaused(true);
 }
 
+bool Game::openSafehouseApp() {
+    if (!pda.iconsLoaded() && !pda.themeLoaded() && !pda.bodyLoaded()) return false;   // (no PDA art: no app)
+    openPda(pda::kAppLoadSave);
+    return true;
+}
+
 void Game::closePda() {
     if (!pdaOpen_) return;
     pdaOpen_ = false;
@@ -2713,6 +2718,7 @@ bool Game::pdaKey(int k) {   // the PDA is open: switch app, drive the current a
         if (trader ? trader->leaving() : k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_BACKSPACE) closePda();
         return true;
     }
+    if (safehouses.saving() && (k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_BACKSPACE)) { closePda(); return true; }
     if (pda.targetApp() == pda::kAppSettings) {
         if (auto* s = dynamic_cast<SettingsPdaApp*>(pda.app())) {
             if (s->capturingKey()) return s->key(k);
@@ -3088,7 +3094,8 @@ void Game::updateCoreAim(int16_t inputYaw) {
     }
     // Controller twin-stick right-stick aim on foot when mouse aim is not active
     const HostPad& pad = Host_Pad();
-    if (allowOnFoot && !aimOverride.on && pad.connected && (pad.rx != 0.f || pad.ry != 0.f)) {
+    // (on already from the pad's own last tick, or it would go off and on every other tick)
+    if (allowOnFoot && (corePadAimActive_ || !aimOverride.on) && pad.connected && (pad.rx != 0.f || pad.ry != 0.f)) {
         const int16_t yaw = (int16_t)(inputYaw + padAngle(pad.rx, pad.ry));
         const float rad = (float)yaw * (3.14159265f / 32768.f);
         aimOverride.target[0] = player.pos[0] + (int32_t)std::lround(std::sin(rad) * 8.f * 4096.f);

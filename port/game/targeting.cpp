@@ -163,7 +163,7 @@ void candidates(const Game& g, int network, std::vector<Candidate>& out) {   // 
 uint32_t playerVehicleUid(const Game& g) { return g.playerCar >= 0 ? g.cars[g.playerCar].uid : 0; }
 }   // namespace
 
-void PlayerTargeting::reset() { target = targeted = {}; turning = false; locked = false; }
+void PlayerTargeting::reset() { target = targeted = {}; strafing = turning = false; locked = false; }
 
 bool PlayerTargeting::targetInfo(const Game& g, int32_t pos[3], int& health) const {
     Ent e;
@@ -185,6 +185,8 @@ bool PlayerTargeting::handleAiming(Game& g, bool fireHeld) {
     // or the target going away, releases it (SetTargetedEntity(nullptr)).
     if (!fireHeld || noAuto || !target) targeted = {};
     else targeted = target;
+    Ent lock;
+    strafing = targeted && resolve(g, targeted, lock) && lock.active;
 
     // cPlayerSensorCone::CheckTarget (sensor fov)
     auto checkTarget = [&]() {

@@ -221,6 +221,7 @@ public:
     // runningAppBottom: the active PDA app's +0x188 HUD boundary; null when no app is running.
     void updateAndLayout(bool paused, const int* touch = nullptr, const int* runningAppBottom = nullptr);
     void switchGlobalAlignment(int h, int v);
+    void resetGlobalAlignment() { switchGlobalAlignment(0, 0); }
     int lastBottomY() const { return lastBottom_; }
     int pendingH() const { return pendingH_; }   // the alignment the next switch applies (tests)
     int pendingV() const { return pendingV_; }
@@ -299,6 +300,9 @@ public:
     // global alignment switches to h and the entry of v in the table (the sinking car's call: h 1, v 3)
     void displayHelpAligned(const std::u16string& text, unsigned frames, bool showNow, bool clear,
                             std::function<void()> callback, int h, int v, int runningAppType);
+    // cPdaApp::OnFinished for the apps of type 0x34 and up (the minigames): their help goes and the alignment they
+    // asked for goes back, or every help after them would stay at the left edge, on the radar
+    void appFinished() { help_.clearQueue(); layout_.resetGlobalAlignment(); }
     void clearHelp();                      // HUDText::ClearHelp
     void deleteCurrentHelp();              // HUDText::DeleteCurrentHelp
     const std::u16string* currentHelp() const;   // HUDText::GetCurrentHelp
