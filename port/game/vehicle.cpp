@@ -219,6 +219,55 @@ void Vehicle::init(const VehicleInfo& info, int id, const int32_t p[3], int16_t 
     waterTimer_ = 0;
 }
 
+// cWheeledVehicle::SetPropertiesFromVehicleInfo(false, id) on a car that has properties already: nothing when they are
+// `id`'s. The mass, the centre of mass, the wheels, the engine and the sway are the other vehicle's, and so is the box
+// cPhysical::LockPhysicalProperites takes the inertia from; then the car's own box and box centre are put back and its
+// spheres made from them. A bike's doubled inertia goes by what this vehicle is (ClassId 0x2E).
+void Vehicle::setProperties(const VehicleInfo& info, int id) {
+    if ((propertiesId_ < 0 ? infoId : propertiesId_) == id) return;
+    propertiesId_ = id;
+    VehicleInfo as = info;
+    as.raw[0] = bike_ ? 1 : 0;
+    as.raw[1] = 0;
+    Vehicle from;
+    from.init(as, id, pos, 0, palette);
+    mass_ = from.mass_;
+    invMass_ = from.invMass_;
+    std::copy(from.invInertia_, from.invInertia_ + 3, invInertia_);
+    std::copy(from.cgLocal_, from.cgLocal_ + 3, cgLocal_);
+    std::copy(from.swayK_, from.swayK_ + 6, swayK_);
+    brakeForce_ = from.brakeForce_;
+    driveSplit_ = from.driveSplit_;
+    brakeSplit_ = from.brakeSplit_;
+    drag_ = from.drag_;
+    steerLock_ = from.steerLock_;
+    steerRate_ = from.steerRate_;
+    steerSpeedRed_ = from.steerSpeedRed_;
+    wheelRadius_ = from.wheelRadius_;
+    gripBase_ = from.gripBase_;
+    for (int i = 0; i < 2; ++i) {
+        tyre_[i].axleY = from.tyre_[i].axleY;
+        tyre_[i].k0 = from.tyre_[i].k0;
+        tyre_[i].k4 = from.tyre_[i].k4;
+        tyre_[i].k18 = from.tyre_[i].k18;
+        tyre_[i].grip = tyre_[i].gripMax = from.tyre_[i].gripMax;
+    }
+    maxRpm_ = from.maxRpm_;
+    maxTorque_ = from.maxTorque_;
+    engK10_ = from.engK10_;
+    numGears_ = from.numGears_;
+    topSpeed_ = from.topSpeed_;
+    finalDrive_ = from.finalDrive_;
+    weightFront_ = from.weightFront_;
+    syncFromIntegrator();   // (the world inertia)
+}
+
+void Vehicle::makeWheelsSameSpeedAsGround() {
+    if (!wheelRadius_) return;
+    const int64_t along = ((int64_t)vel[0] * fwd[0] + (int64_t)vel[1] * fwd[1] + (int64_t)vel[2] * fwd[2]) * 0x100000;
+    tyre_[0].spin = (int32_t)(((along & (int64_t)0xFFFFFFFF00000000ULL) / wheelRadius_) >> 20);   // (both its writes go to this one)
+}
+
 void Vehicle::placeUpright(const int32_t p[3], int16_t h) {
     int s = fastsin(h), c = fastsin(h + 0x4000);
     right[0] = (int16_t)c; right[1] = (int16_t)-s; right[2] = 0;
@@ -1907,8 +1956,8 @@ void Vehicle::propagateTakeDownTimer(const Vehicle& from) {
 
 // cAggressiveDriving::OnCollision against another vehicle, for the pursuing cop's car (the task's target is the player:
 // his transport is the car he drives). Any other car: a stamped one passes its stamp on to this one when this is not
-// stamped and can be taken down (cVehicle::CanBeTakenDown: a cop driver, not taken down, the player wanted, which the
-// pursuit running means). The player's car, outside a ram (the courses 9 and 10): this car's
+// stamped and can be taken down (cVehicle::CanBeTakenDown: a cop driver or a pretend level, not taken down, that level or
+// the player wanted, which the pursuit running means). The player's car, outside a ram (the courses 9 and 10): this car's
 // cVehicle::MarkCollisionIntentional with it, whose stamp (the same as StampTakeDownInfo's) is a cop's car not taken
 // down, with the player wanted, hit by the cPlayer's transport.
 // Not ported: cPhysical::MarkCollisionIntentional's +0x1E1, which marks this car (or, in a ram, the player's car) and which
@@ -1916,11 +1965,11 @@ void Vehicle::propagateTakeDownTimer(const Vehicle& from) {
 // and clears (the port's calcImpactCar is not that far ported); the task's +0x44 and +0x46 (cVehicle::GetDriverPedType 0xD)
 void Vehicle::aggressiveCollision(const Vehicle& other) {
     if (!other.playerDriving_) {
-        if (other.takeDownTimer && !takeDownTimer && driverIsCop() && !takenDown) propagateTakeDownTimer(other);
+        if (other.takeDownTimer && !takeDownTimer && (driverIsCop() || pursuitLevel) && !takenDown) propagateTakeDownTimer(other);
         return;
     }
     if (pursuitCourse == 9 || pursuitCourse == 10) return;
-    if (driverIsCop() && !takenDown) stampTakeDownInfo();
+    if ((driverIsCop() || pursuitLevel) && !takenDown) stampTakeDownInfo();
 }
 
 void Vehicle::releaseFlap(int slot) {

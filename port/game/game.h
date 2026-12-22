@@ -286,7 +286,10 @@ public:
     static bool signalTakeDownHook(Vehicle& car, bool force, void* game) {
         return static_cast<Game*>(game)->signalPossibleTakeDown(car, force);
     }
-    void onTakeDown(uint32_t vehicleUid = 0);   // cPlayer::OnTakeDown (cMiniHud::OnTakedown + cWantedManager::OnTakeDown)
+    void onTakeDown(uint32_t vehicleUid = 0, bool pretend = false);   // cPlayer::OnTakeDown (cMiniHud::OnTakedown + cWantedManager::OnTakeDown)
+    // The script processes' HandleDataEvent(cTakeDownDataEvent) for a car with a pretend level (the event's +0x20): called
+    // at once, in cPlayer::OnTakeDown, not queued
+    CallBackList pretendTakeDowns;
     // cSmoke::CreateSmoke(owner, pos, life, colour): a cSmoke of its own (not a vehicle's) at pos
     void createSmoke(const int32_t pos[3], int16_t life, int8_t colour);
     void enableExplosionRadiusCheck(bool enable) { explosionRadiusCheck_ = enable; } // native script switch; off at Reset

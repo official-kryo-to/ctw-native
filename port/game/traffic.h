@@ -60,6 +60,17 @@ public:
     // Vehicle::SetWandering(true, flags, factor) on a car with a driver: under physics, a cWanderRoadsUnderPhysics as its
     // order (its first subtask the rejoin); speed is its +0x955, recovery the vehicle's reversing counts
     bool setWandering(Game& g, Vehicle& v, uint32_t flags, int32_t factor, int speed, const DrivingRecovery& recovery);
+    // ... with the speed value and the reversing counts it has already
+    bool setWandering(Game& g, Vehicle& v, uint32_t flags, int32_t factor);
+    // cPopulationManager::CreateRandomMissionCar, which WorldImpl::CreateVehicleForPlayerPursuit calls: a car of this id out
+    // of the player's sight on a road near him, its driver of pedType at the wheel; with a pretend level above 1 it is
+    // after him at once. limit: eRandVehicleLimit. The car's index in Game::cars, or -1.
+    int createRandomMissionCar(Game& g, int pedType, int subType, int vehicleId, int limit, int level);
+    void setSpeedValue(uint32_t uid, int speed) {   // Vehicle::SetSpeed (+0x955) on a car the traffic drives
+        const auto it = drivers_.find(uid);
+        if (it != drivers_.end()) it->second.speedValue = (uint8_t)speed;
+    }
+    bool stuck(uint32_t uid) const { const auto it = drivers_.find(uid); return it != drivers_.end() && it->second.stuck; }   // Entity::IsStuck
     bool drivingAway(uint32_t uid) const { const auto it = drivers_.find(uid); return it != drivers_.end() && it->second.underPhysics; }
     const DrivingProps& drivingProps() const { return drivingProps_; }
     // the vehicle part of cPopulationManager::Update (Game::updatePopulation): room = below the cap
@@ -92,6 +103,7 @@ private:
         uint8_t horn = 0, startDelay = 1, holdCounter = 0;   // +0xF5, +0xF7, +0xFB
         bool noNext = false;       // +0xF9
         bool cop = false;          // +0xF8
+        bool pretend = false;      // its order is a cEnforcerWanderRoads made for a car with a pretend level (+0x3B clear)
         uint32_t lastFrame = 0;    // +0xF0
         bool rejoining = false, aimValid = false, rejoinFailed = false;
         int32_t aim[3]{};

@@ -105,7 +105,7 @@ void Traffic::pursuitTarget(const Game& g,Vehicle& v,Driver::Pursuit& state,int3
         // within twenty units for more than mCopHangAroundFramesBeforeTakedownTimerStarted (a cTakeDownProperties static) (1)
         // frames: a cop in a pursuit (IsCopSpecialOperations: enforce's cop driver, the player wanted) stamps his car
         // (cVehicle::CanBeTakenDown: not taken down) when its timer is not running; the target is the player
-        if (!v.takeDownTimer && !v.takenDown && g.wanted.level()>0) v.stampTakeDownInfo();
+        if (!v.takeDownTimer && !v.takenDown && v.wantedLevelForPursuit(g.wanted.level())>0) v.stampTakeDownInfo();
     } else if (state.hangAround) ++state.hangAround;   // += 1 << the time slice (+0x60), 0 in the port
     else if (v.screenTimer==0xFF) state.hangAround=1;   // started on screen (+0x77 bit 1)
     const bool reached=state.course<11 && distanceSquared(v.pos,out)<=(int64_t)0x2800*0x2800;
@@ -123,7 +123,7 @@ void Traffic::pursuitTarget(const Game& g,Vehicle& v,Driver::Pursuit& state,int3
         } else if (state.course<=2 && (int64_t)velocity[0]*velocity[0]+(int64_t)velocity[1]*velocity[1]+
                                     (int64_t)velocity[2]*velocity[2]>603979776LL) {
             // One star always holds off from left/right rams, independently of the percentage roll.
-            const int level=std::clamp(g.wanted.level(),0,6);
+            const int level=std::clamp(v.wantedLevelForPursuit(g.wanted.level()),0,6);   // IsCopSpecialOperations
             const bool holding=g.wanted.tables().ramBlockPercent[level]<=(int)Rand16Critical(100) ||
                                (level==1 && (state.course==1 || state.course==2));
             if (holding) { state.course=state.offset=(uint8_t)(state.course==1 ? 12 : state.course==2 ? 13 : 14);state.timer=180; }
@@ -134,14 +134,17 @@ void Traffic::pursuitTarget(const Game& g,Vehicle& v,Driver::Pursuit& state,int3
 
 // Police target acquisition (0x70701c) and the in-car arrest handoff. The road-network route search,
 // water/layer restrictions and mounted weapons are outside this direct physical pursuit branch.
+// A script's pursuit car (d.pretend) runs the same task whoever drives it. It finds the player by his own wanted level, as a
+// cop does, but keeps after him by the car's level while it has one; and where a cop would get out to arrest him on foot it
+// only says so (the vehicle's listener +0x66), every frame, and drives on (cArrestInCar's +0x41 clear).
 bool Traffic::enforce(Game& g,Vehicle& v,Driver& d) {
     Pedestrians::Ped* officer=nullptr;
     for (auto& ped:g.peds.peds)
-        if (ped.uid==(uint32_t)v.seatUser[0] && ped.vehicle==v.uid && ped.seat==0 && ped.type==10 && !ped.body.dead) {
+        if (ped.uid==(uint32_t)v.seatUser[0] && ped.vehicle==v.uid && ped.seat==0 && (ped.type==10 || d.pretend) && !ped.body.dead) {
             officer=&ped;break;
         }
-    const int level=g.wanted.level();
-    if (!d.cop || !officer || !level || g.player.dead || g.arrested() || !drivingProps_.policeData()) {
+    const int level=d.pursuit.active ? v.wantedLevelForPursuit(g.wanted.level()) : g.wanted.level();
+    if ((!d.cop && !d.pretend) || !officer || !level || g.player.dead || g.arrested() || !drivingProps_.policeData()) {
         if (d.pursuit.active) {
             if (officer && !officer->enforcer.leavingVehicle) officer->enforcer.pursuing=false;
             v.pursuing=false;v.siren=false;d.pursuit={};d.rejoining=d.aimValid=d.following=false;
@@ -154,10 +157,21 @@ bool Traffic::enforce(Game& g,Vehicle& v,Driver& d) {
     const int32_t* position=target ? target->pos : g.player.pos;
     const int64_t distance=distanceSquared(v.pos,position);
     if (!d.pursuit.active && level==1 && distance>=0x190000000LL) return false; // strictly within twenty units
+    if (!d.pretend || !d.pursuit.active) d.speedValue=(uint8_t)drivingProps_.speedValue(4);   // (a script's SetSpeed stays)
     d.pursuit.active=true;v.pursuing=true;
     if (v.hasSiren() && v.infoId!=7) v.siren=true;
-    officer->enforcer.pursuing=true;
+    officer->enforcer.pursuing=!d.pretend;
     v.setToPhysics(true);d.underPhysics=true;
+    if (d.pretend && (officer->exiting || officer->script.exit.on)) {
+        // his script's cExitCar has taken this task's place: nothing while its delay runs (state 1), then the brake (state 2)
+        d.controls={};
+        if (officer->exiting) {
+            const int64_t along=(int64_t)v.vel[0]*v.fwd[0]+(int64_t)v.vel[1]*v.fwd[1]+(int64_t)v.vel[2]*v.fwd[2];
+            d.controls.throttle=along<0 ? 4096 : -4096;d.controls.noReverse=along>=0;
+        }
+        d.movementRequested=false;
+        return true;
+    }
     bool overturned=false;
     if (target) {
         const auto ground=g.collision.ground(target->pos[0]/4096.f,target->pos[1]/4096.f,target->pos[2]/4096.f);
@@ -165,7 +179,8 @@ bool Traffic::enforce(Game& g,Vehicle& v,Driver& d) {
         overturned=upDot < -0xF33000; // IsVehicleUpsideDown: relative to the ground normal, beyond about 162 degrees
     }
     const bool footReady=distance<=1677721600LL && (!target || target->health()<20 || overturned || target->speed()<4096);
-    if (footReady || d.pursuit.leaving) {
+    if (footReady && d.pretend) gEventManager().event(v.pursuitExitCallbacks);
+    else if (footReady || d.pursuit.leaving) {
         d.controls={};
         const int64_t along=(int64_t)v.vel[0]*v.fwd[0]+(int64_t)v.vel[1]*v.fwd[1]+(int64_t)v.vel[2]*v.fwd[2];
         d.controls.throttle=along<0 ? 4096 : -4096;d.controls.handbrake=along>=0;
@@ -180,7 +195,6 @@ bool Traffic::enforce(Game& g,Vehicle& v,Driver& d) {
     int32_t aim[3];pursuitTarget(g,v,d.pursuit,aim);
     v.pursuitCourse=d.pursuit.course;
     const int32_t* motion=target ? target->vel : g.player.vel;
-    d.speedValue=(uint8_t)drivingProps_.speedValue(4);
     d.controls=AIDriving::towards(v,drivingProps_,aim,(int32_t)d.speedValue<<12,motion);
     const DrivingData data(v,aim,motion);
     d.recovery.update(v,drivingProps_,data,d.stuck,d.controls);
