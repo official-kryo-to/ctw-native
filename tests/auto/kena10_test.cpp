@@ -51,7 +51,8 @@ VehicleInfo info() {
 
 void tables() {
     WantedTables w;
-    for (int l = 0; l < 8; ++l) w.levels[l].threshold = (uint16_t)(l * 100);
+    // (one star is given a rating of 0x50, which has to be above its threshold)
+    for (int l = 0; l < 8; ++l) w.levels[l].threshold = (uint16_t)(l < 2 ? l * 40 : l * 100);
     for (int32_t& t : w.takeDownsPerCopCar) t = 1;
     std::ofstream out(dir / "wanted_tables.bin", std::ios::binary);
     out.write("CTWWANT1", 8);
@@ -207,8 +208,11 @@ static void passed() {
 static void bribe() {
     Play p;
     p.toLings();
-    p.g.wanted.scriptSetLevel(0, false, true, true);
+    // as the pickup does it, before the same frame's wanted update
+    p.g.wanted.forceDropWantedLevel(true);
     gEventManager().event(p.g.playerListener.policeBribe);
+    p.g.updateWanted();
+    check(p.g.wanted.level() == 0, "a bribe takes both stars");
     p.frames(3);
     check(p.blip(kHome[0], kHome[1]), "a police bribe that clears the stars sends him home at once");
 }
@@ -263,7 +267,7 @@ static void offset() {
     target.setEntity(c.uid, behind);
     int32_t out[3];
     target.worldPos(g, nullptr, 0, out);
-    check(out[0] == 2 * 4096 && out[1] == 20 * 4096, "without a mover only the way ahead counts");
+    check(out[0] == 2 * 4096 && out[1] == 18 * 4096, "the place to follow is eight behind it and two to its right");
 }
 
 static void turns() {
@@ -284,7 +288,8 @@ static void turns() {
     Vehicle::Controls yoke;
     check(!slide.process(c, g.frame, yoke) && yoke.handbrake && yoke.steer == 0x1000 && yoke.throttle == 0,
           "the police car slides to a stop with its wheels to the right");
-    check(slide.process(c, g.frame + 13, yoke), "until its frames are over");
+    for (int i = 1; i < 11; ++i) check(!slide.process(c, g.frame, yoke), "for its twelve frames");
+    check(slide.process(c, g.frame, yoke), "and no longer");
 }
 
 int main(int, char**) {
