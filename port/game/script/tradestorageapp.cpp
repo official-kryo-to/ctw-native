@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 // Not ported: cTradeStorageApp::Process's fade of the arrows and the room that slides behind the bags
-// (cSafehouseBackground: its pictures' table is not among the extracted ones), and the tutorials' steps on the screen
-// (cPda +0x1734, cPdaHelpManager's scripts)
+// (cSafehouseBackground: its pictures' table is not among the extracted ones)
+// Not ported: the tutorials' steps on the screen (cPda +0x1734, cPdaHelpManager's scripts)
 #include "script/tradestorageapp.h"
 #include "game.h"
 #include "hud.h"
