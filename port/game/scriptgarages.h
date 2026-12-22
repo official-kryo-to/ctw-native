@@ -4,6 +4,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -27,8 +28,15 @@ public:
     // For the mission scripts: the door (an index into Garages) of the closest garage of a type (4: any), -1 none; and
     // the same only where the script's position is at it (lockTarget's distance)
     int closestPhysical(const int32_t pos[3], int type) const;
-    int physicalNear(const int32_t pos[3], int type) const;
-    bool setMissionLock(const int32_t pos[3], bool locked);   // GarageManager::SetMissionGarageLocked (type 3)
+    // For script::MissionGarages, which has the live handlers of the mission garages: the garage of a type (4: any) at a
+    // position, -1 none; its lock and its place on the list of the garages to look at; all of them locked; and the look
+    // itself (cPositionList::Update), which says which of them the player has come near or left
+    int missionGarage(const int32_t pos[3], int type) const { return lockTarget(pos, type); }
+    int physicalOf(int id) const { return records_[id].physical; }
+    void setHandler(int id, int handler) { records_[id].handler = handler; }
+    bool setMissionLock(const int32_t pos[3], bool locked);
+    void lockAllMission();
+    void updateMission(const int32_t player[3], const std::function<void(int)>& enters, const std::function<void(int)>& leaves);
 
 private:
     struct Record {
