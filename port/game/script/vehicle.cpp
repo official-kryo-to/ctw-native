@@ -6,6 +6,7 @@
 #include "game.h"
 #include "gamepools.h"
 #include <algorithm>
+#include <cmath>
 
 namespace script {
 
@@ -134,6 +135,14 @@ bool Vehicle::SetHeading(int degrees) const {   // SimpleMover::SetHeading
     auto* c = get();
     if (c) c->setHeading((int16_t)(degrees * 0xB6));
     return c != nullptr;
+}
+bool Vehicle::TurnTo(const int32_t point[3]) const {   // Entity::TurnTo: at once
+    auto* c = get();
+    if (!c) return false;
+    const float away = (float)(int32_t)((uint32_t)c->pos[0] - (uint32_t)point[0]);
+    const float ahead = (float)(int32_t)((uint32_t)point[1] - (uint32_t)c->pos[1]);
+    c->setHeading((int16_t)-(int16_t)std::clamp((int)(atan2f(away, ahead) * 10430.f), -0x8000, 0x7FFF));
+    return true;
 }
 void Vehicle::GetForward(int32_t out[3]) const {   // SimpleMover::GetForward
     const auto* c = get();
@@ -279,6 +288,17 @@ uint32_t Vehicle::GetPedInSeat(int seat) const {   // Vehicle::GetPedInSeat, Veh
     const auto* c = get();
     if (!c || seat < 0 || seat >= 4 || c->seatUser[seat] == -1) return 0;
     return c->seatUser[seat] == -2 ? Pedestrians::kPlayerTarget : (uint32_t)c->seatUser[seat];
+}
+// Vehicle::AllOccupantsLeave(delay, false): everybody in it is ordered out (cExitCar), the door shut behind them, seat by seat
+// Not ported: Vehicle::AllOccupantsLeave for the player in it (his way out of a car is not an order in the port)
+bool Vehicle::AllOccupantsLeave(bool delay) const {
+    const auto* c = get();
+    if (!c) return false;
+    for (int seat = 0; seat < c->numSeats() && seat < 4; ++seat) {
+        Pedestrians::Ped* p = c->seatUser[seat] > 0 ? g_->peds.find((uint32_t)c->seatUser[seat]) : nullptr;
+        if (p && !g_->peds.setExitVehicle(*p, delay, true)) return false;
+    }
+    return true;
 }
 void Vehicle::GetSeatPositionWorldSpace(int seat, int32_t out[3]) const {   // Vehicle::GetSeatPositionWorldSpace
     const auto* c = get();
