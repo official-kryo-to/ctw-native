@@ -108,7 +108,8 @@ public:
     // ApplySensibleGoto(harness, flags, keepGoing, sensible, distance, factor)
     void setGoTo(const int32_t point[3], uint32_t flags, bool keepGoing = false, bool sensible = false,
                  int32_t distance = 0, int32_t factor = 0x1000);
-    void setGoToEntity(uint32_t uid, uint32_t flags, bool keepGoing, bool sensible, int32_t distance, int32_t factor);
+    void setGoToEntity(uint32_t uid, uint32_t flags, bool keepGoing, bool sensible, int32_t distance, int32_t factor,
+                       const int32_t* offset = nullptr);   // offset: from the entity (AITarget::setEntity)
     void clear();                                 // the order removed
     bool active() const { return task_ != nullptr; }
     // cTargetHarness::Process: this frame's yoke; true once the order has finished (that frame's yoke still stands)

@@ -501,10 +501,12 @@ void VehicleGoTo::setGoTo(const int32_t point[3], uint32_t flags, bool keepGoing
     apply(flags, keepGoing, sensible, distance, factor);
 }
 
-void VehicleGoTo::setGoToEntity(uint32_t uid, uint32_t flags, bool keepGoing, bool sensible, int32_t distance, int32_t factor) {
+void VehicleGoTo::setGoToEntity(uint32_t uid, uint32_t flags, bool keepGoing, bool sensible, int32_t distance, int32_t factor,
+                                const int32_t* offset) {
     task_.reset();
     target_ = std::make_unique<AITarget>();
-    target_->setEntity(uid);
+    if (offset) target_->setEntity(uid, offset);
+    else target_->setEntity(uid);
     apply(flags, keepGoing, sensible, distance, factor);
 }
 
