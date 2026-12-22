@@ -162,7 +162,7 @@ def check(base):
             errors.append(f'commit {sha[:9]} adds {commit_added} lines: split it, 900 at most per commit')
 
     listing_lines, index = listing.load()
-    names = demangled_names(listing_lines)
+    names = listing.cached('names') if isinstance(listing_lines, listing.Listing) else demangled_names(listing_lines)
     for p, ls in code.items():
         for n, text in ls.items():
             comment = text.split('//', 1)[1] if '//' in text else ''

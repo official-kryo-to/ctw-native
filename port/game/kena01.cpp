@@ -1707,6 +1707,8 @@ std::unique_ptr<Mission> KenA02_Create();   // kena02.cpp ("Pursuit Farce", the 
 std::unique_ptr<Mission> Mission_Create(const std::string& name) {
     if (name == "kena01") return std::make_unique<KenA01>();
     if (name == "kena02") return KenA02_Create();
+    for (const MissionFile& file : Mission_Files())
+        if (name == file.name) return file.create();
     return nullptr;
 }
 

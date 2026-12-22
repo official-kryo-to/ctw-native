@@ -86,6 +86,20 @@ target_sources(ctw_gameplay PRIVATE game/multiplayerworld.cpp)
 target_sources(ctw_gameplay PRIVATE game/forcecam.cpp)  # kena02::cForceCam (ForceCamVolume); no in-game caller yet
 target_sources(ctw_gameplay PRIVATE game/kena02.cpp)    # kena02::cKEN_A02 "Pursuit Farce" dojo melee tutorial (core)
 target_sources(ctw_gameplay PRIVATE game/dummy.cpp)     # kena02::cDummy (TrainingDummy), driven by kena02.cpp
+# A mission is one file, game/missions/NAME.cpp, defining Mission_Create_NAME(): the registry is made from the file
+# names, so adding a mission touches no shared list. game/script/*.cpp is what the missions' scripts call.
+file(GLOB CTW_MISSIONS CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/game/missions/*.cpp)
+file(GLOB CTW_SCRIPT_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/game/script/*.cpp)
+set(CTW_REGISTRY "// Generated from port/game/missions by port/CMakeLists.txt.\n#include \"mission.h\"\n")
+set(CTW_REGISTRY_ROWS "")
+foreach(CTW_MISSION ${CTW_MISSIONS})
+    get_filename_component(CTW_MISSION ${CTW_MISSION} NAME_WE)
+    string(APPEND CTW_REGISTRY "std::unique_ptr<Mission> Mission_Create_${CTW_MISSION}();\n")
+    string(APPEND CTW_REGISTRY_ROWS "    {\"${CTW_MISSION}\", Mission_Create_${CTW_MISSION}},\n")
+endforeach()
+string(APPEND CTW_REGISTRY "const std::vector<MissionFile>& Mission_Files() {\n    static const std::vector<MissionFile> files = {\n${CTW_REGISTRY_ROWS}    };\n    return files;\n}\n")
+file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/generated/missions.cpp CONTENT "${CTW_REGISTRY}" @ONLY)
+target_sources(ctw_gameplay PRIVATE ${CTW_MISSIONS} ${CTW_SCRIPT_SOURCES} ${CMAKE_CURRENT_BINARY_DIR}/generated/missions.cpp)
 # The interface typeface the Porter is set in (Kryoto's Teletext, porter/public/fonts: see its README), built into
 # the game as the Porter builds it into its own exe. Without the files the interface uses the game's font.
 set(CTW_UI_FONTS ${CMAKE_CURRENT_LIST_DIR}/../porter/public/fonts)
@@ -382,4 +396,12 @@ if(BUILD_TESTING)
     add_executable(roadblockstest ../tests/roadblocks_test.cpp)
     target_link_libraries(roadblockstest PRIVATE ctw_gameplay)
     add_test(NAME road_blocks COMMAND roadblockstest)
+    # tests/auto/NAME_test.cpp: linked with the whole game and run as NAME, with no line to add here
+    file(GLOB CTW_AUTO_TESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/../tests/auto/*_test.cpp)
+    foreach(CTW_TEST ${CTW_AUTO_TESTS})
+        get_filename_component(CTW_TEST_NAME ${CTW_TEST} NAME_WE)
+        add_executable(auto_${CTW_TEST_NAME} ${CTW_TEST})
+        target_link_libraries(auto_${CTW_TEST_NAME} PRIVATE ctw_gameplay)
+        add_test(NAME ${CTW_TEST_NAME} COMMAND auto_${CTW_TEST_NAME})
+    endforeach()
 endif()

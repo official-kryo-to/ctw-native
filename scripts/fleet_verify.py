@@ -123,7 +123,7 @@ def verify():
             print('NOT VERIFIED: the slot could not check out')
             return 1
         print(f'slot {index}: building {head[:9]}', flush=True)
-        made = run(['cmake', '--build', str(build), '--', '-j5'], cwd=str(slot), timeout=40 * 60)
+        made = run(['cmake', '--build', str(build), '--', '-j4'], cwd=str(slot), timeout=40 * 60)
         if made.returncode:
             lines = [l for l in made.stdout.splitlines() if 'error' in l.lower() or 'FAILED' in l]
             print('\n'.join(lines[:40]))
@@ -137,13 +137,16 @@ def verify():
         env = dict(os.environ, CTW_HEADLESS='1')
         data = main_repo() / 'port' / 'data'
         game = build / 'GTACTW.exe'
-        smoke = subprocess.run([str(game), '--data', str(data), '--mission', 'kena01', '--frames', '600',
-                                '--shot', str(FLEET / f'slot{index}.bmp')], cwd=str(build), env=env, text=True,
-                               encoding='utf-8', errors='replace', stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
-        if smoke.returncode:
-            print(smoke.stdout[-3000:])
-            print(f'NOT VERIFIED: the headless run exited {smoke.returncode}')
-            return 1
+        # kena01, and every mission the commits touch
+        touched = run(['git', 'diff', '--name-only', 'main...HEAD', '--', 'port/game/missions'], cwd=str(here)).stdout.split()
+        for mission in ['kena01'] + sorted({Path(p).stem for p in touched if p.endswith('.cpp') and (here / p).exists()}):
+            smoke = subprocess.run([str(game), '--data', str(data), '--mission', mission, '--frames', '600',
+                                    '--shot', str(FLEET / f'slot{index}.bmp')], cwd=str(build), env=env, text=True,
+                                   encoding='utf-8', errors='replace', stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
+            if smoke.returncode or f'no mission {mission}' in smoke.stdout:
+                print(smoke.stdout[-3000:])
+                print(f'NOT VERIFIED: the headless run of {mission} exited {smoke.returncode}')
+                return 1
         for f in build.glob('saves/savegame*'):
             f.unlink()
         print(f'VERIFIED {head}')

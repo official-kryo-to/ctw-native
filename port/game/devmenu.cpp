@@ -88,6 +88,12 @@ void DevMenu::build(Game& g) {
             g.mission.reset();
             status_ = g.startMission("kena02") ? "Started kena02." : "kena02 could not start.";
         });
+        for (const MissionFile& file : Mission_Files())
+            action(std::string("Start: ") + file.name, [this, &g, name = std::string(file.name)] {
+                g.stopSequence();
+                g.mission.reset();
+                status_ = g.startMission(name) ? "Started " + name + "." : name + " could not start.";
+            });
         action("Stop the mission", [this, &g] {
             g.mission.reset();
             g.stopSequence();
