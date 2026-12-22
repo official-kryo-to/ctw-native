@@ -40,12 +40,7 @@ void Pedestrians::updateSocialSensor(Game& game,Ped& ped) {
     if(previous && distance(previous,ped.body.pos)>range) previous=nullptr;
     if(!previous) {ped.socialFriend=0;ped.socialFriendVehicle=false;}
     auto consider=[&](uint32_t uid,bool vehicle,const int32_t pos[3],int type,int subtype) {
-        const auto* own=record(ped.type,ped.subtype);
-        const auto* other=record(type,subtype);
-        if(own && other && type>=0 && type<(int)firstRecord_.size()) {
-            const size_t index=(size_t)firstRecord_[type]+subtype;
-            if(index<56 && (own->enemies[index>>3]>>(index&7)&1) && !(own->friends[index>>3]>>(index&7)&1))return;
-        }
+        if(record(type,subtype) && isEnemy(ped,type,subtype) && !isFriend(ped,type,subtype))return;
         int32_t delta[3];int64_t length=0;
         for(int k=0;k<3;++k){delta[k]=pos[k]-ped.body.pos[k]+(int32_t)(((int64_t)ped.body.fwd[k]*pullback)>>12);length+=(int64_t)delta[k]*delta[k];}
         if(!length || length>range)return;

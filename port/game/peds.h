@@ -49,6 +49,7 @@
 // fallback, the roll's facing quadrants, target-blocked/contact detours and combat. Being run over knocks a ped
 // down; central impacts above 25 units/s kill an NPC, while slower damaging hits allow recovery.
 #pragma once
+#include "events.h"
 #include "limbs.h"
 #include "player.h"
 #include "traffic.h"
@@ -81,6 +82,12 @@ public:
         uint8_t network = 1; // 0: global road node; 1: a sector's pavement node
         bool valid() const { return cx >= 0; }
         bool operator==(const NodeRef& o) const { return network == o.network && cx == o.cx && cy == o.cy && index == o.index; }
+    };
+    // an entity a task or a script names: a cEntity pointer there, a stable uid here
+    struct Target {
+        enum Kind : uint8_t { None, OfPed, OfVehicle, OfPlayer } kind = None;
+        uint32_t uid = 0;
+        bool operator==(const Target& o) const { return kind == o.kind && uid == o.uid; }
     };
     struct Ped {
         Player body;
@@ -156,7 +163,8 @@ public:
             bool reactiveAttack = false;   // ambient cPed::HandleReaction(Attack) cKill order
             uint8_t moveRate = 0;      // cPed +0x35B (Ped::SetWalking: 2)
             struct Order {
-                enum Kind { None, GoTo, ExitVehicle, Kill } kind = None;
+                enum Kind { None, GoTo, ExitVehicle, Kill, Idle, Flee } kind = None;
+                Target who;            // cTarget::Set(entity): what a GoTo follows (None: the point), what a Flee is from
                 uint32_t target = 0;   // cKill's cTarget::Set(entity): the ped to kill
                 uint32_t flags = 0;    // cKill's task flags (iAITask +0xC)
                 int32_t point[3]{};    // cTarget::Set(point)
@@ -176,6 +184,14 @@ public:
                 int state = 2;
                 bool standing = false;
             } kill;
+            // cFleeOnFoot as the order's task: +0x88 its state (0 none, 1 rejoining the network, 2 node to node, 3 straight
+            // away), its sub-task (1 made; for state 1 also cRejoinNetworkOnFoot's own: 2 its goto made, 3 done), +0x60 and
+            // +0x64 the ends of the link it joins at, +0x18 the target (a node or a point, its radius with it)
+            struct FleeTask {
+                int state = 0, sub = 0;
+                NodeRef first, second, node;
+                int32_t target[3]{}, radius = 0;
+            } flee;
             // Ped::SetDive's cRollOutOfVehicle on the hub's thread 1: pending until the hub's next process, which lets
             // thread 0's task have that frame and then puts it to sleep; begun on the one after; then rolling. Thread 0
             // (and its pending order) waits for it.
@@ -186,6 +202,18 @@ public:
             PedFire fire;                             // cPed +0x200 (sWeaponYoke), +0x356, +0x363, +0x364
             uint8_t rangeOverride = 0;                // cPed +0x367 (Ped::SetWeaponRangeOverride; 0: 40 units)
         } script;
+        // What the script's handles (Entity, Ped: script/ped.h) keep on the cEntity
+        struct Handles {
+            int references = 0;            // +0x38
+            bool random = true;            // +0x70 bit 0: the population's, not the script's own
+            uint8_t targetPriority = 2;    // +0x76 (cEntity::cEntity: 2)
+            uint8_t damageType = 0;        // +0x75
+            Target damagedBy;              // +0x88
+            bool deathEvent = false;       // cEntity::TriggerDeathEvent's lists have been queued
+            CallBackList whenDead, whenDamaged;   // +0x80: +0xC, +8
+        } handles;
+        bool ownThreats = false;           // the lists below are the ped's own (false: still its record's)
+        std::array<uint8_t, 7> enemies{}, friends{};   // cPed +0x1F2, +0x1F9 (cThreats)
         int weapon = 0;
         uint16_t proofs = 0;   // cEntity +0x6E: what cEntity::CanBeHit refuses (Entity::SetProofs)
         // cDazed (cPed::Daze) on cAITaskHub's thread 2, which goes before the ped's own task (thread 0): pending until the
@@ -283,6 +311,29 @@ public:
     bool setExitVehicle(Ped& p, bool delay, bool closeDoor);   // Ped::SetExitVehicle(delay, false, closeDoor)
     void setGoTo(Ped& p, const int32_t point[3]);           // Ped::SetGoTo(point, 0)
     void setWalking(Ped& p, bool walking);                  // Ped::SetWalking
+    void setGoTo(Ped& p, const Target& who);                // Ped::SetGoTo(entity, 0)
+    void setIdle(Ped& p, bool stop);                        // Ped::SetIdle(flags, stop)
+    void setFlee(Game& g, Ped& p, const Target& from, uint32_t flags);   // Ped::SetFlee(entity, flags)
+    bool clearAllOrders(Ped& p);                            // Ped::ClearAllOrders
+    bool targetPos(const Game& g, const Target& t, int32_t out[3]) const;   // cTarget::GetWorldPos of an entity; false: gone
+    // cEntity::OnReferenced / OnDereferenced: a script's handle on the ped comes or goes. The last one gone, a random ped
+    // is the population's again and any other is destroyed.
+    void reference(Ped& p);
+    void dereference(Game& g, uint32_t uid);
+    void leaveVehicle(Game& g, Ped& p);                     // cVehicle::RemovePed: out of its seat, where it is
+    // cEntity::SetDead's cEventManager::Event of the WhenDead callbacks, once
+    static void signalDeath(Ped& p);
+    static bool held(const Ped& p) { return p.script.on || p.handles.references > 0; }   // cEntity +0x77 bit 0
+    // a script's order runs or waits: the ped's own ways (the wander path) do not
+    static bool underOrders(const Ped& p) {
+        return p.script.on || p.script.cur.kind != Ped::Script::Order::None ||
+               p.script.pending.kind != Ped::Script::Order::None || p.script.dive.state != Ped::Script::Dive::None;
+    }
+    // cThreats::IsSet on the ped's own lists: +0x1F9 the friends, +0x1F2 the enemies
+    bool isFriend(const Ped& p, int type, int subtype) const;
+    bool isEnemy(const Ped& p, int type, int subtype) const;
+    void ownThreats(Ped& p) const;   // the lists become the ped's own, as cPed::SetPedType copied them from the record
+    void befriend(Ped& p, int type, int subtype) const;   // cThreats::Set / SetAll (subtype -1) on +0x1F9
     bool removeMissionPed(Game& g, uint32_t uid);           // the script's Ped let go with the scene
     bool giveWeapon(Ped& p, int type, int ammo, bool replace);   // Ped::GiveWeapon
     void setFireChance(Ped& p, unsigned chance);                 // Ped::SetFireChance
@@ -305,9 +356,6 @@ public:
     // attacking, getting away or rolling). The flag that turns attacks off (the reactor's +0x64 bit 1) is taken as
     // clear.
     int reactionFor(const Ped& p, int action, bool fromPlayer = true) const;
-    // cThreats::IsSet on the friends mask of a ped's record (cPed::IsFriendOf): is (type, subtype) a friend of the
-    // ped of (ownType, ownSubtype)
-    bool friendsWith(int ownType, int ownSubtype, int type, int subtype) const;
     // cPed::Daze for a ped: a cDazed of `damage` frames ordered on thread 2 (replace: over a pending order, which is
     // otherwise kept and the new one refused). True when taken.
     bool daze(Game& g, Ped& p, uint32_t damage, bool replace);
@@ -351,6 +399,8 @@ private:
     void scriptOrders(Game& g, Ped& p);   // cAITaskHub::Process for a mission ped: the pending order, the exit from a car
     void scriptStep(Game& g, Ped& p);     // the order's on-foot half: cGotoTargetOnFootStraightLine, cKill, cIdle
     static void scriptSleep(Ped& p);      // cAITaskThread::OnSleep for thread 0: thread 2's cDazed takes the hub
+    bool scriptGoto(Game& g, Ped& p, const int32_t to[3], int32_t radius, int least, int most, const Target& ignore);
+    bool scriptFlee(Game& g, Ped& p);     // cFleeOnFoot::Process on foot; true: a goto had the frame
     bool killOver(const Game& g, const Ped& p) const;    // cKill::Process's first tests: the target is gone or dead
     bool killStep(Game& g, Ped& p);       // cKill::Process on foot and the ped's aim; true: the fire is held
     // thread 2 with a cDazed: true when it took the frame; begin: the ped's own task has this frame, then the cDazed begins
@@ -375,7 +425,9 @@ private:
     void contacts(Game& g); // dynamic sphere contacts, after Act and before Integrate
     bool evade(Game& g, Ped& p);   // true while the ped evades the player's car
     void startRoll(Ped& p, const int32_t dir[2]);   // dir: unit vector (Q12)
-    void pedAvoidance(Game& g, const Ped& p, int32_t target[3]);   // the on-foot goto's way round an obstacle
+    // the on-foot goto's way round an obstacle (ignore: the goto's own target entity)
+    void pedAvoidance(Game& g, const Ped& p, int32_t target[3], const Target& ignore);
+    static void linkPoint(const int32_t a[3], const int32_t b[3], int32_t ratio, int32_t out[2]);   // cTarget's point on a link
     bool handleCarJump(Game& g, Ped& p, int32_t dir[2]);   // cRollOutOfVehicle::HandleCarJump
     bool roll(Game& g, Ped& p);                     // true while rolling
     void fleeStep(Game& g, Ped& p);

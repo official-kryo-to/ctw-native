@@ -117,6 +117,7 @@ protected:
     void pass() { outcome_ = kPassed; finish(); }    // cActStructure::PassMission (no reward to show)
     void fail() { outcome_ = kFailed; finish(); }    // cActStructure::FailCurrentMission
     std::function<void()> callback(std::function<void()> fn) const { return callbacks_.bind(std::move(fn)); }
+    CallBack call(std::function<void()> fn, uint32_t priority = 0) const { return callbacks_.call(std::move(fn), priority); }
 
 private:
     struct When { std::function<bool()> test; std::function<void()> fn; };

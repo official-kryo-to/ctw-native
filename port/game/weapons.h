@@ -126,6 +126,8 @@ public:
     bool reloading(bool primary) const;                           // IsReloading
     int accuracyModifier(int moveRate) const;                     // AccuracyModifyer
     void clearAll();                                              // the mod API's "take all weapons"
+    void clearSlot(int slot, bool cycle);                         // ClearWeaponInSlot
+    void clearAllWeapons();                                       // ClearAllWeapons
     void removeSlot(int slot);                                   // cWeaponManager::RemoveWeaponInSlot
     Weapon* current() const { return slots[cur].get(); }
     Weapon* inSlot(int slot) const { return slot >= 0 && slot < kSlots ? slots[slot].get() : nullptr; }

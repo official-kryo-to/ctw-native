@@ -142,6 +142,20 @@ void WeaponManager::clearAll() {
     locked = wasLocked;
 }
 
+// cWeaponManager::ClearWeaponInSlot: the weapon goes; if it was the one in use, with `cycle`, the previous one is
+// taken up (CycleToPrevWeapon). (cWeaponManager::UpdateWeaponSelectWindow: the port's HUD draws the manager as it is.)
+void WeaponManager::clearSlot(int slot, bool cycle) {
+    if (slot < 0 || slot >= kSlots || !slots[slot]) return;
+    slots[slot].reset();
+    if ((slot > 7 ? secondary : cur) != slot) return;
+    changed = true;
+    if (cycle) cyclePrev(slot < 8);
+}
+
+void WeaponManager::clearAllWeapons() {   // cWeaponManager::ClearAllWeapons: every slot but the fists'
+    for (int slot = 1; slot < kSlots; ++slot) clearSlot(slot, true);
+}
+
 void WeaponManager::removeSlot(int slot) {   // cWeaponManager::RemoveWeaponInSlot: drop the weapon in one slot
     if (slot < 0 || slot >= kSlots || !slots[slot]) return;
     slots[slot].reset();
@@ -443,7 +457,9 @@ void traceAndFlash(Game& g, Weapon& w, const int32_t origin[3], int32_t dir[3], 
     const WeaponInfo& info = Weapons_Info(w.type);
     if (accuracy) {   // CalcAccuracyDir
         const int level = body.level();
-        int spread = info.spread[0] + (shooter ? (level >= 1 && level <= 3 ? info.spread[level] : 0) :
+        const Pedestrians::Ped* ped = shooter && uid ? g.peds.find(uid) : nullptr;   // with its own weapon manager
+        int spread = info.spread[0] + (ped && ped->script.weapons ? (int16_t)ped->script.weapons->accuracyModifier(level) :
+                                     shooter ? (level >= 1 && level <= 3 ? info.spread[level] : 0) :
                                      (int16_t)g.playerWeapons.accuracyModifier(level));
         if (spread) {
             if ((unsigned)spread >= 0x7FFF) spread = 0x7FFF;

@@ -183,6 +183,7 @@ public:
     }
     void setAnimationRotation(uint8_t rotation) { animationRotation_=rotation&3; }
     int level() const { return level_; }
+    void setToHaveNoSpeed() { level_ = counter_ = 0; slowing_ = false; }   // cPed::SetToHaveNoSpeed
     bool onGround() const { return onGround_; }
     int walkFrame() const;            // cSoundEvents chooses the upper or legs cycle for the held weapon
     bool enteredUpperFrame(int frame) const { return (frameUpper_ >> 8)==frame && previousUpperFrame_==frame-1; }
