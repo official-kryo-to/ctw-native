@@ -34,6 +34,7 @@ public:
     };
     Ref target;          // cPlayerSensorCone +0x10
     Ref targeted;        // cPlayer +0x1120 (SetTargetedEntity): the lock, held while fire is held
+    bool strafing = false;  // sWeaponYoke +0x71 is 1 (HandleStrafe's state): fire is held on a target
     bool turning = false;   // cPlayer +0x1188
     bool enabled = true;    // cPlayer +0x1184 bit 0x40 (cPlayer::Reset sets it)
     void reset();
