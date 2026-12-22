@@ -2678,6 +2678,12 @@ void Game::openPda(int initialApp) {
     Audio_SetSfxPaused(true);
 }
 
+bool Game::openSafehouseApp() {
+    if (!pda.iconsLoaded() && !pda.themeLoaded() && !pda.bodyLoaded()) return false;   // (no PDA art: no app)
+    openPda(pda::kAppLoadSave);
+    return true;
+}
+
 void Game::closePda() {
     if (!pdaOpen_) return;
     pdaOpen_ = false;
@@ -2694,6 +2700,7 @@ void Game::cyclePdaApp() {   // Tab: Stats -> Map -> Contacts -> Settings -> Sta
 }
 
 bool Game::pdaKey(int k) {   // the PDA is open: switch app, drive the current app, or close
+    if (safehouses.saving() && (k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_BACKSPACE)) { closePda(); return true; }
     if (pda.targetApp() == pda::kAppSettings) {
         if (auto* s = dynamic_cast<SettingsPdaApp*>(pda.app())) {
             if (s->capturingKey()) return s->key(k);

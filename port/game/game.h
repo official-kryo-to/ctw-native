@@ -95,6 +95,7 @@ public:
     bool pdaOpen_ = false;
     int pdaHelpApp_ = -2;                    // the app whose cPdaHelpManager tips are currently registered (-2 = none)
     void openPda(int initialApp = 0);        // open the PDA (Esc/P/Start -> Home; M -> Map)
+    bool openSafehouseApp();                 // the save page, from a safehouse; false without the PDA art
     void closePda();
     bool pdaKey(int scancode);               // drive the current app / close while the PDA is open
     void cyclePdaApp();                      // Tab: cycle Stats -> Map -> Contacts

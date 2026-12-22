@@ -402,16 +402,19 @@ void LoadSavePdaApp::activate(int index) {
     }
     confirmIdx_ = -1;
     switch (selected_) {
-    case 0: case 1:
-        status_ = game_.saveGame.saveCurrent(game_, selected_, false, true)
+    case 0: case 1:   // (SaveSlot writes the scripts' state too: SaveCurrent's last argument is false)
+        status_ = game_.saveGame.saveCurrent(game_, selected_, false, !game_.safehouses.saving())
                       ? ("Saved to Slot " + std::to_string(selected_ + 1) + ".")
                       : "Save failed (save_tables.bin missing or folder unwritable).";
+        if (game_.safehouses.saving()) game_.safehouses.slotSaved(game_);
         TheSound().playHud(0x145, 127);
         break;
     case 2: case 3: {
         const int slot = selected_ - 2;
+        const bool inSafehouse = game_.safehouses.saving();
         if (game_.saveGame.load(game_, slot)) {
             game_.saveGame.loadComplete();
+            if (inSafehouse) game_.safehouses.slotLoaded(game_);
             game_.closePda();
             return;
         }
@@ -429,6 +432,7 @@ void LoadSavePdaApp::activate(int index) {
     }
     case 6:
         game_.closePda();
+        if (game_.safehouses.saving()) game_.safehouses.leaveForNewGame(game_);
         game_.saveGame.clearCurrentSaveData(game_, true);
         game_.saveGame.loadComplete();
         game_.startMission("kena01");
