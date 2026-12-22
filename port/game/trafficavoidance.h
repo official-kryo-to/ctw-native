@@ -64,7 +64,7 @@ private:
     std::vector<Entry> cars_, peds_;
     std::map<uint32_t, std::array<int32_t, 3>> targets_;
     static Entity resolve(Game& game, Ref ref);
-    static void add(std::vector<Entry>& entries, size_t capacity, Ref ref, int64_t squaredDistance);
+    static bool add(std::vector<Entry>& entries, size_t capacity, Ref ref, int64_t squaredDistance);
     static void resetEntries(Game& game, std::vector<Entry>& entries);
     static void dimensions(const Vehicle& vehicle, const int32_t direction[3], int32_t out[3]);
     void avoidanceVelocity(Entry& entry, const Entity& entity);

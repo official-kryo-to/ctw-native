@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 // cKill (port/game/killtask.cpp): a ped told to kill another walks into range, goes round what stops its shots and
-// hurts its target. Synthetic weapon tables and an empty world with a wall in it.
+// hurts its target; cFindCover (port/game/cover.cpp): it takes cover behind a parked car and fights from there. Synthetic
+// weapon tables and an empty world with a wall or a car in it.
 #define SDL_MAIN_HANDLED
 #include "damage.h"
 #include "game.h"
@@ -29,6 +30,13 @@ struct CollisionTestAccess {
             cell->boxes.push_back({0, y * 4096, 8192, halfWidth * 4096, 512, 8192, 0, 0});
             collision.cells_[cx * 100 + 50] = std::move(cell);
         }
+    }
+};
+struct PedsTestAccess {
+    static void look(Game& g) {   // the player's knowledge of what is around, made anew
+        g.localArea.rebuiltEntities_ = true;
+        g.traffic.avoidance().update(g);
+        g.localArea.rebuiltEntities_ = false;
     }
 };
 struct SoundTestAccess {
@@ -73,7 +81,7 @@ struct Scene {
     uint32_t shooter = 0, victim = 0;
 
     explicit Scene(int away) {
-        g.player.pos[0] = 400 * 4096;
+        g.player.pos[0] = -60 * 4096;
         g.player.pos[1] = g.player.pos[2] = 0;
         g.playerCar = -1;
         g.sectors.reset();
@@ -104,6 +112,28 @@ struct Scene {
         return std::hypot((double)(p[0] - to[0]), (double)(p[1] - to[1])) / 4096;
     }
     double apart() { return away(shooter, ped(victim).body.pos); }
+    Vehicle& park(int x, int y) {   // a car across the way, seven units and a half from corner to corner
+        VehicleInfo info{};
+        const int32_t at[3] = {x * 4096, y * 4096, 0};
+        g.cars.emplace_back();
+        Vehicle& car = g.cars.back();
+        car.init(info, 0, at, 0, 0);
+        std::copy(at, at + 3, car.pos);
+        car.uid = 70 + (uint32_t)g.cars.size();
+        car.hx = 4096;
+        car.hy = 13312;
+        car.hz = 4096;
+        const int16_t fwd[3] = {4096, 0, 0}, right[3] = {0, -4096, 0}, up[3] = {0, 0, 4096};
+        std::copy(fwd, fwd + 3, car.fwd);
+        std::copy(right, right + 3, car.right);
+        std::copy(up, up + 3, car.up);
+        std::fill(car.vel, car.vel + 3, 0);
+        return car;
+    }
+    bool covered(uint32_t uid) {   // close behind the car at y = 8, on the side away from the target
+        const int32_t* p = ped(uid).body.pos;
+        return p[1] > 5 * 4096 && p[1] < 7 * 4096 && std::abs(p[0]) < 3 * 4096;
+    }
     bool hurt() { return ped(victim).body.health < 127; }
 };
 }  // namespace
@@ -171,6 +201,71 @@ int main() {
         for (int i = 0; i < 600 && s.g.player.health == 127; ++i) s.frame();
         check(s.g.player.health < 127 && s.away(s.shooter, s.g.player.pos) < 26,
               "an attacker comes up to a player out of its range and shoots");
+    }
+    for (uint32_t flags : {kFreely, kNoCover}) {   // cFindCover, cCoverFireQueue
+        Scene s(20);
+        const int health = s.park(0, 8).health();
+        PedsTestAccess::look(s.g);
+        s.g.peds.setKill(s.ped(s.shooter), s.victim, flags);
+        int inCover = 0, corner = 0, back = 0;
+        for (int i = 0; i < 700; ++i) {
+            s.ped(s.victim).body.health = std::max(s.ped(s.victim).body.health, 60);
+            s.frame();
+            const int32_t* at = s.ped(s.shooter).body.pos;
+            if (s.covered(s.shooter)) (corner ? back : inCover) += 1;
+            if (inCover && std::abs(at[0]) > 3 * 4096) ++corner;
+        }
+        if (flags & kNoCover) check(!inCover && s.ped(s.shooter).body.pos[1] == 0, "with the flag 0x100000 a ped stays in the open");
+        else {
+            check(inCover > 60, "a ped takes a place behind a parked car");
+            check(corner > 30 && back > 30, "it steps out to the car's corner to fire and goes back");
+            check(s.hurt() && s.g.cars[0].health() == health, "it hurts its target from there, and not the car before it");
+        }
+    }
+    {   // two peds do not share a place; one that dies leaves its own
+        Scene s(20);
+        s.park(0, 8);
+        PedsTestAccess::look(s.g);
+        const uint32_t other = s.person(2, 0);
+        s.g.peds.giveWeapon(s.ped(other), 5, 900, false);
+        for (uint32_t uid : {s.shooter, other}) s.g.peds.setKill(s.ped(uid), s.victim, kFreely);
+        for (int i = 0; i < 80; ++i) { s.ped(s.victim).body.health = 127; s.frame(); }
+        check(s.covered(s.shooter) && s.covered(other) && s.away(s.shooter, s.ped(other).body.pos) > 1.5,
+              "two peds take two places behind the car");
+        const auto place = s.ped(other).script.kill.cover.place;
+        check(place && place.use_count() == 2, "a place in cover is held by the ped's task");
+        s.ped(other).body.dead = true;
+        s.frame();
+        check(place.use_count() == 1, "a dead ped's place is free again");
+    }
+    {   // a place goes with its car
+        Scene s(20);
+        s.park(0, 8);
+        PedsTestAccess::look(s.g);
+        s.g.peds.setKill(s.ped(s.shooter), s.victim, kFreely);
+        for (int i = 0; i < 60; ++i) { s.ped(s.victim).body.health = 127; s.frame(); }
+        check(s.covered(s.shooter), "the ped is behind the car");
+        s.g.cars[0].pos[0] += 30 * 4096;
+        s.ped(s.victim).body.health = 127;
+        for (int i = 0; i < 60; ++i) s.frame();
+        check(!s.ped(s.shooter).script.kill.cover.place && s.ped(s.shooter).script.kill.state == 4 && s.hurt(),
+              "when the car leaves, the ped has no cover: it stands and fires");
+    }
+    for (bool moving : {true, false}) {   // no nodes round a car that moves; none good round one about to blow up
+        Scene s(20);
+        Vehicle& car = s.park(0, 8);
+        if (moving) car.vel[0] = 4096;
+        PedsTestAccess::look(s.g);
+        if (!moving) {
+            DamageInfo hit = DamageInfo::from(DamageInfo::NoSource, 0, 20, 1);
+            DamageTarget target;
+            target.car = &car;
+            for (int i = 0; i < 400 && car.health() >= 0x28; ++i) Damage(s.g, target, hit);
+            check(car.health() > 0 && car.health() < 0x28, "the car burns");
+        }
+        s.g.peds.setKill(s.ped(s.shooter), s.victim, kFreely);
+        for (int i = 0; i < 100; ++i) { s.ped(s.victim).body.health = 127; s.frame(); }
+        check(!s.covered(s.shooter), moving ? "a car that moves gives no cover" : "nor does one about to blow up");
     }
     std::filesystem::remove_all(dir);
     SDL_Quit();

@@ -1064,6 +1064,7 @@ void Pedestrians::update(Game& g) {
         }
         return;
     }
+    cover->update(g);
     // still, upright vehicles are boxes for walking peds (as for the player in Game::tick)
     std::vector<Collision::Box> still;
     for (const Vehicle& c : g.cars) {
@@ -1100,6 +1101,7 @@ void Pedestrians::update(Game& g) {
             finishTalk(p);
         p.movementPrepared = false;
         p.wantsMovement = false;
+        if (p.body.dead) p.script.kill.cover = {};   // cKill is done: its place in cover is free
         if (p.puppet.on) { p.body.obstacles = still; puppetStep(g, p); continue; }
         // (cAITaskHub::Process runs the hub's current thread: while thread 2's cDazed is it, the orders' threads 0 and 1
         // wait, their pending orders too)
@@ -2034,7 +2036,7 @@ void Pedestrians::scriptStep(Game& g, Ped& p) {
     auto& s = p.script;
     if (p.body.dead) return;
     bool fire = false, acted = false;
-    s.fire.yoke.target = 0;
+    s.fire.yoke.target = s.fire.yoke.cover = 0;
     if (s.dive.state == Ped::Script::Dive::Rolling) {   // thread 1 has the ped: the roll's cAnimation
         roll(g, p);
         acted = true;

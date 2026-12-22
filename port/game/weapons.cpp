@@ -524,8 +524,12 @@ void traceAndFlash(Game& g, Weapon& w, const int32_t origin[3], int32_t dir[3], 
             const int64_t d = cylinderDistance(g.player.pos, Player::kRadius, start, dir2, reach2);
             if (d >= 0 && closest > d) { closest = d; best = {3, -1, d}; }
         }
+        // cWeaponManager::Fire's gpHACK_DONT_HIT_ENITY: the vehicle a ped is in cover behind
+        const Pedestrians::Ped* self = shooter && uid ? g.peds.find(uid) : nullptr;
+        const uint32_t behind = self ? self->script.fire.yoke.cover : 0;
         for (size_t i = 0; i < g.cars.size(); ++i) {
             const Vehicle& c = g.cars[i];
+            if (behind && c.uid == behind) continue;
             if ((!shooter && (int)i == g.playerCar) || !WorldSectors::inBox(body.pos, reach, c.pos[0], c.pos[1]) ||
                 !g.sectors.loadedAt(c.pos[0], c.pos[1])) continue;
             const int64_t d = cylinderDistance(c.pos, c.boundRadius(), start, dir2, reach2);

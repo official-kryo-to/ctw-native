@@ -94,14 +94,14 @@ bool Pedestrians::targetBlocked(const Ped& p, uint32_t flags) {
     return p.script.weapons && p.script.weapons->shotBlocked && !(flags & 0x400000u);
 }
 
-// cFindCover::Process as cKill's sub-task; true when it is done (it fails, or its cover is no longer any).
-// Not ported: cFindCover::FindNearestFreeCoverNode (the cover nodes round stopped vehicles, cDynamicNodeData): the search
-// finds nothing, as it does with no such vehicle near.
-bool Pedestrians::coverStep(Game&, Ped& p) {
-    auto& c = p.script.kill.cover;
-    if (c.state == 3) return true;
-    c.state = 3;   // cFindCover::FindAndBook
-    return false;
+// cStandStillAndFire's process: turned to the target, or on its very spot off anywhere
+void Pedestrians::standAndFire(const Ped& p, const int32_t target[3], PedYoke& y) {
+    int32_t d[3];
+    between(p.body.pos, target, d);
+    const bool there = !squareLength(d);
+    y.aimed = y.turn = true;
+    y.heading = there ? anyHeading() : padAngle(d[0], d[1]);
+    constrainWalkSpeed(y.rates, there ? 3 : 0, there ? 3 : 0);
 }
 
 // cKill::Process once the ped is out of any vehicle (killOver has made its tests of the target), then what cPed::Act
@@ -175,7 +175,7 @@ bool Pedestrians::killStep(Game& g, Ped& p) {
     y.rates = {held(p) ? 2 : 3, 0, false};   // cPed +0x35C
     if (k.sub == Kill::NoSub) {
         switch (k.state) {
-            case 1: k.sub = Kill::Cover; k.cover = {}; break;
+            case 1: k.sub = Kill::TakeCover; k.cover = {}; break;
             case 2:
                 if (p.body.attached) k.state = 6;
                 else if (outOfRange && mayMove()) go((int32_t)(((int64_t)range * 0xCCC) >> 12), false);
@@ -195,12 +195,8 @@ bool Pedestrians::killStep(Game& g, Ped& p) {
     } else {
         bool done = false;
         if (k.sub == Kill::Goto) done = onFootGoto(g, p, k.go, targetPos, who, y);
-        else if (k.sub == Kill::Cover) done = coverStep(g, p);
-        else {   // cStandStillAndFire: turned to the target, or on its very spot off anywhere
-            y.aimed = y.turn = true;
-            y.heading = d2 ? padAngle(d[0], d[1]) : anyHeading();
-            constrainWalkSpeed(y.rates, d2 ? 0 : 3, d2 ? 0 : 3);
-        }
+        else if (k.sub == Kill::TakeCover) done = coverStep(g, p, targetPos, y);
+        else standAndFire(p, targetPos, y);
         int next = k.state;
         switch (k.state) {
             case 1:
@@ -233,6 +229,7 @@ bool Pedestrians::killStep(Game& g, Ped& p) {
             k.cover = {};
         }
     }
+    s.fire.yoke.cover = y.cover;
     bool fire = false;
     if (y.aimed) {
         if (d2 == 0) {

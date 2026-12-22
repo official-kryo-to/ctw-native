@@ -206,6 +206,7 @@ void Weapons_NpcFrame(Game& g, Player& shooter, Weapon& weapon, bool fireHeld, u
 struct PedWeaponYoke {
     bool miss = false, released = false, pressed = false, held = false;
     uint32_t target = 0;       // +8: the entity aimed at (a ped's uid, Pedestrians::kPlayerTarget; 0: none)
+    uint32_t cover = 0;        // +0: the vehicle the ped fires from behind, which its shots pass
     void setFire(bool fire);   // sWeaponYoke::SetFire
 };
 struct PedFire {
