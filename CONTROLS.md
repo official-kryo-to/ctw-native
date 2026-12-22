@@ -1,6 +1,7 @@
 # Controls
 
-The intro movie stops when any key, mouse button or controller button is held for more than a second.
+The intro movie stops with Escape (Start on a controller), or when any key, mouse button or controller button is held for
+more than a second. Escape (Start) skips a whole cutscene; Space, Enter or a controller's A, B, X or Y its next line.
 
 | On foot | |
 | --- | --- |

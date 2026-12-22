@@ -96,6 +96,7 @@ public:
     bool pdaOpen_ = false;
     int pdaHelpApp_ = -2;                    // the app whose cPdaHelpManager tips are currently registered (-2 = none)
     void openPda(int initialApp = 0);        // open the PDA (Esc/P/Start -> Home; M -> Map)
+    bool openSafehouseApp();                 // the save page, from a safehouse; false without the PDA art
     void closePda();
     bool pdaKey(int scancode);               // drive the current app / close while the PDA is open
     void cyclePdaApp();                      // Tab: cycle Stats -> Map -> Contacts
@@ -316,6 +317,7 @@ public:
     void unloadSequence();   // a stopped 2D sequence's app goes (cSequence::UnLoad): the city renders again
     void renderCutscene(int width, int height);
     void renderMissionHud(int width, int height);
+    void renderHudAndText(int width, int height, bool hudShown);
     void gameCamera(int32_t eye[3], uint16_t& yaw, uint16_t& pitch) const;   // the camera updateView builds
     // What cRadar::GetScreenSpaceFromWorldSpace asks the player's camera for the top-screen blips: the x and y it
     // measures from (cBaseCam::GetTargetEntity's position, or the camera's own when ShouldTopScreenBlipsUseTarget is
@@ -547,6 +549,8 @@ private:
     int deathState_ = 0, deathTimer_ = -1;
     void processDeathWatcher();
     bool seqTap_ = false, seqSkip_ = false;   // cutscene input since the last frame
+    bool seqSkipEarly_ = false;               // Escape in a cutscene whose sequence has yet to start
+    bool seqPadDown_ = false;                 // BButtonDown: a face button was down last frame
     // sequences that ended, freed at the start of the next frame (their callbacks may still be running)
     std::vector<std::unique_ptr<Sequence>> retiredSequences_;
     void retireSequence();

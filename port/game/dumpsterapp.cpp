@@ -785,6 +785,7 @@ void DumpsterApp::onExitButtonPress() {   // cDumpsterWeaponStashApp::OnExitButt
 void DumpsterApp::stop(Game& g) {
     if (!active_) return;
     g.hudText.clearHelp();
+    g.hudText.appFinished();
     g.hudText.clearAllPrintTexts();
     closeDumpster(g);
     window_.children.assign(window_.children.size(), nullptr);

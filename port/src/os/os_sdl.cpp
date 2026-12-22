@@ -215,6 +215,7 @@ static void padRead() {
         p.x = held(SDL_CONTROLLER_BUTTON_X); p.y = held(SDL_CONTROLLER_BUTTON_Y);
         p.lb = held(SDL_CONTROLLER_BUTTON_LEFTSHOULDER); p.rb = held(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
         p.rsClick = held(SDL_CONTROLLER_BUTTON_RIGHTSTICK);
+        for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX; ++b) p.any = p.any || held((SDL_GameControllerButton)b);
     }
     g_padState = p;
 }

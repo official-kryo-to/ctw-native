@@ -6,6 +6,7 @@ worktree: a full build takes a gigabyte and every core. The commit goes through 
 
   python scripts/fleet_verify.py --syntax       type-check the .cpp files changed since main, in seconds, without a slot
   python scripts/fleet_verify.py                port_check, then wait for a slot, build HEAD there, ctest, a headless run
+  python scripts/fleet_verify.py --fix          the same without port_check: for a bug fix, which ports no routine to account for
 
 Run the second with the Bash tool's run_in_background: it can wait a long time for a slot. A pass prints VERIFIED <sha>.
 """
@@ -109,14 +110,17 @@ def take_slot():
         time.sleep(30)
 
 
-def verify():
+def verify(fix=False):
     here = root()
     head = run(['git', 'rev-parse', 'HEAD']).stdout.strip()
-    check = run([sys.executable, str(here / 'scripts' / 're' / 'port_check.py')], cwd=str(here))
-    print(check.stdout, flush=True)
-    if check.returncode:
-        print('NOT VERIFIED: port_check failed')
-        return 1
+    if fix:
+        print('--fix: port_check skipped', flush=True)
+    else:
+        check = run([sys.executable, str(here / 'scripts' / 're' / 'port_check.py')], cwd=str(here))
+        print(check.stdout, flush=True)
+        if check.returncode:
+            print('NOT VERIFIED: port_check failed')
+            return 1
     index, lock = take_slot()
     try:
         slot = FLEET / f'slot{index}'
@@ -167,5 +171,6 @@ def verify():
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--syntax', action='store_true')
+    parser.add_argument('--fix', action='store_true')
     args = parser.parse_args()
-    sys.exit(syntax() if args.syntax else verify())
+    sys.exit(syntax() if args.syntax else verify(args.fix))

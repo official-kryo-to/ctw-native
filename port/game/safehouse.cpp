@@ -493,30 +493,47 @@ void Safehouses::positionAtDoor(Game& game) {
 void Safehouses::doSave(Game& game, bool forced) {
     stopCallbacks();
     door_.stopCallbacks();
-    // Not ported: DoSave's generic child-handle/animation release, coming-from-safehouse flag, dealer-type
-    // selection and PDA app handoff (native object ownership and those world/PDA interfaces are absent).
+    // Not ported: DoSave's generic child-handle/animation release, coming-from-safehouse flag and dealer-type
+    // selection (native object ownership and those world interfaces are absent).
     state_ = kSaving;
     // Keep the hidden door Location alive: SaveCheck obtains its Position after the walk-out.
     game.saveGame.setCurrentSafehouse(active_);   // SaveGameImpl::CurrentSafehouse
     if (!forced) {   // the app's save (SaveSlot), in a safehouse
         game.hudText.clearAllPrintTexts();
+        // The safehouse's app: he stays in until it is closed (tick), then walks out.
+        // Not ported: cTradeManager::EnterSafehouse's stash and trade pages of it (the trade app is not in the port);
+        // it opens on the save page.
+        if (!game.scriptedInput && game.openSafehouseApp()) return;
         // Not ported: SaveSlot's PDA/save-result display and AdvanceTime's shadow-chain toggle, phone clock/day
         // refresh and end-of-day email processing (native interfaces absent). The save-context effects follow.
         const int slot = game.saveGame.slot() >= 0 && game.saveGame.slot() < SaveGame::kSlots ? game.saveGame.slot() : 0;
         game.saveGame.saveCurrent(game, slot, false, false);
-        game.player.health = 0x7F;                   // cPlayer::SetHealth(0x7F)
-        game.wanted.setLevel(0, false, false);       // cWantedManager::SetLevel(0)
-        TimeCycle& tc = game.world.timeCycle();      // cTimeCycle::AdvanceTime(6 hours)
-        const uint32_t oldTime = tc.time();
-        const uint32_t t = oldTime + (6u << 12);
-        tc.setTime(t);
-        tc.evaluate();
-        if ((int32_t)tc.time() < (int32_t)oldTime) {
-            tc.day = tc.day + 1 == 7 ? 0 : tc.day + 1;
-            game.stats.incDaysPassedInGame();
-        }
+        slotSaved(game);
     }
     walkOut(game);
+}
+
+void Safehouses::slotSaved(Game& game) {
+    game.player.health = 0x7F;                   // cPlayer::SetHealth(0x7F)
+    game.wanted.setLevel(0, false, false);       // cWantedManager::SetLevel(0)
+    TimeCycle& tc = game.world.timeCycle();      // cTimeCycle::AdvanceTime(6 hours)
+    const uint32_t oldTime = tc.time();
+    const uint32_t t = oldTime + (6u << 12);
+    tc.setTime(t);
+    tc.evaluate();
+    if ((int32_t)tc.time() < (int32_t)oldTime) {
+        tc.day = tc.day + 1 == 7 ? 0 : tc.day + 1;
+        game.stats.incDaysPassedInGame();
+    }
+}
+
+void Safehouses::slotLoaded(Game& game) { forcePlayerStart(game); }
+
+void Safehouses::leaveForNewGame(Game& game) {
+    reset();
+    CameraFollowState::set(true);
+    game.cutscene = game.scriptCutscene = false;
+    game.widescreen.set(false);
 }
 
 void Safehouses::walkOut(Game& game) {
@@ -544,6 +561,7 @@ void Safehouses::tick(Game& game) {
     if (buyDue) buyCheck(game);
     else if (setupDue) setup(game);
     door_.tick(game);
+    if (atStart == kSaving && state_ == kSaving && !game.pdaOpen_) walkOut(game);   // the app was closed
     if (atStart == kLeaving && state_ == kLeaving && waitFrames_ > 0 && --waitFrames_ == 0) {
         // Not ported: DelayFadeOnWalkout's area cleanup, camera-manager restore and independent secondary-fade
         // callbacks (native entity/task ownership and camera-manager interfaces remain incomplete).
