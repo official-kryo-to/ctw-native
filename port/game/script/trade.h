@@ -3,6 +3,7 @@
 // See LICENSE in the repository root.
 #pragma once
 #include <cstdint>
+#include <functional>
 
 class Game;
 class SaveGame;
@@ -74,6 +75,42 @@ public:
     void setPlayerCapacity(uint32_t n) { player_.setMaxStorage(n); }   // PDAImpl::SetPlayerCommodityCapacity
     void setStashCapacity(uint32_t n) { stash_.setMaxStorage(n); }     // PDAImpl::SetStashCommodityCapacity
 
+    // What is on the table with a dealer (cOffer): the player's goods for sale, and the dealer's
+    enum Side : uint8_t { kPlayerOffers, kDealerOffers };
+    struct Offer {
+        uint16_t price = 0, quantity = 0;
+        TradeInventory::Slot* slot = nullptr;   // the player's offers: his inventory's slot, with what he paid
+        uint8_t item = 0;                       // +0x10: the index of the commodity
+        Side side = kPlayerOffers;              // +0x11
+        bool boughtHere = false;                // +0x12
+    };
+    Offer& offer(Side side, uint32_t i) { return offers_[side][i]; }
+    const TradeItem& item(const Offer& o) const { return items_[o.item]; }
+
+    // A script sets the dealer's goods, then starts the trade:
+    bool allowTrade(uint32_t id, bool allowed);                    // PDAImpl::AllowTradeCommodity
+    bool setStdPrice(uint32_t id, uint32_t price);                 // PDAImpl::SetStandardPrice
+    bool clearTrades();                                            // PDAImpl::ClearAllTrades: both sides' offers
+    bool addTrade(uint32_t id, uint32_t quantity, uint32_t price); // PDAImpl::AddTradeCommodity: for the dealer to sell
+    bool getTrade(uint32_t id, uint32_t* quantity, uint32_t* price);   // PDAImpl::GetTradeCommodityInfo: what is left
+    // PDAImpl::ActivateTradeApp: opens the trade app; done is called when the player leaves it (at once when the PDA or
+    // a minigame is up). With a goal, the trade ends once goalQuantity of the commodity goalItem have changed hands.
+    void startTrading(Game& game, std::function<void()> done, int dealerId, int style, uint32_t goalItem = 0,
+                      uint32_t goalQuantity = 0);
+    bool isTrading() const { return trading_; }
+    bool tradeDone() const { return tradeDone_; }   // (+0x25C) something was bought or sold in the last trade
+    void endTrading(Game& game);                    // EndTrading: the PDA is back on the HUD
+    int dealer() const { return dealerId_; }
+    // PDAImpl::SetActivePdaTutorial's number (3: none). During a tutorial the prices are not drawn at random.
+    // Not ported: the tutorials' steps on the screen (cBaseTradeApp::ProcessTradeTutorial, cPdaHelpManager's scripts)
+    void setActivePdaTutorial(int n) { tutorial_ = n; }
+
+    // The trade app's side of it
+    void openTrade();                                         // cTradeApp::Init: the dealer's buying prices
+    uint32_t mostFor(const Game& game, const Offer& o) const; // cTradeApp::InitQuantity: the most that can change hands
+    uint32_t referencePrice(const Offer& o) const;            // what it cost him, or what the market asks
+    bool transfer(Game& game, Offer& o, uint32_t quantity);   // cTradeApp::Transfer: true when the goal is reached
+
     void deathArrestClearInventory(Game& game);   // the police take what the player carries
     void reset();                                 // Reset: both inventories emptied, the save data left alone
     void loadInventory();                         // LoadInventory
@@ -81,10 +118,24 @@ public:
 private:
     static bool info(TradeInventory& from, const TradeItem* item, uint32_t* quantity, uint32_t* price);
     // The trade stats: seven days' records in the stats section, today's first
-    enum StatsRecord { kConfiscated = 0x34, kLostToBuyIns = 0x38 };
+    enum StatsRecord { kProfit = 0, kOutgoings = 0x18, kIncome = 0x24, kTraded = 0x30, kConfiscated = 0x34, kLostToBuyIns = 0x38 };
     void addToday(int field, uint32_t value);
 
+    void addOffer(Side side, const TradeItem& item, uint32_t quantity, uint32_t price);
+    bool doTrade(Game& game, Offer& o, uint32_t quantity, uint32_t price);
+    int setupDealerPrice(const Offer& o);
+    void addOfferToDealer(const Offer& o, uint32_t quantity);
+
     TradeItem items_[TradeInventory::kSlots];
+    int32_t marketPrice_[TradeInventory::kSlots];   // cStockMarket +0xF4 of each commodity
+    Offer offers_[2][TradeInventory::kSlots];       // cDealer: +0x38 the player's, +0xC8 the dealer's
+    int32_t dealerPrices_[TradeInventory::kSlots] = {};   // +0x26C: what the dealer pays for each
+    int dealerId_ = 0, dealerStyle_ = 0;            // +0x28, +0x30
+    int lastDealer_ = 0;                            // +0x284: his prices hold until another dealer is met
+    uint32_t goalItem_ = 0, goalQuantity_ = 0, goalCount_ = 0;   // +0xC
+    std::function<void()> done_;                    // +0x238
+    bool trading_ = false, tradeDone_ = false;      // +0x258, +0x25C
+    int tutorial_ = 3;                              // cPda +0x1728
     uint8_t* tradeStats_;   // +0x260
     TradeInventory player_, stash_;   // +0x158, +0x1C8
 };

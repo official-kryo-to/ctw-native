@@ -97,6 +97,9 @@ public:
     int pdaHelpApp_ = -2;                    // the app whose cPdaHelpManager tips are currently registered (-2 = none)
     void openPda(int initialApp = 0);        // open the PDA (Esc/P/Start -> Home; M -> Map)
     void closePda();
+    bool pdaAppUp() const {   // an app other than the HUD's is on the PDA (a minigame's too)
+        return pdaOpen_ || mapScreen.isOpen() || hotwiring.active() || sinkingCar.active() || dumpsterApp.active();
+    }
     bool pdaKey(int scancode);               // drive the current app / close while the PDA is open
     void cyclePdaApp();                      // Tab: cycle Stats -> Map -> Contacts
     std::u16string pdaGxt(uint16_t id) const; // PDA text: e_main.gxt, else a neutral "#id" (no baked strings)

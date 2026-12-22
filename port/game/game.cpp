@@ -5,6 +5,7 @@
 #include "pdamap.h"
 #include "pdacontacts.h"
 #include "pdasettings.h"
+#include "script/tradeapp.h"
 #include "damage.h"
 #include "loadingscreen.h"
 #include "intro.h"
@@ -2387,10 +2388,15 @@ void Game::render(int W, int H) {
             t.y = (float)py;
             pdaTouchPrev_ = down;
             pda.handleTouch(t);
+            // leaving the trade app, by its exit button or the title bar's, goes back to the HUD
+            auto* trader = dynamic_cast<TradePdaApp*>(pda.app());
+            if (trade.isTrading() && (pda.homeOpen() || (trader && trader->leaving()))) closePda();
             if (Plugins_HostApi().mouse_clicked(2) != 0 && pda.targetApp() == pda::kAppMap) {
                 if (auto* m = dynamic_cast<MapPdaApp*>(pda.app())) m->clearWaypoint();
             }
         }
+    }
+    if (pdaOpen_) {
         const float tod = Plugins_HostApi().get_time_of_day();
         const int hour = (int)tod, minute = (int)((tod - (float)hour) * 60.f);
         pda.process(minute, hour);
@@ -2408,6 +2414,7 @@ void Game::render(int W, int H) {
                         : helpApp == (int)pda::kAppMap      ? 0x49
                         : helpApp == (int)pda::kAppContacts ? 0x3e
                         : helpApp == (int)pda::kAppEmail    ? 0x47
+                        : helpApp == (int)pda::kAppTrade    ? 0x44
                         : helpApp == (int)pda::kAppLoadSave ? 0x42
                         : helpApp == (int)pda::kAppSettings ? 0x4A
                         : helpApp == (int)pda::kAppBrief    ? 0x40
@@ -2654,6 +2661,7 @@ void Game::openPda(int initialApp) {
             });
             return m;
         }
+        if (id == pda::kAppTrade) return std::make_unique<TradePdaApp>(pda::kAppTrade, *this);
         if (id == pda::kAppSettings) return std::make_unique<SettingsPdaApp>(*this, pda::kAppSettings);
         if (id == pda::kAppLoadSave) return std::make_unique<LoadSavePdaApp>(*this, pda::kAppLoadSave);
         if (id == pda::kAppBrief)    return std::make_unique<BriefPdaApp>(*this, pda::kAppBrief);
@@ -2689,6 +2697,7 @@ void Game::closePda() {
     uiPaused = false;
     Plugins_RefreshMouseCapture();
     Audio_SetSfxPaused(false);
+    if (trade.isTrading()) trade.endTrading(*this);   // cHudApp::Init
 }
 
 void Game::cyclePdaApp() {   // Tab: Stats -> Map -> Contacts -> Settings -> Stats
@@ -2699,6 +2708,12 @@ void Game::cyclePdaApp() {   // Tab: Stats -> Map -> Contacts -> Settings -> Sta
 }
 
 bool Game::pdaKey(int k) {   // the PDA is open: switch app, drive the current app, or close
+    if (trade.isTrading()) {   // the trade app has the keyboard, and no other app comes after it
+        auto* trader = dynamic_cast<TradePdaApp*>(pda.app());
+        if (trader) trader->key(k);
+        if (trader ? trader->leaving() : k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_BACKSPACE) closePda();
+        return true;
+    }
     if (pda.targetApp() == pda::kAppSettings) {
         if (auto* s = dynamic_cast<SettingsPdaApp*>(pda.app())) {
             if (s->capturingKey()) return s->key(k);
