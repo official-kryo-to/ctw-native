@@ -151,13 +151,49 @@ void DoorProp::render() const {
 
 void DoorHandler::start(Game& g, const int32_t pos[3], int heading, Action action, std::function<void()> done,
                         bool placeInside, int32_t height) {
+    onPed_ = false;
+    ped_ = script::Ped();
+    createDoor(g, pos, heading, std::move(done), height);
+    doMainStuff(g, action, placeInside);
+}
+
+void DoorHandler::start(Game& g, const script::Ped& who, const int32_t pos[3], int heading, Action action,
+                        std::function<void()> done, bool placeInside, int32_t height) {
+    onPed_ = true;
+    ped_ = who;
+    createDoor(g, pos, heading, std::move(done), height);
+    doMainStuff(g, action, placeInside);
+}
+
+bool DoorHandler::where(Game& g, int32_t out[3]) const {
+    if (onPed_) return ped_.GetPosition(out);
+    std::copy(g.player.pos, g.player.pos + 3, out);
+    return true;
+}
+
+void DoorHandler::setCollision(Game& g, bool on) {
+    if (!onPed_) g.player.collisionProof = !on;
+    else if (Pedestrians::Ped* p = ped_.AsPed()) p->body.collisionProof = !on;
+}
+
+void DoorHandler::walkTo(Game& g, const int32_t at[3]) {
+    if (onPed_) {
+        ped_.SetGoTo(at, 0);
+        ped_.SetWalking(true);
+        return;
+    }
+    g.scriptWalk.on = true;
+    for (int k = 0; k < 3; ++k) g.scriptWalk.target[k] = at[k];
+    g.scriptWalk.walking = true;
+}
+
+void DoorHandler::createDoor(Game& g, const int32_t pos[3], int heading, std::function<void()> done, int32_t height) {
     // CreateDoor: WorldImpl::CreateDoor(0, false, 2.5 wide, 4 high unless asked otherwise, no hold) (cDoorHandler's +0xF8 / +0xFC / +0x100);
     // it cannot be harmed or targeted, and nothing collides with it
     auto door = DoorProp::create(pos, heading, 0x2800, height, 0, false);
     g.doors.push_back(door);
     door_ = door.get();
     done_ = std::move(done);
-    doMainStuff(g, action, placeInside);
 }
 
 // cDoorHandler::DoMainStuff: pick the approach point (kFront/kBehind) and the far point (kIn/kOut), make a circular
@@ -165,7 +201,6 @@ void DoorHandler::start(Game& g, const int32_t pos[3], int heading, Action actio
 // (Location::Contains) or when he next enters a 1-unit vicinity of it.
 void DoorHandler::doMainStuff(Game& g, Action action, bool placeInside) {
     // Not ported: DoMainStuff's full SetGoTo/SetIdle AI-order machinery (scriptWalk is the existing native movement path).
-    Player& p = g.player;
     static const int32_t kFront[3] = {0, 0x2000, 0}, kBehind[3] = {0, -0x2000, 0};   // qword_479EF8, qword_47CAB8
     static const int32_t kOut[3] = {0, 0x3000, 0}, kIn[3] = {0, -0x3000, 0};        // qword_478B50, qword_479B00
     int32_t to[3];
@@ -174,19 +209,22 @@ void DoorHandler::doMainStuff(Game& g, Action action, bool placeInside) {
     int32_t area = 0x1000;
     if (action == kEnter) area = 0x2000;
     else if (placeInside) {   // put him inside, facing out (Ped::SetPosition(.., true): the point as it is, at the
-        door_->offsetInWorld(kIn, p.pos);   // door's height)
-        p.vel[0] = p.vel[1] = p.vel[2] = 0;
+        int32_t in[3];                      // door's height)
+        door_->offsetInWorld(kIn, in);
+        if (onPed_) ped_.SetPosition(in, true);
+        else {
+            std::copy(in, in + 3, g.player.pos);
+            std::fill(g.player.vel, g.player.vel + 3, 0);
+        }
         turnTo(g, through_);
     }
     // Ped::SetGoTo + SetWalking (the leaving player also stops colliding), then DoTurn now if he is already in the
     // circle (Area::SetToCircularArea, Location::Contains), else once he is within 1 unit
-    g.scriptWalk.on = true;
-    g.scriptWalk.target[0] = to[0];
-    g.scriptWalk.target[1] = to[1];
-    g.scriptWalk.target[2] = to[2];
-    g.scriptWalk.walking = true;
-    if (action == kLeave) p.collisionProof = true;
-    const int32_t dx = sub32(p.pos[0], to[0]), dy = sub32(p.pos[1], to[1]);
+    walkTo(g, to);
+    if (action == kLeave) setCollision(g, false);
+    int32_t at[3] = {0, 0, 0};
+    where(g, at);
+    const int32_t dx = sub32(at[0], to[0]), dy = sub32(at[1], to[1]);
     const int64_t squared = (int64_t)((uint64_t)((int64_t)dx * dx) + (uint64_t)((int64_t)dy * dy));
     const bool contains = squared <= (int64_t)mul12(area, 0x1000) * area;
     // Entry's TBNZ and leave's TBZ both reach DoTurn when contained; leave's taken TBZ goes to the vicinity wait.
@@ -215,8 +253,9 @@ void DoorHandler::tick(Game& g) {
     // so a wait it creates must keep its full duration. Stop also invalidates the previous timed callback.
     const bool timed = waitState_ && --waitFrames_ <= 0;
     // cVicinityCallback::Update: inside once r^2 (r x r >> 12, << 12) is at least the 2D distance squared
-    if (nearState_) {
-        const int64_t dx = sub32(g.player.pos[0], near_[0]), dy = sub32(g.player.pos[1], near_[1]);
+    int32_t at[3];
+    if (nearState_ && where(g, at)) {
+        const int64_t dx = sub32(at[0], near_[0]), dy = sub32(at[1], near_[1]);
         const int64_t squared = (int64_t)((uint64_t)(dx * dx) + (uint64_t)(dy * dy));
         if ((int64_t)(int32_t)(((int64_t)nearR_ * nearR_) >> 12) * 0x1000 >= squared) {
             State s = nearState_;
@@ -233,6 +272,7 @@ void DoorHandler::tick(Game& g) {
 }
 
 void DoorHandler::turnTo(Game& g, const int32_t at[3]) {   // heading -ATan2(x - tx, ty - y)
+    if (onPed_) { ped_.TurnTo(at); return; }
     const int32_t dx = sub32(g.player.pos[0], at[0]), dy = sub32(at[1], g.player.pos[1]);
     const int angle = std::clamp((int)(atan2f((float)dx, (float)dy) * 10430.f), -32768, 32767);
     g.player.setHeading((int16_t)-angle);
@@ -241,7 +281,8 @@ void DoorHandler::turnTo(Game& g, const int32_t at[3]) {   // heading -ATan2(x -
 void DoorHandler::doTurn(Game& g) {   // cDoorHandler::DoTurn: Ped::SetIdle, a frame
     stop();
     state_ = &DoorHandler::doTurn;
-    g.scriptWalk.on = false;
+    if (onPed_) ped_.SetIdle(0, false);
+    else g.scriptWalk.on = false;
     waitThen(1, &DoorHandler::finishTurn);
 }
 
@@ -256,7 +297,8 @@ void DoorHandler::finishTurn(Game& g) {   // cDoorHandler::FinishTurn: face the 
 // always male, so startOpenDoorAnim is called unconditionally.)
 void DoorHandler::openDoor(Game& g) {
     stop();
-    g.player.startOpenDoorAnim();
+    if (!onPed_) g.player.startOpenDoorAnim();
+    else if (ped_.IsMale()) ped_.AsPed()->body.startOpenDoorAnim();
     if (door_) {
         door_->open(false);
         TheSound().playResident(0x27F, 0x3C);   // SoundImpl::PlaySimpleSFX(0x27F, 0x3C, ..)
@@ -270,10 +312,9 @@ void DoorHandler::finishWalking(Game& g) {
     // once within 1 unit of it or after 90 frames, whichever comes first. (The binary also calls Ped::SetStopAnim
     // here when the ped is male to end the open-door reaction; the port has no stop-anim hook on Player, so the
     // reaction simply plays through. Cross-file: a Player::setStopAnim hook in player.h would match exactly.)
-    g.player.collisionProof = true;
-    g.scriptWalk.on = true;
-    for (int k = 0; k < 3; ++k) g.scriptWalk.target[k] = through_[k];
-    g.scriptWalk.walking = true;
+    // Not ported: the goto's flags 0xC00000 for a script's ped (iAITask's blocked-target branches, see Ped::SetGoTo).
+    setCollision(g, false);
+    walkTo(g, through_);
     whenNear(through_, 0x1000, &DoorHandler::closeDoor);
     waitThen(0x5A, &DoorHandler::closeDoor);
 }
@@ -306,6 +347,8 @@ void DoorHandler::finished(Game& g) {
     for (size_t i = 0; i < g.doors.size(); ++i)
         if (g.doors[i].get() == door_) { g.doors.erase(g.doors.begin() + (long)i); break; }
     door_ = nullptr;
-    g.player.collisionProof = false;
+    setCollision(g, true);
+    ped_.Release();
+    onPed_ = false;
     if (auto fn = std::move(done_)) { done_ = nullptr; fn(); }
 }

@@ -125,6 +125,11 @@ public:
     bool skipTextPrinting = false;   // a tap asked the overlay to finish printing (SkipTextPrinting)
     bool hasOverlay() const { return !bgs.empty(); }
     bool hasCameras() const { return !cameras_.empty(); }
+    // what a scene after the sequence, or before it, asks of its cameras (script/cutscenebookend.h)
+    void setFirstCamera(SequenceCamera& camera, int frames) const;   // cSequence::SetFirstCamera
+    void snapToEndCamera(int frames);     // cSequence::SnapToEndCamera: the camera left out at the end comes in so many frames, as a cut
+    void addInGameCamTransition();        // cSequence::AddInGameCamTransition: that camera is played after all
+    int framesRemaining() const { return lastFrame_ - cameraFrame_; }   // cSequence::GetFramesRemaining
 
     // CameraImpl::SeqPlace from the camera keys; the game applies it to its sequence camera
     std::function<void(const int32_t pos[3], uint16_t pitch, uint16_t yaw, int frames, int movement)> placeCamera;
@@ -150,6 +155,7 @@ private:
     int cameraIndex_ = -1, callbackIndex_ = -1;               // +0x4C, +0x50
     int lastFrame_ = 0;                                       // +0x48
     int cameraCount_ = 0;                                     // +0x58
+    int endCamera_ = -1;                                      // +0x34: the camera the count was put down by
     bool skipNow_ = false, skipAll_ = false;                  // +0x1C, +0x1D
     bool fastForwarded_ = false;                              // +0x1E
     int holdFrames_ = 0;                                      // +0x14

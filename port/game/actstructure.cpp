@@ -190,6 +190,21 @@ std::string ActStructure::nameOf(int id) {
     return name;
 }
 
+// WorldImpl::GetCurrentMissionTriggerPos: where the running mission starts in the open (its contact's current position), the
+// origin without a mission, and half a unit north of it for a contact that is not on the list
+// (cContactManager::GetCurrentPosForContact).
+// Not ported: the positions of the contacts kContacts leaves out (their rows come with their first mission); a mission of
+// theirs reads as one without a contact here.
+void ActStructure::missionTrigger(int mission, int32_t out[3]) const {
+    out[0] = out[1] = out[2] = 0;
+    const int slot = slotOf(mission);
+    if (slot < 0) return;
+    int c;
+    const Contact* contact = contactOf(kTable[slot].contact, c);
+    if (contact) std::copy(contact->rows[contactRow_[c]].start.pos, contact->rows[contactRow_[c]].start.pos + 3, out);
+    else out[1] = 0x800;
+}
+
 // cActStructure::IsMissionAvailable
 bool ActStructure::isMissionAvailable(int id) const {
     const int slot = slotOf(id);

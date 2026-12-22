@@ -226,6 +226,7 @@ public:
     }
     // on rails (cWanderRoads): upright at (x, y, z) facing dir (Q12 unit), moving at speed along it
     void placeOnRail(int32_t x, int32_t y, int32_t z, const int32_t dir[2], int32_t speed);
+    void collisionCentre(int32_t out[3]) const;   // +0x1B4
     int32_t boundRadius() const;          // cSimpleMover +0x68 (SetCollisionPrimitiveBox: |half size|)
     // cVehicle +0x94C bit 4 (cWheeledVehicle: the info +0x110 node lies behind the centre): the bonnet and engine
     // are at the back
@@ -357,7 +358,6 @@ private:
     void springImpact(const Rec& r);
     static bool resolvePair(Vehicle& a, Vehicle& b);
     static bool calcImpactCar(Vehicle& a, Vehicle& b, const Rec& r, bool first);
-    void collisionCentre(int32_t out[3]) const;   // +0x1B4
 
     // physical state
     int32_t cgLocal_[3] = {0, 0, 0};        // +0x11C

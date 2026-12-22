@@ -15,13 +15,30 @@
 #include <cstdio>
 
 Sequence* Game::startSequence(const std::string& name, bool loop, bool bars) {
+    std::shared_ptr<Sequence> seq = loadSequence(name);
+    return seq ? playSequence(std::move(seq), loop, bars) : nullptr;
+}
+
+std::shared_ptr<Sequence> Game::loadSequence(const std::string& name) {   // cScriptSequenceBase::LoadSequence
     GameFs fs;
-    auto seq = std::make_unique<Sequence>();
+    auto seq = std::make_shared<Sequence>();
     if (!fs.open(dataDir) || !seq->load(fs, name)) {
         std::fprintf(stderr, "sequence %s not found\n", name.c_str());
         return nullptr;
     }
     std::printf("\n**********\nLoading Sequence %s\n**********\n", name.c_str());
+    return seq;
+}
+
+// cSequence::SetFirstCamera: the sequence camera goes to the first key from wherever the camera is, before the sequence plays
+void Game::setFirstCamera(const Sequence& seq, int frames) {
+    if (!seq.hasCameras()) return;
+    if (!seqCamera.active) gameCamera(seqCamera.eye, seqCamera.yaw, seqCamera.pitch);
+    seqCamera.active = true;
+    seq.setFirstCamera(seqCamera, frames);
+}
+
+Sequence* Game::playSequence(std::shared_ptr<Sequence> seq, bool loop, bool bars) {
     if (sequence) {   // the one playing ends first (its own callbacks fire)
         Sequence* old = sequence.get();
         old->stop();
@@ -74,6 +91,7 @@ void Game::updateSequence() {
     seqTap_ = seqSkip_ = false;
     if (!sequence) {
         if (!cutscene) seqSkipEarly_ = false;
+        seqCamera.tick();   // (a first camera on its way: setFirstCamera)
         return;
     }
     seqSkipEarly_ = false;
