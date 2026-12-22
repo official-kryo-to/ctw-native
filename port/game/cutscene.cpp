@@ -150,6 +150,7 @@ bool Game::startSinkingCar(int style, std::function<void(bool)> done) {
         addWaterSplash(at, 8, still, -1);
     };
     const bool started = sinkingCar.start(dataDir, style, [this, done](bool escaped) {
+        hudText.appFinished();
         if (!escaped) {   // state 5: SetHealth(0), cStatsManager::IncFishesFed
             player.takeDamage(1000, true);
             stats.incFishesFed();

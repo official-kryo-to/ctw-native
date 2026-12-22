@@ -1027,8 +1027,7 @@ void Hud::displayObjective(const std::u16string& text, unsigned frames, bool cle
 
 void Hud::displayHelp(const std::u16string& text, unsigned frames, bool showNow, bool clear,
                       std::function<void()> callback) {
-    // (with the HUD app running, SwitchGlobalAlignment(0, 0): a change only after the global StartCutscene, which
-    // the missions here never make)
+    // (the alignment is the running minigame's, displayHelpAligned's, until it finishes: appFinished)
     if (clear) {   // the same text (its first queued copy, and the string showing) is kept through the clear
         help_.markForNotClear(text);
         help_.clearQueue();
