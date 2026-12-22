@@ -55,6 +55,7 @@ public:
     // WorldImpl::MissionFinished. Returns the cash paid (0 for a replay, a failure or a mission without a cash reward)
     int32_t missionFinished(Game& game, int id, bool passed, int message = kPlain, const std::u16string& reason = {});
 
+    void missionTrigger(int mission, int32_t out[3]) const;   // where that mission starts (WorldImpl::GetCurrentMissionTriggerPos)
     static int slotOf(int id);                       // the save's slot, -1: no such mission
     static std::string nameOf(int id);               // "kena01", empty for one that is no story mission
     bool isMissionAvailable(int id) const;           // every mission it needs is passed

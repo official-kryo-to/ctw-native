@@ -25,8 +25,9 @@
 //   - The dummy's shot/hit tests approximate the prop (no collidable entity): a pistol-shot edge within ~12 units
 //     counts a hit; a melee swing + proximity drives the reactions (the real tests read damage type on the dummy).
 //   - The three cutscenes (CSS_KEN_A02_WeaponIntro / Flirt / WeaponOutro .seq) play through the sequence system,
-//     which carries their camera and dialogue; their mid-sequence puppet beats (the teacher's TurnTo/SetGoTo per
-//     event) are not re-synced, and if a .seq asset is absent the scene is skipped. Ling is a plain puppet.
+//     which carries their camera and dialogue. In the two weapon scenes the people play their parts (weaponIntro and
+//     weaponOutro below); in Flirt they do not, and Ling is a plain puppet there. If a .seq asset is absent the scene is
+//     skipped.
 //   - cGroundThug's cover/lookout FSM is not actuated; the thugs engage from their spawn positions.
 #include "mission.h"
 #include "script/ped.h"
@@ -62,12 +63,20 @@ constexpr int kDummyHeading = 100;
 
 // The dojo staging, from the binary (observations):
 //   cTeacher::MakeTeacher 0x00ac47c4: the instructor ped (CreatePed ePedType 6, ePedSubType 8, SetMale(0),
-//   SetTargetable(0), SetIdle(3)) at (330.88, -102.33) heading 80. Ported as a generic standing puppet (the
-//   specific character model is not loadable through the port's puppet path, and there is no dialogue system).
+//   SetTargetable(0), SetIdle(3)) at (330.88, -102.33) heading 80.
 //   SetupScene 0x00ac6d94: the player is sent to a mark by the dummy, (347.62, -93.88), then turned to face the
 //   instructor (MakePlayerFaceLing 0x00ac6f20: TurnTo the same ped).
 const int32_t kTeacher[3] = {fx(330.88f), fx(-102.33f), 0};
 constexpr int kTeacherHeading = 80;
+// The weapon scenes' places (cWeaponIntro, cWeaponOutro): where the bookend has each stand, the doors, and where the
+// sequence's callbacks send them
+const int32_t kIntroPlayer[3] = {1421639, -395960, 0}, kIntroLing[3] = {1416110, -407224, 0};
+const int32_t kIntroDoor[3] = {1392558, -425779, 0};
+const int32_t kIntroArea[3] = {1430302, -418692, 0}, kIntroAreaHalf[3] = {37007, -21217, 0};
+const int32_t kIntroLingWalk[3] = {1423073, -419676, 0};
+const int32_t kHuang[3] = {1437286, -345579, 0}, kOutroHuang[3] = {1448345, -372736, 0};
+const int32_t kOutroDoor[3] = {1435443, -348282, 0};
+const int32_t kOutroPlayerWalk[3] = {1444659, -389898, 0}, kOutroLingWalk[3] = {1437696, -365568, 0};
 const int32_t kPlayerMark[3] = {fx(347.62f), fx(-93.88f), 0};
 
 // The post-tutorial combat segment (observations, static .rodata coords from the mission's spawners).
@@ -126,7 +135,11 @@ private:
     Game* g_ = nullptr;
     MeleeActionTracker melee_;   // the player combat-action detector cKEN_A02 reads (CountPunches/Roundhouse/FlyKicks)
     int base_ = 0;               // the counter baseline captured when the current step starts
-    uint32_t teacher_ = 0;       // the instructor puppet's ped uid (cTeacher's ped)
+    script::Ped teacher_;        // the instructor (cTeacher +0x258)
+    script::Ped huang_;          // cWeaponOutro +0x480
+    std::shared_ptr<Sequence> scene_;   // the weapon scene that is loaded or playing
+    ScriptProcess sceneScript_;  // cWeaponIntro's and cWeaponOutro's own process: what they wait for ends with the scene
+    DoorHandler sceneDoor_;      // cWeaponOutro +0x328
     kena02::TrainingDummy dummy_{dojoFastSin};   // cDummy: the training dummy's wobble spring + hit reactions
     int shotsAtDummy_ = 0;       // bullet-shots that hit the dummy (shoot-dummy step)
     bool shotPrev_ = false;      // rising-edge latch for a pistol shot
@@ -157,6 +170,103 @@ private:
         s->setCallback(Sequence::kSkipped, [this, next] { endSeq(); wait(1, next); });
     }
 
+    // From cWeaponIntro::Begin and cWeaponIntro::IntroSetup: the player and Ling go to their places, she out of a door,
+    // while the sequence plays from the start, its callbacks telling them where to look and go. Its end is the scene's
+    // (cWeaponIntro::IntroEndFinished), whether they have arrived or not.
+    // Not ported: SetCamWrappers and PlaySequence's text, both for the PDA's top screen.
+    void weaponIntro() {
+        script::StartCutscene(*g_, true, 0);
+        scene_ = g_->loadSequence(kSeqWeaponIntro);
+        if (!scene_) { endSeq(); wait(1, [this] { startPunch(); }); return; }
+        const script::SimpleMover player = script::SimpleMover::OfPlayer(*g_);
+        scene_->setCallback(0, sceneScript_.callback([this, player] {   // cWeaponIntro::TurnLing
+            teacher_.ClearAllOrders();
+            teacher_.TurnTo(player);
+        }));
+        scene_->setCallback(1, sceneScript_.callback([this] {   // cWeaponIntro::WalkLing
+            teacher_.ClearAllOrders();
+            teacher_.SetGoTo(kIntroLingWalk, 0);
+        }));
+        scene_->setCallback(2, sceneScript_.callback([this, player] { teacher_.TurnTo(player); }));   // cWeaponIntro::TurnLingEnding
+        scene_->setCallback(3, sceneScript_.callback([this] { g_->player.setHeading((int16_t)deg(270)); }));   // cWeaponIntro::TurnPlayer
+        const auto over = [this] { weaponIntroEnd(); };   // cWeaponIntro::SequenceEnd
+        scene_->setCallback(Sequence::kEnded, sceneScript_.callback(over));
+        scene_->setCallback(Sequence::kSkipped, sceneScript_.callback(over));
+        teacher_.SetPosition(kTeacher, true);
+        teacher_.SetHeading(kTeacherHeading);
+        script::CutsceneBookend& bookend = g_->cutsceneBookend;
+        bookend.Reset(*g_, scene_);
+        bookend.AddEntity(player, kIntroPlayer, 0xE6);
+        bookend.AddArea(kIntroArea, kIntroAreaHalf);
+        bookend.SetDoor(bookend.AddEntity(teacher_, kIntroLing, 0x1E), kIntroDoor, 90, true);
+        // (cWeaponIntro::CarryOnStart is its callback; the state changes before it could come, and takes it away)
+        bookend.Start(CallBack{}, 0x12C, true, -1, false, false, true);
+        g_->playSequence(scene_);   // cWeaponIntro::IntroFinished
+    }
+
+    void weaponIntroEnd() {
+        sceneScript_.stop();
+        g_->cutsceneBookend.Release();
+        endSeq();
+        teacher_.SetWalking(false);
+        wait(1, [this] { startPunch(); });
+    }
+
+    // From cWeaponOutro::Begin and cWeaponOutro::IntroSetup: Huang comes out of his door to his place, and only then
+    // the sequence plays. In it he turns, the player runs to him, Ling walks up, and Huang goes in again.
+    // Not ported: SetupOutro's restoring of the camera (its cForceCam is not here, see setUpMission).
+    // Not ported: SetSceneMusicAndStart(0x1D) (the port has no scene music).
+    void weaponOutro() {
+        script::StartCutscene(*g_, true, 0);
+        scene_ = g_->loadSequence(kSeqWeaponOutro);
+        if (!scene_) { endSeq(); wait(1, [this] { startDumpster(); }); return; }
+        scene_->setCallback(0, sceneScript_.callback([this] {   // cWeaponOutro::StartHuangWalking
+            huang_.TurnTo(kOutroPlayerWalk);
+            g_->scriptWalk.on = true;
+            std::copy(kOutroPlayerWalk, kOutroPlayerWalk + 3, g_->scriptWalk.target);
+            g_->scriptWalk.walking = false;
+            script::WhenEntersVicinityOf(*g_, script::EntityRef::player(), kOutroPlayerWalk, 0x2000, sceneScript_.call([this] {
+                g_->scriptWalk.on = false;   // cWeaponOutro::PlayerTurnTo
+                g_->player.setHeading((int16_t)deg(10));
+            }));
+        }));
+        scene_->setCallback(1, sceneScript_.callback([this] {   // cWeaponOutro::StartLingWalking
+            teacher_.SetWalking(true);
+            teacher_.SetGoTo(kOutroLingWalk, 0);
+            script::WhenEntersVicinityOf(*g_, teacher_, kOutroLingWalk, 0x2000, sceneScript_.call([this] {
+                teacher_.ClearAllOrders();   // cWeaponOutro::LingTurnTo
+                teacher_.SetHeading(0x82);
+            }));
+        }));
+        scene_->setCallback(2, sceneScript_.callback([this] {   // cWeaponOutro::KennyLeave
+            sceneDoor_.start(*g_, huang_, kOutroDoor, 180, DoorHandler::kEnter, nullptr, false);
+        }));
+        const auto over = [this] { weaponOutroEnd(); };   // cWeaponOutro::SequenceEnd
+        scene_->setCallback(Sequence::kEnded, sceneScript_.callback(over));
+        scene_->setCallback(Sequence::kSkipped, sceneScript_.callback(over));
+        script::GetCamera(*g_).FadeIn(0xF, false, true);
+        huang_ = script::Ped::Of(*g_, g_->peds.createMissionPed(*g_, 6, kHuang, 6));
+        huang_.SetPosition(kHuang, true);
+        huang_.SetHeading(0xBE);
+        if (Pedestrians::Ped* p = huang_.AsPed()) p->body.collisionProof = true;   // Entity::Set(1)
+        huang_.SetMale(true);
+        script::CutsceneBookend& bookend = g_->cutsceneBookend;
+        bookend.Reset(*g_, scene_);
+        bookend.SetDoor(bookend.AddEntity(huang_, kOutroHuang, 0xDC), kOutroDoor, 180, true);
+        bookend.Start(sceneScript_.call([this] { g_->playSequence(scene_); }),   // cWeaponOutro::CarryOnStart, cWeaponOutro::IntroFinished
+                      0x12C, true, -1, false, false, false);
+    }
+
+    void weaponOutroEnd() {   // cWeaponOutro::End, cWeaponOutro::IntroEndSetup, cWeaponOutro::IntroEndFinished
+        sceneScript_.stop();
+        sceneDoor_.release(*g_);
+        g_->cutsceneBookend.Release();
+        huang_.Delete(false);
+        g_->hudText.deleteCurrentHelp();
+        endSeq();
+        wait(1, [this] { startDumpster(); });
+    }
+
     // Feed the tracker the player's live combat state each frame - the port's equivalent of the WhenPunchObject /
     // WhenKickObject / WhenRoundhouseObject callbacks cKEN_A02 subscribes to. The port now generates the real
     // special-move anim ids (0x197 roundhouse, 0x19d fly-kick), so the tracker classifies all three moves.
@@ -172,6 +282,7 @@ private:
         melee_.observe(f);
         updateDummy(game);
         updateThugs(game);
+        sceneDoor_.tick(game);
     }
 
     // The melee thug (thug2) has no cKill-on-player path, so it charges the player once he enters its field of
@@ -228,17 +339,17 @@ private:
                                    (uint16_t)deg(kDummyHeading), 0});
         g_->addBlip(kDummy, 0x40C040FFu, kDummyProp, 1);   // HUDImpl::AddBlip (a world marker on the dummy)
 
-        // The instructor puppet, standing at its real position (cTeacher::MakeTeacher). It just watches; the
-        // teacher's dialogue and the scripted camera beats live in relocated state pmfs the disassembly cannot
-        // resolve, and the port has no subtitle system, so they are left out rather than invented.
-        teacher_ = g_->peds.spawnPuppet(*g_, kTeacher, (int16_t)deg(kTeacherHeading), 1, 5, 5);
-        for (auto& p : g_->peds.peds)
-            if (p.uid == teacher_) {   // keep the puppet put (its goto target is its own spot)
-                p.puppet.target[0] = kTeacher[0];
-                p.puppet.target[1] = kTeacher[1];
-                p.puppet.target[2] = kTeacher[2];
-                break;
-            }
+        // From cTeacher::MakeTeacher. She plays her part in the weapon scenes and stands by in between.
+        // Not ported: her Ped::SetIdle(3, 0) (an ePedIdle's animation), and the rest of cTeacher, which watches the
+        // player, answers an attack and later leads the way to the dumpster.
+        teacher_ = script::Ped::Of(*g_, g_->peds.createMissionPed(*g_, 6, kTeacher, 8));
+        teacher_.SetPosition(kTeacher, true);
+        teacher_.SetHeading(kTeacherHeading);
+        teacher_.SetMale(false);
+        teacher_.SetTargetable(false);
+        teacher_.CarriesMoney(0);
+        teacher_.SetDropWeapons(false);
+        teacher_.SetPlayerDamageStatus(1);
 
         // SetupScene: put the player on his mark by the dummy and turn him to face the instructor (only on foot).
         if (g_->playerCar < 0 && !g_->player.dead) {
@@ -252,7 +363,7 @@ private:
         // The dojo is shown by the intro cutscene (CSS_KEN_A02_WeaponIntro.seq) and the tutorial then plays with the
         // normal follow camera. Not ported: cKEN_A02::SetForceCam 0x00ac4a84 (the dojo's forced-camera volume) -- the
         // port's sequence camera leaves it pinned/stuck for the whole tutorial, so the camera is left at its default.
-        playSeq(kSeqWeaponIntro, [this] { startPunch(); });   // DoWeaponIntro: the teacher intro, then the tutorial
+        weaponIntro();   // DoWeaponIntro: the teacher intro, then the tutorial
     }
 
     void startPunch() {   // SetUpPunching 0x00ac5554 -> CountPunches: WhenPunchObject, pass at >= 8.
@@ -287,7 +398,7 @@ private:
         countShots_ = true;
         missionHelp(kHelpShoot, 0x1C2);
         when([this] { return shotsAtDummy_ >= kShootTarget; },
-             [this] { countShots_ = false; playSeq(kSeqWeaponOutro, [this] { startDumpster(); }); });   // DoWeaponOutro
+             [this] { countShots_ = false; weaponOutro(); });   // DoWeaponOutro
     }
 
     void doFlirt() {   // StartPistolCutscene / cFlirt (CSS_KEN_A02_Flirt.seq): Ling + the pistol, then the weapon phase.
@@ -403,7 +514,11 @@ private:
     void cleanup() {   // every spawned ped, blip and prop goes; the forced camera is released
         g_->removeBlip(kDummyProp);
         g_->removeScriptProp(kDummyProp);
-        if (teacher_) { g_->peds.removePuppet(*g_, teacher_); teacher_ = 0; }
+        sceneScript_.stop();
+        sceneDoor_.release(*g_);
+        g_->cutsceneBookend.Stop();
+        teacher_.Delete(false);
+        huang_.Delete(false);
         for (script::Ped& t : thug_) t.Delete(false);
         roofThug_.Delete(false);
         if (owner_) { g_->peds.removePuppet(*g_, owner_); owner_ = 0; }
