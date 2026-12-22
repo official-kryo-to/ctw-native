@@ -275,7 +275,10 @@ int main(int argc, char** argv) {
     if (forceWanted >= 0) game.wanted.setLevel(forceWanted, false, false);
     if (startMoney >= 0) game.giveMoney((uint32_t)startMoney);
     if (sequenceName) game.startSequence(sequenceName);
-    if (missionName) game.startMission(missionName);   // (it reports a missing file itself)
+    if (missionName) {   // (it reports a missing file itself)
+        game.actStructure.initialise(game, false);
+        game.startMission(missionName);
+    }
     else if (newGame) game.newGameOrLoad();
     if (swapGroup >= 0) game.world.swaps().setState(swapGroup, swapState);
     for (const char* p = giveWeapons; p && *p;) {

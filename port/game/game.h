@@ -318,7 +318,6 @@ public:
     // missions (mission.h): the running script, the screen fade, its objective line and radar blips
     std::unique_ptr<Mission> mission;
     bool startMission(const std::string& name);   // false: no such mission
-    bool kenA02MarkerShown_ = false;   // port-only KEN_A02 contact marker (cActStructure's launcher is not ported)
     ScreenFade screenFade, secondaryFade; // player +114C/+1168; the Android game renders the first state
     GlobalFader globalFader;
     // cCamera's widescreen bars (+0xD the way they are going, +0x10 how far): cCamera::SetWideScreeneffect from

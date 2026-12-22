@@ -306,8 +306,12 @@ public:
     HelpText& help() { return help_; }
     const Layout& layout() const { return layout_; }   // g_DynamicHud (tests)
     // HUDText::DisplayWinLose(text, reason, font, frames, now, clearObjectives, ..): centred on the screen at the
-    // phone text scale 1.5 (the reason line under it: no mission here gives one)
-    void displayWinLose(const std::u16string& text, int font, unsigned frames, bool now, bool clearObjectives);
+    // phone text scale 1.5, the reason line under it (in font 3 with reasonFont, else 0)
+    void displayWinLose(const std::u16string& text, int font, unsigned frames, bool now, bool clearObjectives) {
+        displayWinLose(text, {}, font, frames, now, clearObjectives, false);
+    }
+    void displayWinLose(const std::u16string& text, const std::u16string& reason, int font, unsigned frames, bool now,
+                        bool clearObjectives, bool reasonFont);
     // HUDText::DisplayBustedWasted(text, font, frames, now, clearObjectives): centred by its width on the screen, or
     // just above the middle with a win / lose line up (which then sits at the middle)
     void displayBustedWasted(const std::u16string& text, int font, unsigned frames, bool now, bool clearObjectives);
@@ -317,10 +321,11 @@ public:
     void removeMissionTitle() { missionName_.clear(); }   // HUDText::RemoveMissionTitle
     bool isMissionTitleDisplayed() { return missionName_.top() != nullptr; }   // HUDText::IsMissionTitleDisplayed
     // Supported script-text queues precede g_DynamicHud, in the original relative order.
-    // Not ported: UpdateText's dialog and win/lose-reason queues, the dialog text's place, and the help-input flags
+    // Not ported: UpdateText's dialog queue, the dialog text's place, and the help-input flags
     // (the corresponding native queues, app visibility and script HUD flags are absent).
     void update(bool paused, const int* touch = nullptr, const int* runningAppBottom = nullptr) {
         winLose_.update(paused);
+        winLoseReason_.update(paused);
         bustedWasted_.update(paused);
         missionName_.update(paused);
         info_.update(paused);
@@ -345,6 +350,7 @@ private:
     HelpText help_;
     Layout layout_;
     ScriptTextQueue winLose_;              // m_WinLoseTextQueue
+    ScriptTextQueue winLoseReason_;        // m_WinLoseReasonTextQueue
     ScriptTextQueue bustedWasted_;         // m_BustedWastedTextQueue
     ScriptTextQueue info_;                 // m_InfoTextQueue: its entries may be displayed concurrently
     ScriptTextQueue misc_;                 // m_MiscTextQueue: latest area name interrupts the previous head

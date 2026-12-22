@@ -62,6 +62,14 @@ public:
     int32_t percentageComplete(const StatsData& stats) const;
     void checkFor100PercentComplete(StatsData& stats) const;
     bool isMissionPassed(int mission) const;                    // IsMissionPassed: status 3
+    int missionStatus(int mission) const { return word(kScript, mission * 2) >> ((mission & 15) * 2) & 3; }
+    int missionPreReqs(int mission, uint16_t ids[3]) const;     // (cMission::LoadSaveInfo) how many, and which
+    void setMissionPreReqs(int mission, int count, const uint16_t ids[3]);
+    void setLastMissionPlayed(int id);                          // LastMissionPlayed
+    void setLastMissionPassed(int id);                          // LastMissionPassed
+    uint16_t contactsEncountered() const;                       // ContactsEncountered: a bit for each eContactID
+    void addContact(int contact);
+    int randomEncounter(int character) const;                   // GetRandomEncounterNumber
 
     const uint8_t* data() const { return data_; }
     uint8_t* codeSection() { return data_ + kCode; }   // cSaveGameMgr::GetCodeSectionOfSaveGame

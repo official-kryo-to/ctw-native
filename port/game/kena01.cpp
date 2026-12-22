@@ -1122,8 +1122,7 @@ private:
         shore_.Delete();
         releaseSetupArea();
         script::EndCutscene(*g_, 0, true);   // (it can fail inside a cutscene: the controls, camera and clock come back)
-        g_->showWinLose(g_->mainText(0x5C), 0x46);   // "MISSION FAILED" (cActStructure::UnloadCurrentMission)
-        finish();
+        missionFailed(*g_);
     }
 
     // ---- cPoliceChase: on the way to Kenny's, a getaway car (83, a criminal at the wheel) and two police cars (18) race
@@ -1575,22 +1574,35 @@ private:
         chaseCleanUp();
         g_->weather.force(*g_, 8);   // ReleaseWeather
         g_->removeBlip(5);
-        g_->saveGame.setMissionPassed(SaveGame::kKenA01, SaveGame::kPassed, g_->stats.data());   // (cActStructure::PassMission)
-        g_->scriptSwaps.missionPassed(*g_, SaveGame::kKenA01Id);                // (DoLevelLocks)
-        // (UnloadCurrentMission, after PassMission: ScriptPlayer::SetWantedLevel(0, false, true, true), a passed
-        // mission leaves the player unwanted)
-        g_->wanted.scriptSetLevel(0, false, true, true);
         g_->cutscene = g_->scriptCutscene = false;
         g_->seqCamera.active = false;
-        g_->showWinLose(g_->mainText(0x5D), 0x5A);   // "MISSION PASSED" (UnloadCurrentMission, no reward to show)
-        finish();
+        missionPassed(*g_);
     }
 };
 }
 
 std::unique_ptr<Mission> KenA02_Create();   // kena02.cpp ("Pursuit Farce", the dojo melee tutorial)
 
+namespace {
+std::vector<MissionFile>& registered() {
+    static std::vector<MissionFile> list;
+    return list;
+}
+}
+
+void Mission_Register(const char* name, std::unique_ptr<Mission> (*create)()) {
+    registered().insert(registered().begin(), {name, create});
+}
+
+bool Mission_Has(const std::string& name) {
+    if (name == "kena01" || name == "kena02") return true;
+    for (const MissionFile& file : registered()) if (name == file.name) return true;
+    for (const MissionFile& file : Mission_Files()) if (name == file.name) return true;
+    return false;
+}
+
 std::unique_ptr<Mission> Mission_Create(const std::string& name) {
+    for (const MissionFile& file : registered()) if (name == file.name) return file.create();
     if (name == "kena01") return std::make_unique<KenA01>();
     if (name == "kena02") return KenA02_Create();
     for (const MissionFile& file : Mission_Files())

@@ -1759,21 +1759,6 @@ void Game::tick() {
             actStructure.setOnMission(*this, false);   // (UnloadCurrentMission: the script released, +1 cleared)
         }
     }
-    // KEN_A02 contact marker. Not ported: cActStructure's cMissionLauncher / contact halos (see actstructure.*), so
-    // the port places one marker: once KEN_A01 is passed and KEN_A02 is not, a blip sits at the safehouse marker and
-    // walking onto it on foot starts KEN_A02 (the real game's contact halo for the dojo mission).
-    {
-        const int32_t kKenA02Marker[3] = {1905049, -232900, 0};   // Kenny's restaurant, the KEN contact (465.10, -56.86)
-        const int kKenA02Blip = 0x7F02;
-        if (!mission && !cutscene &&
-            saveGame.isMissionPassed(SaveGame::kKenA01) && !saveGame.isMissionPassed(38)) {   // 38 = KEN_A02 slot
-            if (!kenA02MarkerShown_) { addBlip(kKenA02Marker, 0xFFC040FFu, kKenA02Blip, 1); kenA02MarkerShown_ = true; }
-            const float dx = (player.pos[0] - kKenA02Marker[0]) / 4096.f, dy = (player.pos[1] - kKenA02Marker[1]) / 4096.f;
-            if (playerCar < 0 && dx * dx + dy * dy < 2.5f * 2.5f) { removeBlip(kKenA02Blip); kenA02MarkerShown_ = false; startMission("kena02"); }
-        } else if (kenA02MarkerShown_) {   // a mission started, cutscene running, or KEN_A02 is done: drop the marker
-            removeBlip(kKenA02Blip); kenA02MarkerShown_ = false;
-        }
-    }
     processNavigationText();
     radio.update(*this);
     ++frame;
@@ -2460,9 +2445,9 @@ void Game::newGameOrLoad() {
     saveGame.tryAutoLoad(*this);
     // CScriptMain::Setup: SetupOverlay's InitaliseMissionStructure (the structure's Reset: the four-star cap) comes
     // after TryAutoLoad and before LoadSaveInfo
-    actStructure.reset(*this);
+    actStructure.initialise(*this, true);
+    if (saveGame.hasSaveGameLoaded()) actStructure.loadSaveInfo(*this);
     if (saveGame.hasSaveGameLoaded() && saveGame.isMissionPassed(SaveGame::kKenA01)) {
-        scriptSwaps.missionPassed(*this, SaveGame::kKenA01Id);   // cActStructure::LoadSaveInfo
         saveGame.loadComplete();             // SaveGameImpl::LoadComplete
         safehouses.forcePlayerStart(*this);  // (cSafehouseManager::LoadSaveInfo: the current safehouse)
         return;
@@ -2659,7 +2644,7 @@ void Game::openPda(int initialApp) {
             static const uint16_t kContactNameId[pdacontacts::kNumContacts] =
                 {930, 931, 932, 933, 934, 935, 937, 939, 940, 1005};
             static const uint16_t kAddrKey[8] = {0x52f, 0x532, 0x534, 0x53a, 0x53f, 0x549, 0x546, 0x54d};
-            c->init(0x3FFu, [this](uint16_t t) { return pdaGxt(t); },
+            c->init(saveGame.contactsEncountered(), [this](uint16_t t) { return pdaGxt(t); },
                     [](int cid) -> uint16_t {
                         return (cid >= 0 && cid < pdacontacts::kNumContacts) ? kContactNameId[cid] : 0;
                     },

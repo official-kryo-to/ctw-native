@@ -313,6 +313,28 @@ void SaveGame::checkFor100PercentComplete(StatsData& stats) const {
         stats.unknown08 = stats.totalPlayingTime;
 }
 
+int SaveGame::missionPreReqs(int mission, uint16_t ids[3]) const {
+    for (int k = 0; k < 3; ++k) ids[k] = get<uint16_t>(data_, kScript + 0x3F0 + mission * 6 + k * 2);
+    return data_[kScript + 0x710 + mission];
+}
+
+void SaveGame::setMissionPreReqs(int mission, int count, const uint16_t ids[3]) {
+    for (int k = 0; k < 3; ++k) put<uint16_t>(data_, kScript + 0x3F0 + mission * 6 + k * 2, ids[k]);
+    data_[kScript + 0x710 + mission] = (uint8_t)count;
+}
+
+void SaveGame::setLastMissionPlayed(int id) { put<uint16_t>(data_, kScript + 0x708, (uint16_t)id); }
+void SaveGame::setLastMissionPassed(int id) { put<uint16_t>(data_, kScript + 0x70A, (uint16_t)id); }
+uint16_t SaveGame::contactsEncountered() const { return get<uint16_t>(data_, kScript + 0x704); }
+void SaveGame::addContact(int contact) {
+    put<uint16_t>(data_, kScript + 0x704, (uint16_t)(contactsEncountered() | 1u << contact));
+}
+
+int SaveGame::randomEncounter(int character) const {
+    const uint8_t stage = data_[kScript + 0x7A5 + character];
+    return stage == 0x80 ? 0 : stage;
+}
+
 bool SaveGame::isMissionPassed(int mission) const {
     return (get<uint32_t>(data_, kScript + (mission >> 4) * 4) >> ((mission & 15) * 2) & 3) == 3;
 }

@@ -28,6 +28,7 @@ public:
     bool initializeGarageLocks(Game& game);
     void render(Game& game) const;
     void updateBlips(Game& game, bool on);
+    int nearestOwned(const Game& game, bool secludedOnly) const;   // cSafehouseManager::FindNearestPlayerSafehouse
     void setNearestSafehouseBlipped(Game& game, bool on, bool secludedOnly);
     // false: stopped at an unavailable garage/achievement dependency before purchase side effects.
     bool purchase(Game& game, int index, bool free);

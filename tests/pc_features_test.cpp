@@ -196,8 +196,10 @@ int main() {
         game.tick();
         check(!game.aimOverride.on, "Disabling mouseAim releases aimOverride cleanly");
 
-        // Post-KEN_A01 marker stays visible when in a vehicle
-        game.saveGame.setMissionPassed(SaveGame::kKenA01, SaveGame::kPassed);
+        // KEN_A02's contact halo stays visible when in a vehicle
+        game.actStructure.initialise(game, true);
+        game.actStructure.passMission(game, 0x3B1);
+        game.actStructure.passMission(game, 0x3BA);
         game.vehicleInfos.resize(1);
         game.playerCar = game.spawnCar(0, game.player.pos, 0, 0);
         game.tick();
@@ -205,7 +207,7 @@ int main() {
         for (const RadarBlip& b : game.blips) {
             if (b.id == 0x7F02) { hasKenA02Blip = true; break; }
         }
-        check(hasKenA02Blip && game.kenA02MarkerShown_,
+        check(hasKenA02Blip && game.actStructure.launcherCount() == 1 && game.actStructure.launcher(0).mission() == 0x3B2,
               "KEN_A02 yellow restaurant blip remains visible on radar while driving");
         game.playerCar = -1;
 

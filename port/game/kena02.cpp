@@ -33,6 +33,7 @@
 #include "meleeactions.h"
 #include "dummy.h"
 #include "sequence.h"
+#include "script/world.h"
 #include <cstdint>
 #include <cmath>
 #include <algorithm>
@@ -142,7 +143,7 @@ private:
         g_->contextHelp.displayMissionHelpKey(*g_, id < 0x52F ? g_->mainText(id) : text(id), true, frames, true);
     }
 
-    void endSeq() { g_->cutscene = g_->scriptCutscene = false; g_->seqCamera.active = false; }
+    void endSeq() { script::EndCutscene(*g_, 0, true); g_->seqCamera.active = false; }
 
     // Play an in-engine cutscene sequence (its camera and dialogue/subtitles come from the .seq asset), then run
     // `next`. If the .seq file is absent the scene is skipped straight through (mirrors kena01's cutscene play).
@@ -405,10 +406,7 @@ private:
     void passed() {   // cKEN_A02::Passed 0x00ac4510 -> WorldImpl::MissionFinished(true), then the act reward.
         cleanup();
         g_->contextHelp.clearHelp(*g_);
-        g_->saveGame.setMissionPassed(38, SaveGame::kPassed);   // KEN_A02 status slot 38 (mission id 0x3B2)
-        g_->giveMoney(50);   // cActStructure::DoRewardForMission: $50 (0x32) for KEN_A02
-        g_->showWinLose(g_->mainText(0x5D), 0x5A);   // "MISSION PASSED"
-        pass();
+        missionPassed(*g_);
     }
 };
 }  // namespace

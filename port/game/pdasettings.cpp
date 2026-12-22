@@ -411,6 +411,8 @@ void LoadSavePdaApp::activate(int index) {
     case 2: case 3: {
         const int slot = selected_ - 2;
         if (game_.saveGame.load(game_, slot)) {
+            game_.actStructure.initialise(game_, true);
+            game_.actStructure.loadSaveInfo(game_);
             game_.saveGame.loadComplete();
             game_.closePda();
             return;
@@ -431,6 +433,7 @@ void LoadSavePdaApp::activate(int index) {
         game_.closePda();
         game_.saveGame.clearCurrentSaveData(game_, true);
         game_.saveGame.loadComplete();
+        game_.actStructure.initialise(game_, true);
         game_.startMission("kena01");
         break;
     case 7:

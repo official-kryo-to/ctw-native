@@ -984,7 +984,9 @@ void Hud::displayBustedWasted(const std::u16string& text, int font, unsigned fra
     m.textScale = 1.f;    // SetPhoneTextScale(1.0)
 }
 
-void Hud::displayWinLose(const std::u16string& text, int font, unsigned frames, bool now, bool clearObjectives) {
+// (Its lines in the mission brief's text tree are not ported: the port keeps no such tree)
+void Hud::displayWinLose(const std::u16string& text, const std::u16string& reason, int font, unsigned frames, bool now,
+                         bool clearObjectives, bool reasonFont) {
     GameText::FontManager& m = GameText::Fonts();
     m.textScale = 1.5f;   // SetPhoneTextScale(1.5, 1.5)
     if (clearObjectives) objective_.clearQueue();
@@ -1006,6 +1008,15 @@ void Hud::displayWinLose(const std::u16string& text, int font, unsigned frames, 
         t->width = 0x400;
         t->init(text, dx >> 1, y, frames, font, false, true);
         winLose_.add(std::move(t), now);
+        if (!reason.empty()) {
+            const int small = reasonFont ? 3 : 0;
+            const int rw = (int16_t)m.textSize(reason.c_str(), 0x3F8, small, 0, 0xFFFF);
+            const int rx = 0x400 - rw < 0 ? 0x401 - rw : 0x400 - rw;
+            auto r = std::make_unique<ScriptText>();
+            r->width = 0x400;
+            r->init(reason, rx >> 1, y + h + 2, frames, small, false, true);
+            winLoseReason_.add(std::move(r), now);
+        }
     }
     m.textScale = 1.f;    // RestorePhoneTextScale(1.0)
 }

@@ -141,17 +141,23 @@ void Safehouses::updateBlips(Game& game, bool on) {
     for (int i = 0; i < count_; ++i) if (info_[i].status != 3) blip(game,i,on,i==nearest_);
 }
 
+int Safehouses::nearestOwned(const Game& game, bool secludedOnly) const {
+    int best = 0;   // (Init's entry zero is the baseline, owned or not)
+    if (count_ < 2) return best;
+    int32_t bestDistance = distance(info_[0].marker,game.player.pos);
+    for (int i = 1; i < count_; ++i) {
+        if (info_[i].status != 2 || (secludedOnly && !info_[i].secluded)) continue;
+        const int32_t d = distance(info_[i].marker,game.player.pos);
+        if (d < bestDistance) { bestDistance = d; best = i; }
+    }
+    return best;
+}
+
 // cSafehouseManager::SetNearestSafehouseBlipped
 void Safehouses::setNearestSafehouseBlipped(Game& game, bool on, bool secludedOnly) {
     const int previous = nearest_;
     if (on) {
-        int best = 0;
-        int32_t bestDistance = distance(info_[0].marker,game.player.pos);
-        for (int i = 1; i < count_; ++i) {
-            if (info_[i].status != 2 || (secludedOnly && !info_[i].secluded)) continue;
-            const int32_t d = distance(info_[i].marker,game.player.pos);
-            if (d < bestDistance) { bestDistance = d; best = i; }
-        }
+        const int best = nearestOwned(game,secludedOnly);
         nearest_ = best; // Init's entry zero remains the baseline, even if it is not owned.
         if (previous == best && best != -1) return;
     } else nearest_ = -1;
