@@ -5,14 +5,14 @@
 // (cMissionIncidentalEvent) and the help on the blue radar (cMissionFlashingBlueHelpText). The mission keeps them as
 // members and calls each one's tick from its onFrame.
 //
-// Not ported: cCutsceneBookend::Start (the wait before a scene until the player and his car stand where it begins, its fade and
-// its 300 frame limit): the scenes go straight on to what it would call.
 // Not ported: cScriptSequenceBase::PlaySequence's title (0x538, 0x539, 0x53A: the port's sequence screen has no title).
 #pragma once
 #include "doors.h"
+#include "script/cutscenebookend.h"
 #include "script/kena10_route.h"
 #include "script/world.h"
 #include <functional>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -22,14 +22,18 @@ namespace kena10 {
 class Scene : public script::Process {
 protected:
     using Keys = std::vector<std::pair<int, std::function<void()>>>;
-    // LoadSequence, SetCallBack for each key and for its end and skip, PlaySequence. A sequence whose file is not there runs
-    // its keys a frame apart, then its end
-    void play(const char* name, Keys keys, std::function<void()> end, bool restoreComic = false);
+    // LoadSequence, SetCallBack for each key and for its end and skip; then PlaySequence. A sequence whose file is not there
+    // runs its keys a frame apart, then its end
+    void load(const char* name, Keys keys, std::function<void()> end);
+    void playLoaded(bool restoreComic = false);
+    void play(const char* name, Keys keys, std::function<void()> end) { load(name, std::move(keys), std::move(end)); playLoaded(); }
+    script::CutsceneBookend& bookend() const;   // gpCutsceneBookend, emptied, for the sequence that is loaded
     // cGlobalFader::Init with two of this scene's callbacks, the second screen as told
     void fade(std::function<void()> setup, std::function<void()> finished, bool secondFadeIn);
-    void abandon();   // nothing of it is called any more; the sequence it plays stops
+    void abandon();   // nothing of it is called any more; the bookend and the sequence it plays stop
     script::ScriptPlayer player() const { return {*g_}; }
     void turnPlayerTo(const int32_t at[3]) const;   // Entity::TurnTo
+    std::shared_ptr<Sequence> sequence_;   // loaded, not played yet
 private:
     void playMissing(size_t key);
     ScriptProcess events_;
@@ -45,6 +49,7 @@ public:
     void tick(Game& g) { g_ = &g; poll(); door_.tick(g); }
     void cancel(Game& g) { g_ = &g; abandon(); door_.stopCallbacks(); }
 private:
+    void playSequenceNow();
     void end();
     DoorHandler door_;   // +0x350
 };
@@ -61,6 +66,7 @@ private:
     void beginCutscene();
     void shot0StartSetup();
     void preSceneSetup();
+    void lingFacePlayerWhenInPosition();
     void shot0StartFinished();
     void copsArrive();
     void createCopCar0();

@@ -61,6 +61,9 @@ void Midtro::start(Game& g, const script::Vehicle& car, const script::VehicleTyp
 
 void Midtro::beginCutscene() {   // cMidtro::BeginCutscene
     script::StartCutscene(*g_, true);
+    load("CSS_KEN_A10_Takedown0.seq", {{2, [this] { copsArrive(); }}}, [this] {   // cMidtro::DoShot2
+        setState([this] { fade([this] { shot2StartSetup(); }, [this] { shot2StartFinished(); }, false); });
+    });
     if (g_->playerCar >= 0) script::Vehicle(*g_, g_->cars[g_->playerCar]).SetStop(true);
     shot0StartSetup();
     setState([this] { preSceneSetup(); });
@@ -86,7 +89,21 @@ void Midtro::shot0StartSetup() {   // cMidtro::Shot0StartSetup
     player().SetWantedLevel(0, false, true, true);
 }
 
-void Midtro::preSceneSetup() {   // to cMidtro::LingFacePlayerWhenInPosition
+// cMidtro::PreSceneSetup: Ling walks up to the car, three units to its right, while the camera flies to the first key
+void Midtro::preSceneSetup() {
+    int32_t ahead[3] = {0, 0, 0}, at[3] = {0, 0, 0};
+    const script::SimpleMover car = script::SimpleMover::OfVehicle(*g_, player().GetVehicle());
+    car.GetForward(ahead);
+    car.GetPosition(at);
+    at[0] += ahead[1] * 3;
+    at[1] += ahead[0] * -3;
+    at[2] += ahead[2] * 3;
+    bookend().AddEntity(ling_, at, 0);
+    g_->cutsceneBookend.Start(process().call([this] { lingFacePlayerWhenInPosition(); }), 0x12C, true, -1, false, false,
+                              sequence_ != nullptr);   // (without its file there is no key to fly to)
+}
+
+void Midtro::lingFacePlayerWhenInPosition() {   // cMidtro::LingFacePlayerWhenInPosition
     ling_.ClearAllOrders();
     ling_.SetIdle(0, false);
     ling_.TurnTo(script::SimpleMover::OfPlayer(*g_));
@@ -94,9 +111,7 @@ void Midtro::preSceneSetup() {   // to cMidtro::LingFacePlayerWhenInPosition
 }
 
 void Midtro::shot0StartFinished() {   // cMidtro::Shot0StartFinished
-    play("CSS_KEN_A10_Takedown0.seq", {{2, [this] { copsArrive(); }}}, [this] {   // cMidtro::DoShot2
-        setState([this] { fade([this] { shot2StartSetup(); }, [this] { shot2StartFinished(); }, false); });
-    }, true);
+    playLoaded(true);
 }
 
 void Midtro::createCopCar0() {   // cMidtro::CreateCopCar0
@@ -349,6 +364,7 @@ void Midtro::releaseCop(int which) {
 }
 
 void Midtro::sceneOutSetup() {   // cMidtro::SceneOut_Setup
+    g_->cutsceneBookend.Release();
     player().SetWantedLevel(2, false, true, true);
     script::HUD(*g_).DeleteQueue();
     player().SetWantedLevel(0, false, true, true);

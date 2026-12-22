@@ -15,18 +15,28 @@ namespace kena10 {
 
 // ---- Scene
 
-void Scene::play(const char* name, Keys keys, std::function<void()> end, bool restoreComic) {
+void Scene::load(const char* name, Keys keys, std::function<void()> end) {
     events_.stop();
     keys_ = std::move(keys);
     end_ = std::move(end);
-    playing_ = true;
-    Sequence* s = g_->startSequence(name);
-    if (!s) { playMissing(0); return; }
-    for (const auto& key : keys_) s->setCallback(key.first, events_.callback(key.second));
+    sequence_ = g_->loadSequence(name);
+    if (!sequence_) return;
+    for (const auto& key : keys_) sequence_->setCallback(key.first, events_.callback(key.second));
     const auto over = events_.callback([this] { playing_ = false; const auto fn = end_; fn(); });
-    s->setCallback(Sequence::kEnded, over);
-    s->setCallback(Sequence::kSkipped, over);
-    s->restoreComic = restoreComic;
+    sequence_->setCallback(Sequence::kEnded, over);
+    sequence_->setCallback(Sequence::kSkipped, over);
+}
+
+void Scene::playLoaded(bool restoreComic) {
+    playing_ = true;
+    if (!sequence_) { playMissing(0); return; }
+    g_->playSequence(std::move(sequence_))->restoreComic = restoreComic;
+    sequence_.reset();
+}
+
+script::CutsceneBookend& Scene::bookend() const {
+    g_->cutsceneBookend.Reset(*g_, sequence_);
+    return g_->cutsceneBookend;
 }
 
 void Scene::playMissing(size_t key) {
@@ -46,8 +56,10 @@ void Scene::fade(std::function<void()> setup, std::function<void()> finished, bo
 void Scene::abandon() {
     stop();
     events_.stop();
+    g_->cutsceneBookend.Stop();
     if (playing_) g_->stopSequence();
     playing_ = false;
+    sequence_.reset();
 }
 
 void Scene::turnPlayerTo(const int32_t at[3]) const {
@@ -61,22 +73,31 @@ void Intro::begin(Game& g) {   // cIntro::Begin
     g_ = &g;
     setState([this] {
         script::StartCutscene(*g_, true);
+        load("CSS_KEN_A10_Intro.seq", {{0, [this] {   // cIntro::WalkOut
+            const int32_t door[3] = {0x145A14, -0x3B999, 0};
+            door_.start(*g_, door, 0, DoorHandler::kLeave, nullptr, true);
+        }}, {1, [this] { if (createCar) createCar(); }}}, [this] { setState([this] { end(); }); });
         g_->radio.playPauseStream(0x1D, false);   // SetSceneMusicAndStart
         if (!g_->player.dead) {
             g_->scriptWalk.on = false;            // Ped::ClearAllOrders
             const int32_t at[3] = {0x145FAE, -0x3D7D7, 0};
             player().WarpToPosition(at);
         }
-        play("CSS_KEN_A10_Intro.seq", {{0, [this] {   // cIntro::WalkOut
-            const int32_t door[3] = {0x145A14, -0x3B999, 0};
-            door_.start(*g_, door, 0, DoorHandler::kLeave, nullptr, true);
-        }}, {1, [this] { if (createCar) createCar(); }}}, [this] { setState([this] { end(); }); });
-        script::GetCamera(*g_).FadeIn(0xF);       // cIntro::PlaySequenceNow
+        // nobody walks: the street is to be clear of cars, or is cleared behind a fade
+        const int32_t centre[3] = {1437716, -185139, 0}, half[3] = {113152, 8806, 0};
+        bookend().AddArea(centre, half);
+        g_->cutsceneBookend.Start(process().call([this] { playSequenceNow(); }), 0x12C, true, -1, false, false, false);
     });
+}
+
+void Intro::playSequenceNow() {   // cIntro::PlaySequenceNow
+    playLoaded();
+    if (!g_->cutsceneBookend.failed()) script::GetCamera(*g_).FadeIn(0xF, false, true);   // (else it has faded in)
 }
 
 void Intro::end() {   // cIntro::End
     stop();
+    g_->cutsceneBookend.Release();   // (its area is all it has)
     g_->radio.stopPauseStream();   // (the scene's music goes with its sequence)
     script::EndCutscene(*g_, 0, false);
     if (done) done();
