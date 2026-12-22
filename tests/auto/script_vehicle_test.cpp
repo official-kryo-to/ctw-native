@@ -180,7 +180,7 @@ static void damaging() {
     Vehicle ram;
     const int32_t at[3] = {};
     ram.init(g.vehicleInfos[0], 0, at, 0, 0);
-    const int32_t force[3] = {0, 3000 << 12, 0};
+    const int32_t force[3] = {0, 700 << 12, 0};
     VehicleTestAccess::collide(c, force, &ram);
     check(v.GetHealth() == 235, "proof against collisions");
     v.SetProofs(false, false, false, false, false, false, false, false, false);
@@ -191,7 +191,7 @@ static void damaging() {
     hit(7, 40);
     check(v.GetHealth() == 235, "the player cannot hurt it");
     VehicleTestAccess::collide(c, force, &ram);
-    check(v.GetHealth() < 235, "another car can");
+    check(v.GetHealth() < 235 && v.IsAlive(), "another car can");
     v.SetPlayerDamageStatus(0);
     v.SetHealth(100);
     check(v.GetHealth() == 100 && v.IsSensibleForAIToUse(), "its health is set");
