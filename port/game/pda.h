@@ -55,6 +55,7 @@ enum : int {
     kAppBrief    = 0x23,   // Recent mission objectives & help history
     kAppRadio    = 0x24,   // Music Player launcher
     kAppStats    = 0x30,
+    kAppTradeStorage = 0x36,   // cTradeStorageApp (the safehouse's stash; not in the gallery)
     kAppTrade    = 0x37,   // cTradeApp (the trade with a dealer; not in the gallery)
     kAppMap      = 0x4a,
     kAppContacts = 0x4b,
