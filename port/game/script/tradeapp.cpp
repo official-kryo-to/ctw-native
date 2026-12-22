@@ -52,12 +52,14 @@ std::u16string format(const std::u16string& s, std::initializer_list<uint32_t> n
     return out;
 }
 
+std::string ascii(const std::u16string& s) {   // (to measure it)
+    std::string out;
+    for (char16_t c : s) out += c < 0x80 ? (char)c : 'n';
+    return out;
+}
+
 void text(float x, float y, float scale, uint32_t colour, const std::u16string& s, bool centred = false) {
-    if (centred) {
-        std::string ascii;
-        for (char16_t c : s) ascii += c < 0x80 ? (char)c : 'n';
-        x -= Hud_TextWidth(ascii, scale) * 0.5f;
-    }
+    if (centred) x -= Hud_TextWidth(ascii(s), scale) * 0.5f;
     Hud_Text16(x, y, scale, colour, s);
 }
 }
@@ -69,7 +71,8 @@ TradePdaApp::TradePdaApp(int id, Game& game) : pda::PdaApp(id), game_(game) {
 
 // cBaseTradeApp::Init's sheet and SecondLoad's bags.
 // Not ported: the place behind the bags (cTradeManager::GetBackgroundForDealer: its table is not among the extracted
-// ones), the bags sliding, opening and filling up (cBaseTradeApp::ProcessScrollBag,
+// ones), the bags sliding, opening, filling up and their fronts over the goods (cBaseTradeApp::RenderBags,
+// cBaseTradeApp::ProcessScrollBag,
 // cBaseTradeApp::ProcessTradeTransitions), the trade info page (cBaseTradeApp::TradeInfo_OnClick)
 // Not ported: cSprite::SetAlphaValue (the glow of + and - after a step)
 void TradePdaApp::load() {
@@ -284,6 +287,9 @@ void TradePdaApp::renderBox() const {   // cTradeQuantity::Launch's texts and it
     const bool selling = bag_ == TradeManager::kPlayerOffers;
     const float x = (float)kBoxX[bag_], y = (float)kBoxY;
     auto pdaText = [this](int index) { return game_.pdaText((uint16_t)(0x52F + index)); };
+    auto right = [&](float at, uint32_t c, const std::u16string& s) {   // (150 wide from 200, to the right)
+        text(x + 350 - Hud_TextWidth(ascii(s), 1.f), at, 1.f, c, s);
+    };
     auto dollars = [&](uint32_t n) { return format(pdaText(0), {n}); };
     Hud_Rect(x + 80, y + 90, 300, 410, 0x101418E8u);
     sprite(item.sprite, x + 0x5C, y + 0x75, 1.f);
@@ -291,16 +297,16 @@ void TradePdaApp::renderBox() const {   // cTradeQuantity::Launch's texts and it
     const int tier = item.tier == 2 ? 2 : item.tier == 1 ? 1 : 0;
     text(x + 101, y + 210, 1.f, kWhite, game_.mainText(0x454 + tier));
     text(x + 101, y + 230, 1.f, kWhite, game_.mainText(0x4A3 + tier));
-    text(x + 158, y + 187 - 24, 1.f, kWhite, pdaText(selling ? 0x174 : 0x173));
-    // the price, what it is measured against and the difference: good for the player or bad
+    text(x + 158, y + 187, 1.f, kWhite, pdaText(selling ? 0x174 : 0x173));
+    // what the price is measured against, the price and the difference (0x17E: "-$"): good for the player or bad
     const int difference = (int)(selling ? box_.price - box_.reference : box_.reference - box_.price);
     const uint32_t colour = difference < 0 ? kBad : kGood;
     text(x + 101, y + 280, 1.f, kWhite, pdaText(selling ? 0x175 : 0x176));
-    text(x + 200, y + 280, 1.f, kWhite, dollars(box_.price));
+    right(y + 280, kWhite, dollars(box_.reference));
     text(x + 101, y + 300, 1.f, kWhite, pdaText(selling ? 0x177 : 0x178));
-    text(x + 200, y + 300, 1.f, kWhite, dollars(box_.reference));
+    right(y + 300, kWhite, dollars(box_.price));
     text(x + 101, y + 320, 1.f, kWhite, pdaText(selling ? 0x179 : 0x17A));
-    text(x + 200, y + 320, 1.f, colour, dollars((uint32_t)std::abs(difference)));
+    right(y + 320, colour, format(pdaText(difference < 0 ? 0x17E : 0), {(uint32_t)std::abs(difference)}));
     text(x + 246, y + 181 - 16, 1.8f, kWhite, Hud_Utf8To16(std::to_string(box_.value)), true);
     // cTradeQuantity::UpdateCostDisplay, cTradeQuantity::UpdateProfitLoss
     const uint32_t n = (uint32_t)(int)box_.value;
