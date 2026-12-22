@@ -220,6 +220,18 @@ public:
     bool copDriver = false;                   // the driver the port made is a cop (+0x34C of the seat's ped)
     bool driverIsCop() const { return copDriver && seatUser[0] >= 0; }   // GetDriverPedType == 0xA
     bool doorsLocked = false;                 // cSeats +0x23 (cSeats::LockDoors)
+    // +0x9A4, the wanted level this car chases the player with whatever his own is (0: his own). Only the scripts' pursuit
+    // cars have one: cVehicle::SetPursuitPretendWantedLevel, which Vehicle::SetPursuitStatus calls.
+    uint8_t pursuitLevel = 0;
+    // cVehicle::WantedLevelForPursuitPurposes, for the player's own level
+    int wantedLevelForPursuit(int playerLevel) const { return pursuitLevel ? pursuitLevel : playerLevel; }
+    // the vehicle's listener +0x66 (Vehicle::WhenPursuitOccupantsWouldExit): queued each frame such a car's driver would get
+    // out to arrest the player on foot, which only a script lets him do
+    CallBackList pursuitExitCallbacks;
+    void whenPursuitOccupantsWouldExit(const CallBack& cb) { pursuitExitCallbacks.add(cb); }
+    // Vehicle::SetProperties(id): the car handles as vehicle `id` does; its looks, box and spheres stay
+    void setProperties(const VehicleInfo& info, int id);
+    void makeWheelsSameSpeedAsGround();       // cWheeledVehicle::MakeWheelsSameSpeedAsGround
     // takedowns (cTakeDownProperties): a cop car that closed in on the wanted player is stamped (+0x9A0 its timer,
     // +0x9A1 its health then); taking it down from there (+0x948 bit 14) is cWantedManager::OnTakeDown. The port's
     // one player is gPlayers[0], so the stamp's +0x948 bits 29-30 (the player's +0x1134) are always 0.
@@ -317,6 +329,7 @@ private:
     void collisionCentre(int32_t out[3]) const;   // +0x1B4
 
     // physical state
+    int propertiesId_ = -1;                  // +0x96E: whose properties it has (-1: its own)
     int32_t cgLocal_[3] = {0, 0, 0};        // +0x11C
     int32_t collOffset_[3] = {0, 0, 0};     // +0x190 (box centre, local)
     int32_t sphereFirst_[3] = {0, 0, 0}, sphereStep_[3] = {0, 0, 0};   // +0x19C, +0x128

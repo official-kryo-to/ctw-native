@@ -592,6 +592,77 @@ bool Traffic::setWandering(Game& g, Vehicle& v, uint32_t flags, int32_t factor, 
     return true;
 }
 
+bool Traffic::setWandering(Game& g, Vehicle& v, uint32_t flags, int32_t factor) {
+    const auto it = drivers_.find(v.uid);
+    if (it == drivers_.end()) return setWandering(g, v, flags, factor, 6, {});   // (cVehicle::cVehicle's +0x955)
+    const int speed = it->second.speedValue;
+    const DrivingRecovery recovery = it->second.recovery;
+    v.pursuing = false;
+    return setWandering(g, v, flags, factor, speed, recovery);
+}
+
+// cPopulationManager::CreateRandomMissionCar and what cPopulationManager::TaskAndPostProcess does for a car the law's way:
+// a level above 1 gives it a cEnforcerWanderRoads that has the player for its target already, any other one that looks for
+// him first. The chasing one starts on its lane at rest, unless the player drives: with his car ahead of it and going its
+// way (the forward rows' product 0x801000 or more) at his speed plus ten; with his car behind and going its way (more than
+// 0xB4FFFF) at ten.
+// Not ported: cPopulationManager::HandleModelLoading, cGlobalPopulationManager::ForceFreeVehicle (every model is loaded, no pool is full)
+// Not ported: CCollision::GetSphereCollision's test of the spot (the port's traffic spawn has none either)
+// Not ported: cPopulationManager::SetNumVirtualPeds's passengers for a car without a level (the port seats real people only)
+// Not ported: cBoatEnforcerWanderRoads, cHeliEnforcerWanderRoads, cPlayer::SetHelpingBoat (no boats or helicopters here)
+int Traffic::createRandomMissionCar(Game& g, int pedType, int subType, int vehicleId, int limit, int level) {
+    if (!drivingProps_.policeData()) return -1;
+    const uint8_t fallback = spawnFallback_;
+    spawnFallback_ = level >= 1 ? 0 : 4;   // cPositionConstraints +0x1C: 2, the approaching cars' search, or 1
+    int a, b, lane;
+    int32_t at[3], ratio;
+    const bool found = createPos(g, limit == 0 ? 2 : limit == 1 ? 1 : 0, a, b, at, lane, ratio);
+    spawnFallback_ = fallback;
+    if (!found) return -1;
+    const int index = g.spawnCar(vehicleId, at, 0);
+    if (index < 0) return -1;
+    Vehicle& v = g.cars[index];
+    v.engineOn = true;
+    v.pursuitLevel = (uint8_t)level;
+    v.setToPhysics(false);
+    Driver d;
+    d.cop = pedType == 10;
+    d.pretend = level != 0;
+    d.lastFrame = g.frame;
+    d.spline.set(g.roads, a, b, (int16_t)ratio, lane, 6, true, (int)(v.uid & 0xFF));   // (true: a script's car, +0x77 bit 0)
+    int32_t p[2], dir[2];
+    d.spline.getPosAndDir(g.roads, p, dir);
+    const bool law = level || pedType == 10;   // cVehicle::IsConsideredLawVehicleForPursuitPurposes
+    const bool chase = law && v.wantedLevelForPursuit(g.wanted.level()) > 1;
+    v.placeOnRail(p[0], p[1], d.spline.z(), dir, chase ? 0 : d.speed);
+    if (law) d.speedValue = (uint8_t)drivingProps_.speedValue(4);
+    if (chase) {
+        if (g.playerCar >= 0 && g.playerCar < (int)g.cars.size()) {
+            const Vehicle& his = g.cars[g.playerCar];
+            const int64_t ahead = (int64_t)v.fwd[0] * (his.pos[0] - p[0]) + (int64_t)v.fwd[1] * (his.pos[1] - p[1]) +
+                                  (int64_t)v.fwd[2] * his.pos[2];
+            const int32_t along = v.fwd[0] * his.fwd[0] + v.fwd[1] * his.fwd[1] + v.fwd[2] * his.fwd[2];
+            int32_t speed = 0;
+            if (ahead >= 1) { if (along >= 0x801000) speed = his.speed() + 0xA000; }
+            else if (along > 0xB4FFFF) speed = 0xA000;
+            if (speed) {
+                v.vel[0] = mulq(dir[0], speed);
+                v.vel[1] = mulq(dir[1], speed);
+                v.vel[2] = 0;
+                v.makeWheelsSameSpeedAsGround();
+            }
+        }
+        d.pursuit.active = true;
+    }
+    const auto& zone = zoneOrDefault(v.pos[0], v.pos[1], g.world.timeCycle().time() - 0x14000u < 0xFFFF3000u);
+    if (!g.sectors.loadedAt(v.pos[0], v.pos[1]) || !g.peds.createDriver(g, v, pedType, zone, subType)) {
+        g.removeCar(index);   // (outside the loaded sectors the new vehicle is destroyed at once)
+        return -1;
+    }
+    drivers_[v.uid] = d;
+    return index;
+}
+
 // Each target's radius is clamp(speed / 2, 0x2800, 0xA000) x factor, from the spline's target (SetRadius).
 // Not ported: cWanderRoadsUnderPhysics::AddRejoin's pending rejoin (+0xF3): only Reset sets it, and nothing here
 // calls Reset. GetNextNode's branch for a task target (+0x18, with the bit 17 clear): the port's wander has no

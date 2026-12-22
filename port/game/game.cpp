@@ -1050,21 +1050,23 @@ void Game::processKnockOffs() {
 
 // cVehicle::SignalPossibleTakeDown(force): only a stamped car (+0x9A0) not yet taken down, and unless forced only one
 // on screen (+0x77 bit 1: the port's screenTimer) that the player's camera sees whole (cBaseCam::CanSeeAll(position,
-// +0x68) & 2), with the player wanted (cPlayer::WantedLevel: the car is not IsFakedForPursuitPurposes, +0x9A4, which
-// only scripts set). (Boats, ClassId 0x29..0x2B, and a tank without +0x64 bit 1 never are: the port has neither.)
+// +0x68) & 2), with the player wanted (cPlayer::WantedLevel) unless the car has a pretend level of its own (+0x9A4,
+// which only scripts set). (Boats, ClassId 0x29..0x2B, and a tank without +0x64 bit 1 never are: the port has neither.)
 bool Game::signalPossibleTakeDown(Vehicle& car, bool force) {
     const bool unseen = !force && (car.screenTimer != 0xFF || !(view.canSeeAll(car.pos, car.boundRadius()) & 2));
     if (car.takenDown || !car.takeDownTimer || unseen) return false;
-    if (!wanted.level()) return false;
+    if (!car.pursuitLevel && !wanted.level()) return false;
     car.setTakenDown(true);
-    onTakeDown(car.uid);
+    onTakeDown(car.uid, car.pursuitLevel != 0);
     return true;
 }
 
-// cPlayer::OnTakeDown: cMiniHud::OnTakedown(car) before cWantedManager::OnTakeDown (the car is not
-// IsFakedForPursuitPurposes: see above)
-// Not ported: +0x123C = gGameFrameCounter (nothing the port has reads it), the script processes' takedown events
-void Game::onTakeDown(uint32_t vehicleUid) {
+// cPlayer::OnTakeDown: cMiniHud::OnTakedown(car) before cWantedManager::OnTakeDown, neither for a car with a pretend level
+// (+0x9A4); then every script process's HandleDataEvent.
+// Not ported: +0x123C = gGameFrameCounter (nothing the port has reads it), the event of a car with no pretend level (the
+// processes that take it are not in the port)
+void Game::onTakeDown(uint32_t vehicleUid, bool pretend) {
+    if (pretend) { pretendTakeDowns.processList(true); return; }
     gameplayHud.onTakedown(vehicleUid);
     wanted.onTakeDown();
 }
