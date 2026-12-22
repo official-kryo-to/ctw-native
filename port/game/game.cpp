@@ -688,7 +688,7 @@ static int32_t dist2d(const int32_t a[3], const int32_t b[3]) {
 
 // cOneShotAnimationTask::AddConstantVelocity: spread an offset over the animation's length
 // (frames = numFrames x 30 / (rate x 16 >> 12))
-static void constantVelocity(const PedSprites& ps, int anim, const int32_t delta[3], int16_t out[3]) {
+void constantVelocity(const PedSprites& ps, int anim, const int32_t delta[3], int16_t out[3]) {
     int n = ps.numFrames(anim);
     uint32_t r = (uint32_t)(ps.rate(anim) << 4) >> 12;
     uint32_t frames = r ? (uint32_t)(n * 30) / r : 0;
@@ -851,6 +851,7 @@ void Game::finishEnter(Vehicle& c) {   // RunPostEnterSeat: in the seat; the doo
     if (!c.isBike()) c.closeDoor(task.seat);
     else c.bikeMounted = 1;
     c.seatUser[task.seat] = -2;
+    c.seatBooked[task.seat] = 0;   // (a ped on his way to it comes too late)
     playerSeat = task.seat;
     c.engineOn = !c.needsHotwiring();   // (a car to hotwire starts when it is hotwired)
     c.keep = true;   // a car the player used is not cleaned up (cVehicle +0x945 bit 3)

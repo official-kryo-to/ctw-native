@@ -615,9 +615,11 @@ void Pedestrians::discardOccupants(Vehicle& car) {
 }
 
 void Pedestrians::runOver(Game& g, Ped& p) {
+    if (p.body.attached) return;   // (held to the vehicle he gets into)
     for (const Vehicle& v : g.cars) {
         int32_t normal[3], depth;
         if (!vehicleContact(p.body, v, normal, depth)) continue;
+        if (p.script.getIn.vehicle == v.uid) p.script.getIn.near = true;   // cNewGetInVehicle::OnCollision
         const bool wasDead = p.body.dead;
         const int health = p.body.health;
         const bool impact = p.body.vehicleImpact(v, normal, false);
@@ -1105,7 +1107,16 @@ void Pedestrians::update(Game& g) {
         // (cAITaskHub::Process runs the hub's current thread: while thread 2's cDazed is it, the orders' threads 0 and 1
         // wait, their pending orders too)
         if (underOrders(p) && !p.dazed.on) scriptOrders(g, p);
-        if(p.vehicle) { updateOccupant(g,p); continue; }
+        const bool getsIn = p.script.cur.kind == Ped::Script::Order::EnterVehicle && !p.body.dead;
+        if (p.script.getIn.on && !getsIn) {   // (its order is gone, or he is dead)
+            if (p.body.dead) p.script.cur = {};
+            getInOver(g, p);
+        }
+        if(p.vehicle) {
+            if (getsIn && !p.dazed.on && p.script.dive.state == Ped::Script::Dive::None) getInStep(g, p);
+            updateOccupant(g,p);
+            continue;
+        }
         p.body.obstacles = still;
         bool beginDazed = false;
         if ((p.dazed.on || p.dazed.pending) && dazedThread(g, p, beginDazed)) {}
@@ -1117,6 +1128,7 @@ void Pedestrians::update(Game& g) {
         else if (underOrders(p)) scriptStep(g, p);
         else if (!policeStep(g, p)) wander(g, p);
         if (beginDazed) {   // cAITaskThread::OnSleep for thread 0, then BeginPending on thread 2
+            getInSleep(g, p);
             if (underOrders(p)) scriptSleep(p);
             p.dazed.cur = p.dazed.next;
             p.dazed.on = true;
@@ -1413,9 +1425,14 @@ void Pedestrians::setColour(Ped& p, int upper, int legs) {   // cPed::SetColour:
 // cEntity::SetTimeSlice (the port steps every ped every frame).
 bool Pedestrians::warpIntoVehicle(Game& g, Ped& p, Vehicle& car, int seat) {
     if (seat == -1) {
-        for (seat = 0; seat < 4 && (car.seatUser[seat] != -1 || seat >= car.numSeats()); ++seat) {}
+        for (seat = 0; seat < 4 && (seatHolder(g, car, seat) || seat >= car.numSeats()); ++seat) {}
         if (seat == 4) return false;
-    } else if (seat < 0 || seat >= 4 || car.seatUser[seat] != -1 || seat >= car.numSeats()) return false;
+    } else if (seat < 0 || seat >= 4 || seatHolder(g, car, seat) || seat >= car.numSeats()) return false;
+    takeSeat(g, p, car, seat);
+    return true;
+}
+
+void Pedestrians::takeSeat(Game& g, Ped& p, Vehicle& car, int seat) {
     if (p.vehicle)
         for (Vehicle& was : g.cars)
             if (was.uid == p.vehicle && p.seat >= 0 && p.seat < 4 && was.seatUser[p.seat] == (int)p.uid) was.seatUser[p.seat] = -1;
@@ -1428,7 +1445,6 @@ bool Pedestrians::warpIntoVehicle(Game& g, Ped& p, Vehicle& car, int seat) {
     p.body.hidden = p.body.attached = true;
     car.seatUser[seat] = (int)p.uid;
     if (seat == 0) car.copDriver = p.type == 10;
-    return true;
 }
 
 // Ped::SetExitVehicle(delay, false, closeDoor): a cExitCar order (cPed::Vehicle() must be set) for AddOrder(task, 0, true);
@@ -1549,6 +1565,7 @@ void Pedestrians::dereference(Game& g, uint32_t uid) {
     p->handles.references = 0;
     p->handles.whenDead.clear();
     p->handles.whenDamaged.clear();
+    p->handles.whenEntersVehicle.clear();
     if (!p->handles.random) {
         p->script.on = true;
         removeMissionPed(g, uid);
@@ -1734,6 +1751,7 @@ void Pedestrians::scriptOrders(Game& g, Ped& p) {
                 s.exit.delayFrames = s.cur.delayFrames;
                 s.exit.closeDoor = s.cur.closeDoor;
             }
+            if (s.cur.kind == Ped::Script::Order::EnterVehicle) s.getIn = s.cur.getIn;
         } else {
             s.cur = {};
             s.exit = {};
@@ -1754,8 +1772,11 @@ void Pedestrians::scriptOrders(Game& g, Ped& p) {
         }
     }
     if ((s.cur.kind == Ped::Script::Order::GoTo || s.cur.kind == Ped::Script::Order::Kill ||
-         s.cur.kind == Ped::Script::Order::Flee) && !s.exit.on && p.vehicle) {
-        // the on-foot goto's process, cKill's and cFleeOnFoot's: a ped in a vehicle is cleared out of it first, iAITask::ClearedVehicle's
+         s.cur.kind == Ped::Script::Order::Flee ||
+         (s.cur.kind == Ped::Script::Order::EnterVehicle && s.getIn.state == 2 && s.getIn.sub)) &&
+        !s.exit.on && p.vehicle) {
+        // the on-foot goto's process (cNewGetInVehicle's sub-task too), cKill's and cFleeOnFoot's: a ped in a vehicle is
+        // cleared out of it first, iAITask::ClearedVehicle's
         // cExitCar(vehicle, ped, ped type != 10, flags, true), its delay rolled as the constructor does
         s.exit.on = true;
         s.exit.delayFrames = p.type != 10 ? (int)Rand16Critical(0x32) : 0;
@@ -2065,6 +2086,7 @@ void Pedestrians::scriptStep(Game& g, Ped& p) {
         acted = there && !scriptGoto(g, p, to, 0, run ? 2 : 0, run ? 3 : -1, s.cur.who);
         if (!acted) s.cur = {};
     } else if (s.cur.kind == Ped::Script::Order::Flee && !s.exit.on) acted = scriptFlee(g, p);
+    else if (s.cur.kind == Ped::Script::Order::EnterVehicle && !s.exit.on) acted = getInStep(g, p);
     if (!acted) {
         Player::Input in;   // cIdle
         p.body.act(in, &g.pedSprites);
@@ -2336,6 +2358,7 @@ bool Pedestrians::dazedThread(Game& g, Ped& p, bool& begin) {
             p.movementPrepared = true;
             // (thread 0 slept when the cAnimation took the hub; the port's mission ped kept its orders through the
             // reaction, so they sleep here)
+            getInSleep(g, p);
             if (underOrders(p)) scriptSleep(p);
         } else {
             begin = true;

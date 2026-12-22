@@ -162,15 +162,30 @@ public:
             bool on = false;
             bool reactiveAttack = false;   // ambient cPed::HandleReaction(Attack) cKill order
             uint8_t moveRate = 0;      // cPed +0x35B (Ped::SetWalking: 2)
+            // cNewGetInVehicle (getinvehicle.cpp): +0x18 its state, +0x20 the seat it is about and +0x1C the one it is for,
+            // +0x38 the vehicle and +0x40 the one the ped was in, +0x60 the plan and +0x68 the step of it, +0x69 it booked a
+            // seat, +0x6D by the vehicle, +0x6E a seat in use will do, +0x6F the player's too, +0x73 by the doors at the back
+            struct GetIn {
+                bool on = false;
+                int state = 0, seat = 4, wanted = 4, step = 0;
+                uint32_t vehicle = 0, from = 0;
+                int32_t ops[4]{};
+                bool booked = false, near = false, jack = false, overPlayer = false, rear = false;
+                bool sub = false;        // +0x10: its goto or its animation runs
+                int32_t off[3]{};        // where the vehicle holds him, his heading in it and his way a frame
+                int16_t heading = 0, vel[3]{};
+            };
             struct Order {
-                enum Kind { None, GoTo, ExitVehicle, Kill, Idle, Flee } kind = None;
+                enum Kind { None, GoTo, ExitVehicle, Kill, Idle, Flee, EnterVehicle } kind = None;
                 Target who;            // cTarget::Set(entity): what a GoTo follows (None: the point), what a Flee is from
                 uint32_t target = 0;   // cKill's cTarget::Set(entity): the ped to kill
                 uint32_t flags = 0;    // cKill's task flags (iAITask +0xC)
                 int32_t point[3]{};    // cTarget::Set(point)
                 int delayFrames = 0;     // cExitCar +0x38, rolled by its constructor
                 bool closeDoor = false;  // cExitCar +0x4D
+                GetIn getIn;             // cNewGetInVehicle as its constructor made it
             } cur, pending;
+            GetIn getIn;                 // ... and as it runs
             // cExitCar as the order's task, or as ClearedVehicle's sub-task of a goto: state 1 counts the delay down,
             // then the ped gets out (exitOccupant) and the task ends once it is out
             struct Exit {
@@ -211,6 +226,7 @@ public:
             Target damagedBy;              // +0x88
             bool deathEvent = false;       // cEntity::TriggerDeathEvent's lists have been queued
             CallBackList whenDead, whenDamaged;   // +0x80: +0xC, +8
+            CallBackList whenEntersVehicle;       // ... +0x66
         } handles;
         bool ownThreats = false;           // the lists below are the ped's own (false: still its record's)
         std::array<uint8_t, 7> enemies{}, friends{};   // cPed +0x1F2, +0x1F9 (cThreats)
@@ -308,6 +324,10 @@ public:
     void setMale(Ped& p, bool male);                        // cPed::SetMale
     void setColour(Ped& p, int upper, int legs);            // cPed::SetColour(ePedPal, ePedPal, true)
     bool warpIntoVehicle(Game& g, Ped& p, Vehicle& car, int seat);   // Ped::WarpIntoVehicle(vehicle, seat, false)
+    void takeSeat(Game& g, Ped& p, Vehicle& car, int seat);          // out of the seat he has, into this one
+    bool setEnterVehicle(Game& g, Ped& p, Vehicle& car, int seat, bool run, bool a, bool jack, bool overPlayer);   // Ped::SetEnterVehicle
+    uint32_t seatHolder(const Game& g, const Vehicle& car, int seat) const;   // in it or on the way to it; 0: it is free
+    bool seatBlocked(const Game& g, const Vehicle& car, int seat) const;      // in it or sliding into it
     bool setExitVehicle(Ped& p, bool delay, bool closeDoor);   // Ped::SetExitVehicle(delay, false, closeDoor)
     void setGoTo(Ped& p, const int32_t point[3]);           // Ped::SetGoTo(point, 0)
     void setWalking(Ped& p, bool walking);                  // Ped::SetWalking
@@ -398,6 +418,10 @@ private:
     bool policeStep(Game& g, Ped& p);   // supported on-foot enforcer/arrest task branches (police.cpp)
     void scriptOrders(Game& g, Ped& p);   // cAITaskHub::Process for a mission ped: the pending order, the exit from a car
     void scriptStep(Game& g, Ped& p);     // the order's on-foot half: cGotoTargetOnFootStraightLine, cKill, cIdle
+    bool getInStep(Game& g, Ped& p);      // cNewGetInVehicle's process (getinvehicle.cpp)
+    void getInOver(Game& g, Ped& p);
+    void getInReset(Game& g, Ped& p);
+    void getInSleep(Game& g, Ped& p);
     static void scriptSleep(Ped& p);      // cAITaskThread::OnSleep for thread 0: thread 2's cDazed takes the hub
     bool scriptGoto(Game& g, Ped& p, const int32_t to[3], int32_t radius, int least, int most, const Target& ignore);
     bool scriptFlee(Game& g, Ped& p);     // cFleeOnFoot::Process on foot; true: a goto had the frame

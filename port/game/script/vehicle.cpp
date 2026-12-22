@@ -204,6 +204,7 @@ void Vehicle::SetFatForAvoidancePurposes(int fat) const { if (auto* c = get()) c
 // ---- damage ---------------------------------------------------------------------------------------------------------
 int Vehicle::GetHealth() const { const auto* c = get(); return c ? c->health() : 0; }                         // Vehicle::GetHealth
 void Vehicle::SetHealth(int health) const { if (auto* c = get()) c->setHealth((unsigned)health, true); }      // Vehicle::SetHealth
+int Vehicle::GetLastDamageType() const { const auto* c = get(); return c ? c->lastDamageType : 0; }           // Entity::GetLastDamageType
 int Vehicle::GetDamageTakenMultiplier() const { const auto* c = get(); return c ? c->damagePercent : 0; }     // Vehicle::GetDamageTakenMultiplier
 void Vehicle::SetDamageTakenMultiplier(int percent) const { if (auto* c = get()) c->damagePercent = (uint8_t)percent; }   // Vehicle::SetDamageTakenMultiplier
 void Vehicle::SetCollisionDamageMultiplier(int which) const {   // Vehicle::SetCollisionDamageMultiplier: +0x948 bits 17-19
@@ -261,7 +262,6 @@ bool Vehicle::IsCarAlarmSounding() const { const auto* c = get(); return c && c-
 void Vehicle::WhenAlarmTriggers(const CallBack& cb) const { if (auto* c = get()) c->whenAlarmTriggers(cb); }           // Vehicle::WhenAlarmTriggers
 
 // Vehicle::SetDoorsLocked: a bike has none; cSeats::LockDoors refuses while a seat is booked by someone who is not in it yet
-// (in the port, only the player's way in is booked)
 bool Vehicle::SetDoorsLocked(bool on) const {
     auto* c = get();
     if (!c || c->isBike()) return false;
@@ -269,6 +269,8 @@ bool Vehicle::SetDoorsLocked(bool on) const {
         const auto op = g_->task.op;
         const bool gettingIn = op == Game::CarTask::GotoDoor || op == Game::CarTask::OpenDoor || op == Game::CarTask::SlideIn;
         if (gettingIn && g_->task.car == (int)(c - g_->cars.data())) return false;
+        for (int seat = 0; seat < c->numSeats() && seat < 4; ++seat)
+            if (c->seatUser[seat] == -1 && g_->peds.seatHolder(*g_, *c, seat)) return false;
     }
     c->doorsLocked = on;
     return true;
@@ -279,7 +281,7 @@ int Vehicle::GetNumberOfSeats() const { const auto* c = get(); return c ? c->num
 int Vehicle::GetNumberOfFreeSeats() const {                                                      // Vehicle::GetNumberOfFreeSeats
     const auto* c = get();
     int n = 0;
-    for (int i = 0; c && i < c->numSeats() && i < 4; ++i) n += c->seatUser[i] == -1;
+    for (int i = 0; c && i < c->numSeats() && i < 4; ++i) n += !g_->peds.seatHolder(*g_, *c, i);
     return n;
 }
 bool Vehicle::HasFreeSeat() const { return GetNumberOfFreeSeats() != 0; }                             // Vehicle::HasFreeSeat

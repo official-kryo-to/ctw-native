@@ -77,6 +77,9 @@
 #include <string>
 #include <vector>
 
+// (cOneShotAnimationTask::AddConstantVelocity over the animation's frames)
+void constantVelocity(const PedSprites& ps, int anim, const int32_t delta[3], int16_t out[3]);
+
 class Game {
 public:
     Game() { wanted.setTakedownListener(&gameplayHud.takedownHud()); }

@@ -415,6 +415,7 @@ void damageCar(Game& g, Vehicle& car, const DamageInfo& info) {
     // cVehicle::HandlePlayerCrime, then cEntity::Damage's LastDamagedBy
     if (ownerIsPlayer) g.copCarCrime(car, type, (int)info.damage, sourceCar);
     else car.lastDamagedBy = sourceCar;
+    car.lastDamageType = (uint8_t)type;
     gEventManager().event(car.damagedCallbacks);   // cEntity::Damage: the listener's +8
     if ((type == 1 || type == 2) && src.player) g.stats.incBulletsThatHit();
     uint32_t amount = type == 4 ? 0 : info.damage;
