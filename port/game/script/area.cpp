@@ -31,7 +31,7 @@ bool EntityRef::position(const Game& g, int32_t out[3]) const {
         if (p) at = p->pos;
     }
     if (vehicle)
-        for (const Vehicle& c : g.cars) if (c.uid == vehicle) { at = c.pos; break; }
+        for (const ::Vehicle& c : g.cars) if (c.uid == vehicle) { at = c.pos; break; }
     if (!at) return false;
     std::copy(at, at + 3, out);
     return true;
@@ -171,7 +171,7 @@ void Area::ClearEntities(bool vehicles, bool peds) {
     if (g.multiplayerWorld.client()) return;   // (the world's cars and people are the host's)
     if (vehicles)
         for (int i = (int)g.cars.size() - 1; i >= 0; --i) {
-            Vehicle& c = g.cars[i];
+            ::Vehicle& c = g.cars[i];
             if (i == g.playerCar || c.keep || !a->isInArea(c.pos, 0x1000)) continue;
             g.peds.discardOccupants(c);   // (its people are on the peds' list and inside the area with it)
             g.removeCar(i);
@@ -181,7 +181,7 @@ void Area::ClearEntities(bool vehicles, bool peds) {
     for (size_t i = list.size(); i-- > 0;) {
         const Pedestrians::Ped& p = list[i];
         if (p.puppet.on || p.script.on || !a->isInArea(p.body.pos, 0x1000)) continue;
-        for (Vehicle& c : g.cars)
+        for (::Vehicle& c : g.cars)
             for (int& user : c.seatUser) if (user == (int)p.uid) user = -1;
         list.erase(list.begin() + (long)i);
     }
