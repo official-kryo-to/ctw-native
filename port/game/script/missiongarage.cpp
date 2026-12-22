@@ -58,7 +58,8 @@ struct MissionGarages::Handler {
 
     // GarageHandler::InitGarageCam. A cutscene of somebody else's is left alone.
     // Not ported: CameraImpl::RestoreCamera(30, true, the garage's heading, false) (the car's camera stays as it was instead
-    // of turning to the garage first), and PDAImpl::SetControl (the port's PDA keys stay live)
+    // of turning to the garage first)
+    // Not ported: PDAImpl::SetControl (the port's PDA keys stay live)
     void garageCam(bool on) {
         if (g.cutscene && !cutscene) return;
         if (on) {
