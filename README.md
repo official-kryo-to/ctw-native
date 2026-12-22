@@ -107,4 +107,4 @@ Project code is licensed under **GPL-3.0-only**, see [LICENSE](LICENSE); `GTACTW
 Third-party components keep their own licenses, see [THIRD_PARTY.md](THIRD_PARTY.md). The license does not cover
 the original game's code, assets or trademarks.
 
-[Contributing](CONTRIBUTING.md) | [Mod kit](ctw-modkit/README.md) | [Porter](porter/README.md) | [Discord](https://discord.gg/ZXTvWB7gnb)
+[Contributing](CONTRIBUTING.md) | [Mod kit](ctw-modkit/README.md) | [Porter](porter/README.md) | [Discord](https://discord.gg/ZXTvWB7gnb) | [Fluxer](https://fluxer.gg/ueMBaaPT)
