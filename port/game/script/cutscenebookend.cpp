@@ -93,7 +93,7 @@ void CutsceneBookend::Reset(Game& g, const std::shared_ptr<Sequence>& sequence) 
 
 void CutsceneBookend::Release() {
     for (int i = 0; i < count_; ++i) {   // Entity::Release
-        movers_[i].who = SimpleMover();
+        movers_[i].who.empty();
         movers_[i].ped.Release();
         movers_[i].car.Release();
     }

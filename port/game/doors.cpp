@@ -152,7 +152,7 @@ void DoorProp::render() const {
 void DoorHandler::start(Game& g, const int32_t pos[3], int heading, Action action, std::function<void()> done,
                         bool placeInside, int32_t height) {
     onPed_ = false;
-    ped_ = script::Ped();
+    ped_.Release();
     createDoor(g, pos, heading, std::move(done), height);
     doMainStuff(g, action, placeInside);
 }

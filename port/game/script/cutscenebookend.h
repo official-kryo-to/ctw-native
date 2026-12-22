@@ -65,9 +65,13 @@ private:
     friend struct CutsceneBookendTestAccess;
     using State = void (CutsceneBookend::*)();
     enum EntityState { kNone = 0, kAtDoor = 1, kWalking = 2, kThere = 3 };
+    struct Who : SimpleMover {
+        void empty() { drop(); }   // (an empty handle assigned leaves the old one: Entity::operator=)
+        Who& operator=(const SimpleMover& other) { SimpleMover::operator=(other); return *this; }
+    };
     struct Mover {             // +0xE8, 0x60 each
         int state = kNone;     // +0
-        SimpleMover who;       // +8: the player or a ped
+        Who who;               // +8: the player or a ped
         Ped ped;
         Vehicle car;
         int32_t target[3] = {0, 0, 0}, end[3] = {0, 0, 0};   // +0x18, +0x24
