@@ -27,6 +27,11 @@ private:
     uint64_t base_ = 0, size_ = 0, pos_ = 0;
 };
 
+// The game names its files in mixed case ("Radio1.mp3") and the APK has them in lower case ("radio1.mp3"): the original's
+// OS_FileOpen lowers a read's name first. Here a file is opened by the name given or, where the file system tells case
+// apart (Linux), by the name in the same folder that differs only in case. Only the file's own name is matched.
+std::string Data_FindFile(const std::string& path);   // the existing file's path, or empty
+const std::string* Data_MatchName(const std::vector<std::string>& names, const std::string& name);   // exact first
 bool Data_Exists(const std::string& path);
 bool Data_ReadAll(const std::string& path, std::vector<uint8_t>& out);
 // Every file below dir (recursively), as paths relative to dir with '/' separators.
