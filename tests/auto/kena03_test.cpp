@@ -13,6 +13,7 @@
 #define private public
 #define protected public
 #include "game.h"
+#include "padinput.h"
 #include "script/world.h"
 #undef private
 #undef protected
@@ -92,7 +93,7 @@ struct Play {
                 }
             }
             g.script.process(g);
-            g.hudText.update(false);
+            g.updateHudText();
             g.globalFader.tick();
             g.screenFade.tick();
         }
@@ -242,6 +243,39 @@ static void failed(Play& p, const char* why) {
           !p.g.emails.hasBeenSent(0x5CD) && !p.g.actStructure.isMissionPassed(p.g, 0x3B3), why);
 }
 
+// The pad's way to touch the help box (Game::updateHudText): the left shoulder and the D-pad's up together
+static void padTouches() {
+    HostPad pad;
+    pad.connected = true;
+    const auto hold = [&](bool lb, bool up) { pad.lb = lb; pad.up = up; Host_TestPad(&pad); };
+    Play p;
+    Game& g = p.g;
+    check(p.until([&] { return p.has(0x53C); }), "the way to the apartment");
+    hold(true, true);
+    p.frames(30);
+    check(!g.pdaOpen_ && !g.trade.isTrading() && p.outcome == Mission::kRunning && p.has(0x53C), "without the box the buttons do nothing");
+    hold(false, false);
+    check(p.toFirstDeal() && p.until([&] { return p.tradeBoxUp() && g.hudText.help().areTouchesToBeHeeded(); }), "the box is up");
+    hold(true, false);
+    p.frames(3);
+    hold(false, true);
+    p.frames(3);
+    check(!g.trade.isTrading() && p.tradeBoxUp(), "one of the two alone does not touch it");
+    hold(true, true);
+    p.frames(1);
+    check(g.trade.isTrading() && g.pdaOpen_ && g.trade.dealer() == 0x409, "both start the trade");
+    hold(false, false);
+    g.trade.removePlayerInventory(kAcid, 5);
+    g.closePda();
+    check(p.until([&] { return g.emails.hasBeenSent(0x5CD); }), "and the mission goes on from it");
+    pad.lb = pad.up = true;
+    check(PadInput_TouchesHud(pad, -1) && PadInput_TouchesHud(pad, 7) && !PadInput_TouchesHud(pad, 8) &&
+          !PadInput_TouchesHud(pad, 0xD), "nor from the vehicles 8 and 0xD");
+    pad.connected = false;
+    check(!PadInput_TouchesHud(pad, -1), "nor without a pad");
+    Host_TestPad(nullptr);
+}
+
 static void kill(Pedestrians::Ped* p) {
     if (!p) return;
     p->body.dead = true;
@@ -251,6 +285,7 @@ static void kill(Pedestrians::Ped* p) {
 int main() {
     SDL_Init(0);
     passes();
+    padTouches();
     {
         Play p;
         check(p.toFirstDeal(), "the first deal");
