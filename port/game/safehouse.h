@@ -27,6 +27,9 @@ public:
     void reset();                           // native initialization state
     // The save app a safehouse opens (SaveSlot, and what else its menu can do from in there)
     bool saving() const { return state_ == kSaving; }
+    bool atStash() const { return state_ == kSaving && stash_; }   // in there on a mission: his stash instead of the save
+    // cSafehouseManager::SetLeaveSafehouseCallback: called when he has walked out. Only a safehouse he is near keeps it
+    void setLeaveCallback(const CallBack& done) { if (active_ >= 0) left_ = done; }
     void slotSaved(Game& game);             // after its save: health, wanted level and six hours
     void slotLoaded(Game& game);            // after its load: he comes out of the loaded game's safehouse
     void leaveForNewGame(Game& game);       // before its new game: nobody walks out of the old one
@@ -84,6 +87,8 @@ private:
 
     State state_ = kIdle;
     bool forced_ = false;   // +0x2A8
+    bool stash_ = false;
+    CallBack left_;         // +0x298
     int waitFrames_ = 0;
     int checkWait_ = 0;     // owned setup/save retry and post-save check, in separate states
     ScriptCallbackOwner doorCallbacks_;
