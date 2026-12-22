@@ -286,6 +286,7 @@ public:
     // (inCutscene is the string's +0x25 flag)
     void displayObjective(const std::u16string& text, unsigned frames, bool clear, bool inBorder = false,
                           bool inCutscene = false);
+    void switchGlobalAlignment(int h, int v) { layout_.switchGlobalAlignment(h, v); }   // HUDText's, by the scripts
     void deleteQueue() { objective_.clearQueue(); }   // HUDText::DeleteQueue
     void deleteCurrentObjective();
     bool objectiveShown() const { return objective_.current() != nullptr; }
