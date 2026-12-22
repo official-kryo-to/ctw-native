@@ -23,8 +23,8 @@ struct StatsData;
 //   +0x478 the script section (0x938): the missions' status, 2 bits each from +0; the help shown once a game, a bit
 //          each from +0x2C; the safehouses owned, a bit each from +0x34; the current safehouse (+0x7A1) ...
 // The game has two slots, 0 and 1 (cPauseLoadSaveDelApp), and loads the newer of the two when it starts
-// (SaveGameImpl::TryAutoLoad from CScriptMain::Setup). Not ported: the replay's soft save (slot 4), the trade, email
-// and garage data the port has no game for (they keep what the slot held), and sSaveGameData::FixUpTextIds (a save
+// (SaveGameImpl::TryAutoLoad from CScriptMain::Setup). Not ported: the replay's soft save (slot 4), the email and
+// garage data the port has no game for (they keep what the slot held), and sSaveGameData::FixUpTextIds (a save
 // of this version has nothing to fix up).
 class SaveGame {
 public:
@@ -74,6 +74,11 @@ public:
     const uint8_t* data() const { return data_; }
     uint8_t* codeSection() { return data_ + kCode; }   // cSaveGameMgr::GetCodeSectionOfSaveGame
     const uint8_t* codeSection() const { return data_ + kCode; }
+
+    // cSaveGameMgr::GetScriptSectionOfSaveGame and GetStatsSectionOfSaveGame: what owns a part of a section (trade.h)
+    // reads and writes it there. (The stats section's first 0xFC bytes are Game::stats' until it is saved.)
+    uint8_t* scriptSection() { return data_ + kScript; }
+    uint8_t* statsSection() { return data_ + kStats; }
 
     // The SaveProgress sections the pause-menu / PDA Stats app reads (ambient medals, unique jumps, cameras,
     // safehouses, dealers, items, random encounters, best race times, tattoo score), decoded live from the loaded
