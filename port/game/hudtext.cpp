@@ -397,6 +397,12 @@ void TextWithBox::clearQueue() {
     }
 }
 
+void TextWithBox::remove(const std::u16string& text) {
+    if (current_ && current_->text == text) { current_->frames = 1; return; }   // it goes at the next update
+    for (auto it = queue_.begin(); it != queue_.end(); ++it)
+        if ((*it)->text == text) { queue_.erase(it); return; }
+}
+
 HudString* TextWithBox::findInQueue(const std::u16string& text) {
     if (current_ && current_->text == text) return current_.get();
     for (auto& s : queue_) if (s->text == text) return s.get();

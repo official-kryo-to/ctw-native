@@ -1,0 +1,377 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Kryo.to
+// See LICENSE in the repository root.
+// KEN_A11 (port/game/missions/kena11.cpp) from its start to passed and to each way it fails, in an empty world with
+// synthetic tables: no map, no sequences, no strings of the game. People are put where they would have walked.
+#define SDL_MAIN_HANDLED
+#include "damage.h"
+#include "game.h"
+#include "mission.h"
+#include "script/ped.h"
+#include "script/vehicle.h"
+#include "weapons.h"
+#include <SDL.h>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+
+static int failures;
+static void check(bool ok, const char* why) { if (!ok) { std::fprintf(stderr, "FAIL: %s\n", why); ++failures; } }
+
+struct PedsTestAccess {
+    static void records(Pedestrians& peds) {   // the types 1 (sub-types 0 to 4), 8 and 10
+        peds.records_.clear();
+        peds.firstRecord_.assign(11, 0);
+        peds.firstRecord_[8] = 5;
+        peds.firstRecord_[10] = 6;
+        for (int i = 0; i < 7; ++i) {
+            Pedestrians::Record r{};
+            r.type = (uint8_t)(i < 5 ? 1 : i == 5 ? 8 : 10);
+            r.subtype = (uint8_t)(i < 5 ? i : 0);
+            peds.records_.push_back(r);
+        }
+    }
+};
+
+namespace {
+using Order = Pedestrians::Ped::Script::Order;
+std::string dataDir;
+
+VehicleInfo info() {
+    VehicleInfo i{};
+    const auto s16 = [&](int off, int16_t n) { std::memcpy(i.raw + off, &n, 2); };
+    const auto s32 = [&](int off, int32_t n) { std::memcpy(i.raw + off, &n, 4); };
+    s16(0x28, 2 * 4096); s16(0x2A, 4 * 4096); s16(0x2C, 4096); s16(0x38, 0x800);
+    s32(0x50, 4096); s32(0x60, 40 * 4096); s32(0x64, 4 * 4096); s32(0x10C, 4);
+    return i;
+}
+
+void files(const std::filesystem::path& dir) {
+    static WeaponTables w{};
+    for (int32_t& life : w.traceLife) life = 3;
+    w.info[5].maxAmmo = 100; w.info[5].clip = 3; w.info[5].slot = 2;
+    std::ofstream weapons(dir / "weapon_tables.bin", std::ios::binary);
+    weapons.write("CTWWPN01", 8);
+    weapons.write((const char*)w.info, sizeof w.info);
+    weapons.write((const char*)w.defaultAmmo, sizeof w.defaultAmmo);
+    weapons.write((const char*)w.traceLife, sizeof w.traceLife);
+    WantedTables levels;   // (made-up thresholds, and crimes worth nothing: the level is the script's doing)
+    const uint16_t thresholds[8] = {0, 1, 200, 400, 800, 1600, 3200, 6400};
+    for (int i = 0; i < 8; ++i) levels.levels[i].threshold = thresholds[i];
+    std::ofstream wanted(dir / "wanted_tables.bin", std::ios::binary);
+    wanted.write("CTWWANT1", 8);
+    wanted.write((const char*)levels.levels, sizeof levels.levels);
+    wanted.write((const char*)levels.crimes, sizeof levels.crimes);
+    wanted.write((const char*)levels.copCarCrimes, sizeof levels.copCarCrimes);
+    const int32_t zeros[12 * 7 + 1]{};   // (cCopProperties' columns)
+    wanted.write((const char*)zeros, sizeof zeros);
+    std::ofstream text(dir / "e_ken_a11.gxt", std::ios::binary);   // the mission's strings: a letter for each
+    const uint16_t count = 14, length = 1;
+    text.write("DS_GXT", 6);
+    text.write((const char*)&count, 2);
+    for (uint16_t i = 0; i < count; ++i) {
+        const uint16_t letter = (uint16_t)('A' + i);
+        text.write((const char*)&length, 2);
+        text.write((const char*)&letter, 2);
+    }
+}
+
+struct Run {
+    std::unique_ptr<Game> game = std::make_unique<Game>();
+    Game& g = *game;
+
+    Run() {
+        PedsTestAccess::records(g.peds);
+        g.vehicleInfos.assign(0x29, info());
+        g.dataDir = dataDir;
+        check(g.wanted.init(dataDir), "the synthetic wanted table loads");
+        g.frame = 1000;
+        look(1000, 1000);
+        g.mission = Mission_Create("kena11");
+        check(g.mission && g.mission->id() == 0x3BB, "the mission is KEN_A11");
+        g.mission->start(g);
+    }
+    void look(double x, double y) {
+        const int32_t eye[3] = {(int32_t)(x * 4096), (int32_t)(y * 4096), 20 * 4096};
+        g.view.set(eye, 0, 0xC000, 1024, 768);
+    }
+    void frames(int n, bool people = false) {
+        while (n-- > 0) {
+            ++g.frame;
+            ++gEventManager().frameCounter;
+            gEventManager().process();
+            if (people) g.peds.update(g);
+            g.mission->tick(g);
+            g.script.process(g);
+        }
+    }
+    void put(double x, double y) {
+        g.player.pos[0] = (int32_t)(x * 4096); g.player.pos[1] = (int32_t)(y * 4096); g.player.pos[2] = 0;
+    }
+    Mission::Outcome outcome() const { return g.mission->outcome(); }
+    bool says(int id) { return g.hudText.objective().findInQueue(g.mission->text(id)) != nullptr; }
+    std::vector<uint32_t> people(int type) {   // the script's own, alive
+        std::vector<uint32_t> out;
+        for (const auto& p : g.peds.peds) if (p.type == type && p.script.on && !p.body.dead) out.push_back(p.uid);
+        return out;
+    }
+    int cars(int id, bool kept = true) {
+        int n = 0;
+        for (const Vehicle& c : g.cars) n += c.infoId == id && c.keep == kept;
+        return n;
+    }
+    Vehicle* car(int id) { for (Vehicle& c : g.cars) if (c.infoId == id) return &c; return nullptr; }
+    int markers() {
+        int n = 0;
+        for (const RadarBlip& b : g.blips) n += b.marker == 4;
+        return n;
+    }
+    void move(uint32_t uid, double x, double y) {
+        const int32_t to[3] = {(int32_t)(x * 4096), (int32_t)(y * 4096), 0};
+        script::Ped::Of(g, uid).SetPosition(to, false);
+    }
+    void hurt(uint32_t uid, int damage) {
+        DamageInfo hit = DamageInfo::from(DamageInfo::LocalPlayer, 0, (uint32_t)damage, 1);
+        hit.dir[1] = 4096;
+        hit.weaponType = 5;
+        DamageTarget target;
+        target.ped = g.peds.find(uid);
+        if (target.ped) Damage(g, target, hit);
+    }
+    void kill(uint32_t uid) {
+        for (int i = 0; i < 20 && g.peds.find(uid) && !g.peds.find(uid)->body.dead; ++i) hurt(uid, 200);
+        check(!g.peds.find(uid) || g.peds.find(uid)->body.dead, "he can be killed");
+    }
+    const Order& order(uint32_t uid) {
+        static const Order none;
+        const auto* p = g.peds.find(uid);
+        return !p ? none : p->script.pending.kind != Order::None ? p->script.pending : p->script.cur;
+    }
+
+    void toHouse() { frames(6); }
+    uint32_t toChase() {   // through the door and the scene: the runner
+        toHouse();
+        put(17.79, 570.87);
+        frames(13);
+        const auto men = people(8);
+        check(men.size() == 3, "the man from the door and the two of his gang");
+        for (uint32_t uid : men) if (g.peds.find(uid)->body.pos[1] > 450 * 4096) return uid;
+        return 0;
+    }
+    std::vector<uint32_t> toBosses() {   // the runner and the gang dead
+        const uint32_t runner = toChase();
+        move(runner, 76, 390);
+        put(80, 400);
+        frames(8);
+        for (uint32_t uid : people(8)) kill(uid);
+        frames(4);
+        const auto men = people(8);
+        check(men.size() == 2 && says(0x537), "the last of them dead, two bosses come");
+        return men;
+    }
+};
+
+void drive() {   // the way to the house, and the accident on it
+    Run r;
+    Game& g = r.g;
+    r.frames(2);
+    check(g.scriptCutscene && g.player.pos[0] == (int32_t)(325.63 * 4096) && g.player.pos[1] < -62 * 4096,
+          "it opens in Kenny's house with a scene");
+    r.frames(4);
+    check(!g.scriptCutscene && r.says(0x533), "after it the player is told to go to the house");
+    bool marked = false;
+    for (const RadarBlip& b : g.blips) marked |= b.marker == 1 && b.pos[0] == 72867 && b.pos[1] == 2338283 && b.markerSize == 0x3000;
+    check(marked, "and the house is marked");
+
+    check(g.cars.empty(), "nothing has happened on the way yet");
+    r.put(300, 180);
+    r.frames(4);
+    check(r.cars(0x15) == 2 && r.cars(0x12) == 3 && r.cars(8) == 1 && r.cars(6) == 1 && r.people(10).size() == 3 &&
+          r.people(1).size() == 2 && g.scriptProps.size() == 1,
+          "120 units away two wrecks, three police cars and their men, an ambulance and a fire engine stand there");
+    if (!r.car(8) || !r.car(0x15) || !r.car(6)) return;
+    check(r.car(0x15)->health() == 0x78 && g.peds.find((uint32_t)r.car(8)->seatUser[0])->subtype == 4,
+          "the wrecks are nearly done for, and a medic drives the ambulance");
+    r.put(300, 240);
+    r.frames(3);
+    check(r.car(0x15)->health() == 0x14, "at 60 units the first wreck burns");
+    const uint32_t cop = r.people(10)[0];
+    const int before = script::Ped::Of(g, cop).GetHeading();
+    r.frames(125);
+    check(script::Ped::Of(g, cop).GetHeading() != before, "the policemen look about");
+    check(script::Vehicle(g, *r.car(8)).AreRoofLightsActive(), "the ambulance leaves with its lights on");
+    check(g.wanted.level() == 0, "nobody wants the player");
+    r.hurt(cop, 5);
+    r.frames(2);
+    check(g.wanted.level() == 1 && r.people(10).size() == 2, "until he hurts one of them, who is then the city's");
+    g.wanted.scriptSetLevel(0, false, true, true);
+    r.put(-300, 240);
+    r.frames(3);
+    check(r.cars(8) == 0 && r.cars(8, false) == 1, "200 units away the ambulance is ordinary traffic");
+    r.frames(3);
+    check(r.cars(0x15) == 0 && r.cars(0x12) == 0 && r.cars(6) == 0 && r.people(10).empty() && g.scriptProps.empty(),
+          "400 units away all of it is let go");
+
+    g.cars.emplace_back();
+    g.cars.back().uid = 0x7000;
+    g.playerCar = (int)g.cars.size() - 1;
+    g.cars.back().pos[0] = 50 * 4096; g.cars.back().pos[1] = 572 * 4096;
+    r.frames(3);
+    check(r.says(0x534), "by the house he is told to leave his car");
+    r.put(50, 572);
+    g.playerCar = -1;
+    r.frames(3);
+    check(g.hudText.currentHelp() || g.hudText.help().head(), "and out of it how to walk softly");
+}
+
+void chaseFails() {
+    {
+        Run r;
+        const uint32_t runner = r.toChase();
+        check(!r.g.scriptCutscene && r.says(0x536), "out of sight the player is told to keep up");
+        const Order& o = r.order(runner);
+        check(o.kind == Order::GoTo && o.point[0] == 154337 && o.point[1] == 2201640 && (o.flags & 0x20000000) && r.markers() == 1,
+              "the man runs to the first point of his way, marked on the radar");
+        r.move(runner, 37.68, 537.51);
+        r.frames(3);
+        check(r.order(runner).point[0] == 157040, "and from there to the next");
+        r.kill(runner);
+        r.frames(3);
+        check(r.outcome() == Mission::kFailed, "killed before he leads the player anywhere, the mission is failed");
+    }
+    {
+        Run r;
+        r.toChase();
+        r.put(17, 700);
+        r.frames(8);
+        check(r.outcome() == Mission::kFailed, "lost by more than 125 units: failed");
+    }
+    {
+        Run r;
+        r.toHouse();
+        r.g.player.dead = true;
+        r.frames(3);
+        check(r.outcome() == Mission::kFailed, "the player's death fails it");
+        bool marked = false;
+        for (const RadarBlip& b : r.g.blips) marked |= b.marker == 1;
+        check(!marked, "and takes the marker of the house away");
+    }
+}
+
+void runnerFights() {
+    Run r;
+    const uint32_t runner = r.toChase();
+    const double way[5][2] = {{37.68, 537.51}, {38.34, 511.91}, {42.39, 483.64}, {55.06, 458.51}, {75.73, 444.04}};
+    for (const auto& p : way) { r.put(p[0], p[1] + 20); r.move(runner, p[0], p[1]); r.frames(3); }
+    check(r.order(runner).point[1] == 1598464, "the last point is in the alley");
+    r.put(75, 430);
+    r.move(runner, 76.67, 390.25);
+    r.frames(3);
+    check(r.order(runner).kind == Order::Idle, "there he waits");
+    r.put(80, 400);
+    bool sidestep = false, follows = false;
+    for (int i = 0; i < 120; ++i) {
+        r.frames(1);
+        const Order& o = r.order(runner);
+        follows |= o.kind == Order::GoTo && o.who.kind == Pedestrians::Target::OfPlayer;
+        sidestep |= o.kind == Order::GoTo && o.who.kind == Pedestrians::Target::None;
+    }
+    check(follows && sidestep, "until the player is among them: then he comes at him from side to side");
+    check(r.outcome() == Mission::kRunning, "and it goes on");
+}
+
+void gangFight() {
+    Run r;
+    r.toChase();
+    check(r.markers() == 1, "the gang is not on the radar yet");
+    uint32_t goon = 0;
+    for (uint32_t uid : r.people(8)) if (r.g.peds.find(uid)->body.pos[1] < 450 * 4096) goon = uid;
+    r.hurt(goon, 5);
+    r.frames(3);
+    check(r.markers() == 3 && r.says(0x537), "one of them hurt, they are, and the player is to kill them all");
+    r.kill(goon);
+    r.frames(3);
+    check(r.markers() == 2 && r.outcome() == Mission::kRunning, "a dead one's marker goes");
+}
+
+void bosses() {   // to the end, the last one going on foot
+    Run r;
+    Game& g = r.g;
+    const auto men = r.toBosses();
+    if (men.size() != 2) return;
+    Vehicle* car = r.car(1);
+    check(car && car->keep && g.peds.find(men[0])->vehicle == car->uid && g.peds.find(men[1])->vehicle == car->uid,
+          "they come in one car");
+    r.frames(0xB4 + 14);
+    check(r.order(men[0]).kind == Order::ExitVehicle && r.order(men[1]).kind == Order::ExitVehicle, "after six seconds they get out");
+    r.frames(80, true);
+    check(!g.peds.find(men[0])->vehicle && !g.peds.find(men[1])->vehicle, "and stand in the alley");
+    // the player in their car, and no other left: nothing for him to take (his own would do, even a wreck)
+    for (size_t i = 0; i < g.cars.size(); ++i) {
+        if (g.cars[i].infoId != 1) { g.cars[i].setReplicatedHealth(0, true); continue; }
+        g.cars[i].pos[0] = 80 * 4096; g.cars[i].pos[1] = 400 * 4096;
+        g.playerCar = (int)i;
+    }
+    r.move(men[1], 76, 400);
+    r.kill(men[0]);
+    r.frames(3);
+    check(r.outcome() == Mission::kRunning && r.says(0x538) && r.markers() == 1, "one dead, the other runs for it");
+    check(r.order(men[1]).kind == Order::GoTo && r.order(men[1]).point[0] == 308224 && (r.order(men[1]).flags & 0x20000000),
+          "out by the nearer end of the alley");
+    r.move(men[1], 75.25, 411.49);
+    r.frames(3);
+    check(r.order(men[1]).point[1] == 1817845, "past its corner");
+    r.move(men[1], 75.41, 443.81);
+    r.frames(3);
+    check(r.order(men[1]).kind == Order::Flee, "and then anywhere away from the player");
+    g.playerCar = -1;
+    r.put(75, 600);
+    r.frames(3);
+    check(r.says(0x539) && r.outcome() == Mission::kRunning, "at 150 units the player is told that he gets away");
+    r.put(75, 500);
+    r.frames(3);
+    r.kill(men[1]);
+    r.frames(20);
+    check(r.outcome() == Mission::kRunning, "his death is not yet the end");
+    r.frames(15);
+    check(r.outcome() == Mission::kPassed && g.actStructure.isMissionPassed(g, 0x3BB), "a second later the mission is passed");
+}
+
+void bossTakesCar() {   // with a car in the alley he goes for it; lost, the mission is failed
+    Run r;
+    const auto men = r.toBosses();
+    if (men.size() != 2) return;
+    r.frames(0xB4 + 14);
+    r.frames(80, true);
+    r.move(men[1], 76, 400);
+    r.kill(men[0]);
+    r.frames(3);
+    check(r.g.peds.find(men[1])->script.weapons && script::Ped::Of(r.g, men[1]).GetDamageTakenMultiplier() == 0x4B,
+          "the last boss is harder to kill once he makes for a car");
+    r.put(76, 610);
+    r.frames(3);
+    check(r.outcome() == Mission::kFailed, "more than 200 units away he is lost");
+}
+}
+
+int main() {
+    SDL_Init(0);
+    const auto dir = std::filesystem::temp_directory_path() / "ctw-kena11-synthetic";
+    std::filesystem::create_directories(dir);
+    files(dir);
+    dataDir = dir.string();
+    check(Weapons_Init(dataDir), "the synthetic weapon table loads");
+    gEventManager().init();
+    drive();
+    chaseFails();
+    runnerFights();
+    gangFight();
+    bosses();
+    bossTakesCar();
+    std::filesystem::remove_all(dir);
+    SDL_Quit();
+    if (!failures) std::puts("kena11_test: ok");
+    return failures ? 1 : 0;
+}
