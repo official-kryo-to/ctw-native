@@ -175,6 +175,18 @@ int main() {
         check(seen != a.IsOnScreen(), "IsOnScreen follows the camera's view");
         g.view = CameraView{};
 
+        script::Area area;   // a handle is what area.h's callbacks take
+        int32_t middle[3];
+        at(middle, 30, 30);
+        area.SetToCircularArea(g, middle, 3 * 4096);
+        int entered = 0;
+        script::WhenEnters(g, b, area, owner.call([&] { ++entered; }));
+        g.script.process(g);
+        b.SetPosition(middle);
+        g.script.process(g);
+        gEventManager().process();
+        check(entered == 1, "WhenEnters on a ped's handle fires when the ped comes into the area");
+
         g.cars.resize(1);
         Vehicle& car = g.cars[0];
         car.uid = 77;
@@ -253,6 +265,7 @@ int main() {
         check(dropped(false, 0) == 0 && dropped(true, 0) == 1 && dropped(false, 2) == 1, "SetDropWeapons and CarriesMoney decide what the dead leave");
     }
     {   // the shots: straight, or as wide as SetAccuracy says
+        g.sectors.hold(kBase[0], kBase[1]);   // (a shot only meets what is in a loaded sector)
         script::Ped a = make(g, 5, 0), b = make(g, 5, 20);
         a.RemoveAllWeapons();
         a.GiveWeapon(8, -1, false);
@@ -271,6 +284,7 @@ int main() {
         const int straight = harm();
         a.SetAccuracy(0x3000);
         const int wide = harm();
+        if (straight <= 5 || wide >= straight) std::fprintf(stderr, "health lost: %d straight, %d wide\n", straight, wide);
         check(straight > 5 && wide < straight, "SetAccuracy widens a ped's shots");
         check(!a.SetKill(script::SimpleMover::OfPlayer(g), 0x10C00000), "a kill order on the player is not taken here");
     }
@@ -347,7 +361,6 @@ int main() {
         CollisionTestAccess::floor(g.collision, 12, 10, kBase, paths);
         PedsTestAccess::pavement(g.localArea, {{{12, 10, 0}, {12, 10, 1}, 10 * 4096, 0, 0}, {{12, 10, 1}, {12, 10, 2}, 10 * 4096, 0, 0},
                                                {{12, 10, 2}, {12, 10, 3}, 10 * 4096, 0, 0}});
-        g.sectors.hold(kBase[0], kBase[1]);
         script::Ped c = make(g, 3, 2), d = make(g, -4, 6);
         c.SetFlee(d, 0);
         bool second = false, third = false;

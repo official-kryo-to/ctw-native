@@ -15,10 +15,12 @@
 // would read a null entity). Left out, as the port lacks what they need: Ped::AddThreat and RemoveThreat (the AI sensor
 // cone and cAmbientMonitor), Ped::SetEnterVehicle and SetJackVehicle (cNewGetInVehicle), Ped::SetGoTo with an offset,
 // Ped::SetIdle(ePedIdle, int), Ped::SetPlayAnim, Entity::Attach and Detach on a ped, Entity::Set (the ped's collision
-// flags), and the callbacks other than WhenDead and WhenDamaged.
+// flags), and the callbacks other than WhenDead and WhenDamaged. (A handle is also an EntityRef: area.h's WhenEnters and
+// the others of a place or a vicinity, and HUDImpl::AddBlip, take it as it is.)
 #pragma once
 #include "../events.h"
 #include "../peds.h"
+#include "area.h"
 #include <cstdint>
 
 class Game;
@@ -41,6 +43,9 @@ public:
     bool GetOffsetInWorldCoords(const int32_t offset[3], int32_t out[3]) const;
     bool IsOnScreen() const;
 
+    operator EntityRef() const {
+        return IsPed() ? EntityRef::ped(uid()) : IsVehicle() ? EntityRef::vehicle(uid()) : IsPlayer() ? EntityRef::player() : EntityRef{};
+    }
     // for the port's own calls and an order's target
     const Pedestrians::Target& target() const { return target_; }
     uint32_t uid() const { return target_.uid; }
