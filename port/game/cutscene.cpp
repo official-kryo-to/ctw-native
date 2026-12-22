@@ -306,7 +306,15 @@ void Game::renderMissionHud(int W, int H) {
         Hud_End();
     }
     renderWidescreenBars(W, H);   // (cPda::Render: under every sprite list)
+}
+
+// cPda::Render's order: cHudApp::Render draws the radar in the first pass, before the first list of sprites, so the help
+// box, the objective and the zone's name lie over the radar
+void Game::renderHudAndText(int W, int H, bool hudShown) {
+    Hud_Begin(W, H);
+    if (hudShown) gameplayHud.render(*this, W, H);
     HudText::RenderSprites(W, H);   // the Gfx2d sprites: the objective line, the help box, the win/lose line
+    Hud_Begin(W, H);
 }
 
 // ---- script props ----

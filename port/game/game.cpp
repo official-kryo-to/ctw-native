@@ -2336,12 +2336,11 @@ void Game::render(int W, int H) {
             mgPrevDown_ = down;
         }
     }
-    renderMissionHud(W, H);     // the screen fade and the objective line
+    renderMissionHud(W, H);     // the screen fade and the cutscene bars
 
-    Hud_Begin(W, H);
     // cDeathArrestWatcher hides the mini HUD; so does a cutscene (eHudCutsceneDisplay)
     const bool hudShown = !pauseOpen && !deathScreen.active() && !cutscene;
-    if (hudShown) gameplayHud.render(*this, W, H);
+    renderHudAndText(W, H, hudShown);
     if (showDebug) drawDebug(W, H);
     if (hudShown && !pdaOpen_ && !mapScreen.isOpen()) renderCoreAimAndTouch(W, H);
     if (hudShown) WeaponHud_Render(*this, W, H);   // the game's HUD, under the mods' windows

@@ -302,6 +302,7 @@ public:
     void unloadSequence();   // a stopped 2D sequence's app goes (cSequence::UnLoad): the city renders again
     void renderCutscene(int width, int height);
     void renderMissionHud(int width, int height);
+    void renderHudAndText(int width, int height, bool hudShown);
     void gameCamera(int32_t eye[3], uint16_t& yaw, uint16_t& pitch) const;   // the camera updateView builds
     // What cRadar::GetScreenSpaceFromWorldSpace asks the player's camera for the top-screen blips: the x and y it
     // measures from (cBaseCam::GetTargetEntity's position, or the camera's own when ShouldTopScreenBlipsUseTarget is
