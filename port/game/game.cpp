@@ -75,6 +75,9 @@ bool Game::init(const std::string& data, const std::string& mods) {
     Hud_Init(dataDir);
     if (!GameText::Fonts().load(dataDir)) fprintf(stderr, "game fonts or font_tables.bin missing: no HUD text\n");
     if (!saveGame.init(dataDir)) fprintf(stderr, "save_tables.bin missing or invalid: run scripts/setup_game.py\n");
+    // The player carries 50 (PDAImpl::SetPlayerCommodityCapacity as the stock market starts).
+    // Not ported: cActStructure::CheckOJRewards' bag for 100 (the odd jobs that earn it are not in the port)
+    trade.setPlayerCapacity(50);
     if (!scriptSwaps.tables.load(dataDir)) fprintf(stderr, "interior_tables.bin missing or invalid: run scripts/setup_game.py\n");
     scriptSwaps.init(*this);   // CScriptMain::Setup: cScriptSwapManager::Init
     if (!safehouses.load(dataDir)) fprintf(stderr, "safehouse_tables.bin missing or invalid: other safehouses unavailable\n");
@@ -1587,6 +1590,7 @@ void Game::updateDeath() {
         deathTimer_ = 0;
         deathState_ = 0;
         bustedDisplay_ = arrested_;
+        if (arrested_) trade.deathArrestClearInventory(*this);
         if (arrested_) stats.incNumberOfTimesBusted();
         else stats.incNumberOfTimesWasted();
     }

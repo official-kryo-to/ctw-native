@@ -725,11 +725,15 @@ void DumpsterApp::givePickupToPlayer(Game& g, bool fromTouch) {
             sample = stuff_ >= 7 ? 0x1CB : 0x1CD;
         }
     } else if (stuff_ == 9) {
-        Rand32NonCritical(4);       // (the drug)
-        Rand32NonCritical(2);       // (how many, one or two)
-        // Not ported: cTradeManager::GetTradeItemById and ccTradeInventory::AddItem, the drugs (qword_467680's item,
-        //   as many as there is room for: GetMaxStorage less GetCurrStorage) and the text 0x198 with that count and
-        //   the item's name: the trade inventory is not in the port.
+        static const uint32_t kDrug[4] = {TradeManager::kEcstasy, TradeManager::kWeed, TradeManager::kDowners,
+                                          TradeManager::kAcid};
+        const uint32_t drug = kDrug[Rand32NonCritical(4)];
+        uint32_t count = Rand32NonCritical(2) + 1;   // one or two, as there is room
+        TradeInventory& bag = g.trade.player();
+        count = std::min(count, bag.maxStorage() - bag.currStorage());
+        if (const TradeItem* item = g.trade.itemById(drug)) bag.addItem(*item, count, 0);
+        found_ = addText(gxtFormat(g, 0x198, {numArg((uint16_t)count), textArg(g.mainText((int)drug))}), 0x12C, 0x258,
+                         0x400, 1);
         sample = 0x354;
     }
     if (sample >= 0) sfx(sample, 0x7F);

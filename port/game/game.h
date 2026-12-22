@@ -23,6 +23,7 @@
 #include "driving.h"
 #include "savegame.h"
 #include "safehouse.h"
+#include "script/trade.h"
 #include "scriptswaps.h"
 #include "gpsroute.h"
 #include "vehicle.h"
@@ -339,6 +340,7 @@ public:
     HudText::Hud hudText;                // HUDText: g_ObjectiveText and g_HelpText in g_DynamicHud
     ContextHelp contextHelp;             // gpContextHelp: the help box's owner
     SaveGame saveGame;                   // cSaveGameMgr / SaveGameImpl
+    TradeManager trade{saveGame};        // gTradeManager: the player's and the stash's drugs
     GpsRoute gps;                        // cGPS (gRadar + 0xA0): the route on the radar
     Safehouses safehouses;               // cSafehouseManager and its handler (the save at the safehouse)
     ScriptSwaps scriptSwaps;             // cScriptSwapManager

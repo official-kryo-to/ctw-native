@@ -191,6 +191,8 @@ void SaveGame::restore(Game& game) {
     }
     std::memcpy(game.hotwireLearnt, data_ + 0x154, 16);   // cHotWire::Load
     std::memcpy(game.hotwireAttempts, data_ + 0x101, 4);
+    game.trade.reset();   // (cGame::Shutdown has emptied it by the time another save is loaded)
+    game.trade.loadInventory();
     TimeCycle& tc = game.world.timeCycle();
     tc.setTime((uint32_t)get<int32_t>(data_, 0x44));   // cTimeCycle::SetTime(t, false)
     tc.day = get<int32_t>(data_, 0x48);                // SetDay
