@@ -29,6 +29,7 @@ public:
     // for each place): ids 0x3B2, 0x3B4 (KEN_A01..A06 are 0x3B1..0x3B6 in a row), 0x3B5 and 0x3C7
     static constexpr int kMission3B2 = 38, kMission3B4 = 40, kMission3B5 = 41, kMission3C7 = 73;
     static constexpr int kMissions = 99, kLaunchers = 10, kNone = 0xFFFF;
+    static constexpr int kContactsPorted = 2;   // the contacts with places: 0x3A3 and 0x3A5
     enum Status { kNew = 0, kLaunched = 2, kPassed = 3 };                 // cMission +0x24, the save's two bits
     enum Message { kPlain = 0, kMessage1 = 1, kMessage2 = 2, kMessage3 = 3 };   // eMissionMessage
 
@@ -90,7 +91,7 @@ private:
     bool running_ = false;       // initialise was called: the game proper, not a bare Game with a mission of its own
     bool replay_ = false;
     int request_ = kNone;        // +0x4768
-    int contactRow_[1] = {0};    // cContact +0x170: which of a contact's positions is his current one
+    int contactRow_[kContactsPorted] = {};   // cContact +0x170: which of a contact's positions is his current one
     PreReqs preReqs_[kMissions];
     int launcherCount_ = 0;      // +0x2E14
     MissionLauncher launchers_[kLaunchers];   // +0x2E18

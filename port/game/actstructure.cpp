@@ -97,7 +97,7 @@ static_assert(kTable[ActStructure::kMission3B2].id == 0x3B2 && kTable[ActStructu
 
 // A contact's positions (cContact::AddPos): where his missions start in the open, his door, and the place in
 // front of it for those that start indoors; each row holds from its mission's passing on.
-// Not ported: the rows of the contacts 0x3A4 to 0x3A8, 0x3AA, 0x3AC and 0x3ED (no mission of theirs is in the port;
+// Not ported: the rows of the contacts 0x3A4, 0x3A6 to 0x3A8, 0x3AA, 0x3AC and 0x3ED (no mission of theirs is in the port;
 // a contact's rows come with his first one, and until then his missions get no launcher)
 struct ContactRow { uint16_t mission; MissionLauncher::Place start, door, inside; };
 constexpr ContactRow kKenny[] = {
@@ -105,8 +105,17 @@ constexpr ContactRow kKenny[] = {
     {0x3B6, {{-574668, 911523, 0}, 45}, {{-613785, 919961, 0}, 90}, {{-603463, 919961, 0}, -90}},
     {0x3BD, {{-6186598, 2095226, 20480}, 90}, {{-6172917, 2098298, 20480}, 270}, {{-6186598, 2095226, 20480}, 90}},
 };
+constexpr ContactRow kContact3A5[] = {
+    {0xFFFF, {{274309, 563814, 0}, 210}, {{313958, 593920, 0}, 180}, {{313958, 584499, 0}, 0}},
+    {0x3C1, {{-5993922, 4085022, 0}, 220}, {{-6025216, 4188446, 2048}, 180}, {{-6025912, 4175749, 0}, 0}},
+    {0x3C2, {{-7904501, -4892426, 0}, 220}, {{-7906344, -4796334, 0}, 0}, {{-7904501, -4892426, 0}, 220}},
+    {0x3C4, {{274309, 563814, 0}, 210}, {{313958, 593920, 0}, 180}, {{313958, 584499, 0}, 0}},
+    {0x3C6, {{-5411840, -3921100, 0}, 180}, {{-5411962, -3931996, 0}, 0}, {{-5411840, -3921100, 0}, 180}},
+    {0x3C9, {{-1047715, -3382272, 0}, 160}, {{-1059307, -3381944, 0}, 270}, {{-1047715, -3382272, 0}, 160}},
+};
 struct Contact { uint16_t id; const ContactRow* rows; int count; };
-constexpr Contact kContacts[] = {{0x3A3, kKenny, 3}};
+constexpr Contact kContacts[] = {{0x3A3, kKenny, 3}, {0x3A5, kContact3A5, 6}};
+static_assert(sizeof kContacts / sizeof *kContacts == ActStructure::kContactsPorted, "each contact has his current row");
 constexpr int kLauncherBlip = 0x7F02;   // the launchers' ids from here on, among Game::blips
 
 const Contact* contactOf(int id, int& index) {
