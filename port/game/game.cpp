@@ -2712,13 +2712,13 @@ void Game::cyclePdaApp() {   // Tab: Stats -> Map -> Contacts -> Settings -> Sta
 }
 
 bool Game::pdaKey(int k) {   // the PDA is open: switch app, drive the current app, or close
+    if (safehouses.saving() && (k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_BACKSPACE)) { closePda(); return true; }
     if (trade.isTrading()) {   // the trade app has the keyboard, and no other app comes after it
         auto* trader = dynamic_cast<TradePdaApp*>(pda.app());
         if (trader) trader->key(k);
         if (trader ? trader->leaving() : k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_BACKSPACE) closePda();
         return true;
     }
-    if (safehouses.saving() && (k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_BACKSPACE)) { closePda(); return true; }
     if (pda.targetApp() == pda::kAppSettings) {
         if (auto* s = dynamic_cast<SettingsPdaApp*>(pda.app())) {
             if (s->capturingKey()) return s->key(k);
