@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "vehicle.h"
+#include "world/props.h"
 #include "lookups.h"
 #include "gfx/assets.h"
 #include "gfx/model.h"
@@ -2378,6 +2379,7 @@ void Vehicle::render(const Model* m) const {
         for (const ModelBatch& b : m->batches) {
             if (!(b.mask & inst)) continue;
             if (((b.flags & 0x08) != 0) != (pass == 1)) continue;
+            if (!(PropLibrary::passes & (pass == 1 ? PropLibrary::Translucent : PropLibrary::Opaque))) continue;
             if (b.flags & 0x10) glDisable(GL_CULL_FACE); else glEnable(GL_CULL_FACE);
             if (!dead_ && (b.flags & 0x07)) glEnable(GL_LIGHTING); else glDisable(GL_LIGHTING);
             glDepthMask((b.flags & 0x20) ? GL_FALSE : GL_TRUE);

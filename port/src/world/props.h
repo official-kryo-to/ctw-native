@@ -36,6 +36,10 @@ public:
                 std::vector<Collision::Mesh>& meshes) const;
     void lights(const Collision::Prop& p, std::vector<WorldLight>& out) const;
     void draw(const Collision::Prop& p);                   // with the current GL matrices and lights
+    // Which materials drawModel and Vehicle::render draw: opaque ones belong to render list 0, translucent ones to the
+    // model's own list (cBucketManager::Draw), and the lists are drawn apart (WorldRenderer's hooks).
+    enum Pass { Opaque = 1, Translucent = 2 };
+    static int passes;
     static void drawModel(const Model& m, const float matrix[16]);   // any model at a column-major matrix
     float radius(int prop);                                // for visibility tests, world units
     const Model* brokenModel(int prop);                    // the model cDynamicProp::SwapModel uses, or nullptr

@@ -674,6 +674,9 @@ void PropDynamics::render(Game& g) const {
         }
         PropLibrary::drawModel(*model,M);
     }
+}
+
+void PropDynamics::renderFountains(Game& g) const {
     WorldCamera camera; g.viewCamera(camera);
     const uint32_t ambient = g.world.timeCycle().ok() ? g.world.timeCycle().colour(13) : 0x808080u;
     for(const Loose& l:loose_) if(l.fountain) l.fountain->render(camera,ambient);

@@ -44,7 +44,12 @@ public:
     // Debug / viewer options
     bool textured = true, wireframe = false;
     std::vector<WorldLight> propLights;   // lights of street furniture near the camera (drawn like world lights)
-    std::function<void()> drawBeforeLights;   // more of the world (props), drawn after the blocks, before the lights
+    // What the game draws among the render lists, where cGame::Render draws it. The order decides what shows through the
+    // translucent lists: a tree's leaves or a track's grating write depth over their transparent texels too.
+    std::function<void()> drawOpaque;        // after lists 0..1: opaque models, the markers, the skid marks
+    std::function<void()> drawCharacters;    // after the water: cPedBucketRenderer::Render's place
+    std::function<void()> drawTranslucent;   // in list 5, the list of the vehicles' and props' translucent materials
+    std::function<void()> drawEffects;       // after list 7: cEffectManager::Render's place, up to list 8
     struct Stats { size_t blocks, draws; int objects; };
     Stats stats() const;
 
@@ -69,6 +74,8 @@ private:
     struct WaterBlock { int16_t uvSize, counter; bool scrolls; int16_t uv[24]; };
     struct SpriteRect { uint16_t x, y, w, h; };
 
+    friend struct WorldRendererTestAccess;
+    static void drawAmongLists(const std::function<void()>& draw);
     static int keyOf(int c, int r) { return r * WorldMap::kCols + c; }
     void build(LoadedBlock& b);
     void upload(LoadedBlock& b);

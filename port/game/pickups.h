@@ -103,6 +103,7 @@ public:
     void update(Game& g);                           // streaming, cPickupManager::Process and each pickup's Process
     // cBasePickup::ManagedRender, and the lions' frame (lionFrame) once per game frame
     void render(Game& g, const WorldCamera& cam);
+    void renderModels(Game& g) const;   // the lions' statues and the dumpsters, with the other props
     // the luck lions' ManagedRender for a frame: the swirl of each lion without a statue (it runs while drawing, after
     // cTrailManager::Render, as cEffectManager::Render has it)
     void lionFrame(Game& g);

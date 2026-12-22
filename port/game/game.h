@@ -108,6 +108,10 @@ public:
     int16_t blipStagger_ = 0;                // cAreaManager +8: how long the next new blip waits to pop in
     // The props around the camera: draw = false collects their lights for the world renderer, true draws them.
     void renderProps(const WorldCamera& cam, bool draw);
+    void renderModels(const WorldCamera& cam, int passes);   // PropLibrary::Pass: the props, vehicles and projectiles
+    void renderGroundMarks();
+    void renderCharacters();
+    void renderEffects(const WorldCamera& cam);
     void updateCityEmitters();               // cCityEmitters: steam and fountains from the cells around the player
     void updateWorldObjects();               // city emitters, fountains and knocked-over props
     // cPed::Damage's blood: count calls of cGeneralParticleController::AddBlood for a victim at pos

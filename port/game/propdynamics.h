@@ -26,6 +26,7 @@ public:
                   uint32_t damage, int weaponType, bool localPlayer, uint32_t uid = 0);
     void update(Game& game);
     void render(Game& game) const;   // between the last two ticks when game.interpolate is on
+    void renderFountains(Game& game) const;   // the knocked hydrants' water, with the other effects
     int looseCount() const { return (int)loose_.size(); }   // the debug overlay
     // PC option (mods: set_prop_physics), off by default. The original keeps many props in place when hit: lamps
     // and signs bend to a fixed angle, hydrants tilt about their base, benches and kiosks only tilt or break. With
