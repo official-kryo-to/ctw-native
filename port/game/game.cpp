@@ -1706,6 +1706,20 @@ void Game::processNavigationText() {
     hudText.updateMisc(false,widescreen.amount,widescreen.dir);
 }
 
+// HUDText::UpdateText: g_DynamicHud's UpdateAndLayout, with this frame's press (cTouchScreen) for the boxes
+void Game::updateHudText() {
+    int touch[2], mx, my;
+    const bool pressed = Plugins_HostApi().mouse_clicked(0) != 0;
+    if (pressed) {
+        Host_GetMouse(&mx, &my);
+        HudText::ScreenToHud(mx, my, (int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight(), touch);
+    }
+    const int appBottom = dumpsterApp.active() ? dumpsterApp.hudBottom() : sinkingCar.hudBottom();
+    hudText.update(false, pressed ? touch : nullptr,
+                   sinkingCar.active() || dumpsterApp.active() ? &appBottom : nullptr,
+                   PadInput_TouchesHud(Host_Pad(), playerCar >= 0 ? cars[(size_t)playerCar].infoId : -1));
+}
+
 void Game::tick() {
     stepBlips();
     snapshotPoses();
@@ -1717,17 +1731,7 @@ void Game::tick() {
     widescreen.update();   // cCamera::Update
     safehouses.tick(*this);
     scriptSwaps.tick(*this);
-    {   // HUDText::UpdateText: g_DynamicHud's UpdateAndLayout, with this frame's press (cTouchScreen) for the boxes
-        int touch[2], mx, my;
-        const bool pressed = Plugins_HostApi().mouse_clicked(0) != 0;
-        if (pressed) {
-            Host_GetMouse(&mx, &my);
-            HudText::ScreenToHud(mx, my, (int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight(), touch);
-        }
-        const int appBottom = dumpsterApp.active() ? dumpsterApp.hudBottom() : sinkingCar.hudBottom();
-        hudText.update(false, pressed ? touch : nullptr,
-                       sinkingCar.active() || dumpsterApp.active() ? &appBottom : nullptr);
-    }
+    updateHudText();
     // RefreshSprite's typing: in a cutscene at cutSceneScale (2 on a screen 1501 or more wide), else 1.5
     HudText::UpdatePrinting(cutscene ? (OS_ScreenGetWidth() >= 0x5DD ? 2.f : 1.5f) : 1.5f);
     {   // UpdateTouch: the left mouse button as pointer 1 (2 down this frame, or a click the host saw; 3 held; 0 up

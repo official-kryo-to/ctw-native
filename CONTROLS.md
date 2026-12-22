@@ -46,6 +46,7 @@ more than a second. Escape (Start) skips a whole cutscene; Space, Enter or a con
 | Y (Triangle) | Get in or out of a vehicle |
 | Back / Select | Weapon wheel & radio (Modern) / GPS Map (PSP Classic) |
 | D-pad | Radio & PDA navigation |
+| LB + D-pad up | Touch the help box on the screen (starts a trade), as a click on it does |
 | R3 | Sniper scope zoom |
 | Start / Menu | Open PDA Menu (**Esc** equivalent) |
 

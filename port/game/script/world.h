@@ -136,7 +136,6 @@ struct ScriptPlayer {
     int GetWantedLevel() const;
     int GetMoney() const;
     void SetWantedMultiplier(int percent) const;   // at most 100
-    void SetDisableExitCar(bool on) const;         // he cannot get out of his vehicle
     void SetWantedLevel(int level, bool onlyRaise, bool clearRating, bool failNoCrime) const;
     // his Ped's: the seat must be free and the vehicle have it (he leaves the one he is in); false otherwise
     bool WarpIntoVehicle(uint32_t vehicle, int seat) const;
@@ -147,6 +146,7 @@ struct ScriptPlayer {
     void WhenNoCrimePeriodSucceeded(const CallBack& cb) const;   // ahead of the two above
     void WhenRadarGoesBlue(const CallBack& cb) const;
     void WhenCollectsPoliceBribe(const CallBack& cb) const;
+    void SetDisableExitCar(bool on) const;         // he cannot get out of his vehicle
 };
 
 void StartCutscene(Game& g, bool bars, int display = 0);   // eHudCutsceneDisplay

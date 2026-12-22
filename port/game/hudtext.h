@@ -220,7 +220,7 @@ public:
                                                                top_(top) {}
     // touch: a press this frame in the HUD's aspect-corrected 1024 x 768 space (y down), or null.
     // runningAppBottom: the active PDA app's +0x188 HUD boundary; null when no app is running.
-    void updateAndLayout(bool paused, const int* touch = nullptr, const int* runningAppBottom = nullptr);
+    void updateAndLayout(bool paused, const int* touch = nullptr, const int* runningAppBottom = nullptr, bool padTouch = false);
     void switchGlobalAlignment(int h, int v);
     void resetGlobalAlignment() { switchGlobalAlignment(0, 0); }
     int lastBottomY() const { return lastBottom_; }
@@ -330,18 +330,21 @@ public:
     // Supported script-text queues precede g_DynamicHud, in the original relative order.
     // Not ported: UpdateText's dialog queue, the dialog text's place, and the help-input flags
     // (the corresponding native queues, app visibility and script HUD flags are absent).
-    void update(bool paused, const int* touch = nullptr, const int* runningAppBottom = nullptr) {
+    // padTouch: the pad's buttons that touch a box wherever it is (PadInput_TouchesHud)
+    void update(bool paused, const int* touch = nullptr, const int* runningAppBottom = nullptr, bool padTouch = false) {
         winLose_.update(paused);
         winLoseReason_.update(paused);
         bustedWasted_.update(paused);
         missionName_.update(paused);
         info_.update(paused);
         fadeMissionTitle(paused);
-        layout_.updateAndLayout(paused, touch, runningAppBottom);
+        layout_.updateAndLayout(paused, touch, runningAppBottom, padTouch);
         // HUDText::UpdateText's help box: with a touch required (+0) it is being touched (+1) the frame the help box
         // was (cHelpText_DynamicHudElement::WasTouched), else not.
-        // Not ported: the pad's buttons that count as a touch too (cPlayer::GetPad +0xC bits 9 and 6 with the help
-        // 0x36E showing, else +0xE bit 9): the port's pad has no such words.
+        // The left shoulder and the D-pad's up (cPlayer::GetPad +0xC bits 9 and 6, for the help 0x36E) come here as a
+        // touch of the box: Layout::updateAndLayout's padTouch.
+        // Not ported: the left shoulder's press alone (cPlayer::GetPad +0xE bit 9), for the other helps: in the port
+        // that press already changes the weapon, and a pickup asks for this touch to swap the weapon in hand.
         beingTouched_ = touchRequired_ && help_.wasTouched();
     }
     void setTextBoxTouchedRequired(bool on) { touchRequired_ = on; }   // HUDText::SetTextBoxTouchedRequired

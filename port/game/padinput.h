@@ -37,6 +37,16 @@ inline void PadInput_Weapons(const HostPad& pad, bool& fire, bool& throwing, int
     throwing = throwing || pad.lt > 0.5f;
 }
 
+// cDynamicHudLayout::PerfomTouchScreenCheck's gamepad half: the actions 0xD and 0x26 held together (cControlWrapper::
+// Mode: the left shoulder, 0x200, and the D-pad's up, 0x40) touch the box that is up, but not from the vehicles 8 and
+// 0xD. vehicle: the id (cVehicle::VehicleID) of the one the player is in, -1 on foot.
+// Not ported: the left stick pushed up in place of the D-pad, for the gamepad types 4 and 0xA (OS_GamepadIsConnected
+// only ever gives the type 0)
+// Not ported: UpdateKeyboard's keys for the two (nothing in the original's library passes it a keyboard's keys)
+inline bool PadInput_TouchesHud(const HostPad& pad, int vehicle) {
+    return pad.connected && pad.lb && pad.up && vehicle != 8 && vehicle != 0xD;
+}
+
 inline void PadInput_Driving(const HostPad& pad, Vehicle::Controls& dc, bool& horn, int layout = 0) {
     if (!pad.connected) return;
     if (layout == 1) {

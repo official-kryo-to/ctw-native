@@ -180,7 +180,14 @@ compatibility with the original.
 - **Saving:** after the first mission the apartment is yours: walk into the green marker at its door, facing the
   door, and you go in, save and come out six hours later, healed and no longer wanted, or use **Load / Save** inside
   the PDA (**Esc** / **P**). Saves are the original's slot files (`savegame0` / `savegame1` in `saves`, 3504 bytes).
-  Mission 2 (**KEN_A02**, *Pursuit Farce*) now follows Mission 1 cleanly once you head to Kenny's Restaurant.
+  Inside, the PDA's save page stays open until you close it; during a mission the safehouse opens the drug stash.
+- **The story after the first mission:** cActStructure's missions, prerequisites and rewards, and the contacts' markers
+  that start them. In order: KEN_A10, KEN_A02 (*Pursuit Farce*), KEN_A11, KEN_A12 and KEN_A03. In KEN_A11 the gang and
+  the bosses stand armed but do not attack, and the last boss does not drive off. Each has an automatic test on
+  synthetic data; what each leaves out is listed at the top of its file in `port/game/missions`.
+- **Trading and email:** the trade app with a dealer in missions, the player's and the stash's goods, and the PDA's email
+  app (inbox, important and deleted mails). Only missions and spam send mail; there is no stock market.
+- **Mission garages:** they open for the player's car, drive it in, shut and tell the mission.
 - **PDA and Pause Menu:** **Esc** / **P** / controller **Start** opens the PDA (`Gui::cPda`: Home carousel with
   real app icons, white title bar, clock, contextual `"i"` help bubbles, **GPS Map** with click-to-set route via **M**,
   **Settings** with Graphics/VSync/Fullscreen/Draw Distance/Weapon HUD Icon toggle/PDA Themes, Top-Down Mouse Aim,
@@ -198,12 +205,12 @@ compatibility with the original.
   traffic holds at an approach whose axis is not the one flowing.
 - **PDA and its apps:** the PDA shell (`Gui::cPda`) with GPS Map (including live click-to-set GPS route), Settings
   (Graphics, Controls + Keybinds, Controller + Touch, Audio), Load/Save/New/Quit, Stats, Contacts, Brief, Music
-  Player, and mod entries (`MULTIPLAYER`), opened with **Esc** / **P** (**M** jumps straight to the GPS Map). Trade
-  Info, Email, and Ammu-Nation remain marked unavailable pending their story systems.
+  Player, and mod entries (`MULTIPLAYER`), Email, opened with **Esc** / **P** (**M** jumps straight to the GPS Map). Trade
+  Info and Ammu-Nation remain marked unavailable pending their story systems.
 - **Shops and the drug market (dev menu):** the ported Ammu-Zone weapon store economics (cAmmozoneApp pricing with the
   discount / on-offer rules, basket, affordability and the purchase charge) and the drug market (cStockMarket price
   fluctuation within the per-tier bands and cTradeManager's buy / sell), driven from the developer menu's Economy page;
-  there is no in-world shop or dealer trigger yet.
+  there is no in-world shop, and dealers trade only in missions.
 - **PDA minigames (in progress):** the logic of safe-cracking, bomb disposal, empty-the-boot and drug-van-slash is
   ported and runnable from the dev menu; safe-cracking and drug-van-slash are drawn with the real minigame sprites
   (SS_SAFECRACKING, the van backgrounds and SS_DrugVanSlashing). The other two minigames' rendering and the full PDA
@@ -222,9 +229,9 @@ compatibility with the original.
 
 ## Not there yet
 
-- Missions after KEN_A02 (*Pursuit Farce*), full combat, the rest of the police response (helicopters, SWAT and the
+- Missions after KEN_A03, full combat, the rest of the police response (helicopters, SWAT and the
   higher levels' units, route-finding pursuit) and the rest of the original gameplay HUD.
-- The GPS's 3D world markers along the road, Email / Trade Info / Ammu-Nation PDA apps, and HUD fades. The radar
+- The GPS's 3D world markers along the road, Trade Info / Ammu-Nation PDA apps, and HUD fades. The radar
   work is a subset of the HUD, not complete UI parity.
 - Pedestrians do not talk, or use building doors or attractors; armed peds (such as gang members carrying Uzis) whose `cPed::HandleReaction` rolls `Attack` now fight back against the player with `cKill` instead of fleeing, while unarmed `Attack` reactions still flee.
   Traffic is cars only.
