@@ -15,7 +15,7 @@
 namespace {
 constexpr int32_t kPedWidth = 0x1000, kHalfPedWidth = 0x800;   // PED_WIDTH, HALF_PED_WIDTH
 constexpr int32_t kSlotSpacing = 0x1800;                       // one and a half PED_WIDTH
-constexpr int32_t kRangeScales[4] = {0x1000, 0x1400, 0x1800, 0xA000};   // cFindCover::mWeaponRangeScales, by its state
+constexpr int32_t kRangeScales[4] = {0x1000, 0x1400, 0x1800, 0xA000};   // cFindCover's mWeaponRangeScales, by its state
 constexpr uint16_t kChange = 0x5A;                             // frames between cCoverFireQueue's and cCrouchAndFire's turns
 
 int64_t dot(const int32_t a[3], const int32_t b[3]) { return (int64_t)a[0] * b[0] + (int64_t)a[1] * b[1] + (int64_t)a[2] * b[2]; }
@@ -38,7 +38,7 @@ bool fired(uint16_t start) {
     return (passed < -0x7FFF ? passed + 0x10000 : passed) >= kChange;
 }
 
-// sAICoverMetaData::sSide::ComputeDerived: along `dir` from the node towards `other`, `across` the vehicle's side,
+// sSide::ComputeDerived of sAICoverMetaData: along `dir` from the node towards `other`, `across` the vehicle's side,
 // `corner` the way out of the vehicle at the node; as many places as half the side has room for, four at most
 void computeSide(const int32_t dir[3], const int32_t across[3], const int32_t corner[3], const int32_t node[3],
                  const int32_t other[3], unsigned booked, bool previous, CoverNodes::Side& s) {
@@ -60,6 +60,7 @@ void computeSide(const int32_t dir[3], const int32_t across[3], const int32_t co
 }
 }  // namespace
 
+// sSide::SlotPos
 void CoverNodes::Side::slotPos(unsigned slot, int32_t out[3]) const {
     for (int k = 0; k < 3; ++k) out[k] = base[k] + (int32_t)(((int64_t)kSlotSpacing * (int32_t)((uint32_t)dir[k] * slot)) >> 12);
 }

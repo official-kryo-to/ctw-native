@@ -32,8 +32,8 @@ int16_t anyHeading() { return (int16_t)Rand16Critical(0xFFFF); }
 // has only the one it begins with. Without a detour, cTarget::WillComplete on the target ends the task, or, when it is to
 // hold its place (task flag 0x40000000), leaves the ped there turned to +0x40 (SetFacing's mode 1). Otherwise the
 // ped's way there, round what is in its path (pedAvoidance), and the rates of scriptGoto.
-// Not ported: the detour along a contact's normal after nine frames of touching something (+0x45; cPedCollisionData's
-// +0x31C, which the port's contacts do not keep), the wall jump and the jump (task flags 0x2000000 and 0x1000000), the
+// Not ported: of cGotoTargetOnFootStraightLine, the detour along a contact's normal after nine frames of touching
+// something (+0x45; cPedCollisionData's +0x31C, which the port's contacts do not keep), the wall jump and the jump (task flags 0x2000000 and 0x1000000), the
 // stop at a drop (0x4000000: setKill refuses such an order), the fire while running of the task flag 0x40000 (yoke
 // +0x62: it needs the target of the ped's own cAISensorCone) and the cPed +0x2F0 object.
 bool Pedestrians::onFootGoto(Game& g, Ped& p, Ped::Script::OnFootGoto& t, const int32_t target[3], const Target& entity,
@@ -122,9 +122,9 @@ void Pedestrians::standAndFire(const Ped& p, const int32_t target[3], PedYoke& y
 // is the normalised way to the target (on its very spot a second Rand16Critical(0xFFFF) heading), and the fire is held
 // while the target is within cSensorCone::WeaponRangeForTargetDetection (40 units, or cPed +0x367) and the weapon has
 // ammunition.
-// Not ported: state 0 (cNewGetInVehicle: a ped with a hand weapon gets into its target's vehicle; it goes on here as for
-// a target on foot), the yoke's +0xA6 (cEntity::HandleAvoidanceSettings), +0xB6 and cKill::OutOfRange's +0xBA,
-// iAITask::StandardSlice, the special sensor cone (cPed +0x348 bit 8, Ped::SetSpecialSensorCone), and cPed::HandleAiming's
+// Not ported: iAITask::StandardSlice, state 0 (cNewGetInVehicle: a ped with a hand weapon gets into its target's vehicle;
+// it goes on here as for a target on foot), the yoke's +0xA6 (cEntity::HandleAvoidanceSettings), +0xB6 and
+// cKill::OutOfRange's +0xBA, the special sensor cone (cPed +0x348 bit 8, Ped::SetSpecialSensorCone), and cPed::HandleAiming's
 // sensor cone when the yoke has no target (the fire direction is then the facing, as its last branch has it).
 bool Pedestrians::killStep(Game& g, Ped& p) {
     using Kill = Ped::Script::KillTask;

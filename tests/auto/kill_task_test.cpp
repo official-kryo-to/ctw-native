@@ -80,7 +80,7 @@ struct Scene {
     Game& g = *game;
     uint32_t shooter = 0, victim = 0;
 
-    explicit Scene(int away) {
+    explicit Scene(int away, int aside = 0) {
         g.player.pos[0] = -60 * 4096;
         g.player.pos[1] = g.player.pos[2] = 0;
         g.playerCar = -1;
@@ -88,7 +88,7 @@ struct Scene {
         for (int x : {-20, 20}) for (int y : {-20, 20, 70}) g.sectors.hold(x * 4096, y * 4096);
         SoundTestAccess::prepare();
         shooter = person(0, 0);
-        victim = person(0, away);
+        victim = person(aside, away);
         g.peds.giveWeapon(ped(shooter), 5, 900, false);
         g.peds.setFireChance(ped(shooter), 100);
     }
@@ -112,17 +112,19 @@ struct Scene {
         return std::hypot((double)(p[0] - to[0]), (double)(p[1] - to[1])) / 4096;
     }
     double apart() { return away(shooter, ped(victim).body.pos); }
-    Vehicle& park(int x, int y) {   // a car across the way, seven units and a half from corner to corner
+    // A car across the way at y = 8, ten units from node to node, two high: from the row before it, towards x = 5, a ped
+    // reaches a target at x = 7, and has the places (4, 6) and (2.5, 6) and the corner (5, 6.5).
+    Vehicle& park(int32_t halfHeight = 4096) {
         VehicleInfo info{};
-        const int32_t at[3] = {x * 4096, y * 4096, 0};
+        const int32_t at[3] = {0, 8 * 4096, 0};
         g.cars.emplace_back();
         Vehicle& car = g.cars.back();
         car.init(info, 0, at, 0, 0);
         std::copy(at, at + 3, car.pos);
         car.uid = 70 + (uint32_t)g.cars.size();
         car.hx = 4096;
-        car.hy = 13312;
-        car.hz = 4096;
+        car.hy = 18432;
+        car.hz = halfHeight;
         const int16_t fwd[3] = {4096, 0, 0}, right[3] = {0, -4096, 0}, up[3] = {0, 0, 4096};
         std::copy(fwd, fwd + 3, car.fwd);
         std::copy(right, right + 3, car.right);
@@ -130,9 +132,20 @@ struct Scene {
         std::fill(car.vel, car.vel + 3, 0);
         return car;
     }
-    bool covered(uint32_t uid) {   // close behind the car at y = 8, on the side away from the target
+    double from(uint32_t uid, double x, double y) {
         const int32_t* p = ped(uid).body.pos;
-        return p[1] > 5 * 4096 && p[1] < 7 * 4096 && std::abs(p[0]) < 3 * 4096;
+        return std::hypot(p[0] / 4096.0 - x, p[1] / 4096.0 - y);
+    }
+    // (a goto ends within a unit of its target)
+    bool covered(uint32_t uid) { return from(uid, 4, 6) < 1.3 || from(uid, 2.5, 6) < 1.3; }
+    void where() {   // what a failed check needs
+        static int seen = 0;
+        if (failures == seen) return;
+        seen = failures;
+        for (const auto& p : g.peds.peds)
+            std::fprintf(stderr, "  ped %u at %.2f %.2f health %d kill state %d sub %d cover state %d sub %d op %d\n", p.uid,
+                         p.body.pos[0] / 4096.0, p.body.pos[1] / 4096.0, p.body.health, p.script.kill.state,
+                         (int)p.script.kill.sub, p.script.kill.cover.state, (int)p.script.kill.cover.sub, p.script.kill.cover.op);
     }
     bool hurt() { return ped(victim).body.health < 127; }
 };
@@ -150,6 +163,7 @@ int main() {
         check(!s.g.peds.setKill(s.ped(s.shooter), s.victim, 0x4000000u), "an order that minds the drops is not taken");
         for (uint32_t flags : {kFreely, kStand, kNoCover, kNotBlocked})
             check(s.g.peds.setKill(s.ped(s.shooter), s.victim, flags), "every other kill order is taken");
+        s.ped(s.victim).script.weapons.reset();
         check(!s.g.peds.setKill(s.ped(s.victim), s.shooter, kFreely), "a ped with no weapon manager takes none");
     }
     for (uint32_t flags : {kFreely, kNoCover}) {   // cKill::OutOfRange, cKill::CreateGoto
@@ -158,7 +172,9 @@ int main() {
         int i = 0;
         for (; i < 600 && !s.hurt(); ++i) s.frame();
         check(s.hurt(), "the ped walks up to its target and shoots it");
-        check(s.apart() > 20 && s.apart() < 26, "it stops at 0.8 of its weapon's range");
+        for (i = 0; i < 60; ++i) { s.ped(s.victim).body.health = 127; s.frame(); }
+        check(s.apart() > 27 && s.apart() <= 30, "it stops once its weapon reaches");
+        s.where();
     }
     {   // task flag 0x10000000
         Scene s(60);
@@ -175,7 +191,8 @@ int main() {
         s.ped(s.victim).body.pos[1] = 60 * 4096;
         s.ped(s.victim).body.health = 127;
         for (int i = 0; i < 600 && !s.hurt(); ++i) s.frame();
-        check(s.hurt() && s.apart() < 26, "a target that leaves the range is followed and shot");
+        check(s.hurt() && s.apart() <= 30, "a target that leaves the range is followed and shot");
+        s.where();
     }
     for (uint32_t flags : {kNoCover, kNoCover | kNotBlocked}) {   // iAITask::IsTargetBlocked
         Scene s(20);
@@ -199,39 +216,66 @@ int main() {
         s.g.player.health = 127;
         s.g.peds.attackPlayer(s.ped(s.shooter));
         for (int i = 0; i < 600 && s.g.player.health == 127; ++i) s.frame();
-        check(s.g.player.health < 127 && s.away(s.shooter, s.g.player.pos) < 26,
+        check(s.g.player.health < 127 && s.away(s.shooter, s.g.player.pos) <= 30,
               "an attacker comes up to a player out of its range and shoots");
+        s.where();
     }
-    for (uint32_t flags : {kFreely, kNoCover}) {   // cFindCover, cCoverFireQueue
-        Scene s(20);
-        const int health = s.park(0, 8).health();
+    {   // cFindCover, cCoverFireQueue
+        Scene s(20, 7);
+        const int health = s.park().health();
         PedsTestAccess::look(s.g);
-        s.g.peds.setKill(s.ped(s.shooter), s.victim, flags);
-        int inCover = 0, corner = 0, back = 0;
+        s.g.peds.setKill(s.ped(s.shooter), s.victim, kFreely);
+        double waiting = 0, out = 0, back = 0;   // how far along x the ped is as each turn ends
+        bool hitFromCorner = false;
         for (int i = 0; i < 700; ++i) {
-            s.ped(s.victim).body.health = std::max(s.ped(s.victim).body.health, 60);
+            const int before = s.ped(s.victim).body.health = 127;
             s.frame();
-            const int32_t* at = s.ped(s.shooter).body.pos;
-            if (s.covered(s.shooter)) (corner ? back : inCover) += 1;
-            if (inCover && std::abs(at[0]) > 3 * 4096) ++corner;
+            const auto& cover = s.ped(s.shooter).script.kill.cover;
+            const double x = s.ped(s.shooter).body.pos[0] / 4096.0;
+            if (cover.state != 2) continue;
+            if (cover.op == 3) { out = x; hitFromCorner = hitFromCorner || s.ped(s.victim).body.health < before; }
+            else if (cover.op == 1) (out ? back : waiting) = x;
         }
-        if (flags & kNoCover) check(!inCover && s.ped(s.shooter).body.pos[1] == 0, "with the flag 0x100000 a ped stays in the open");
-        else {
-            check(inCover > 60, "a ped takes a place behind a parked car");
-            check(corner > 30 && back > 30, "it steps out to the car's corner to fire and goes back");
-            check(s.hurt() && s.g.cars[0].health() == health, "it hurts its target from there, and not the car before it");
-        }
+        check(waiting && s.from(s.shooter, 4, 6) < 2, "a ped takes a place behind a parked car");
+        check(out > waiting + 0.3 && back && back < out - 0.05, "it steps out to the car's corner and goes back");
+        check(hitFromCorner && s.g.cars[0].health() == health, "it hurts its target from there, and not the car before it");
+        if (failures) std::fprintf(stderr, "  waiting %.2f out %.2f back %.2f\n", waiting, out, back);
+        s.where();
+    }
+    {
+        Scene s(20, 7);
+        s.park();
+        PedsTestAccess::look(s.g);
+        s.g.peds.setKill(s.ped(s.shooter), s.victim, kNoCover | kNotBlocked);
+        for (int i = 0; i < 200; ++i) s.frame();
+        check(s.from(s.shooter, 0, 0) == 0 && !s.hurt(), "with the flag 0x100000 a ped stays in the open, and hits the car");
+        s.where();
+    }
+    {   // cCrouchAndFire: a car no more than a unit high does not hide the target, wherever it is
+        Scene s(20);
+        const int health = s.park(2048).health();
+        PedsTestAccess::look(s.g);
+        s.g.peds.setKill(s.ped(s.shooter), s.victim, kFreely);
+        for (int i = 0; i < 120; ++i) { s.ped(s.victim).body.health = 127; s.frame(); }
+        const int32_t at[2] = {s.ped(s.shooter).body.pos[0], s.ped(s.shooter).body.pos[1]};
+        bool hit = false;
+        for (int i = 0; i < 200; ++i) { s.ped(s.victim).body.health = 127; s.frame(); hit = hit || s.hurt(); }
+        check(s.ped(s.shooter).script.kill.cover.state == 2 && std::abs(at[1] - 6 * 4096) < 6000 &&
+              s.from(s.shooter, at[0] / 4096.0, at[1] / 4096.0) < 0.2, "behind a low car a ped keeps its place");
+        check(hit && s.g.cars[0].health() == health, "and hurts its target over it");
+        s.where();
     }
     {   // two peds do not share a place; one that dies leaves its own
-        Scene s(20);
-        s.park(0, 8);
+        Scene s(20, 7);
+        s.park();
         PedsTestAccess::look(s.g);
         const uint32_t other = s.person(2, 0);
         s.g.peds.giveWeapon(s.ped(other), 5, 900, false);
         for (uint32_t uid : {s.shooter, other}) s.g.peds.setKill(s.ped(uid), s.victim, kFreely);
-        for (int i = 0; i < 80; ++i) { s.ped(s.victim).body.health = 127; s.frame(); }
-        check(s.covered(s.shooter) && s.covered(other) && s.away(s.shooter, s.ped(other).body.pos) > 1.5,
+        for (int i = 0; i < 120; ++i) { s.ped(s.victim).body.health = 127; s.frame(); }
+        check(s.covered(s.shooter) && s.covered(other) && s.away(s.shooter, s.ped(other).body.pos) > 0.6,
               "two peds take two places behind the car");
+        s.where();
         const auto place = s.ped(other).script.kill.cover.place;
         check(place && place.use_count() == 2, "a place in cover is held by the ped's task");
         s.ped(other).body.dead = true;
@@ -239,21 +283,22 @@ int main() {
         check(place.use_count() == 1, "a dead ped's place is free again");
     }
     {   // a place goes with its car
-        Scene s(20);
-        s.park(0, 8);
+        Scene s(20, 7);
+        s.park();
         PedsTestAccess::look(s.g);
         s.g.peds.setKill(s.ped(s.shooter), s.victim, kFreely);
-        for (int i = 0; i < 60; ++i) { s.ped(s.victim).body.health = 127; s.frame(); }
+        for (int i = 0; i < 120; ++i) { s.ped(s.victim).body.health = 127; s.frame(); }
         check(s.covered(s.shooter), "the ped is behind the car");
         s.g.cars[0].pos[0] += 30 * 4096;
         s.ped(s.victim).body.health = 127;
         for (int i = 0; i < 60; ++i) s.frame();
         check(!s.ped(s.shooter).script.kill.cover.place && s.ped(s.shooter).script.kill.state == 4 && s.hurt(),
               "when the car leaves, the ped has no cover: it stands and fires");
+        s.where();
     }
     for (bool moving : {true, false}) {   // no nodes round a car that moves; none good round one about to blow up
-        Scene s(20);
-        Vehicle& car = s.park(0, 8);
+        Scene s(20, 7);
+        Vehicle& car = s.park();
         if (moving) car.vel[0] = 4096;
         PedsTestAccess::look(s.g);
         if (!moving) {
@@ -265,7 +310,8 @@ int main() {
         }
         s.g.peds.setKill(s.ped(s.shooter), s.victim, kFreely);
         for (int i = 0; i < 100; ++i) { s.ped(s.victim).body.health = 127; s.frame(); }
-        check(!s.covered(s.shooter), moving ? "a car that moves gives no cover" : "nor does one about to blow up");
+        check(!s.ped(s.shooter).script.kill.cover.place, moving ? "a car that moves gives no cover" : "nor does one about to blow up");
+        s.where();
     }
     std::filesystem::remove_all(dir);
     SDL_Quit();

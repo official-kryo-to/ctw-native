@@ -12,7 +12,7 @@ class Vehicle;
 
 class CoverNodes {
 public:
-    struct Side {   // sAICoverMetaData::sSide: the row of places along one side of a node's corner
+    struct Side {   // sAICoverMetaData's sSide: the row of places along one side of a node's corner
         int32_t normal[3], base[3], dir[3];   // away from the vehicle, the first place, the way along the row
         int8_t slots;                         // bit n: the place n is taken or is not there
         void slotPos(unsigned slot, int32_t out[3]) const;
