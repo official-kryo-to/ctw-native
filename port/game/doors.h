@@ -54,7 +54,9 @@ class DoorHandler {
 public:
     enum Action { kEnter = 0, kLeave = 1 };   // eDoorAction
     // CreateDoor + DoMainStuff for the native player; see the AI-order and pool boundaries in doors-port.md.
-    void start(Game& game, const int32_t pos[3], int heading, Action action, std::function<void()> done, bool placeInside);
+    void start(Game& game, const int32_t pos[3], int heading, Action action, std::function<void()> done, bool placeInside,
+               int32_t height = 0x4000);
+    void release(Game& game);   // a door still there goes, its callback not run, and the player is collidable again
     void tick(Game& game);   // its waits and vicinity checks, once a frame
     void stopCallbacks() { stop(); } // stop waiting without releasing the independently owned door
     bool active() const { return door_ != nullptr || state_ != nullptr; }

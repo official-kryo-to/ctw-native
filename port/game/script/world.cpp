@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "script/world.h"
+#include "camerafollow.h"
 #include "game.h"
 #include "sound.h"
 #include <algorithm>
@@ -352,7 +353,8 @@ void StartCutscene(Game& g, bool bars, int display) {
 void EndCutscene(Game& g, int frames, bool restore) {
     ScriptPlayer{g}.MakeSafeForCutscene(false);
     TheSound().pedCommentsActive = true;
-    if (!g.sequence) g.seqCamera.active = false;   // CameraFollowPlayer(true)
+    if (!g.sequence) g.seqCamera.active = false;
+    CameraFollowState::set(true);   // CameraFollowPlayer(true)
     GetCamera(g).EndCutscene(frames, restore);
     g.hudText.switchGlobalAlignment(0, 0);
 }

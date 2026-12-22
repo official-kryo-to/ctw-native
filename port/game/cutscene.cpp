@@ -181,7 +181,7 @@ bool Game::startMission(const std::string& name) {
     mission = std::move(m);
     // mission launch cleans up an active non-purchasing safehouse handler, and leaves the structure owing the world
     // its defaults when the mission is over
-    actStructure.setOnMission(*this, true);
+    actStructure.launchMission(*this, mission->id());
     script.timeFrozen = false;   // (one ended from outside in its cutscene left the clock stopped)
     mission->start(*this);
     return true;

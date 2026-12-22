@@ -150,10 +150,10 @@ void DoorProp::render() const {
 // ---------------------------------------------------------------------------------------------- cDoorHandler
 
 void DoorHandler::start(Game& g, const int32_t pos[3], int heading, Action action, std::function<void()> done,
-                        bool placeInside) {
-    // CreateDoor: WorldImpl::CreateDoor(0, false, 2.5 wide, 4 high, no hold) (cDoorHandler's +0xF8 / +0xFC / +0x100);
+                        bool placeInside, int32_t height) {
+    // CreateDoor: WorldImpl::CreateDoor(0, false, 2.5 wide, 4 high unless asked otherwise, no hold) (cDoorHandler's +0xF8 / +0xFC / +0x100);
     // it cannot be harmed or targeted, and nothing collides with it
-    auto door = DoorProp::create(pos, heading, 0x2800, 0x4000, 0, false);
+    auto door = DoorProp::create(pos, heading, 0x2800, height, 0, false);
     g.doors.push_back(door);
     door_ = door.get();
     done_ = std::move(done);
@@ -291,6 +291,11 @@ void DoorHandler::finishClose(Game& g) {   // cDoorHandler::FinishClose: sfx 0x1
     TheSound().playResident(0x189, 0x3C);
     stop();
     finished(g);
+}
+
+void DoorHandler::release(Game& g) {
+    done_ = nullptr;
+    if (active()) finished(g);
 }
 
 void DoorHandler::finished(Game& g) {
