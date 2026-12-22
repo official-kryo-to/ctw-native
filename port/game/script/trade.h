@@ -16,7 +16,7 @@ struct TradeItem {
     uint16_t stdPrice;     // +4
     uint16_t size;         // +6: the room one takes
     uint8_t sprite;        // +8 (SS_Trade)
-    uint8_t tier;          // +0xA: 0 downers and acid, 1 weed and ecstasy, 2 coke and heroin
+    uint8_t tier;          // +0xA: 0 weed and downers, 1 ecstasy and acid, 2 coke and heroin
     bool allowed = true;   // +0xB: may be traded
 };
 
@@ -53,7 +53,7 @@ private:
 class TradeManager {
 public:
     enum Item : uint32_t {   // the commodities' ids
-        kHeroin = 0x450, kCoke = 0x452, kEcstasy = 0x44C, kWeed = 0x44E, kDowners = 0x448, kAcid = 0x44A
+        kHeroin = 0x450, kCoke = 0x452, kEcstasy = 0x44C, kAcid = 0x44E, kWeed = 0x448, kDowners = 0x44A
     };
     explicit TradeManager(SaveGame& save);
     TradeManager(const TradeManager&) = delete;

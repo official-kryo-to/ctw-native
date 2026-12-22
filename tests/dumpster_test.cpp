@@ -395,7 +395,7 @@ static void take() {
     app.stop(g);
 
     // random stuff 9, the drugs: one or two of a commodity in the player's bag for nothing, as there is room
-    for (int id : {TradeManager::kEcstasy, TradeManager::kWeed, TradeManager::kDowners, TradeManager::kAcid})
+    for (int id : {TradeManager::kEcstasy, TradeManager::kAcid, TradeManager::kWeed, TradeManager::kDowners})
         GameTestAccess::text(g, id, u"drugs");
     GameTestAccess::text(g, 0x198, u"\xFEFE x \xFEFF");
     g.trade.setPlayerCapacity(1);

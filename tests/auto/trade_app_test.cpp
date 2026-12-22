@@ -25,22 +25,22 @@ static TradePdaApp* app(Game& g) {   // the app once the PDA has switched to it
     return dynamic_cast<TradePdaApp*>(g.pda.app());
 }
 static void frames(TradePdaApp& a, int n) { while (n--) a.onProcess(); }
-static constexpr int kCokeCell = 1, kWeedCell = 3;
+static constexpr int kCokeCell = 1, kAcidCell = 3;
 
 int main() {
     auto owner = std::make_unique<Game>();
     Game& g = *owner;
     g.trade.setPlayerCapacity(50);
     g.giveMoney(1000);
-    g.trade.addPlayerInventory(TradeManager::kWeed, 5, 100);
+    g.trade.addPlayerInventory(TradeManager::kAcid, 5, 100);
 
     // the dealer's goods, set by a script
-    g.trade.allowTrade(TradeManager::kAcid, false);
-    check(!g.trade.addTrade(TradeManager::kAcid, 3, 10) && !offered(g, TradeManager::kAcid), "what may not be traded is not offered");
+    g.trade.allowTrade(TradeManager::kDowners, false);
+    check(!g.trade.addTrade(TradeManager::kDowners, 3, 10) && !offered(g, TradeManager::kDowners), "what may not be traded is not offered");
     g.trade.addTrade(TradeManager::kCoke, 9, 9);
     g.trade.clearTrades();
     check(!offered(g, TradeManager::kCoke), "ClearTrades takes the offers back");
-    g.trade.setStdPrice(TradeManager::kWeed, 200);
+    g.trade.setStdPrice(TradeManager::kAcid, 200);
     check(g.trade.addTrade(TradeManager::kCoke, 5, 300) && offered(g, TradeManager::kCoke) == 5, "the dealer offers coke");
 
     int ended = 0;
@@ -55,9 +55,9 @@ int main() {
     if (!a) return 1;
 
     // selling: a new dealer pays the standard price and 1 to 19 more for middling goods
-    const uint32_t weedPrice = g.trade.offer(TradeManager::kPlayerOffers, kWeedCell).price;
-    check(weedPrice >= 201 && weedPrice < 220, "what he pays is drawn from the standard price");
-    a->click(kWeedCell);
+    const uint32_t acidPrice = g.trade.offer(TradeManager::kPlayerOffers, kAcidCell).price;
+    check(acidPrice >= 201 && acidPrice < 220, "what he pays is drawn from the standard price");
+    a->click(kAcidCell);
     check(a->boxOpen() && a->quantity() == 5, "the box starts at all the player has");
     a->confirm();
     frames(*a, 1);
@@ -69,24 +69,24 @@ int main() {
     a->step(-1);
     a->confirm();
     frames(*a, 1);
-    check(!a->boxOpen() && held(g, TradeManager::kWeed) == 2 && offered(g, TradeManager::kWeed) == 3, "three are sold, the dealer has them");
-    check(g.money == 1000 + 3 * (int)weedPrice, "and paid for");
+    check(!a->boxOpen() && held(g, TradeManager::kAcid) == 2 && offered(g, TradeManager::kAcid) == 3, "three are sold, the dealer has them");
+    check(g.money == 1000 + 3 * (int)acidPrice, "and paid for");
     uint32_t dearer;
-    g.trade.getTrade(TradeManager::kWeed, nullptr, &dearer);
-    check(dearer > weedPrice && dearer <= weedPrice + 20, "he sells them on dearer");
-    check(stat32(g, 3 * 4) == 3 * (weedPrice - 100) && stat32(g, 0x24 + 4) == 3 * weedPrice &&
-          g.stats.data().unitsOfGoodsSold == 3 && g.stats.data().madeFromTrading == (int)(3 * (weedPrice - 100)),
+    g.trade.getTrade(TradeManager::kAcid, nullptr, &dearer);
+    check(dearer > acidPrice && dearer <= acidPrice + 20, "he sells them on dearer");
+    check(stat32(g, 3 * 4) == 3 * (acidPrice - 100) && stat32(g, 0x24 + 4) == 3 * acidPrice &&
+          g.stats.data().unitsOfGoodsSold == 3 && g.stats.data().madeFromTrading == (int)(3 * (acidPrice - 100)),
           "the trade stats have the profit and the income");
 
     // cancelling changes nothing
     const int before = g.money;
-    a->click(kWeedCell);
+    a->click(kAcidCell);
     frames(*a, 11);
     a->key(SDL_SCANCODE_ESCAPE);
     frames(*a, 1);
-    check(!a->boxOpen() && !a->leaving() && held(g, TradeManager::kWeed) == 2 && g.money == before, "Escape in the box only closes it");
+    check(!a->boxOpen() && !a->leaving() && held(g, TradeManager::kAcid) == 2 && g.money == before, "Escape in the box only closes it");
 
-    // buying, with the keyboard: as many as the money allows (four at 300 with 1000 and the weed's money)
+    // buying, with the keyboard: as many as the money allows (four at 300 with 1000 and the acid's money)
     a->key(SDL_SCANCODE_TAB);
     check(a->bag() == TradeManager::kDealerOffers, "Tab opens the dealer's bag");
     g.money = 700;
@@ -141,7 +141,7 @@ int main() {
     g.trade.setActivePdaTutorial(9);
     g.trade.startTrading(g, {}, 0x409, 2);
     a = app(g);
-    check(a && g.trade.offer(TradeManager::kPlayerOffers, kWeedCell).price == 200, "a tutorial's prices are the standard ones");
+    check(a && g.trade.offer(TradeManager::kPlayerOffers, kAcidCell).price == 200, "a tutorial's prices are the standard ones");
     g.closePda();
     if (!failures) std::puts("trade app ok");
     return failures ? 1 : 0;

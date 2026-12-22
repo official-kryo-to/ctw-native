@@ -132,7 +132,8 @@ void EmailPdaApp::openSelected() {   // cEmailApp::EmailList_ClickAction
     game_.emails.markRead(open_);
 }
 
-// The third mission's tip-off is about downers (0x452) at 0x9C, the tip cEmailApp::FormatDealerTipEmails makes for it.
+// The third mission's tip-off is about coke (0x452) in Meadows Park (0x9C), the tip
+// cEmailApp::FormatDealerTipEmails makes for it.
 // Not ported: any other dealer's tip (SaveGameImpl::GetDealerTip: the stock market's, which the port does not have)
 std::u16string EmailPdaApp::bodyText(const Email& e) {
     const char* file = bodyFile(e.sender);
@@ -141,7 +142,7 @@ std::u16string EmailPdaApp::bodyText(const Email& e) {
     const std::u16string text = trimmed(file || e.sender == 0x3A2 ? own : texts_, e.body - 0x52F);
     if (e.sender != 0x3F9 || e.subject != 0x5CD || e.body != 0x56B) return text;
     if (game_.mission && game_.mission->id() == 0x3B3) game_.trade.setActivePdaTutorial(0xC);
-    return format(text, {lower(game_.mainText(0x452)), game_.mainText(0x9C)});
+    return format(text, {lower(game_.mainText(TradeManager::kCoke)), game_.mainText(0x9C)});
 }
 
 std::vector<EmailPdaApp::Line> EmailPdaApp::wrap(const std::u16string& s, float (*width)(const std::u16string&),

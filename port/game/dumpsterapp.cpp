@@ -725,8 +725,8 @@ void DumpsterApp::givePickupToPlayer(Game& g, bool fromTouch) {
             sample = stuff_ >= 7 ? 0x1CB : 0x1CD;
         }
     } else if (stuff_ == 9) {
-        static const uint32_t kDrug[4] = {TradeManager::kEcstasy, TradeManager::kWeed, TradeManager::kDowners,
-                                          TradeManager::kAcid};
+        static const uint32_t kDrug[4] = {TradeManager::kEcstasy, TradeManager::kAcid, TradeManager::kWeed,
+                                          TradeManager::kDowners};
         const uint32_t drug = kDrug[Rand32NonCritical(4)];
         uint32_t count = Rand32NonCritical(2) + 1;   // one or two, as there is room
         TradeInventory& bag = g.trade.player();

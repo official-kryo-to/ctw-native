@@ -82,7 +82,7 @@ void TradeInventory::clear(bool saveIt) {   // ccTradeInventory::Clear
 // The six commodities, as the original's static initialiser writes them
 TradeManager::TradeManager(SaveGame& save)
     : items_{{kHeroin, 650, 1, 0x10, 2}, {kCoke, 725, 1, 0x17, 2}, {kEcstasy, 175, 1, 0x0E, 1},
-             {kWeed, 190, 1, 0x12, 1},   {kDowners, 15, 1, 0x15, 0}, {kAcid, 20, 1, 0x0C, 0}},
+             {kAcid, 190, 1, 0x12, 1},   {kWeed, 15, 1, 0x15, 0}, {kDowners, 20, 1, 0x0C, 0}},
       tradeStats_(save.statsSection() + kTradeStats),
       player_(items_, save.scriptSection() + kPlayerSaved), stash_(items_, save.scriptSection() + kStashSaved) {
     for (int i = 0; i < TradeInventory::kSlots; ++i) {
