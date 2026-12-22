@@ -6,6 +6,7 @@
 #include "pdacontacts.h"
 #include "pdasettings.h"
 #include "script/tradeapp.h"
+#include "script/tradestorageapp.h"
 #include "script/emailapp.h"
 #include "damage.h"
 #include "loadingscreen.h"
@@ -2390,6 +2391,7 @@ void Game::render(int W, int H) {
             // leaving the trade app, by its exit button or the title bar's, goes back to the HUD
             auto* trader = dynamic_cast<TradePdaApp*>(pda.app());
             if (trade.isTrading() && (pda.homeOpen() || (trader && trader->leaving()))) closePda();
+            if (safehouses.atStash() && (pda.homeOpen() || (trader && trader->leaving()))) closePda();
             if (Plugins_HostApi().mouse_clicked(2) != 0 && pda.targetApp() == pda::kAppMap) {
                 if (auto* m = dynamic_cast<MapPdaApp*>(pda.app())) m->clearWaypoint();
             }
@@ -2414,6 +2416,7 @@ void Game::render(int W, int H) {
                         : helpApp == (int)pda::kAppContacts ? 0x3e
                         : helpApp == (int)pda::kAppEmail    ? 0x47
                         : helpApp == (int)pda::kAppTrade    ? 0x44
+                        : helpApp == (int)pda::kAppTradeStorage ? 0x44
                         : helpApp == (int)pda::kAppLoadSave ? 0x42
                         : helpApp == (int)pda::kAppSettings ? 0x4A
                         : helpApp == (int)pda::kAppBrief    ? 0x40
@@ -2664,6 +2667,7 @@ void Game::openPda(int initialApp) {
         }
         if (id == pda::kAppEmail) return std::make_unique<EmailPdaApp>(pda::kAppEmail, *this);
         if (id == pda::kAppTrade) return std::make_unique<TradePdaApp>(pda::kAppTrade, *this);
+        if (id == pda::kAppTradeStorage) return std::make_unique<TradeStoragePdaApp>(pda::kAppTradeStorage, *this);
         if (id == pda::kAppSettings) return std::make_unique<SettingsPdaApp>(*this, pda::kAppSettings);
         if (id == pda::kAppLoadSave) return std::make_unique<LoadSavePdaApp>(*this, pda::kAppLoadSave);
         if (id == pda::kAppBrief)    return std::make_unique<BriefPdaApp>(*this, pda::kAppBrief);
@@ -2695,6 +2699,14 @@ void Game::openPda(int initialApp) {
 
 bool Game::openSafehouseApp() {
     if (!pda.iconsLoaded() && !pda.themeLoaded() && !pda.bodyLoaded()) return false;   // (no PDA art: no app)
+    if (safehouses.atStash()) {
+        // cSafehouseApp::Init: the tutorials 0 and 1 (what a script asks for before he comes in) go on in here
+        const int tutorial = trade.activePdaTutorial();
+        if (tutorial == 0) trade.setActivePdaTutorial(7);
+        else if (tutorial == 1) trade.setActivePdaTutorial(8);
+        openPda(pda::kAppTradeStorage);
+        return true;
+    }
     openPda(pda::kAppLoadSave);
     return true;
 }
@@ -2706,6 +2718,7 @@ void Game::closePda() {
     Plugins_RefreshMouseCapture();
     Audio_SetSfxPaused(false);
     if (trade.isTrading()) trade.endTrading(*this);   // cHudApp::Init
+    if (safehouses.atStash()) { trade.player().save(); trade.stash().save(); }   // cTradeManager::SaveInventory
 }
 
 void Game::cyclePdaApp() {   // Tab: Stats -> Map -> Contacts -> Settings -> Stats
@@ -2716,6 +2729,12 @@ void Game::cyclePdaApp() {   // Tab: Stats -> Map -> Contacts -> Settings -> Sta
 }
 
 bool Game::pdaKey(int k) {   // the PDA is open: switch app, drive the current app, or close
+    if (safehouses.atStash()) {
+        auto* stash = dynamic_cast<TradePdaApp*>(pda.app());
+        if (stash) stash->key(k);
+        if (stash && stash->leaving()) closePda();
+        return true;
+    }
     if (safehouses.saving() && (k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_BACKSPACE)) { closePda(); return true; }
     if (trade.isTrading()) {   // the trade app has the keyboard, and no other app comes after it
         auto* trader = dynamic_cast<TradePdaApp*>(pda.app());
