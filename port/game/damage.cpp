@@ -104,12 +104,12 @@ bool pedCanBeHit(const Game& g, const Pedestrians::Ped* ped, const DamageInfo& i
 // cPed::IsFriendOf for the sources the port has. Not ported: cEntity::Collective (the port has no collectives) and the
 // player's ePedType/ePedSubType, so the player is nobody's friend here.
 bool isFriendOf(const Game& g, const Pedestrians::Ped& ped, const Source& s) {
-    if (s.ped) return g.peds.friendsWith(ped.type, ped.subtype, s.pedPtr->type, s.pedPtr->subtype);
+    if (s.ped) return g.peds.isFriend(ped, s.pedPtr->type, s.pedPtr->subtype);
     if (!s.car) return false;
     if (ped.vehicle == s.carPtr->uid) return true;
     for (const Pedestrians::Ped& d : g.peds.peds)   // cVehicle::GetDriverPedType / GetDriverPedSubType
         if (d.vehicle == s.carPtr->uid && d.seat == 0 && s.carPtr->seatUser[0] == (int)d.uid)
-            return g.peds.friendsWith(ped.type, ped.subtype, d.type, d.subtype);
+            return g.peds.isFriend(ped, d.type, d.subtype);
     return false;
 }
 
@@ -236,7 +236,17 @@ void damagePed(Game& g, const Victim& v, const DamageInfo& info) {
     const bool sameEntity = ped ? (src.ped && src.pedPtr == ped) : src.player;
     if (src.present && !sameEntity && ped && !info.flag2A && type != 5 && isFriendOf(g, *ped, src)) return;
 
-    // Not ported: cEntity::LastDamagedBy and cEntity::Damage for a ped (the damager's weak pointer, +0x70 bit 6, +0x75 and the cEventManager::Event of its WhenDamaged callbacks); nothing in the port reads them for a ped
+    // cEntity::Damage: the damager (+0x88; itself: left as it was), the type (+0x75) and the WhenDamaged callbacks.
+    // Not ported: +0x70 bit 6 and +0x64 bit 5 (Entity::GetDamagedInLastFrame), which nothing in the port reads
+    if (ped) {
+        if (!sameEntity)
+            ped->handles.damagedBy = src.player ? Pedestrians::Target{Pedestrians::Target::OfPlayer, 0}
+                                     : src.ped ? Pedestrians::Target{Pedestrians::Target::OfPed, src.pedPtr->uid}
+                                     : src.car ? Pedestrians::Target{Pedestrians::Target::OfVehicle, src.carPtr->uid}
+                                               : Pedestrians::Target{};
+        ped->handles.damageType = (uint8_t)type;
+        gEventManager().event(ped->handles.whenDamaged);
+    }
 
     uint32_t amount;
     uint32_t flags2C = info.flags2C;
@@ -269,7 +279,7 @@ void damagePed(Game& g, const Victim& v, const DamageInfo& info) {
             const Vehicle* sourceCar = src.car ? src.carPtr : nullptr;
             if (src.player || sourceCar == playerCar) Stats_PedKilledByPlayer(g, ped->type, ped->subtype);
         }
-        if (ped) { ped->deadFrames = 0; ped->rollFrames = -1; }
+        if (ped) { ped->deadFrames = 0; ped->rollFrames = -1; Pedestrians::signalDeath(*ped); }
         knockedDown = true;
     }
 
@@ -337,7 +347,7 @@ void damagePed(Game& g, const Victim& v, const DamageInfo& info) {
     // cPed::OnReferenced for a mission ped, which therefore does not react); cops are left alone while the player has
     // a wanted level (cPlayer::WantedLevel). Not ported: cPed::HandleReaction's orders for a ped the hit killed (the port's
     // dead peds take no orders).
-    if (ped && !ped->script.on && body.health != 0 && !(ped->type == 10 && g.wanted.level() != 0) && src.present &&
+    if (ped && !Pedestrians::held(*ped) && body.health != 0 && !(ped->type == 10 && g.wanted.level() != 0) && src.present &&
         !isFriendOf(g, *ped, src)) {
         const int32_t from[3] = {src.pos[0], src.pos[1], src.pos[2]};
         g.peds.react(g, *ped, getAction(info, src), from, src.car ? src.carPtr->uid : 0, fromPlayer);
@@ -351,13 +361,6 @@ void damagePed(Game& g, const Victim& v, const DamageInfo& info) {
 }
 
 }   // namespace
-
-bool Pedestrians::friendsWith(int ownType, int ownSubtype, int type, int subtype) const {   // cThreats::IsSet(friends)
-    const Record* own = record(ownType, ownSubtype);
-    if (!own || type < 0 || type >= (int)firstRecord_.size()) return false;
-    const size_t index = (size_t)firstRecord_[type] + subtype;
-    return index < 56 && (own->friends[index >> 3] >> (index & 7) & 1);
-}
 
 // cVehicle::CanBeHit: with Entity::SetPlayerDamageStatus(1) (+0x6E bit 4) only the player can hurt the vehicle, unless the
 // player is driving it

@@ -212,7 +212,7 @@ bool TrafficAvoidance::predict(const int32_t source[3], const int32_t velocity[3
     return true;
 }
 
-void TrafficAvoidance::compute(Game& game, Entry& entry, const Entity& source, const std::vector<Entry>& candidates, uint32_t ignore) {
+void TrafficAvoidance::compute(Game& game, Entry& entry, const Entity& source, const std::vector<Entry>& candidates, Ref ignore) {
     if (!source.valid() || !source.alive() || source.attached() ||
         (source.car && !driverSeated(game,*source.car))) return;
     avoidanceVelocity(entry, source);
@@ -225,7 +225,7 @@ void TrafficAvoidance::compute(Game& game, Entry& entry, const Entity& source, c
     const int32_t ownInflated=ownRadius+radiusMargin(ownRadius,factor);
     for (const Entry& candidate : candidates) {
         if (candidate.ref == entry.ref) continue;
-        if (ignore && candidate.ref.kind==Kind::Vehicle && candidate.ref.uid==ignore) continue;
+        if (ignore.kind!=Kind::None && candidate.ref==ignore) continue;
         const Entity other=resolve(game,candidate.ref);
         if (!other.valid() || !other.alive() || other.attached()) continue;
         const int32_t difference[3]={source.pos[0]-other.pos[0],source.pos[1]-other.pos[1],source.pos[2]-other.pos[2]};
@@ -251,19 +251,19 @@ void TrafficAvoidance::compute(Game& game, Entry& entry, const Entity& source, c
 bool TrafficAvoidance::intercept(Game& game, const Vehicle& vehicle, Intercept& out, bool vehicles, bool pedestrians, uint32_t ignore) {
     auto found=std::find_if(cars_.begin(),cars_.end(),[&](const Entry& entry){return entry.ref.uid==vehicle.uid;});
     if (found==cars_.end()) return false;
-    return query(game,*found,out,vehicles,pedestrians,ignore);
+    return query(game,*found,out,vehicles,pedestrians,ignore ? Ref{Kind::Vehicle,ignore} : Ref{});
 }
 
-bool TrafficAvoidance::interceptPed(Game& game, uint32_t uid, Intercept& out, bool vehicles, bool pedestrians) {
+bool TrafficAvoidance::interceptPed(Game& game, uint32_t uid, Intercept& out, bool vehicles, bool pedestrians, Ref ignore) {
     auto found=std::find_if(peds_.begin(),peds_.end(),[&](const Entry& entry) {
         return entry.ref.kind==Kind::Pedestrian && entry.ref.uid==uid;
     });
-    return found!=peds_.end() && query(game,*found,out,vehicles,pedestrians);
+    return found!=peds_.end() && query(game,*found,out,vehicles,pedestrians,ignore);
 }
 
-bool TrafficAvoidance::query(Game& game, Entry& entry, Intercept& out, bool vehicles, bool pedestrians, uint32_t ignore) {
+bool TrafficAvoidance::query(Game& game, Entry& entry, Intercept& out, bool vehicles, bool pedestrians, Ref ignore) {
     // what it found was the entity to ignore: all of them again without it
-    const bool foundIgnored=ignore && entry.obstacle.kind==Kind::Vehicle && entry.obstacle.uid==ignore;
+    const bool foundIgnored=ignore.kind!=Kind::None && entry.obstacle==ignore;
     if (!entry.computed || foundIgnored) {
         entry.computed=true;
         entry.found=false;

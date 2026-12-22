@@ -123,6 +123,7 @@ protected:
     int32_t missionPassed(Game& game, const std::u16string& reason = {}, int message = 0);
     void missionFailed(Game& game, const std::u16string& reason = {}, int message = 0);
     std::function<void()> callback(std::function<void()> fn) const { return callbacks_.bind(std::move(fn)); }
+    CallBack call(std::function<void()> fn, uint32_t priority = 0) const { return callbacks_.call(std::move(fn), priority); }
 
 private:
     struct When { std::function<bool()> test; std::function<void()> fn; };

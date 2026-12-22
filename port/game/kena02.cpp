@@ -29,6 +29,7 @@
 //     event) are not re-synced, and if a .seq asset is absent the scene is skipped. Ling is a plain puppet.
 //   - cGroundThug's cover/lookout FSM is not actuated; the thugs engage from their spawn positions.
 #include "mission.h"
+#include "script/ped.h"
 #include "game.h"
 #include "meleeactions.h"
 #include "dummy.h"
@@ -130,8 +131,9 @@ private:
     int shotsAtDummy_ = 0;       // bullet-shots that hit the dummy (shoot-dummy step)
     bool shotPrev_ = false;      // rising-edge latch for a pistol shot
     bool countShots_ = false;    // only count dummy shots during the shoot-dummy step
-    uint32_t thug_[2] = {0, 0};  // the two ground thugs (puppets, setKill the player)
-    uint32_t roofThug_ = 0, owner_ = 0;   // the roof gunman and the restaurant owner
+    script::Ped thug_[2];         // the two ground thugs
+    script::Ped roofThug_;        // the roof gunman
+    uint32_t owner_ = 0;          // the restaurant owner
     bool meleeCharging_ = false;          // the melee thug has acquired the player and is charging
     uint32_t lastCharge_ = 0;             // frame of the last charge re-path
     uint32_t lastHit_ = 0;                // frame of the melee thug's last contact blow
@@ -175,9 +177,7 @@ private:
     // The melee thug (thug2) has no cKill-on-player path, so it charges the player once he enters its field of
     // vision (within ~20 units and in front of its facing), re-pathing every 15 frames to track the moving player.
     void updateThugs(Game& game) {
-        const uint32_t uid = thug_[1];
-        if (!uid) return;
-        Pedestrians::Ped* p = game.peds.find(uid);
+        Pedestrians::Ped* p = thug_[1].AsPed();
         if (!p || p->body.dead) return;
         const int32_t dx = game.player.pos[0] - p->body.pos[0], dy = game.player.pos[1] - p->body.pos[1];
         const int64_t d2 = (int64_t)dx * dx + (int64_t)dy * dy;
@@ -305,26 +305,36 @@ private:
         return dx * dx + dy * dy <= units * units;
     }
 
-    // Spawn a thug as a puppet at `pos` with a red radar blip; armed thugs get a pistol (fired cosmetically toward
-    // the player in updateThugs). They do not deal AI damage: the port has no scripted-ped-attacks-player path
-    // (setKill cannot target the local player), so the thugs are present + killable and the flow is faithful.
-    uint32_t spawnThug(const int32_t pos[3], bool armed, int blipId) {
-        const uint32_t uid = g_->peds.createMissionPed(*g_, 0, pos);   // a real, killable mission ped (not a puppet)
-        if (uid) {
-            if (Pedestrians::Ped* p = g_->peds.find(uid)) {
-                g_->peds.setMale(*p, true);   // male: women's reactions flee instead of engaging
-                p->body.setHeading((int16_t)deg(kThugHeading));
-                if (armed) {   // a ranged-armed thug engages the player (cKill on kPlayerTarget). The melee thug
-                    g_->peds.giveWeapon(*p, kPistolType, 999, true);   // just stands and is cleared (melee cKill on
-                    g_->peds.attackPlayer(*p);                         // the player is not ported), still killable.
-                }
-            }
-            if (blipId >= 0) g_->addBlip(pos, 0xFF4040FFu, blipId, 4);
+    // The ped cGroundThug::MakeGroundThug and cRoofThug::MakeRoofThug make: only the player hurts him, at 0xB4 percent,
+    // he carries no money, and an armed one has a pistol and shoots 0xE39 wide at most. Both make him no target of the
+    // player's aim until the fight (MakeGroundThugsTargetable, HasBeenAttacked): the port's thugs fight from the start.
+    // A roof thug's fire chance is 0x64. The armed one engages the player (cKill on kPlayerTarget); the melee one is
+    // walked at him by updateThugs. Dead (WhenDead: ThugDied), his marker goes and the body is let go.
+    // Not ported: Entity::Set(0) (the ped's script collision flags), and the roof thug's Ped::SetConstraintArea
+    void spawnThug(script::Ped& thug, const int32_t pos[3], bool armed, int blipId) {
+        thug = script::CreatePed(*g_, 8);
+        thug.SetMale(true);
+        thug.SetPosition(pos, true);
+        thug.SetHeading(kThugHeading);
+        thug.SetPlayerDamageStatus(1);
+        thug.SetDamageTakenMultiplier(0xB4);
+        thug.CarriesMoney(0);
+        if (armed) {
+            thug.RemoveAllWeapons();
+            thug.GiveWeapon(kPistolType, -1, false);
+            thug.SetAccuracy(0xE39);
+            if (blipId == kRoofThugBlip) thug.SetFireChance(0x64);
+            if (Pedestrians::Ped* p = thug.AsPed()) g_->peds.attackPlayer(*p);
         }
-        return uid;
+        thug.SetTargetable(true);
+        g_->addBlip(pos, 0xFF4040FFu, blipId, 4);
+        thug.WhenDead(call([this, &thug, blipId] {
+            g_->removeBlip(blipId);
+            thug.Release();
+        }));
     }
 
-    bool thugDead(uint32_t uid) const { const Pedestrians::Ped* p = g_->peds.find(uid); return !p || p->body.dead; }
+    static bool thugDead(const script::Ped& thug) { return !thug.IsAlive(); }
 
     void startDumpster() {   // MakeDumpster: a type-7 pistol pickup set as a searchable dumpster at (392.65,-86.71).
         g_->seqCamera.active = false;   // release the dojo camera into the open world
@@ -368,8 +378,8 @@ private:
 
     void startThugs() {   // SpotLookout: two cGroundThug (armed + melee), present as puppets facing the player.
         g_->removeBlip(kRestaurantBlip);
-        thug_[0] = spawnThug(kThug1Spawn, true, kThug0Blip);    // armed
-        thug_[1] = spawnThug(kThug2Spawn, false, kThug1Blip);   // melee
+        spawnThug(thug_[0], kThug1Spawn, true, kThug0Blip);    // armed
+        spawnThug(thug_[1], kThug2Spawn, false, kThug1Blip);   // melee
         g_->showObjective(text(kObjThugs), 0x20000);   // 0x556
         when([this] { return thugDead(thug_[0]) && thugDead(thug_[1]); }, [this] { startRoof(); });   // AllGroundThugsDead
     }
@@ -377,7 +387,7 @@ private:
     void startRoof() {   // MakeRoofPeds: the restaurant owner (big blip = the goal) + one roof gunman (z = 12).
         g_->removeBlip(kThug0Blip);
         g_->removeBlip(kThug1Blip);
-        roofThug_ = spawnThug(kRoofThug, true, kRoofThugBlip);
+        spawnThug(roofThug_, kRoofThug, true, kRoofThugBlip);
         owner_ = g_->peds.spawnPuppet(*g_, kOwner, (int16_t)deg(kThugHeading), 1, 6, 6);
         if (Pedestrians::Ped* p = g_->peds.find(owner_)) {
             p->puppet.target[0] = kOwner[0]; p->puppet.target[1] = kOwner[1]; p->puppet.target[2] = kOwner[2];
@@ -394,8 +404,8 @@ private:
         g_->removeBlip(kDummyProp);
         g_->removeScriptProp(kDummyProp);
         if (teacher_) { g_->peds.removePuppet(*g_, teacher_); teacher_ = 0; }
-        for (uint32_t& t : thug_) { if (t) g_->peds.removeMissionPed(*g_, t); t = 0; }
-        if (roofThug_) { g_->peds.removeMissionPed(*g_, roofThug_); roofThug_ = 0; }
+        for (script::Ped& t : thug_) t.Delete(false);
+        roofThug_.Delete(false);
         if (owner_) { g_->peds.removePuppet(*g_, owner_); owner_ = 0; }
         if (ling_) { g_->peds.removePuppet(*g_, ling_); ling_ = 0; }
         for (int id : {kRestaurantBlip, kOwnerBlip, kThug0Blip, kThug1Blip, kRoofThugBlip}) g_->removeBlip(id);

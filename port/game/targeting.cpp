@@ -35,6 +35,8 @@ struct Ent {
     int health = 0;           // the ped's +0x35F / the vehicle's +0x99D
     int pedType = 0;
     int32_t mass = 0;
+    bool untargetable = false;   // +0x6E bit 8 (Entity::SetTargetable(false), and Entity::SetProofs' sixth flag)
+    int scriptPriority = 2;      // GetScriptTargetPriority (vtable +0x158, cEntity +0x76) of a ped a script refers to
 };
 
 bool resolve(const Game& g, const PlayerTargeting::Ref& r, Ent& e) {
@@ -45,6 +47,8 @@ bool resolve(const Game& g, const PlayerTargeting::Ref& r, Ent& e) {
             e.active = !p.body.dead && !p.body.hidden;   // +0x77 bits 2 and 3: alive and visible (knocked down is fine)
             e.inVehicle = p.vehicle != 0; e.vehicle = p.vehicle;
             e.health = p.body.health; e.pedType = p.type; e.mass = 409;
+            e.untargetable = p.proofs & 0x100;
+            if (Pedestrians::held(p)) e.scriptPriority = p.handles.targetPriority;
             return true;
         }
     } else if (r.kind == 2) {
@@ -111,9 +115,10 @@ int32_t dist2q(const int32_t a[3], const int32_t b[3]) {
 // cSensorCone::GetSensorPriority (lower is more important). The ped (5/7), vehicle (6/8/9) and null (100) bands,
 // and the wanted-level gate on cop targets, match the binary; the binary additionally ranks entities that recently
 // damaged or are attacking the player into the higher bands 1-4, which is not modelled here.
-// Not ported: priorities 0..4, which the listing decides before the ped and vehicle split (cEntity::LastDamagedBy of
-// the player, the virtuals at vtable +0x150 and +0x158 on the entity, and the script flag at cEntity +0x38). The
-// virtuals are not identified in the port. Not ported: cVehicle::GetDriverPedType reads the seat-0 ped from the peds
+// The script's priority (Entity::SetTargetPriority) of an entity it refers to (+0x38): 0 comes before everything, and
+// any but 2 makes a ped 3.
+// Not ported: priorities 1 and 2 (cEntity::LastDamagedBy of the player and IsThreatTo, vtable +0x150, which asks the ped's
+// orders for the player as their target), and a vehicle's 4 (the port's vehicles have no script priority). Not ported: cVehicle::GetDriverPedType reads the seat-0 ped from the peds
 // list here; the original goes through cSeats::Get(0) or the vehicle's cached driver type. cSeats::IsAbbandoned: the
 // `anyone` test below stands in for its seat walk.
 int priority(const Game& g, const Ent* e) {
@@ -121,6 +126,8 @@ int priority(const Game& g, const Ent* e) {
     // cEntity::GetAssociatedPlayer of the cone's owner, which is the local player here, so his wanted level: the
     // virtual at vtable +0x2F8 (cPlayer::WantedLevel) is cWantedRating::WantedLevel, 0 on probation
     const bool wanted = g.wanted.level() != 0;
+    if (e->scriptPriority == 0) return 0;
+    if (e->kind == 1 && e->scriptPriority != 2) return 3;
     if (e->kind == 1) return e->pedType == 10 && !wanted ? 7 : 5;
     // vehicles: the driver's ped type, or abandoned
     int driverType = -1;
@@ -190,6 +197,7 @@ bool PlayerTargeting::handleAiming(Game& g, bool fireHeld) {
         if (l >= 419430401LL && (((int64_t)cone.dir[0] * d[0] + (int64_t)cone.dir[1] * d[1] + (int64_t)cone.dir[2] * d[2]) &
                                  0x80000000000LL)) { target = {}; return; }   // behind the player
         if (!inFireCone(cone, e, true)) { target = {}; return; }
+        if (e.untargetable) { target = {}; return; }
         if (e.kind == 1 && e.inVehicle) target = {2, e.vehicle};   // a ped in a vehicle: the vehicle
         if (target.kind == 2 && target.uid == playerVehicleUid(g)) target = {};
     };
@@ -225,7 +233,7 @@ bool PlayerTargeting::handleAiming(Game& g, bool fireHeld) {
             const int32_t d[3] = {c.ent.pos[0] - centre[0], c.ent.pos[1] - centre[1], c.ent.pos[2] - centre[2]};
             if (len2(d) > (int64_t)half * half) continue;        // cWorldIterator::SetRadius
             const int v = validate(cone, c.ent, cone.reach2());
-            if (v) handleTarget(c, v);
+            if (v && !c.ent.untargetable) handleTarget(c, v);
         }
     };
     // cPlayerSensorCone::Update
@@ -251,7 +259,7 @@ bool PlayerTargeting::handleAiming(Game& g, bool fireHeld) {
                     if (c.ent.kind == 1 && c.ent.inVehicle) continue;
                     if (c.ent.kind == 2 && (c.ent.uid == playerVehicleUid(g) || curSlot < 2)) continue;
                     const int v = validate(cone, c.ent, cone.reach2());
-                    if (!v) continue;
+                    if (!v || c.ent.untargetable) continue;
                     if (band(dist2q(c.ent.pos, pl.pos), r) != b) continue;
                     const int pri = priority(g, &c.ent);
                     if (v == 2 && pri > 2) continue;

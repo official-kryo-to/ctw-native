@@ -31,19 +31,24 @@ public:
     bool intercept(Game& game, const Vehicle& vehicle, Intercept& out,
                    bool vehicles = true, bool pedestrians = true, uint32_t ignore = 0);
     // a ped's entry as the source (GetIntercept for a cPed): vehicles and peds as the obstacles to look for
-    bool interceptPed(Game& game, uint32_t uid, Intercept& out, bool vehicles = true, bool pedestrians = false);
+    enum class Kind { None, Vehicle, Pedestrian, Player };
+    struct Ref {
+        Kind kind;
+        uint32_t uid;
+        Ref() : kind(Kind::None), uid(0) {}
+        Ref(Kind k, uint32_t u) : kind(k), uid(u) {}
+        bool operator==(const Ref& other) const { return kind == other.kind && uid == other.uid; }
+    };
+    bool interceptPed(Game& game, uint32_t uid, Intercept& out, bool vehicles, bool pedestrians, Ref ignore);
+    bool interceptPed(Game& game, uint32_t uid, Intercept& out, bool vehicles = true, bool pedestrians = false) {
+        return interceptPed(game, uid, out, vehicles, pedestrians, Ref{});
+    }
     bool queue(Game& game, const Vehicle& vehicle, int32_t target[3]);
 
     static bool predict(const int32_t source[3], const int32_t velocity[3], int32_t radius,
                         const int32_t obstacle[3], const int32_t obstacleVelocity[3], int32_t obstacleRadius,
                         int32_t maxTime, Prediction& out);
 private:
-    enum class Kind { None, Vehicle, Pedestrian, Player };
-    struct Ref {
-        Kind kind = Kind::None;
-        uint32_t uid = 0;
-        bool operator==(const Ref& other) const { return kind == other.kind && uid == other.uid; }
-    };
     struct Entity;
     struct Entry {
         Ref ref, obstacle;
@@ -59,7 +64,7 @@ private:
     static void resetEntries(Game& game, std::vector<Entry>& entries);
     static void dimensions(const Vehicle& vehicle, const int32_t direction[3], int32_t out[3]);
     void avoidanceVelocity(Entry& entry, const Entity& entity);
-    void compute(Game& game, Entry& entry, const Entity& source, const std::vector<Entry>& candidates, uint32_t ignore = 0);
-    bool query(Game& game, Entry& entry, Intercept& out, bool vehicles, bool pedestrians, uint32_t ignore = 0);
+    void compute(Game& game, Entry& entry, const Entity& source, const std::vector<Entry>& candidates, Ref ignore = {});
+    bool query(Game& game, Entry& entry, Intercept& out, bool vehicles, bool pedestrians, Ref ignore = {});
     friend struct TrafficAvoidanceTestAccess;
 };
