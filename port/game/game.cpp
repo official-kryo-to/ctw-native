@@ -1149,7 +1149,7 @@ void Game::processPlayerInVehicle() {
         if (gIdx < 0) {
             lastResprayGarage_ = -1;
         } else if (gIdx != lastResprayGarage_ && me.speed() < (5 << 12)) {
-            if (resprayPlayerCar(200)) lastResprayGarage_ = gIdx;
+            if (resprayPlayerCar(scriptGarages.resprayFree(gIdx) ? 0 : 200)) lastResprayGarage_ = gIdx;
         }
     }
     if (!me.inWater || !allowSinkingCarAutoStart || sinkingCar.active() || task.op != CarTask::None) return;

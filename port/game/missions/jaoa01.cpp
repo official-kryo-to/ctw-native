@@ -4,17 +4,16 @@
 // JAO_A01 (jaoa01::cJAO_A01), the first mission of the contact 0x3A5: a car is followed to where its driver leaves it,
 // stolen, and taken to the contact's garage before a deadline.
 //
-// The port has the mission up to that garage. It cannot be passed yet: he parks, nothing happens, and the deadline
-// fails it.
-// Not ported: cJAO_A01::SetupGarageCallback (WorldImpl::SetMissionGarageCallBack asks the GarageHandler of the mission
-// garage to take the car in, and the port has no garage handlers). All that follows starts from its two callbacks:
-// Not ported: cJAO_A01::CarStartedToEnterGarage, cJAO_A01::CarParkedInGarage and cJAO_A01::PlaySabotageMiniGame up to
-// cJAO_A01::DoOutro, cJAO_A01::Passed and the class cOutro (they also need ScriptPlayer::SetEngineSabotageStart's PDA
-// minigame, cCutsceneBookend, Entity::Attach and Vehicle::SetTempAction's other actions, none of them in the port)
+// The port has the mission up to the sabotage. It cannot be passed yet: the garage takes the car in, he sits in
+// it where the minigame would come up, and the deadline puts him outside and fails it.
+// Not ported: ScriptPlayer::SetEngineSabotageStart (the PDA's minigame, app 0x56), and all that its end starts:
+// cJAO_A01::MiniGameCompleted up to cJAO_A01::DoOutro, cJAO_A01::Passed and the class cOutro (they also need
+// cCutsceneBookend, Entity::Attach and Vehicle::SetTempAction's other actions, none of them in the port)
 #include "game.h"
-#include "script/jaoa01_clock.h"
 #include "script/ped.h"
+#include "script/playerresprays.h"
 #include "script/pursuit.h"
+#include "script/scriptclock.h"
 #include "script/vehicle.h"
 #include "script/world.h"
 #include <cmath>
@@ -23,6 +22,7 @@ namespace {
 constexpr int32_t kGarage[3] = {348692, 594329, 0};        // in the mission garage
 constexpr int32_t kGarageDoor[3] = {347873, 591380, 0};
 constexpr int32_t kGarageFront[3] = {347668, 573890, 0};
+constexpr int32_t kOutside[3] = {347873, 570900, 0};       // in front of it, when the time is up
 constexpr int kPoints = 0x26;
 
 void run(const CallBack& cb) {   // the target's OnEvent, at once (the callback may replace the one it is)
@@ -314,14 +314,13 @@ public:
     enum Reason { kNone, kCarDead, kCarLost, kSpotted, kOutOfTime };   // +0xEF4 (5, too damaged, comes after the garage)
     std::function<void(int text, int message)> fail;                   // WorldImpl::MissionFinished(false, ..)
 
-    // From cJAO_A01::Init.
-    // Not ported: WorldImpl::SetGaragesFree, true here and false in the clean-up (GarageManager's flags for a free
-    // respray: the port's Pay'n'Spray has one price, and a respray ends this mission anyway)
+    // From cJAO_A01::Init
     void init(Game& g) {
         g_ = &g;
         target_.Load(g, 0x1C);
         truck_.Load(g, 0x1A);   // (the outro's, kept loaded as the original does)
         parkedType_.Load(g, 0x53);
+        script::World(g).SetGaragesFree(true, false);
         intro_.done = [this] { setState([this] { introCutsceneDone(); }); };
         wait(1, [this] { setState([this] { intro_.begin(*g_); }); });   // WhenResourcesLoaded -> ResourcesLoaded
     }
@@ -331,6 +330,7 @@ public:
         exited_ = wasIn_ && !now;
         wasIn_ = now;
         resprays_.tick(*g_);
+        clock_.tick();
         poll();
         intro_.tick(*g_);
         car_.tick();
@@ -347,7 +347,7 @@ protected:
         listen([this] { return g_->arrested(); }, [this] { failed(); });
         if (reason_ != kNone) return;
         resprays_.when(*g_, process().call([this] { carHasBeenResprayed(); }));
-        if (clockRuns_) clock_.expired = process().call([this] { outOfTime(); });
+        if (clockRuns_) clock_.SetCallBack(process().call([this] { outOfTime(); }));
         if (!car_.car.IsValid()) return;
         car_.car.WhenDead(process().call([this] { failFor(kCarDead); }));
         car_.car.WhenInWater(process().call([this] { failFor(kCarDead); }));
@@ -417,10 +417,10 @@ private:
         g_->hudText.deleteCurrentObjective();
         hud().ClearScriptedGPSRoute(true);
         clockRuns_ = true;
-        clock_.init(*g_, resprays_, 0x2C00);   // two hours and three quarters
-        clock_.warn(0x1C00, 0x53B);
-        clock_.warn(0x2400, 0x53C);
-        clock_.start(process().call([this] { outOfTime(); }));
+        clock_.Init(*g_, 0x2C00);   // two hours and three quarters
+        clock_.AddMessage(0x53B, 0x1C00);
+        clock_.AddMessage(0x53C, 0x2400);
+        clock_.Start(process().call([this] { outOfTime(); }));
         setState([this] { stealCar(); });
     }
     void stealCar() {   // cJAO_A01::StealCar
@@ -472,7 +472,7 @@ private:
         hud().DisplayObjective(0x53A);
         setState([this] { stealCar(); });
     }
-    void parkInTheGarage() {   // From cJAO_A01::ParkInTheGarage: the garage opens; what its handler does is not there
+    void parkInTheGarage() {   // cJAO_A01::ParkInTheGarage
         deleteFrontBlip();
         if (!carUsable()) return;
         script::World(*g_).SetMissionGarageLocked(kGarage, false);
@@ -484,20 +484,61 @@ private:
             else setState([this] { stealCar(); });
         }));
         whenExits();
+        wait(5, [this] { setupGarageCallback(); });
+    }
+    void setupGarageCallback() {   // cJAO_A01::SetupGarageCallback
+        const bool set = script::World(*g_).SetMissionGarageCallBack(
+            kGarage, process().call([this] { carParkedInGarage(); }), car_.car,
+            process().call([this] { carStartedToEnterGarage(); }));
+        if (!set) wait(1, [this] { setupGarageCallback(); });
+    }
+    // From cJAO_A01::CarStartedToEnterGarage.
+    // Not ported: CameraImpl::Place (the camera held where it is, looking at him, while the screen goes dark: the port has
+    // no camera a script can place)
+    void carStartedToEnterGarage() {
+        script::StartCutscene(*g_, true, 0);
+        script::GetCamera(*g_).FadeToBlack(0xF, true, false);
+        hud().DeleteQueue();
+        hud().DeleteCurrentObjective();
+        garageMarker_.Delete();
+    }
+    void carParkedInGarage() { setState([this] { playSabotageMiniGame(); }); }   // cJAO_A01::CarParkedInGarage
+    // From cJAO_A01::PlaySabotageMiniGame: up to the minigame, which would be running from here on
+    void playSabotageMiniGame() {
+        g_->wanted.scriptSetLevel(0, false, true, true);
+        if (car_.alive()) car_.car.SetHealth(0xFF);
+        sabotaging_ = true;
     }
 
     void carHasBeenResprayed() {   // cJAO_A01::CarHasBeenResprayed: the hours it takes are more than he has
         stop();
-        clock_.cleanup();
+        clock_.Cleanup();
         wait(0x87, [this] { outOfTime(); });
     }
-    // From cJAO_A01::OutOfTime.
-    // Not ported: the rest of cJAO_A01::OutOfTime (PDAImpl::IsAppTypeRunning(0x56): the sabotage minigame closed and the
-    // car put back outside, cJAO_A01::OutOfTimeRespotOutsideGarage: the port has no such app)
+    // From cJAO_A01::OutOfTime. (sabotaging_ is its PDAImpl::IsAppTypeRunning(0x56).)
+    // Not ported: PDAImpl::CloseMiniGamesAndLoadHud (there is no app to close)
     void outOfTime() {
         if (g_->deathArrestExecuted() || reason_ != kNone) return;
         stop();
-        failFor(kOutOfTime);
+        if (!sabotaging_) { failFor(kOutOfTime); return; }
+        reason_ = kOutOfTime;
+        script::StartCutscene(*g_, false, 0);
+        if (black(*g_)) outOfTimeRespotOutsideGarage();
+        else script::GetCamera(*g_).FadeToBlack(0xF, process().call([this] { outOfTimeRespotOutsideGarage(); }), true, true);
+    }
+    void outOfTimeRespotOutsideGarage() {   // cJAO_A01::OutOfTimeRespotOutsideGarage
+        g_->pullPlayerOutOfCar();   // Ped::WarpToPosition
+        std::copy(kOutside, kOutside + 3, g_->player.pos);
+        std::fill(g_->player.vel, g_->player.vel + 3, 0);
+        g_->player.placeOnGround(&g_->collision);
+        g_->player.setHeading(0);
+        wait(0xA, [this] { outOfTimeFadeInAfterRespot(); });
+    }
+    void outOfTimeFadeInAfterRespot() {   // cJAO_A01::OutOfTimeFadeInAfterRespot
+        script::EndCutscene(*g_, 0, true);
+        g_->camera.reset(g_->player.pos, g_->player.heading());   // CameraImpl::SetBehindPlayer(0)
+        if (!black(*g_)) { failed(); return; }
+        script::GetCamera(*g_).FadeIn(0xF, process().call([this] { failed(); }), true, true);
     }
     // cJAO_A01::CarDead, cJAO_A01::CarLost, cJAO_A01::CarSpotted
     void failFor(Reason why) {
@@ -525,11 +566,12 @@ private:
             g_->cutscene = g_->scriptCutscene = false;
             g_->widescreen.set(false);
         }
-        clock_.cleanup();
+        clock_.Cleanup();
         car_.cleanup();
         deleteFrontBlip();
         garageMarker_.Delete();
         parked_.Release();
+        script::World(*g_).SetGaragesFree(false, false);
     }
 
     script::VehicleType target_, truck_, parkedType_;   // +0xE8, +0xF0, +0xF8
@@ -537,12 +579,13 @@ private:
     script::Area near_, front_, parkedArea_;            // +0x150, +0x160, +0xD78
     script::Vehicle parked_;                            // +0xD88
     script::PlayerResprays resprays_;
-    script::Clock clock_;                               // +0xD98
+    script::ScriptClock clock_;                         // +0xD98
     Intro intro_;                                       // +0x550
     TargetCar car_;                                     // +0x170
     bool clockRuns_ = false, hotwired_ = false;         // +0x148, +0x149
     int reason_ = kNone;                                // +0xEF4
     bool failing_ = false;
+    bool sabotaging_ = false;                           // the minigame would be running
     uint32_t wasIn_ = 0;                                // the car he was in, for Ped::WhenEntersVehicle and the other
     bool entered_ = false, exited_ = false;
 };

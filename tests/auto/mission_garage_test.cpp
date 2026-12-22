@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 // A mission garage at work on synthetic garages (port/game/script/missiongarage.h): the door, the controls, where the car
-// ends up and what the script hears; and a mission's deadline by the city's clock (script/scriptclock.h).
+// ends up and what the script hears; a respray made free; and a mission's deadline by the city's clock (script/scriptclock.h).
 #define SDL_MAIN_HANDLED
 #include "game.h"
 #include "script/scriptclock.h"
@@ -161,6 +161,40 @@ static void heldOpenAndWrongCar() {
     check(g.scriptGarages.closest(kDoor, true, false, 3, 0xE10) == -1, "all locked");
 }
 
+// WorldImpl::SetGaragesFree counts for a Pay 'n' Spray from when he comes near it
+static void freeRespray() {
+    gEventManager().init();
+    Game g;
+    data(g);
+    const script::WorldImpl w = script::World(g);
+    script::Vehicle v = driving(g, 0x1C);
+    const auto at = [&](int32_t x) {
+        const int32_t to[3] = {x, 0, 0};
+        v.SetPosition(to);
+        std::copy(to, to + 3, g.player.pos);
+        frames(g, 6);
+        g.processPlayerInVehicle();
+    };
+    g.money = 1000;
+    v.SetHealth(100);
+    at(900 * U);
+    check(g.money == 800 && v.GetHealth() > 100, "a respray costs two hundred");
+    w.SetGaragesFree(true, false);
+    at(850 * U);
+    at(900 * U);
+    check(g.money == 600, "made free while he is near it, it still does");
+    at(500 * U);
+    g.money = 0;
+    v.SetHealth(100);
+    at(900 * U);
+    check(g.money == 0 && v.GetHealth() > 100, "come back to, it costs nothing, even with nothing to pay");
+    w.SetGaragesFree(false, false);
+    at(500 * U);
+    g.money = 1000;
+    at(900 * U);
+    check(g.money == 800, "and the price is back afterwards");
+}
+
 static void deadline() {
     gEventManager().init();
     Game g;
@@ -202,11 +236,27 @@ static void deadline() {
     c.Cleanup();
     at(15 * U);
     check(expired == 1, "cleaned up, it is over");
+
+    // his car is resprayed as the time runs out
+    data(g);
+    script::Vehicle v = driving(g, 0x1C);
+    g.world.timeCycle().setTime(10 * U);
+    c.Init(g, 1 * U);
+    c.Start(script.call([&] { ++expired; }));
+    at(10 * U + 0x500);
+    v.get()->respray();
+    ++gEventManager().frameCounter;
+    gEventManager().process();
+    at(15 * U);
+    check(expired == 1, "a respray holds the clock's hand");
+    for (int i = 0; i < 6; ++i) at(15 * U);
+    check(expired == 2, "for six seconds");
 }
 
 int main() {
     garage();
     heldOpenAndWrongCar();
+    freeRespray();
     deadline();
     if (!failures) std::printf("mission_garage_test: all passed\n");
     return failures ? 1 : 0;

@@ -48,8 +48,6 @@ void ScriptClock::kickOff() {
 }
 
 // cScriptClock::State_Monitor
-// Not ported: cScriptClock::HandleRespray, which stops looking at the time for 180 frames while his car is being resprayed
-// (the port's respray is over at once)
 void ScriptClock::monitor() {
     process_.stop();
     int32_t t = time();
@@ -67,6 +65,13 @@ void ScriptClock::monitor() {
         m.active = false;
     }
     process_.wait(0x1E, [this] { monitor(); });
+    resprays_.when(*g_, process_.call([this] { handleRespray(); }));
+}
+
+// cScriptClock::HandleRespray: the hours a respray takes are not held against him for 180 frames
+void ScriptClock::handleRespray() {
+    process_.stop();
+    process_.wait(0xB4, [this] { monitor(); });
 }
 
 }   // namespace script

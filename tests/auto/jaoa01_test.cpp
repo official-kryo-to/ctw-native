@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 // JAO_A01 up to the garage, on synthetic vehicles without a map: the car made and followed along its route, its driver
-// gone, the theft, the way to the garage, the deadline and each way to fail. The test moves the cars itself.
+// gone, the theft, the way to the garage, the garage taking the car in, the deadline and each way to fail. The test moves
+// the cars itself.
 #define SDL_MAIN_HANDLED
 #include "game.h"
 #include "script/vehicle.h"
@@ -62,8 +63,11 @@ struct Run {
             gEventManager().process();
             if (mission->finished()) return;
             mission->tick(g);
+            g.missionGarages.update(g);
+            g.garages.process();
             g.script.process(g);
             g.screenFade.tick();
+            g.secondaryFade.tick();
         }
     }
     Vehicle* target() { for (Vehicle& v : g.cars) if (v.uid == car) return &v; return nullptr; }
@@ -216,6 +220,55 @@ static void theft() {
     check(r.target() && !r.target()->keep && r.target()->hotwireClass == 0 && r.g.playerCar >= 0, "he keeps the car");
 }
 
+// The contact's garage, among synthetic ones, takes the car in; the time runs out where the sabotage would be
+static void the_garage() {
+    Run r;
+    const int32_t points[3][3] = {{-900 * U, 0, 0}, {347873, 591380, 0}, {900 * U, 0, 0}};
+    std::vector<uint8_t> doors(48), table(456);
+    std::memcpy(table.data(), "CTWGAR01", 8);
+    for (int i = 0; i < 3; ++i) std::memcpy(&doors[i * 16], points[i], 12);
+    for (int i = 0; i < 27; ++i) {
+        const int32_t type = i == 1 ? 3 : 0;
+        std::memcpy(&table[24 + i * 16], points[i % 3], 12);
+        std::memcpy(&table[36 + i * 16], &type, 4);
+    }
+    check(r.g.garages.load(doors) && r.g.scriptGarages.load(table, r.g.garages), "synthetic garages");
+    r.toTheEnd();
+    r.sit(r.car);
+    if (!r.target() || !r.g.onHotwire) { check(false, "he is in the car"); return; }
+    r.g.onHotwire(true);
+    r.frames(2);
+    const auto drive = [&](int32_t x, int32_t y) { r.move(x, y); r.player(x, y); };
+    drive(kFront[0], kFront[1]);
+    r.frames(50);
+    check(r.g.garages.state(1) == Garages::kOpen && !r.g.cutscene && r.g.exitCarDisabled, "the garage opens for the car");
+    check(!r.g.blips.empty(), "with a mark at its door");
+    r.g.wanted.scriptSetLevel(2, false, true, true);
+    script::Vehicle(r.g, *r.target()).SetHealth(100);
+    drive(347873, 591380 + 4 * U);
+    r.frames(3);
+    check(r.g.cutscene && r.g.blips.empty() && r.g.carGoTos.count(r.car) == 1, "inside, he is driven on and the mark goes");
+    r.frames(20);
+    check(r.g.secondaryFade.fullyFaded() && !r.g.screenFade.fullyFaded(), "the screen goes dark");
+    check(r.g.wanted.level() == 2, "nothing more before the door is shut");
+    r.frames(80);
+    check(r.g.garages.state(1) == Garages::kShut && !r.g.cutscene && !r.failed(), "the door is shut on him");
+    check(r.g.wanted.level() == 0 && r.target()->health() == 0xFF, "the police have lost him and the car is mended");
+    int32_t in[3];
+    r.g.garages.insidePosition(1, in);
+    check(r.target()->pos[0] == in[0] && r.target()->pos[1] == in[1] && r.g.playerCar >= 0, "he sits in it on its spot");
+
+    r.g.world.timeCycle().setTime(10 * U + 0x500);
+    r.frames(35);
+    r.g.world.timeCycle().setTime(13 * U);
+    r.frames(31);
+    check(!r.failed() && r.g.cutscene, "the time up, he is first taken out");
+    r.frames(50);
+    check(r.failed() && r.g.playerCar < 0 && r.g.player.pos[0] == 347873 && r.g.player.pos[1] == 570900,
+          "and has failed, on foot in front of the garage");
+    check(!r.g.cutscene && !r.g.screenFade.fullyFaded() && !r.g.secondaryFade.fullyFaded(), "in the light");
+}
+
 static void the_other_way() {
     Run r;
     r.frames(32);
@@ -239,6 +292,7 @@ int main(int, char**) {
     chase();
     chase_failures();
     theft();
+    the_garage();
     the_other_way();
     if (!failures) std::puts("jaoa01: ok");
     return failures ? 1 : 0;
