@@ -59,15 +59,19 @@ struct Play {
         g.safehouses.count_ = 1;
         g.safehouses.loaded_ = true;
         g.safehouses.info_[0].status = 2;
-        g.safehouses.active_ = 0;
         g.pda.bodyTexture_ = 1;   // (never drawn here)
         g.trade.setPlayerCapacity(50);
         g.trade.setStashCapacity(100);
         g.trade.addPlayerInventory(TradeManager::kWeed, 9, 10);
         g.trade.addStashInventory(kAcid, 7, 10);
+        for (int level = 0; level < 8; ++level) {   // stars of the test's own, each further than the last
+            g.wanted.tables_.levels[level].threshold = level < 7 ? level * 0x50 : 0x2000;
+            if (level < 7) g.wanted.tables_.takeDownsPerCopCar[level] = 1;
+        }
         g.money = 100;
         g.actStructure.initialise(g, false);
         check(g.startMission("kena03"), "the mission is there");
+        g.safehouses.active_ = 0;   // (the launch lets go of the one he was near; the scan is not run here)
         for (int id = 0x52F; id < 0x560; ++id) g.mission->text_.push_back(u"text " + std::u16string(1, (char16_t)(u'A' + id - 0x52F)));
     }
     ~Play() {
@@ -112,8 +116,13 @@ struct Play {
         g.safehouses.left_ = {};
         if (left.valid()) left.fn();
     }
+    // the box itself, not its place in the queue: only what is on the screen can be touched
+    bool tradeBoxUp() {
+        const auto* s = g.hudText.help().current();
+        return s && s->text == g.mainText_[0x164] && s->callback;
+    }
     bool touchTrade() {
-        if (!until([&] { return g.hudText.currentHelp() && *g.hudText.currentHelp() == g.mainText_[0x164]; })) return false;
+        if (!until([&] { return tradeBoxUp(); })) return false;
         g.hudText.help().heedTouchEvent();
         return g.trade.isTrading();
     }
@@ -130,7 +139,7 @@ struct Play {
         leaveHouse();
         if (!until([&] { return ped(7) != nullptr; })) return false;
         put(kFirst);
-        return until([&] { return g.hudText.currentHelp() && *g.hudText.currentHelp() == g.mainText_[0x164]; });
+        return until([&] { return tradeBoxUp(); });
     }
     bool toEmail() {
         if (!toFirstDeal() || !touchTrade()) return false;
@@ -143,7 +152,7 @@ struct Play {
         g.emails.markRead(g.emails.find(0x5CD));
         if (!until([&] { return has(0x540); })) return false;
         put(kSecond);
-        return until([&] { return g.hudText.currentHelp() && *g.hudText.currentHelp() == g.mainText_[0x164]; });
+        return until([&] { return tradeBoxUp(); });
     }
 };
 }
@@ -153,8 +162,7 @@ static void passes() {
     Game& g = p.g;
     check(p.held(TradeManager::kWeed) == 5 && p.stashed(kAcid) == 5, "the stash holds the mission's acid and he has little of his own");
     check(g.wanted.maxLevel_ == 1 && g.population.ambientCop == 0, "the police leave the first deal alone");
-    p.frames(17);
-    check(g.cutscene, "Kenny's scene has the controls");
+    check(!g.cutscene && p.until([&] { return g.cutscene; }, 20), "Kenny's scene has the controls");
     check(p.until([&] { return p.has(0x53C); }) && !g.cutscene, "then he is sent to the apartment");
     check(g.trade.activePdaTutorial() == 0 && !p.waitsAtDoor(), "with the stash's tutorial, and nobody waits at the door yet");
     check(p.toHouse(), "near the apartment the mission waits for him to come out");
@@ -189,9 +197,9 @@ static void passes() {
     p.frames(300);
     check(g.emails.find(0x5CD) >= 0 && !p.has(0x540), "it waits for him to read it");
     g.emails.markRead(g.emails.find(0x5CD));
-    p.frames(45);
+    const bool sent = p.until([&] { return p.has(0x540); }, 90);
     seller = p.ped(1, 2);
-    check(seller && seller->proofs == 0 && p.has(0x540), "read, he is sent to the seller");
+    check(sent && seller && seller->proofs == 0, "read, he is sent to the seller");
 
     p.put(kSecond);
     check(p.touchTrade() && g.trade.dealer() == 0x3F9 && g.trade.activePdaTutorial() == 0xA, "the second trade");
