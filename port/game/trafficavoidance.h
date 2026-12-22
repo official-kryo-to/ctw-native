@@ -44,6 +44,8 @@ public:
         return interceptPed(game, uid, out, vehicles, pedestrians, Ref{});
     }
     bool queue(Game& game, const Vehicle& vehicle, int32_t target[3]);
+    // cLocalAreaKnowledge::GetClosestVehicle of an entity in the lists, kept until they are reset
+    const Vehicle* closestVehicle(Game& game, Ref ref);
 
     static bool predict(const int32_t source[3], const int32_t velocity[3], int32_t radius,
                         const int32_t obstacle[3], const int32_t obstacleVelocity[3], int32_t obstacleRadius,
@@ -54,6 +56,8 @@ private:
         Ref ref, obstacle;
         int64_t distance = 0;
         bool found = false, computed = false, force = true, velocityCached = false;
+        Ref closest;                   // +0x40, once asked for (+0x54 bit 1)
+        bool closestFound = false;
         int32_t velocity[3]{};
         Intercept hit;
     };

@@ -139,6 +139,7 @@ public:
     bool locked = false;                                          // +0x81
     bool noSwitchPrimary = false, noSwitchSecondary = false;      // +0x83 / +0x84 (DontSwitchToWeaponOnPickup)
     bool explosiveRounds = false;                                 // +0x85
+    bool shotBlocked = false;                                     // +3: cPed::OnShotBlocked, since the last frame
     MeleeCombo melee;                                             // cPed unarmed-combo state, kept with the player's weapon handling
     std::unique_ptr<Weapon> slots[kSlots];                        // +0x20
 private:
@@ -204,6 +205,7 @@ void Weapons_NpcFrame(Game& g, Player& shooter, Weapon& weapon, bool fireHeld, u
 // manager (cPed +0x160): +0x10 the shot is to miss, +0x14 let go, +0x15 pressed, +0x16 held
 struct PedWeaponYoke {
     bool miss = false, released = false, pressed = false, held = false;
+    uint32_t target = 0;       // +8: the entity aimed at (a ped's uid, Pedestrians::kPlayerTarget; 0: none)
     void setFire(bool fire);   // sWeaponYoke::SetFire
 };
 struct PedFire {

@@ -250,7 +250,7 @@ int main() {
         check(game.peds.giveWeapon(ped(shooter), 5, 50, false) && ped(shooter).script.weapons->current()->type == 5,
               "Ped::GiveWeapon gives the mission ped its own pistol");
         game.peds.setFireChance(ped(shooter), 100);
-        check(!game.peds.setKill(ped(shooter), victim, 0), "a kill order that would weigh cover is not taken");
+        check(!game.peds.setKill(ped(shooter), victim, 0x4000000), "a kill order that minds the drops is not taken");
         check(game.peds.setKill(ped(shooter), victim, 0x10C00000), "the mission's kill order is taken");
         game.peds.setProofs(ped(victim), true, false, false, false, false, true, false, false, false);
         const int ammo = ped(shooter).script.weapons->current()->ammo;

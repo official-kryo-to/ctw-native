@@ -581,6 +581,24 @@ void traceAndFlash(Game& g, Weapon& w, const int32_t origin[3], int32_t dir[3], 
             Damage(g, target, bullet);   // cVehicle::Damage takes a quarter of a bullet
         }
     }
+    // The shot of a ped with its own weapon manager stopped before the target it aims at, by something else or by a wall
+    // (as far as the reach there), distances from the shot's origin: cPed::OnShotBlocked's mark on the manager.
+    // Not ported: OnShotBlocked's cPed +0x2E8 and +0x330 (for 60 frames the ped's cAISensorCone leaves the thing in the
+    // way out of its own targets: the port's peds have no such cone).
+    if (Pedestrians::Ped* ped = shooter && uid && !harmless ? g.peds.find(uid) : nullptr; ped && ped->script.weapons) {
+        const uint32_t aimed = ped->script.fire.yoke.target;
+        const bool atPlayer = aimed == Pedestrians::kPlayerTarget;
+        const Pedestrians::Ped* other = aimed && !atPlayer ? g.peds.find(aimed) : nullptr;
+        const bool hitIt = atPlayer ? best.kind == 3 : other && best.kind == 1 && &g.peds.peds[best.index] == other;
+        if ((atPlayer || other) && !hitIt && (best.kind || walled)) {
+            int32_t at[3];
+            if (atPlayer) g.focus(at);
+            else std::copy(other->body.pos, other->body.pos + 3, at);
+            int64_t d2 = 0;
+            for (int k = 0; k < 3; ++k) d2 += (int64_t)(at[k] - origin[k]) * (at[k] - origin[k]);
+            if (((best.kind ? best.dist : (int64_t)reach2) << 12) < d2) ped->script.weapons->shotBlocked = true;
+        }
+    }
     g.traces.add(muzzle, traceVec, traceKind);
     // then cMuzzleFlashes::Add at the trace's start, facing -ATan2(-dir.x, dir.y), at unit scale
     g.muzzleFlashes.add(muzzle, (int16_t)-atan2q(-dir[0], dir[1]), flash);
@@ -987,6 +1005,7 @@ void PedWeaponYoke::setFire(bool fire) {   // sWeaponYoke::SetFire: only a chang
 bool Weapons_PedFrame(Game& g, Player& shooter, WeaponManager& m, PedFire& f, bool inVehicle, uint32_t uid) {
     if (!gOk || &shooter == &g.player || !uid) return false;
     PedWeaponYoke& y = f.yoke;
+    m.shotBlocked = false;   // cWeaponManager::UpdateInSlice, at the end of cPed::Act
     // cWeaponManager::UpdateAlways
     updateWeapon(g, *m.current(), &shooter, uid);
     if (m.secondary != m.cur) {

@@ -371,7 +371,7 @@ bool Ped::SetFlee(const SimpleMover& from, uint32_t flags) const {
     return true;
 }
 
-// Not ported: Ped::SetKill on the player or a vehicle (Pedestrians::setKill takes a ped as the target, and says which flags)
+// Not ported: Ped::SetKill on the player or a vehicle (Pedestrians::setKill takes a ped as the target; takesKill has the flags)
 bool Ped::SetKill(const SimpleMover& target, uint32_t flags) const {
     Pedestrians::Ped* p = AsPed();
     if (!p || !target.IsPed() || !game_->peds.setKill(*p, target.uid(), flags)) return false;
