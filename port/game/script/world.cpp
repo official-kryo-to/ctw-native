@@ -191,9 +191,17 @@ void HUDImpl::DisplayObjectiveWithParam(unsigned id, std::initializer_list<Objec
 }
 bool HUDImpl::IsObjectiveBeingDisplayed() const { return g.hudText.isObjectiveBeingDisplayed(); }
 void HUDImpl::DeleteQueue() const { g.hudText.deleteQueue(); }
+void HUDImpl::DeleteCurrentObjective() const { g.hudText.deleteCurrentObjective(); }
 void HUDImpl::DeleteQueue(unsigned id) const { g.hudText.deleteQueue(scriptText(g, id)); }
 void HUDImpl::ClearHelp() const { g.hudText.clearHelp(); }
 void HUDImpl::PlotGPSRoute(const int32_t to[3], bool keep, uint32_t text) const { g.gps.plot(g, to, keep, text); }
+void HUDImpl::PlotGPSRoute(const int32_t to[3], bool keep, uint32_t text, uint32_t palette, const Marker& marker) const {
+    int32_t at[3];
+    marker.Position(at);
+    g.gps.plot(g, to, keep, text, palette, at);
+}
+void HUDImpl::RemoveAllGPSDestinations() const { g.gps.removeAllScripted(); }
+void HUDImpl::ClearAllGPSRoutes() const { g.gps.clearRoute(); }
 void HUDImpl::RemoveGPSDestination(const int32_t at[3]) const { g.gps.removeScripted(at); }
 void HUDImpl::ClearScriptedGPSRoute(bool all) const { g.gps.clearScripted(all); }
 
@@ -270,13 +278,14 @@ void WorldImpl::SetNearestSafehouseBlipped(bool on, bool secluded) const {
     g.safehouses.setNearestSafehouseBlipped(g, on, secluded);
 }
 void WorldImpl::SetGarageOpenForCutscene(const int32_t by[3], bool open) const {
-    const int garage = g.scriptGarages.physicalNear(by, 4);
-    if (garage < 0) return;
-    if (open) g.garages.open(garage);
-    else g.garages.close(garage);
+    g.missionGarages.setOpenForCutscene(g, by, open);
 }
 bool WorldImpl::SetMissionGarageLocked(const int32_t by[3], bool locked) const {
-    return g.scriptGarages.setMissionLock(by, locked);
+    return g.missionGarages.setLocked(g, by, locked);
+}
+void WorldImpl::SetAllMissionGaragesLocked() const { g.missionGarages.lockAll(g); }
+bool WorldImpl::SetMissionGarageCallBack(const int32_t by[3], const CallBack& done, const Vehicle& vehicle, const CallBack& closing) const {
+    return g.missionGarages.setCallBack(g, by, done, vehicle, closing);
 }
 // GarageManager::CreateMarkerForMissionGarage: a chevron three and a half units out from the door
 Marker WorldImpl::CreateMarkerForMissionGarage(const int32_t by[3]) const {
@@ -330,10 +339,46 @@ void ScriptPlayer::MakeSafeForCutscene(bool on) const {
     WorldImpl{g}.FreezeTime(on);
 }
 int ScriptPlayer::GetWantedLevel() const { return g.wanted.level(); }
+void ScriptPlayer::SetDisableExitCar(bool on) const { g.exitCarDisabled = on; }
 int ScriptPlayer::GetMoney() const { return g.money; }
 void ScriptPlayer::SetWantedMultiplier(int percent) const {
     g.wanted.setMultiplier((uint32_t)percent < 100u ? percent : 100);
 }
+void ScriptPlayer::SetWantedLevel(int level, bool onlyRaise, bool clearRating, bool failNoCrime) const {
+    g.wanted.scriptSetLevel(level, onlyRaise, clearRating, failNoCrime);
+}
+uint32_t ScriptPlayer::GetVehicle() const {
+    return g.playerCar >= 0 && g.playerCar < (int)g.cars.size() ? g.cars[g.playerCar].uid : 0;
+}
+bool ScriptPlayer::WarpIntoVehicle(uint32_t vehicle, int seat) const {   // cSeats::WarpInto
+    for (::Vehicle& car : g.cars) {
+        if (car.uid != vehicle) continue;
+        if (seat < 0 || seat >= 4 || seat >= car.numSeats() || car.seatUser[seat] != -1) return false;
+        if (g.playerCar >= 0)
+            for (int& user : g.cars[g.playerCar].seatUser) if (user == -2) user = -1;
+        g.task = {};
+        g.task.seat = seat;
+        g.finishEnter(car);
+        g.task = {};
+        return true;
+    }
+    return false;
+}
+void ScriptPlayer::WarpToPosition(const int32_t pos[3]) const {
+    g.pullPlayerOutOfCar();
+    std::copy(pos, pos + 3, g.player.pos);
+    std::fill(g.player.vel, g.player.vel + 3, 0);
+    g.player.placeOnGround(&g.collision);
+}
+void ScriptPlayer::WhenWantedLevelChanges(const CallBack& cb) const { g.playerListener.wantedChanges.add(cb); }
+void ScriptPlayer::WhenWantedLevelFlashes(const CallBack& cb) const { g.playerListener.wantedFlashes.add(cb); }
+void ScriptPlayer::WhenNoCrimePeriodSucceeded(const CallBack& cb) const {
+    CallBack first = cb;
+    first.priority = 1;
+    g.playerListener.noCrimeSucceeded.add(first);
+}
+void ScriptPlayer::WhenRadarGoesBlue(const CallBack& cb) const { g.playerListener.radarBlue.add(cb); }
+void ScriptPlayer::WhenCollectsPoliceBribe(const CallBack& cb) const { g.playerListener.policeBribe.add(cb); }
 
 // ---- the cutscene ----
 

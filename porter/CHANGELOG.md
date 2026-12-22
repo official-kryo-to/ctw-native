@@ -3,6 +3,22 @@
 What changed in each release of CTW-Native. A release is the Porter exe with the game inside, so every entry
 covers both. The newest is on top; the release workflow publishes the entry of the version it builds.
 
+## 0.8.0
+
+- **Four more story missions**, in the original's order: after the first mission comes KEN_A10 (drive to Ling's and lose
+  the police), then KEN_A02, KEN_A11 (chase a man into his gang's alley), KEN_A12 (steal three cars against the clock)
+  and KEN_A03 (sell and buy drugs, and get them home). Contacts' markers appear on the radar as missions open up, a
+  failed mission can be tried again, and passed missions pay. In KEN_A11 the gang and the bosses do not fight back yet.
+- **Drug trading**: the trade app with dealers in missions, your own bag of goods, and the stash in your safehouse, which
+  opens when you go in during a mission.
+- **Email**: the PDA's inbox with new-mail icon, reading with pictures, deleting and restoring.
+- **Mission garages** take the car you bring, shut the door and hand it over.
+- **Safehouse**: going in opens the save page, and you stay inside until you close it.
+- **Fixed**: the first cutscene can be skipped from its start; subtitles sit under their speakers on wide screens; help
+  and objective text is no longer under the minimap; no more fighting stance while just walking past people; the right
+  stick's aim no longer shakes; people and cars no longer vanish under trees; radio and cutscene music play on Linux.
+- The project is on Fluxer too: https://fluxer.gg/ueMBaaPT
+
 ## 0.7.0
 
 - **In-game PDA menu (`Esc` / `P` / `Start`)**: Replaced the bare pause menu with the real Chinatown Wars PDA desktop, featuring the carousel home screen, interactive GPS Map (`M` to open, click to set waypoint, right-click or `C` to clear, drag/wheel to pan & zoom), Stats (`cStatsApp`), Contacts (`cContactsApp`), Brief, Load/Save slots, Music Player, Multiplayer launcher, and `"i"` contextual help overlays.

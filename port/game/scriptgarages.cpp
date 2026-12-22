@@ -114,18 +114,33 @@ int ScriptGarages::closestPhysical(const int32_t p[3],int type) const {
     const int id = closest(p,true,true,type,0xE10);
     return id<0 ? -1 : records_[id].physical;
 }
-int ScriptGarages::physicalNear(const int32_t p[3],int type) const {
-    const int id = lockTarget(p,type);
-    return id<0 ? -1 : records_[id].physical;
-}
-// Not ported: GarageHandler::LockGarage and GarageHandler::SetupClosedGarage for a garage with a live handler (the port
-// makes none for a mission garage).
 bool ScriptGarages::setMissionLock(const int32_t p[3],bool locked) {
     const int id = lockTarget(p,3);
     if (id<0) return false;
     records_[id].locked = locked;
     if (locked) remove(id); else reinstate(id);
     return true;
+}
+
+void ScriptGarages::lockAllMission() {
+    for (int i=0;i<count_;++i) if (records_[i].type==3) { records_[i].locked = true; remove(i); }
+}
+
+// cPositionList::Update, for the mission garages: within 0x47FF4 on both axes of the player. (The original first sorts out
+// those near his square of the map, which only saves it the others.)
+void ScriptGarages::updateMission(const int32_t p[3],const std::function<void(int)>& enters,const std::function<void(int)>& leaves) {
+    constexpr uint32_t r = 0x47FF4;
+    for (int i=0;i<active_;++i) {
+        Position& at = positions_[i];
+        if (records_[at.id].type!=3) continue;
+        const uint32_t dx = (uint32_t)at.x-((uint32_t)p[0]-r), dy = (uint32_t)at.y-((uint32_t)p[1]-r);
+        if (dx>2*r || dy>2*r) {
+            if (at.flag) { leaves(at.id); at.flag = 0; }
+        } else if (at.flag!=1) {
+            at.flag = 1;
+            enters(at.id);
+        }
+    }
 }
 
 bool ScriptGarages::canSetSafehouseLock(const int32_t p[3],bool locked) const {

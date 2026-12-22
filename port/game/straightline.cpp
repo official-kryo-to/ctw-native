@@ -55,7 +55,14 @@ void AITarget::setEntity(uint32_t uid) {
     kind_ = Kind::Entity;
     hasRadius_ = false;
     entity_ = uid;
+    hasOffset_ = false;
     flags_ |= 0x7800;
+}
+
+void AITarget::setEntity(uint32_t uid, const int32_t offset[3]) {
+    setEntity(uid);
+    hasOffset_ = true;
+    std::copy(offset, offset + 3, pos_);
 }
 
 void AITarget::setLinkTarget(const LinkTarget& link) {
@@ -99,6 +106,19 @@ void AITarget::worldPos(const Game& g, const Vehicle* mover, int seed, int32_t o
     for (const Vehicle& c : g.cars) if (c.uid == entity_) { t = &c; break; }
     if (!t) { out[0] = out[1] = out[2] = 0; return; }
     std::copy(t->pos, t->pos + 3, out);
+    if (hasOffset_) {   // the way ahead counts where the two meet, the rest is added to what comes of it
+        for (int k = 0; k < 3; ++k) out[k] += lsr12((int64_t)pos_[1] * t->fwd[k]);
+        meet(*t, mover, out);
+        for (int k = 0; k < 3; ++k) out[k] += lsr12((int64_t)pos_[0] * t->right[k]);
+        if (!hasRadius_) for (int k = 0; k < 3; ++k) out[k] += lsr12((int64_t)pos_[2] * t->up[k]);   // (+8 is the radius)
+        return;
+    }
+    meet(*t, mover, out);
+}
+
+// GetWorldPos's part for a mover: `out`, moving as the vehicle does, where the mover can reach it
+void AITarget::meet(const Vehicle& target, const Vehicle* mover, int32_t out[3]) {
+    const Vehicle* t = &target;
     if (!mover) return;
     int32_t delta[3];
     for (int k = 0; k < 3; ++k) delta[k] = (int32_t)((uint32_t)out[k] - (uint32_t)mover->pos[k]);

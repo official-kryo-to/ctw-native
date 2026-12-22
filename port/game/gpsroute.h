@@ -121,7 +121,11 @@ public:
 
     // HUDImpl::PlotGPSRoute(dest, keepRoute, text): a scripted destination (palette 7) and, unless keepRoute, the
     // route to it from the player
-    void plot(Game& g, const int32_t dest[3], bool keepRoute, uint32_t text = 0x4D);
+    // (HUDImpl::PlotGPSRouteWithStart from the player; markerPos: where the marker the script gives stands, null for none)
+    void plot(Game& g, const int32_t dest[3], bool keepRoute, uint32_t text = 0x4D, uint32_t palette = 7,
+              const int32_t* markerPos = nullptr);
+    void removeAllScripted() { scriptedCount_ = 0; scriptedRoute_ = -1; }   // cGPS::RemoveAllScriptedGPSDestination
+    void clearRoute();                                                      // cGPS::ClearRoute
     void clearScripted(bool removeDestinations);   // HUDImpl::ClearScriptedGPSRoute
     void removeScripted(const int32_t pos[3]);     // cGPS::RemoveScriptedGPSDestination
     int scriptedDestinations() const { return scriptedCount_; }
@@ -151,7 +155,6 @@ private:
     void drawWorldMarkersBetweenPoints(int32_t spacing, const int32_t a[3], const int32_t b[3], int32_t remaining,
                                        int route);
     void showRoute(bool show);
-    void clearRoute();
     void setupSpritePalettes();
     void addScriptedDestination(const int32_t pos[3], uint32_t text, uint32_t palette, const int32_t marker[3]);
     void nodePos(const Game& g, int i, int32_t out[3]) const;

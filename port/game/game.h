@@ -60,6 +60,7 @@
 #include "garages.h"
 #include "scriptgarages.h"
 #include "script/area.h"
+#include "script/missiongarage.h"
 #include "script/population.h"
 #include "markers.h"
 #include "hudtext.h"
@@ -217,6 +218,7 @@ public:
     LocalArea localArea;
     FrameScheduler::Schedule pedSchedule, carSchedule;   // cPopulationManager +12 (peds) / +14 (vehicles)
     void updateView();                       // cBaseCam::RecalculateMatrix of the game camera
+    void updateHudText();                    // the HUD's texts and boxes, and what touches them (HUDText::UpdateText)
     void processNavigationText();            // local zone transition and its misc caption, before physics
     void updateSectors();                    // the held sector and cPlayer::UpdateCriticalArea
     void updatePopulation();                 // cPopulationManager::Update
@@ -304,6 +306,10 @@ public:
     // The script processes' HandleDataEvent(cTakeDownDataEvent) for a car with a pretend level (the event's +0x20): called
     // at once, in cPlayer::OnTakeDown, not queued
     CallBackList pretendTakeDowns;
+    // What a script waits for from the player's own listener (script::ScriptPlayer's When...): cPedListener +0x2C6 the wanted
+    // level changed, +0x2D2 the stars flash in a no-crime period, +0x2CE it is over, +0x2EA the radar turned blue, +0x306 a
+    // police bribe collected
+    struct PlayerListener { CallBackList wantedChanges, wantedFlashes, noCrimeSucceeded, radarBlue, policeBribe; } playerListener;
     // cSmoke::CreateSmoke(owner, pos, life, colour): a cSmoke of its own (not a vehicle's) at pos
     void createSmoke(const int32_t pos[3], int16_t life, int8_t colour);
     void enableExplosionRadiusCheck(bool enable) { explosionRadiusCheck_ = enable; } // native script switch; off at Reset
@@ -420,6 +426,9 @@ public:
     std::vector<RadarBlip> blips;
     PopulationSettings population;       // what the script set of cPopulationManager
     script::State script;                // the scripts' callbacks and markers; after all it touches, so that it goes first
+    script::MissionGarages missionGarages;   // GarageManager's live handlers
+    bool exitCarDisabled = false;        // cPlayer +0x1184 bit 15 (ScriptPlayer::SetDisableExitCar): cExitCarPlayer does nothing
+    uint32_t scriptDrive = 0;            // the car whose goto (carGoTos) drives the player in it; 0 none
     static constexpr int kPluginBlips = 0x40000000;   // ids from here on are the plugins' (set_radar_blip)
     // HUDImpl::DisplayObjective(id, 0, 210, true, true, ..) as the missions call it: the queue cleared first
     void showObjective(const std::u16string& text, int frames = 0xD2);

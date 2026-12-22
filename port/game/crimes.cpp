@@ -27,7 +27,10 @@ void Game::updateWanted() {
         car.screenTimer = seen ? 0xFF : car.screenTimer ? (uint8_t)(car.screenTimer - 1) : 0;   // +0x99C
         if (!car.dead() && onScreen && isCopCar(*this, car)) wanted.setCopInView(frame, at, car.pursuing);
     }
-    wanted.process(frame, at, playerCar >= 0);   // cPlayer::Process -> cWantedManager::Process
+    const bool changed = wanted.process(frame, at, playerCar >= 0);   // cPlayer::Process -> cWantedManager::Process
+    if (wanted.takeNoCrimeSucceeded()) gEventManager().event(playerListener.noCrimeSucceeded);
+    if (changed) gEventManager().event(playerListener.wantedChanges);
+    if (wanted.onProbation()) gEventManager().event(playerListener.wantedFlashes);   // every frame of it
     if (wanted.takeRoadBlockRequest()) RoadBlocks_Add(*this);      // cWantedManager::Process -> cRoadBlocks::AddRoadBlock
     if (wanted.takeStingerRequest()) RoadBlocks_AddStinger(*this); // cWantedManager::Process -> cRoadBlocks::AddStingerTrap
     RoadBlocks_ProcessStingers(*this);                             // cStinger::OnCollision tyre puncture check

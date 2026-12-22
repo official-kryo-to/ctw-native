@@ -98,7 +98,7 @@ static void order_of_missions() {
     check(a.isMissionAvailable(0x3BA) && !a.isMissionAvailable(0x3B2) && a.isMissionPassed(g, 0x3B1),
           "KEN_A01 opens KEN_A10 and not yet KEN_A02");
     again(g);
-    check(a.launcherCount() == 0 && !halo(g), "an available mission the port has no script for gets no halo");
+    check(a.launcherCount() == Mission_Has("kena10"), "an available mission gets a halo only when the port has its script");
     Mission_Register("kena10", make<0x3BA>);
     again(g);
     check(offered(g) == 0x3BA && halo(g), "KEN_A10 is offered once there is a mission of that name");
