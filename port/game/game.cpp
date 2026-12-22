@@ -3050,7 +3050,8 @@ void Game::updateCoreAim(int16_t inputYaw) {
     }
     // Controller twin-stick right-stick aim on foot when mouse aim is not active
     const HostPad& pad = Host_Pad();
-    if (allowOnFoot && !aimOverride.on && pad.connected && (pad.rx != 0.f || pad.ry != 0.f)) {
+    // (on already from the pad's own last tick, or it would go off and on every other tick)
+    if (allowOnFoot && (corePadAimActive_ || !aimOverride.on) && pad.connected && (pad.rx != 0.f || pad.ry != 0.f)) {
         const int16_t yaw = (int16_t)(inputYaw + padAngle(pad.rx, pad.ry));
         const float rad = (float)yaw * (3.14159265f / 32768.f);
         aimOverride.target[0] = player.pos[0] + (int32_t)std::lround(std::sin(rad) * 8.f * 4096.f);
