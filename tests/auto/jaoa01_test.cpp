@@ -10,6 +10,8 @@
 #include <SDL.h>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 
 static int failures;
 static void check(bool ok, const char* why) {
@@ -233,6 +235,22 @@ static void the_garage() {
         std::memcpy(&table[36 + i * 16], &type, 4);
     }
     check(r.g.garages.load(doors) && r.g.scriptGarages.load(table, r.g.garages), "synthetic garages");
+    const auto dir = std::filesystem::temp_directory_path() / "ctw_jaoa01_test";
+    std::filesystem::create_directories(dir);
+    {
+        WantedTables levels;   // (made-up thresholds, and crimes worth nothing: the level is the script's doing)
+        const uint16_t thresholds[8] = {0, 1, 200, 400, 800, 1600, 3200, 6400};
+        for (int i = 0; i < 8; ++i) levels.levels[i].threshold = thresholds[i];
+        const int32_t zeros[12 * 7 + 1]{};   // (cCopProperties' columns)
+        std::ofstream wanted(dir / "wanted_tables.bin", std::ios::binary);
+        wanted.write("CTWWANT1", 8);
+        wanted.write((const char*)levels.levels, sizeof levels.levels);
+        wanted.write((const char*)levels.crimes, sizeof levels.crimes);
+        wanted.write((const char*)levels.copCarCrimes, sizeof levels.copCarCrimes);
+        wanted.write((const char*)zeros, sizeof zeros);
+    }
+    check(r.g.wanted.init(dir.string()), "the synthetic wanted table loads");
+    std::filesystem::remove_all(dir);
     r.toTheEnd();
     r.sit(r.car);
     if (!r.target() || !r.g.onHotwire) { check(false, "he is in the car"); return; }
@@ -244,7 +262,9 @@ static void the_garage() {
     check(r.g.garages.state(1) == Garages::kOpen && !r.g.cutscene && r.g.exitCarDisabled, "the garage opens for the car");
     check(!r.g.blips.empty(), "with a mark at its door");
     r.g.wanted.scriptSetLevel(2, false, true, true);
+    check(r.g.wanted.level() == 2, "the police are after him");
     script::Vehicle(r.g, *r.target()).SetHealth(100);
+    r.target()->setHeading(0);   // nose first
     drive(347873, 591380 + 4 * U);
     r.frames(3);
     check(r.g.cutscene && r.g.blips.empty() && r.g.carGoTos.count(r.car) == 1, "inside, he is driven on and the mark goes");
