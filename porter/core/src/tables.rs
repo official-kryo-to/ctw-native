@@ -636,6 +636,14 @@ impl<'a> GameBinary<'a> {
         Ok(out)
     }
 
+    pub fn seats(&self) -> Result<Vec<u8>, TableError> {
+        // cSeats::mPlansForSeats: the ways into a seat, for each side of the vehicle (the driver's first) and each of the four
+        // seats six plans of four operations (int32).
+        let mut out = b"CTWSEAT1".to_vec();
+        out.extend(self.symbol_data("_ZN6cSeats14mPlansForSeatsE", 0x300)?);
+        Ok(out)
+    }
+
     pub fn driving(&self) -> Result<Vec<u8>, TableError> {
         // gDrivingProps: 103 vehicles, five acceleration/deceleration byte pairs each.
         let mut out = b"CTWDRIV4".to_vec();
@@ -868,6 +876,7 @@ pub fn extract_tables(binary: &[u8]) -> Result<Vec<(&'static str, Vec<u8>)>, Tab
         ("vehicle_tables.bin", game.vehicles()?),
         ("chainsaw_tables.bin", game.chainsaw()?),
         ("dumpster_tables.bin", game.dumpsters()?),
+        ("seat_tables.bin", game.seats()?),
     ])
 }
 

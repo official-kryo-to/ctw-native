@@ -162,6 +162,20 @@ namespace { DumpsterTables g_dumpsterTables; }
 const DumpsterTables& TheDumpsterTables() { return g_dumpsterTables; }
 bool LoadDumpsterTables(const std::string& dataDir) { return g_dumpsterTables.load(dataDir + "/dumpster_tables.bin"); }
 
+bool SeatTables::load(const std::string& path) {
+    *this = SeatTables{};
+    std::istringstream file = openTable(path);
+    SeatTables next;
+    if (!magic(file, "CTWSEAT1") || !read(file, next.plans, sizeof next.plans) || !end(file)) return false;
+    next.loaded = true;
+    *this = next;
+    return true;
+}
+
+namespace { SeatTables g_seatTables; }
+const SeatTables& TheSeatTables() { return g_seatTables; }
+bool LoadSeatTables(const std::string& dataDir) { return g_seatTables.load(dataDir + "/seat_tables.bin"); }
+
 namespace { VehicleTables g_vehicleTables; }
 const VehicleTables& TheVehicleTables() { return g_vehicleTables; }
 bool LoadVehicleTables(const std::string& dataDir) { return g_vehicleTables.load(dataDir + "/vehicle_tables.bin"); }

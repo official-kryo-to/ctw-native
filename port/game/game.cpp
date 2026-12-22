@@ -70,6 +70,8 @@ bool Game::init(const std::string& data, const std::string& mods) {
         fprintf(stderr, "vehicle_tables.bin missing or invalid: run scripts/setup_game.py\n");
         return false;
     }
+    // (data set up before this table was extracted still plays: a ped told to get into a vehicle then finds no way in)
+    if (!LoadSeatTables(dataDir)) fprintf(stderr, "seat_tables.bin missing or invalid: run scripts/setup_game.py\n");
     if (!loadingFrame()) return false;
     if (!world.init(dataDir)) return false;
     world.setRadius(1);   // the game keeps a 3 x 3 sector window; one block ring around the player covers it

@@ -18,6 +18,7 @@ int stuckReverseSteer[10][2] = {{4096, -4096}, {2048, 0}};
 }
 int pursuitOffsets[15][2] __asm__("_ZN18cAggressiveDriving8mOffsetsE") = {{100,-200},{300,400}};
 int pursuitNext[30] __asm__("_ZN18cAggressiveDriving5mNextE") = {0,1,2,3,4,5,6};
+int seatPlans[192] __asm__("_ZN6cSeats14mPlansForSeatsE") = {21,22,23,24,25,26,27};   // (made up)
 // cCopProperties' tables are C++ members: give the stand-ins their mangled names.
 unsigned char cop0[28] __asm__("_ZN14cCopProperties19mTakeDownsPerCopCarE") = {1};
 unsigned char cop1[28] __asm__("_ZN14cCopProperties35mRatingToSubtractOnReachingMaxLevelE") = {2};
