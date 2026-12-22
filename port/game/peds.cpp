@@ -2060,7 +2060,9 @@ void Pedestrians::scriptStep(Game& g, Ped& p) {
     } else if (s.cur.kind == Ped::Script::Order::GoTo && !s.exit.on) {
         int32_t to[3] = {s.cur.point[0], s.cur.point[1], s.cur.point[2]};
         const bool there = s.cur.who.kind == Target::None || targetPos(g, s.cur.who, to);   // cTarget::IsValid
-        acted = there && !scriptGoto(g, p, to, 0, 0, -1, s.cur.who);
+        // iAITask::ProcessSubTask: ConstrainWalkSpeed(2, 3) before the goto for a task with the flag 0x20000000
+        const bool run = (s.cur.flags & 0x20000000u) != 0;
+        acted = there && !scriptGoto(g, p, to, 0, run ? 2 : 0, run ? 3 : -1, s.cur.who);
         if (!acted) s.cur = {};
     } else if (s.cur.kind == Ped::Script::Order::Flee && !s.exit.on) acted = scriptFlee(g, p);
     if (!acted) {
