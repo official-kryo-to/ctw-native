@@ -9,6 +9,7 @@
 // pier the people are mission peds under orders (Pedestrians::createMissionPed, setExitVehicle, setGoTo, setKill);
 // Ped::SetDive rolls them out of the moving car; their cars' goto (Vehicle::SetGoTo) is VehicleGoTo.
 #include "mission.h"
+#include "script/ped.h"
 #include "game.h"
 #include "intro.h"
 #include "driving.h"
@@ -395,7 +396,7 @@ private:
     enum { kBodyguard1, kBodyguard2, kAmbusherA1, kAmbusherB1, kAmbusherA2, kAmbusherB2, kActors };
     enum { kCarA, kCarB, kEscort, kCars };
     enum { kParkedPlane = 3, kParkedShadow = 4 };
-    struct Actor { uint32_t ped = 0; };   // the script's Ped: a mission ped under orders (Pedestrians::createMissionPed)
+    struct Actor { script::Ped ped; };
     struct SceneCar {
         uint32_t uid = 0;
         bool driving = false, finishing = false;
@@ -407,11 +408,7 @@ private:
     SceneCar sceneCars_[kCars];
     bool sceneOn_ = false;
 
-    Pedestrians::Ped* ped(int actor) {
-        if (!actors_[actor].ped) return nullptr;
-        for (Pedestrians::Ped& p : g_->peds.peds) if (p.uid == actors_[actor].ped) return &p;
-        return nullptr;
-    }
+    Pedestrians::Ped* ped(int actor) { return actors_[actor].ped.AsPed(); }
     Vehicle* car(int which) {
         if (!sceneCars_[which].uid) return nullptr;
         for (Vehicle& c : g_->cars) if (c.uid == sceneCars_[which].uid) return &c;
@@ -431,33 +428,27 @@ private:
     // WorldImpl::CreatePed(type, player) + SetMale(true) + SetColour(palette, palette) + WarpIntoVehicle(car, seat, false)
     void makeActor(int which, int type, int palette, int carIndex, int seat) {
         Vehicle* c = car(carIndex);
-        const int32_t at[3] = {c ? c->pos[0] : g_->player.pos[0], c ? c->pos[1] : g_->player.pos[1],
-                               c ? c->pos[2] : g_->player.pos[2]};
-        Actor& a = actors_[which];
-        a = Actor{};
-        a.ped = g_->peds.createMissionPed(*g_, type, at);
-        Pedestrians::Ped* p = ped(which);
-        if (!p) return;
-        g_->peds.setMale(*p, true);
-        g_->peds.setColour(*p, palette, palette);
-        if (c) g_->peds.warpIntoVehicle(*g_, *p, *c, seat);
+        script::Ped& p = actors_[which].ped;
+        p = script::CreatePed(*g_, type);
+        p.SetMale(true);
+        p.SetColour(palette, palette);
+        if (c) p.WarpIntoVehicle(c->uid, seat, false);
     }
     // cKenA01Intro::Begin's Ped::GiveWeapon(5, 9999, false), Entity::SetProofs(true, false, false, false, false, true,
     // false, false, false) and Ped::SetFireChance: a pistol, no bullet hurts him, and how often his shots are aimed true
     void armActor(int which, int fireChance) {
-        Pedestrians::Ped* p = ped(which);
-        if (!p) return;
-        g_->peds.giveWeapon(*p, 5, 0x270F, false);
-        g_->peds.setProofs(*p, true, false, false, false, false, true, false, false, false);
-        g_->peds.setFireChance(*p, (unsigned)fireChance);
+        const script::Ped& p = actors_[which].ped;
+        p.GiveWeapon(5, 0x270F, false);
+        p.SetProofs(true, false, false, false, false, true, false, false, false);
+        p.SetFireChance(fireChance);
     }
     void dive(int which) {   // Ped::SetDive(direction, 0x20000000, Entity())
-        if (Pedestrians::Ped* p = ped(which)) g_->peds.setDive(*p, 0x20000000);
+        const int32_t way[3] = {0, 0, 0};   // (Ped::SetDive out of a vehicle rolls the seat's way out)
+        actors_[which].ped.SetDive(way, 0x20000000);
     }
     // Ped::SetKill(target, 0x10C00000)
     void setKill(int shooter, int target) {
-        Pedestrians::Ped* p = ped(shooter);
-        if (p && actors_[target].ped) g_->peds.setKill(*p, actors_[target].ped, 0x10C00000);
+        actors_[shooter].ped.SetKill(actors_[target].ped, 0x10C00000);
     }
     // Vehicle::SetGoTo + SetSpeed: the driver's goto task drives the car under physics
     // (the targets as the binary has them: fx() of a two-decimal float can round a 4096th away)
@@ -512,15 +503,13 @@ private:
     }
     // Ped::SetExitVehicle(true, false, true): the ped's pending order, run by Pedestrians::scriptOrders
     void getOut(int which) {
-        if (Pedestrians::Ped* p = ped(which)) g_->peds.setExitVehicle(*p, true, true);
+        actors_[which].ped.SetExitVehicle(true, false, true);
     }
     // Ped::SetGoTo(point), and Ped::SetWalking(true) where the script calls it (the point as the binary has it)
     void goTo(int which, int32_t x, int32_t y, bool walking) {
-        Pedestrians::Ped* p = ped(which);
-        if (!p) return;
         const int32_t at[3] = {x, y, 0};
-        g_->peds.setGoTo(*p, at);
-        if (walking) g_->peds.setWalking(*p, true);
+        actors_[which].ped.SetGoTo(at, 0);
+        if (walking) actors_[which].ped.SetWalking(true);
     }
 
     void sceneStep() {   // once a frame while the scene plays
@@ -703,15 +692,13 @@ private:
     void endScene() {   // cKenA01Intro::End: everything the scene made goes
         sceneOn_ = false;
         g_->radio.disableAmbientTrack(false);   // SoundImpl::DisableAmbientTrack(false) (set only by AndSetOff)
-        for (int i = 0; i < kActors; ++i)
-            if (actors_[i].ped) g_->peds.removeMissionPed(*g_, actors_[i].ped);
+        for (Actor& a : actors_) a.ped.Delete(false);
         for (int i = 0; i < kCars; ++i) {
             if (!sceneCars_[i].uid) continue;
             g_->directControls.erase(sceneCars_[i].uid);
             g_->scriptCarControls.erase(sceneCars_[i].uid);
             if (Vehicle* c = car(i)) g_->removeCar((int)(c - g_->cars.data()));
         }
-        for (Actor& a : actors_) a = Actor{};
         for (SceneCar& c : sceneCars_) c = SceneCar{};
         g_->removeScriptProp(kParkedPlane);
         g_->removeScriptProp(kParkedShadow);
