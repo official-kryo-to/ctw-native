@@ -321,7 +321,6 @@ public:
     void setPosition(const int32_t p[3], bool upright);   // Entity::SetPosition on a vehicle
     void setHeading(int16_t h);                       // cPhysical::SetHeading
     void setVelocity(const int32_t v[3]);             // SimpleMover::SetVelocity on a vehicle
-    void setProperties(const VehicleInfo& info, int id);   // cWheeledVehicle::SetPropertiesFromVehicleInfo
     void blowDoorsOff(int which);                     // cVehicle::BlowDoorsOff(0, 4.0, which)
     // cWheeledVehicle::IsScriptAIUsable: not in water, taken down or on its roof, and above 0x1E health
     bool usableByAI(Collision* col) const { return !inWater && !takenDown && !isOnRoof(col) && health_ > 0x1E; }
@@ -361,7 +360,6 @@ private:
     void collisionCentre(int32_t out[3]) const;   // +0x1B4
 
     // physical state
-    int propertiesId_ = -1;                  // +0x96E: whose properties it has (-1: its own)
     int32_t cgLocal_[3] = {0, 0, 0};        // +0x11C
     int32_t collOffset_[3] = {0, 0, 0};     // +0x190 (box centre, local)
     int32_t sphereFirst_[3] = {0, 0, 0}, sphereStep_[3] = {0, 0, 0};   // +0x19C, +0x128

@@ -29,12 +29,12 @@ def port_names():
     """Class::Method -> the first place the port's source names it."""
     root, out = Path(__file__).resolve().parents[2], {}
     for folder in ('port/game', 'port/src'):
-        for path in sorted((root / folder).glob('*.*')):
+        for path in sorted((root / folder).rglob('*.*')):
             if path.suffix not in ('.cpp', '.h'):
                 continue
             for n, line in enumerate(path.read_text(encoding='utf-8', errors='ignore').splitlines(), 1):
                 for m in NAMED.finditer(line):
-                    out.setdefault(f'{m.group(1)}::{m.group(2)}', f'{folder}/{path.name}:{n}')
+                    out.setdefault(f'{m.group(1)}::{m.group(2)}', f'{path.relative_to(root).as_posix()}:{n}')
     return out
 
 

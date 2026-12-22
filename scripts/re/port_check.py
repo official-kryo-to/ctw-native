@@ -155,7 +155,8 @@ def check(base):
     limit = int(os.environ.get('CTW_PORT_MAX_LINES', '900'))
     if lines_added > limit:
         errors.append(f'{lines_added} lines added: one routine family at a time, at most {limit} lines')
-    for sha in git('rev-list', base + '..HEAD').split():
+    # (a merge of main brings main's own lines, which are not this branch's; the total above still counts what it adds)
+    for sha in git('rev-list', '--no-merges', base + '..HEAD').split():
         stat = git('show', '--numstat', '--format=', sha)
         commit_added = sum(int(l.split()[0]) for l in stat.splitlines() if l.split() and l.split()[0].isdigit())
         if commit_added > 900:

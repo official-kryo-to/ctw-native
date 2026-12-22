@@ -227,7 +227,8 @@ void Vehicle::setHandling(const VehicleInfo& info) {
     for (int i = 0; i < 3; ++i) if (invInertia_[i] > 0x2000) invInertia_[i] = 0x1FD7;
 }
 
-// Vehicle::SetProperties: another vehicle's handling. The new box gives the inertia, then the vehicle's own box comes
+// Vehicle::SetProperties, cWheeledVehicle::SetPropertiesFromVehicleInfo(false, id): another vehicle's handling, and
+// nothing when it has that one already. The new box gives the inertia, then the vehicle's own box comes
 // back (its offset, +0x198, is half that box's height, as it was) and CalcSpheres finds what it had.
 void Vehicle::setProperties(const VehicleInfo& info, int id) {
     if (handlingId == id) return;
@@ -244,49 +245,6 @@ void Vehicle::setProperties(const VehicleInfo& info, int id) {
             for (int k = 0; k < 3; ++k) sum += rot_[k][i] * (invInertia_[k] / 4096.f) * rot_[k][j];
             invIWorld_[i][j] = sum;
         }
-}
-
-// cWheeledVehicle::SetPropertiesFromVehicleInfo(false, id) on a car that has properties already: nothing when they are
-// `id`'s. The mass, the centre of mass, the wheels, the engine and the sway are the other vehicle's, and so is the box
-// cPhysical::LockPhysicalProperites takes the inertia from; then the car's own box and box centre are put back and its
-// spheres made from them. A bike's doubled inertia goes by what this vehicle is (ClassId 0x2E).
-void Vehicle::setProperties(const VehicleInfo& info, int id) {
-    if ((propertiesId_ < 0 ? infoId : propertiesId_) == id) return;
-    propertiesId_ = id;
-    VehicleInfo as = info;
-    as.raw[0] = bike_ ? 1 : 0;
-    as.raw[1] = 0;
-    Vehicle from;
-    from.init(as, id, pos, 0, palette);
-    mass_ = from.mass_;
-    invMass_ = from.invMass_;
-    std::copy(from.invInertia_, from.invInertia_ + 3, invInertia_);
-    std::copy(from.cgLocal_, from.cgLocal_ + 3, cgLocal_);
-    std::copy(from.swayK_, from.swayK_ + 6, swayK_);
-    brakeForce_ = from.brakeForce_;
-    driveSplit_ = from.driveSplit_;
-    brakeSplit_ = from.brakeSplit_;
-    drag_ = from.drag_;
-    steerLock_ = from.steerLock_;
-    steerRate_ = from.steerRate_;
-    steerSpeedRed_ = from.steerSpeedRed_;
-    wheelRadius_ = from.wheelRadius_;
-    gripBase_ = from.gripBase_;
-    for (int i = 0; i < 2; ++i) {
-        tyre_[i].axleY = from.tyre_[i].axleY;
-        tyre_[i].k0 = from.tyre_[i].k0;
-        tyre_[i].k4 = from.tyre_[i].k4;
-        tyre_[i].k18 = from.tyre_[i].k18;
-        tyre_[i].grip = tyre_[i].gripMax = from.tyre_[i].gripMax;
-    }
-    maxRpm_ = from.maxRpm_;
-    maxTorque_ = from.maxTorque_;
-    engK10_ = from.engK10_;
-    numGears_ = from.numGears_;
-    topSpeed_ = from.topSpeed_;
-    finalDrive_ = from.finalDrive_;
-    weightFront_ = from.weightFront_;
-    syncFromIntegrator();   // (the world inertia)
 }
 
 void Vehicle::makeWheelsSameSpeedAsGround() {
