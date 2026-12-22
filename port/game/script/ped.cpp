@@ -346,12 +346,15 @@ void Ped::SetWeaponRangeOverride(unsigned units) const { if (auto* p = AsPed()) 
 void Ped::ClearWeaponRangeOverride() const { if (auto* p = AsPed()) p->script.rangeOverride = 0; }
 
 // ---- its orders ---------------------------------------------------------------------------------------------------------
-// Not ported: Ped::SetGoTo's flags (iAITask's blocked, jump and slice branches they pick): one that asks for any is refused.
+// The flags are the task's: 0x20000000 has iAITask::ProcessSubTask ask for a run (Pedestrians::scriptStep).
+// Not ported: Ped::SetGoTo's flags 0x1000000 and 0x2000000 (the jumps over what is in the way: the port's peds have no such
+// animation, they go round it), and any other flag than these (iAITask's blocked and slice branches): one is refused.
 bool Ped::SetGoTo(const int32_t point[3], uint32_t flags) const {
     Pedestrians::Ped* p = AsPed();
-    if (!p || (flags & ~0x41Bu)) return false;
+    if (!p || (flags & ~0x2300041Bu)) return false;
     p->script.reactiveAttack = false;
     game_->peds.setGoTo(*p, point);
+    p->script.pending.flags = flags | 0x41B;
     return true;
 }
 bool Ped::SetGoTo(const SimpleMover& target, uint32_t flags) const {
