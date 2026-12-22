@@ -278,7 +278,7 @@ DirectVehicleControl::DirectVehicleControl(Action action, uint32_t frames, const
     at_[0] = vehicle.pos[0];
     at_[1] = vehicle.pos[1];
     heading_ = (uint16_t)-atan2q(-vehicle.fwd[0], vehicle.fwd[1]);
-    turn_ = action == HandbrakeTurn ? 0x4000 : 0;   // (actions 3 and 4 without a given angle)
+    turn_ = action == HandbrakeTurn || action == HandbrakeTurnRight ? 0x4000 : 0;   // (actions 3 and 4 without a given angle)
 }
 
 bool DirectVehicleControl::process(const Vehicle& vehicle, uint32_t frameCounter, Vehicle::Controls& yoke) {
@@ -317,7 +317,13 @@ bool DirectVehicleControl::process(const Vehicle& vehicle, uint32_t frameCounter
         yoke.alignToMotion = yoke.noReverse = true;
         return speed < 0x199;
     }
+    case HandbrakeRight:
+        yoke.steer = 0x1000;
+        yoke.handbrake = true;
+        break;
+    case HandbrakeTurnRight:
     case HandbrakeTurn: {
+        const int32_t side = action_ == HandbrakeTurn ? -0x1000 : 0x1000;
         const int16_t t = (int16_t)turned;
         const int16_t amount = (int16_t)(t < 0 ? -t : t);
         if (speed < 0x5000 || amount > turn_) { forced = true; break; }   // too slow, or turned enough
@@ -325,10 +331,11 @@ bool DirectVehicleControl::process(const Vehicle& vehicle, uint32_t frameCounter
             if (state_) { yoke.throttle = 0x1000; forced = true; break; }
             yoke.handbrake = true;
             yoke.throttle = 0x1000;
-            yoke.steer = -0x1000;
+            yoke.steer = side;
         } else {
             // the last quarter: counter-steer for 4 frames, then done
-            yoke.throttle = yoke.steer = 0x1000;
+            yoke.throttle = 0x1000;
+            yoke.steer = -side;
             if (!state_) state_ = 4;
             else if (!(state_ = (uint8_t)(state_ - 1))) forced = true;
         }

@@ -87,6 +87,8 @@ public:
     int takeDowns() const { return takeDowns_; }
     bool takeRoadBlockRequest() { const bool r = roadBlockPending_; roadBlockPending_ = false; return r; }
     bool takeStingerRequest() { const bool r = stingerPending_; stingerPending_ = false; return r; }
+    // cWantedManager::Process: the no-crime period ran out this frame with no minimum level (the listener's +0x2CE)
+    bool takeNoCrimeSucceeded() { const bool r = noCrimeSucceeded_; noCrimeSucceeded_ = false; return r; }
     const WantedTables& tables() const { return tables_; }
 
 private:
@@ -120,5 +122,6 @@ private:
     int lastLevel_ = 0;              // cPlayer +0x1248: the level at the last cPlayer::Process
     bool roadBlockPending_ = false;  // cWantedManager::Process rolled a road block on this frame
     bool stingerPending_ = false;    // cWantedManager::Process rolled a stinger trap on this frame
+    bool noCrimeSucceeded_ = false;  // the no-crime period ran out in this frame's cWantedManager::Process
     TakedownListener* takedownListener_ = nullptr;
 };

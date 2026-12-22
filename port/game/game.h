@@ -302,6 +302,10 @@ public:
     // The script processes' HandleDataEvent(cTakeDownDataEvent) for a car with a pretend level (the event's +0x20): called
     // at once, in cPlayer::OnTakeDown, not queued
     CallBackList pretendTakeDowns;
+    // What a script waits for from the player's own listener (script::ScriptPlayer's When...): cPedListener +0x2C6 the wanted
+    // level changed, +0x2D2 the stars flash in a no-crime period, +0x2CE it is over, +0x2EA the radar turned blue, +0x306 a
+    // police bribe collected
+    struct PlayerListener { CallBackList wantedChanges, wantedFlashes, noCrimeSucceeded, radarBlue, policeBribe; } playerListener;
     // cSmoke::CreateSmoke(owner, pos, life, colour): a cSmoke of its own (not a vehicle's) at pos
     void createSmoke(const int32_t pos[3], int16_t life, int8_t colour);
     void enableExplosionRadiusCheck(bool enable) { explosionRadiusCheck_ = enable; } // native script switch; off at Reset
