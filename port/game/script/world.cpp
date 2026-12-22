@@ -333,6 +333,41 @@ int ScriptPlayer::GetMoney() const { return g.money; }
 void ScriptPlayer::SetWantedMultiplier(int percent) const {
     g.wanted.setMultiplier((uint32_t)percent < 100u ? percent : 100);
 }
+void ScriptPlayer::SetWantedLevel(int level, bool onlyRaise, bool clearRating, bool failNoCrime) const {
+    g.wanted.scriptSetLevel(level, onlyRaise, clearRating, failNoCrime);
+}
+uint32_t ScriptPlayer::GetVehicle() const {
+    return g.playerCar >= 0 && g.playerCar < (int)g.cars.size() ? g.cars[g.playerCar].uid : 0;
+}
+bool ScriptPlayer::WarpIntoVehicle(uint32_t vehicle, int seat) const {   // cSeats::WarpInto
+    for (::Vehicle& car : g.cars) {
+        if (car.uid != vehicle) continue;
+        if (seat < 0 || seat >= 4 || seat >= car.numSeats() || car.seatUser[seat] != -1) return false;
+        if (g.playerCar >= 0)
+            for (int& user : g.cars[g.playerCar].seatUser) if (user == -2) user = -1;
+        g.task = {};
+        g.task.seat = seat;
+        g.finishEnter(car);
+        g.task = {};
+        return true;
+    }
+    return false;
+}
+void ScriptPlayer::WarpToPosition(const int32_t pos[3]) const {
+    g.pullPlayerOutOfCar();
+    std::copy(pos, pos + 3, g.player.pos);
+    std::fill(g.player.vel, g.player.vel + 3, 0);
+    g.player.placeOnGround(&g.collision);
+}
+void ScriptPlayer::WhenWantedLevelChanges(const CallBack& cb) const { g.playerListener.wantedChanges.add(cb); }
+void ScriptPlayer::WhenWantedLevelFlashes(const CallBack& cb) const { g.playerListener.wantedFlashes.add(cb); }
+void ScriptPlayer::WhenNoCrimePeriodSucceeded(const CallBack& cb) const {
+    CallBack first = cb;
+    first.priority = 1;
+    g.playerListener.noCrimeSucceeded.add(first);
+}
+void ScriptPlayer::WhenRadarGoesBlue(const CallBack& cb) const { g.playerListener.radarBlue.add(cb); }
+void ScriptPlayer::WhenCollectsPoliceBribe(const CallBack& cb) const { g.playerListener.policeBribe.add(cb); }
 
 // ---- the cutscene ----
 

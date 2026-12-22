@@ -12,8 +12,8 @@
 //
 // Not ported, for what the port lacks:
 //  - Vehicle::SetPursuitStatus: +0x9A4, the pretended wanted level (the port lacks the chases that read it).
-//  - Vehicle::SetGoTo on an entity with an offset, Vehicle::SetGoToWithRadius, Vehicle::SetGoToWithPointing and
-//    Vehicle::SetFlee: AITarget has no offset, second target or fleeing.
+//  - Vehicle::SetGoToWithRadius, Vehicle::SetGoToWithPointing and
+//    Vehicle::SetFlee: AITarget has no second target or fleeing.
 //  - Not ported: Vehicle::SetWandering(false, ..): cWanderRoads on rails starts only for a car the traffic made.
 //  - Vehicle::SetNoSkid, Vehicle::SetUseGPSNodeState, Vehicle::SetForcedSmoke, Vehicle::Set3DCollision, Vehicle::SetHooker,
 //    Vehicle::SetBurning, Vehicle::SetSpeedUp, Vehicle::EnableSmoke, Vehicle::DisableDriveBy: nothing in the port reads the bit.
@@ -134,6 +134,8 @@ public:
     // Vehicle: its driver's orders. False without a driver. The point is where to go, the flags are iAITask's (gototask.h)
     bool SetGoTo(const int32_t point[3], bool keepGoing, bool sensible, uint32_t flags, int32_t distance, int32_t factor) const;
     bool SetGoTo(const Vehicle& mover, bool keepGoing, bool sensible, uint32_t flags, int32_t distance, int32_t factor) const;
+    // ... at `offset` from it: x to its right, y ahead, z up
+    bool SetGoTo(const Vehicle& mover, const int32_t offset[3], bool keepGoing, bool sensible, uint32_t flags, int32_t distance, int32_t factor) const;
     bool SetWandering(uint32_t flags, int32_t factor) const;   // SetWandering(true, flags, factor): under physics
     bool SetStop(bool now) const;                   // now: dead still; else it brakes
     bool SetTempAction(DirectVehicleControl::Action action, int frames) const;

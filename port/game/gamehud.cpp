@@ -129,7 +129,9 @@ void GameplayHud::process(Game& game) {
     flashFrame_ = starFrame_ = cashFrame_ = game.frame;
     processBlips(game);
     flash_.setStyle(wantedFlashStyle(game.wanted, game.frame), 0xC);
+    const int wasFlashing = flash_.style();
     flash_.process();
+    if (flash_.style() == 1 && wasFlashing != 1) gEventManager().event(game.playerListener.radarBlue);
     flash_.stepTint();
     const WantedManager& w = game.wanted;
     if (w.ok()) {

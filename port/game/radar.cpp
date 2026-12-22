@@ -73,8 +73,8 @@ void RadarFlash::setStyle(int style, int period) {
 }
 
 void RadarFlash::process() {
-    // (the original also reloads the blips' palette whenever the colour changes, and starting style 1 sends the
-    // player's script listener an event)
+    // (the original also reloads the blips' palette whenever the colour changes; the event that starting
+    // style 1 sends the player's script listener is GameplayHud's)
     auto change = [&](uint8_t style) { style_ = style; period_ = requestedPeriod_; countdown_ = (int8_t)requestedPeriod_; };
     switch (style_) {
     case 0:

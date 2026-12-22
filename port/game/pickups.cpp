@@ -483,6 +483,7 @@ bool Pickups::collect(Game& g, Pickup& p) {   // cBasePickup::Collect
     case Bribe: {   // cPickupBribe::Collect
         if (!g.wanted.level()) return false;
         g.wanted.forceDropWantedLevel(true);
+        gEventManager().event(g.playerListener.policeBribe);
         chime();
         setState(p, 1);
         p.timer = 0x4650;   // GetPickupRespawnTime(0)
