@@ -110,7 +110,8 @@ bool Safehouses::initializeGarageLocks(Game& game) {
 void Safehouses::reset() {
     stopCallbacks();
     state_ = kIdle;
-    forced_ = false;
+    forced_ = stash_ = false;
+    left_ = {};
     waitFrames_ = 0;
     std::copy(std::begin(initial_), std::end(initial_), info_);
     active_ = nearest_ = -1; cursor_ = managerWait_ = saleWait_ = buyWait_ = checkWait_ = 0;
@@ -235,6 +236,7 @@ void Safehouses::cleanup(Game& game) {
     setupForSaleMarker(game,false);
     saleProp_.reset();
     game.saveGame.setCurrentSafehouse(-1);
+    left_ = {};
     active_ = -1; state_ = kIdle;
 }
 
@@ -387,7 +389,7 @@ bool Safehouses::inArea(const Game& game) const {
 }
 
 bool Safehouses::saveConditions(Game& game) const {
-    if (game.playerCar >= 0 || game.player.dead || game.cutscene || game.mission) return false;
+    if (game.playerCar >= 0 || game.player.dead || game.cutscene) return false;
     if (!inArea(game)) return false;
     int want = current().heading - 180;
     if (want < 0) want = current().heading + 180;
@@ -501,9 +503,12 @@ void Safehouses::doSave(Game& game, bool forced) {
     if (!forced) {   // the app's save (SaveSlot), in a safehouse
         game.hudText.clearAllPrintTexts();
         // The safehouse's app: he stays in until it is closed (tick), then walks out.
-        // Not ported: cTradeManager::EnterSafehouse's stash and trade pages of it (the trade app is not in the port);
-        // it opens on the save page.
+        // On a mission cSafehouseApp::Init takes the save away (its +0x1AB), and he goes to his stash.
+        // Not ported: cSafehouseApp's room, where the door, the stash and the save board are picked (it opens on the
+        // save page, or on a mission on the stash)
+        stash_ = game.mission && !game.mission->finished();
         if (!game.scriptedInput && game.openSafehouseApp()) return;
+        if (stash_) { walkOut(game); return; }
         // Not ported: SaveSlot's PDA/save-result display and AdvanceTime's shadow-chain toggle, phone clock/day
         // refresh and end-of-day email processing (native interfaces absent). The save-context effects follow.
         const int slot = game.saveGame.slot() >= 0 && game.saveGame.slot() < SaveGame::kSlots ? game.saveGame.slot() : 0;
@@ -538,6 +543,7 @@ void Safehouses::leaveForNewGame(Game& game) {
 
 void Safehouses::walkOut(Game& game) {
     state_ = kLeaving;
+    stash_ = false;
     waitFrames_ = active_ == 7 ? 0x15 : 5; // WalkoutDelay selects twenty-one frames only for index seven.
     door_.start(game, doorPos_[active_], doorHeading_[active_], DoorHandler::kLeave, doorCallbacks_.bind([this, &game] {
         // SaveFinished enables its force-ground flag only for index8; this does not move the player immediately.
@@ -549,6 +555,9 @@ void Safehouses::walkOut(Game& game) {
         game.cutscene = game.scriptCutscene = false;
         game.widescreen.set(false);
         forced_ = false;
+        // cSafehouseHandler::SaveWalkOut's +0x298, once the controls are back: what it does with them stays
+        const CallBack left = left_;
+        if (left.valid()) left.fn();
         saveCheck(game);
     }), true);
 }

@@ -104,6 +104,7 @@ public:
     // PDAImpl::SetActivePdaTutorial's number (3: none). During a tutorial the prices are not drawn at random.
     // Not ported: the tutorials' steps on the screen (cBaseTradeApp::ProcessTradeTutorial, cPdaHelpManager's scripts)
     void setActivePdaTutorial(int n) { tutorial_ = n; }
+    int activePdaTutorial() const { return tutorial_; }
 
     // The trade app's side of it
     void openTrade();                                         // cTradeApp::Init: the dealer's buying prices

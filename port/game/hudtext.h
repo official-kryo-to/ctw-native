@@ -118,6 +118,7 @@ public:
         : printWidth_(printWidth), x_(x), width_(width), speed_(speed) {}
     void add(std::unique_ptr<HudString> s, bool showNow = false);   // cHudTextQueue::Add (onto the tail, or the head)
     void clearQueue();                     // cEasyClearAndRemoveTextQueue::ClearQueue
+    void remove(const std::u16string& text);   // the current string if it is this one, else the first such queued one
     HudString* findInQueue(const std::u16string& text);   // the current string or a queued one
     HudString* current() const { return current_.get(); }
     HudString* head() const { return queue_.empty() ? nullptr : queue_.front().get(); }
@@ -289,6 +290,7 @@ public:
                           bool inCutscene = false);
     void switchGlobalAlignment(int h, int v) { layout_.switchGlobalAlignment(h, v); }   // HUDText's, by the scripts
     void deleteQueue() { objective_.clearQueue(); }   // HUDText::DeleteQueue
+    void deleteQueue(const std::u16string& text) { objective_.remove(text); }   // the one with a text: that text alone
     void deleteCurrentObjective();
     bool objectiveShown() const { return objective_.current() != nullptr; }
     bool isObjectiveBeingDisplayed() const { return objective_.state() == 4; }
@@ -308,6 +310,7 @@ public:
     const std::u16string* currentHelp() const;   // HUDText::GetCurrentHelp
     void resetCurrentHelpTimer();          // HUDText::ResetCurrentHelpTimer
     HelpText& help() { return help_; }
+    ObjectiveText& objective() { return objective_; }
     const Layout& layout() const { return layout_; }   // g_DynamicHud (tests)
     // HUDText::DisplayWinLose(text, reason, font, frames, now, clearObjectives, ..): centred on the screen at the
     // phone text scale 1.5, the reason line under it (in font 3 with reasonFont, else 0)
