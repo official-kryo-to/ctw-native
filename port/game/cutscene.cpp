@@ -339,11 +339,24 @@ void Game::renderScriptProps() {
     }
 }
 
-Vehicle::Controls Game::carControls(const Vehicle& car) {
+Vehicle::Controls Game::carControls(Vehicle& car) {
     const auto order = directControls.find(car.uid);
     if (order != directControls.end()) {   // cAITaskHub::Process runs only the top thread's task
         Vehicle::Controls y;
         if (order->second.process(car, frame, y)) directControls.erase(order);
+        return y;
+    }
+    const auto go = carGoTos.find(car.uid);
+    if (go != carGoTos.end()) {
+        Vehicle::Controls y;
+        if (go->second.process(*this, car, car.scriptSpeed, y)) {
+            // the hub is empty: cVehicle::ApplyDefaultOrders. A car no script holds wanders (the roll is its speed, 5 for
+            // any of the twenty), one that is held or dead is idle
+            // Not ported: cEnforcerWanderRoads for a law vehicle there, and the pretended wanted level (+0x9A4) that makes a
+            // held car wander (see script/vehicle.h: Vehicle::SetPursuitStatus)
+            if (car.scriptRefs || car.dead()) carGoTos.erase(go);
+            else setCarWandering(car, 0x41B, 0x1000, ((int)Rand16Critical(0x14) + 0x21C) / 100);
+        }
         return y;
     }
     const auto it = scriptCarControls.find(car.uid);
@@ -353,9 +366,13 @@ Vehicle::Controls Game::carControls(const Vehicle& car) {
 void Game::setStop(Vehicle& car, bool now) {
     if (now) {
         car.deadStop();
+        carGoTos.erase(car.uid);
         directControls.erase(car.uid);
         scriptCarControls[car.uid] = Vehicle::Controls{};   // cIdle
-    } else directControls.insert_or_assign(car.uid, DirectVehicleControl(DirectVehicleControl::Stop, 0, car));
+    } else {
+        carGoTos.erase(car.uid);   // (thread 0's order, the goto, gives way)
+        directControls.insert_or_assign(car.uid, DirectVehicleControl(DirectVehicleControl::Stop, 0, car));
+    }
 }
 
 void Game::setTempAction(Vehicle& car, DirectVehicleControl::Action action, uint32_t frames) {
@@ -364,5 +381,29 @@ void Game::setTempAction(Vehicle& car, DirectVehicleControl::Action action, uint
 
 void Game::clearCarOrders(const Vehicle& car) {
     directControls.erase(car.uid);
+    carGoTos.erase(car.uid);
     scriptCarControls.erase(car.uid);
+}
+
+VehicleGoTo& Game::newCarGoTo(Vehicle& car) {
+    const auto direct = directControls.find(car.uid);
+    if (direct != directControls.end() && direct->second.action() == DirectVehicleControl::Stop) directControls.erase(direct);
+    scriptCarControls.erase(car.uid);
+    traffic.forget(car.uid);
+    car.setToPhysics(true);
+    car.engineOn = true;   // (the port's engine switch also cuts the gas: a car under orders runs)
+    return carGoTos[car.uid];
+}
+
+bool Game::setCarWandering(Vehicle& car, uint32_t flags, int32_t factor, int speed) {
+    const auto go = carGoTos.find(car.uid);
+    if (!traffic.setWandering(*this, car, flags, factor, speed, go != carGoTos.end() ? go->second.carState().recovery : DrivingRecovery{}))
+        return false;
+    const auto direct = directControls.find(car.uid);
+    if (direct != directControls.end() && direct->second.action() == DirectVehicleControl::Stop) directControls.erase(direct);
+    carGoTos.erase(car.uid);
+    scriptCarControls.erase(car.uid);
+    car.scriptSpeed = (uint8_t)speed;
+    car.engineOn = true;
+    return true;
 }

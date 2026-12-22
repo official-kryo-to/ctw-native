@@ -55,6 +55,10 @@ public:
     int count() const { return (int)drivers_.size(); }
     float densityScale = 1.f; // PC mod API: scales the target moving-car population; original default is 1
     void forget(uint32_t uid) { drivers_.erase(uid); }
+    void setSpeed(uint32_t uid, int speed) {   // Vehicle::SetSpeed on a wandering car (+0x955)
+        const auto it = drivers_.find(uid);
+        if (it != drivers_.end()) it->second.speedValue = (uint8_t)speed;
+    }
     // cVehicle::HandleReaction for reaction 3: SetToPhysics, speed value 0x78, cWanderRoadsUnderPhysics
     bool driveAway(Game& g, Vehicle& v);
     // Vehicle::SetWandering(true, flags, factor) on a car with a driver: under physics, a cWanderRoadsUnderPhysics as its

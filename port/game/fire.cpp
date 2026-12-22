@@ -424,4 +424,5 @@ void Fires_SetVehicleOnFire(Game& g, Vehicle& car, bool byPlayer) {   // cVehicl
     int32_t at[3];
     car.localToWorld(offset, at);
     g.fires.start(g, at, Fires::Car, car.uid, 300, style, true, true, offset);
+    gEventManager().event(car.setOnFireCallbacks);
 }

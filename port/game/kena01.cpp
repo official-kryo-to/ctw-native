@@ -13,6 +13,7 @@
 #include "intro.h"
 #include "driving.h"
 #include "gototask.h"
+#include "script/vehicle.h"
 #include "hud.h"
 #include "sound.h"
 #include "text/gxt.h"
@@ -58,7 +59,6 @@ private:
         stateWatch_.tick();
         carToSteal_.tick();
         chase_.tick();
-        chaseDrive();
     }
 
     bool inVehicle() const { return g_->playerCar >= 0; }   // Ped::GetVehicle().IsValid()
@@ -799,6 +799,8 @@ private:
     ScriptProcess carToSteal_;
     bool carAlarmUnrung_ = false;   // +0xE8
     bool carToStealOn_ = false;     // +0xE9
+    script::Vehicle carToStealCar_;  // +0xF0
+    script::Vehicle stealCar_;       // cKEN_A01 +0x14B8
 
     // Setup's first car: the car to steal, vehicle 5 at (-281.78, -64.5) facing 100 degrees in colour 4, hotwire class 1
     // (SetHotWireMode(1) on the car at +0x14B8), then cCarToSteal::Start
@@ -807,27 +809,27 @@ private:
         const int32_t at[3] = {fx(-281.78f), fx(-64.5f), 0};
         const int i = g_->spawnCar(5, at, (int16_t)deg(0x64), 4);
         if (i < 0) return;
-        g_->cars[i].keep = true;
-        g_->cars[i].setHotWireMode(1);   // (easy, whatever the vehicle's own class)
-        carUid_ = g_->cars[i].uid;
-        carToStealStart(g_->cars[i]);
+        stealCar_ = script::Vehicle(*g_, g_->cars[i]);
+        stealCar_.SetHotWireMode(1);   // (easy, whatever the vehicle's own class)
+        carUid_ = stealCar_.uid();
+        carToStealStart(stealCar_);
     }
     // cCarToSteal::Start: both flags up; the alarm going off is AlarmGoneOff, the car dying or being in the water is
     // Cleanup (Entity::WhenDead registers nothing for a car that is dead already)
-    // Not ported: Entity::WhenInWater (the port's vehicles have no water state, so a car sunk in the sea cannot reach
-    // Cleanup); the Vehicle copy at +0xF0 is the car's uid (carUid_). Entity::WhenDead is polled by the process, as the
-    // port's other entity watches are, not queued by the car's death.
-    void carToStealStart(Vehicle& v) {
+    void carToStealStart(const script::Vehicle& v) {
         carAlarmUnrung_ = carToStealOn_ = true;
-        v.whenAlarmTriggers(carToSteal_.call([this] { carAlarmGoneOff(); }));
-        if (!v.dead()) carToSteal_.when([this] { const Vehicle* c = car(); return c && c->dead(); }, [this] { carToStealCleanup(); });
+        carToStealCar_ = v;
+        carToStealCar_.WhenAlarmTriggers(carToSteal_.call([this] { carAlarmGoneOff(); }));
+        carToStealCar_.WhenDead(carToSteal_.call([this] { carToStealCleanup(); }));
+        carToStealCar_.WhenInWater(carToSteal_.call([this] { carToStealCleanup(); }));
     }
     void carAlarmGoneOff() { carAlarmUnrung_ = false; }   // cCarToSteal::AlarmGoneOff
     // cCarToSteal::Cleanup: Stop (the alarm and the death watch go), +0xE9 down, Entity::Release on the copy at +0xF0
-    // (none: the car is still held by the entity at +0x14B8, the port's keep, so the release reaches no SetRandom)
+    // (the car is still held by the entity at +0x14B8, so it stays the script's)
     void carToStealCleanup() {
         carToSteal_.stop();
         carToStealOn_ = false;
+        if (carToStealCar_.IsValid()) carToStealCar_.Release();
     }
     // cCarToSteal::IsPlayerNear: the circle of radius 80 (0x50000) round the car's position (Area::SetToCircularArea), and
     // Location::Contains(gScriptPlayer, 1.0): sAreaPrimitive::IsInArea on x and y, (scale * radius >> 12) squared
@@ -1127,11 +1129,12 @@ private:
 
     // ---- cPoliceChase: on the way to Kenny's, a getaway car (83, a criminal at the wheel) and two police cars (18) race
     // south past the player and turn east, then go their own way. A script's process: its callbacks (Stop drops them).
-    // Not ported: Entity::~Entity's ped handle (the driver stays in the car, nothing else holds it) and
-    // Entity::SetTimeSlicing(false) (the port steps every vehicle every frame).
+    // Not ported: Entity::SetTimeSlicing(false) (the port steps every vehicle every frame).
     enum { kChaseCar, kCop1, kCop2, kChaseCars };
     static constexpr int32_t kChaseSpeed = 0x78;
-    SceneCar chaseCars_[kChaseCars];                                        // +0xE8, the peds at +0x118
+    script::Vehicle chaseCars_[kChaseCars];                                 // +0xE8
+    uint32_t chasePeds_[kChaseCars] = {};                                   // +0x118: their drivers
+    script::VehicleType chaseCarType_, chaseCopType_;                       // the vehicles Init loads
     script::Area roadsA_, roadsB_;            // +0x158, +0x168
     script::Area chaseTrigger_, chaseTurn_;   // +0x178, +0x188
     script::Area setupArea_, apartmentRoads_; // Setup's (cKEN_A01 +0x1568 and +0x1578)
@@ -1151,11 +1154,7 @@ private:
     bool chaseStarted_ = false;
     bool chaseOver_ = false;      // +0x198: past the turn
 
-    Vehicle* chaseCar(int which) {   // Entity::IsValid: the car is still there
-        if (!chaseCars_[which].uid) return nullptr;
-        for (Vehicle& c : g_->cars) if (c.uid == chaseCars_[which].uid) return &c;
-        return nullptr;
-    }
+    Vehicle* chaseCar(int which) { return chaseCars_[which].get(); }   // nullptr: Entity::IsValid is false
     // the Setup area given back (Failed and GetToKennys: the three switches off, then Location::Delete, whose
     // sAreaPrimitive destructor does the same three again and finds nothing left to undo)
     void releaseSetupArea() {
@@ -1163,92 +1162,69 @@ private:
         setupArea_.SetRoadNodesOff(false);
         setupArea_.SetPedNodesOff(false);
     }
-    void whenDead(int which, std::function<void()> fn) {
-        chase_.when([this, which] { const Vehicle* v = chaseCar(which); return v && v->dead(); }, std::move(fn));
-    }
-    script::EntityRef chaseEntity(int which) const { return script::EntityRef::vehicle(chaseCars_[which].uid); }
+    void whenDead(int which, std::function<void()> fn) { chaseCars_[which].WhenDead(chase_.call(std::move(fn))); }
+    script::EntityRef chaseEntity(int which) const { return script::EntityRef::vehicle(chaseCars_[which].uid()); }
     void whenLeavesPlayer(int which, int32_t radius, std::function<void()> fn) {
         script::WhenLeavesVicinityOf(*g_, chaseEntity(which), script::EntityRef::player(), radius, chase_.call(std::move(fn)));
     }
-    // Vehicle::SetGoTo(target, true, sensible, flags, 0x28000, 0x1000); WhenEntersVicinityOf and SetSpeed are the caller's
     void chaseGoTo(int which, const int32_t point[3], bool sensible, uint32_t flags) {
-        if (Vehicle* v = chaseCar(which)) v->setToPhysics(true);
-        SceneCar& c = chaseCars_[which];
-        c.driving = true;
-        c.driver.setGoTo(point, flags, true, sensible, 0x28000, 0x1000);
+        chaseCars_[which].SetGoTo(point, true, sensible, flags, 0x28000, 0x1000);
     }
-    void chaseGoToCar(int which, uint32_t flags) {   // Vehicle::SetGoTo(SimpleMover(the chase car), true, false, flags, ..)
-        if (Vehicle* v = chaseCar(which)) v->setToPhysics(true);
-        SceneCar& c = chaseCars_[which];
-        c.driving = true;
-        c.driver.setGoToEntity(chaseCars_[kChaseCar].uid, flags, true, false, 0x28000, 0x1000);
+    void chaseGoToCar(int which, uint32_t flags) {   // the chase car as a SimpleMover
+        chaseCars_[which].SetGoTo(chaseCars_[kChaseCar], true, false, flags, 0x28000, 0x1000);
     }
-    void chaseWander(int which) {   // Vehicle::SetWandering(true, 0x21, 0x1000)
-        Vehicle* v = chaseCar(which);
-        if (!v) return;
-        SceneCar& c = chaseCars_[which];
-        if (g_->traffic.setWandering(*g_, *v, 0x21, 0x1000, c.speed, c.driver.carState().recovery)) {
-            c.driving = false;
-            c.driver.clear();
-            g_->scriptCarControls.erase(v->uid);
-        }
-    }
-    void chaseRelease(int which) {   // the script's Ped and Vehicle let go
-        if (Vehicle* v = chaseCar(which)) {
-            if (chaseCars_[which].driving) g_->scriptCarControls.erase(v->uid);
-            v->keep = false;
-        }
-        chaseCars_[which] = SceneCar{};
-    }
-    void chaseDrive() {   // the cars' goto tasks, once a frame
-        for (int i = 0; i < kChaseCars; ++i) {
-            SceneCar& c = chaseCars_[i];
-            Vehicle* v = chaseCar(i);
-            if (!v || !c.driving) continue;
-            Vehicle::Controls yoke;
-            if (c.driver.process(*g_, *v, c.speed, yoke)) c.driving = false;
-            g_->scriptCarControls[v->uid] = yoke;
-        }
+    void chaseWander(int which) { chaseCars_[which].SetWandering(0x21, 0x1000); }
+    void chaseRelease(int which) {   // the script's Ped and Vehicle let go (Entity::Release)
+        // cPed::OnDereferenced: an ambient ped from now on
+        if (Pedestrians::Ped* p = chasePeds_[which] ? g_->peds.find(chasePeds_[which]) : nullptr) p->script.on = p->ambientDisabled = false;
+        chasePeds_[which] = 0;
+        chaseCars_[which].Release();
     }
 
-    void policeChaseInit() {   // Init: its vehicles load (the port's are there), then WaitForTrigger
+    void policeChaseInit() {   // Init: its vehicles load, then WaitForTrigger
         chaseStarted_ = true;
         chase_.stop();
+        chaseCarType_.Load(*g_, 0x53);
+        chaseCopType_.Load(*g_, 0x12);
         roadsA_.SetRoadNodesOff(true);
         roadsB_.SetRoadNodesOff(true);
         script::WhenFullyInside(*g_, script::EntityRef::player(), chaseTrigger_, chase_.call([this] { policeChaseCreate(); }));
     }
-    void chaseCreateCar(int which, int info, int pedType) {   // CreateACar
+    void chaseCreateCar(int which, const script::VehicleType& type, int pedType) {   // CreateACar
         static const int32_t at[kChaseCars][3] = {{-297943, -396410, 0}, {-277913, -319651, 0}, {-295526, -150159, 0}};   // dword_495B8C
         static const int32_t south[3] = {-289546, -1140285, 0};   // qword_47E750
-        chaseCars_[which] = SceneCar{};
-        const int j = g_->spawnCar(info, at[which], (int16_t)deg(0xB4));
-        if (j < 0) return;
-        Vehicle& c = g_->cars[j];
-        c.keep = true;
-        c.engineOn = true;
-        chaseCars_[which].uid = c.uid;
-        c.playerDamageOnly = true;   // SetPlayerDamageStatus(1)
-        if (!g_->peds.createDriver(*g_, c, pedType, g_->traffic.zoneOrDefault(c.pos[0], c.pos[1], false), 0))
-            fprintf(stderr, "cPoliceChase: no ped type %d in pedinfo.bin\n", pedType);
-        c.doorsLocked = true;        // SetDoorsLocked(true)
-        c.avoidanceFat = 3;          // SetFatForAvoidancePurposes(3)
-        c.collisionDamageScale = g_->traffic.drivingProps().collisionDamageScale(6);   // SetCollisionDamageMultiplier(6)
+        script::Vehicle& c = chaseCars_[which];
+        c = script::CreateVehicle(*g_, type);
+        if (!c.IsValid()) return;
+        // (the table's height is 0: the car goes where Game::spawnCar rests one, 0.3 above the ground there)
+        const Collision::Ground ground = g_->collision.ground(at[which][0] / 4096.f, at[which][1] / 4096.f, 3.f);
+        const int32_t rest[3] = {at[which][0], at[which][1], (int32_t)lroundf(ground.z * 4096.f) + 0x4CC};
+        c.SetPosition(rest, false, false);
+        c.SetHeading(0xB4);
+        c.SetPlayerDamageStatus(1);
+        chasePeds_[which] = script::CreatePedInVehicle(*g_, pedType, c, 0);
+        if (!chasePeds_[which]) fprintf(stderr, "cPoliceChase: no driver of ped type %d\n", pedType);
+        c.SetDoorsLocked(true);
+        c.SetFatForAvoidancePurposes(3);
+        c.SetCollisionDamageMultiplier(6);
         if (which == kChaseCar) chaseGoTo(which, south, false, 0);
-        else if (which == kCop1) { chaseGoToCar(which, 0x20000021); c.siren = true; }   // ActivateRoofLights(true)
-        else { chaseGoTo(which, south, true, 0x20000021); c.siren = true; }
-        chaseCars_[which].speed = kChaseSpeed;
-        launch(c, 60);   // SetVelocity(GetForward() x 60)
-    }
-    static void launch(Vehicle& c, int unitsPerSecond) {
-        for (int k = 0; k < 3; ++k) c.vel[k] = c.fwd[k] * unitsPerSecond;
+        else {
+            if (which == kCop1) chaseGoToCar(which, 0x20000021);
+            else chaseGoTo(which, south, true, 0x20000021);
+            c.ActivateRoofLights(true);
+        }
+        c.SetSpeed(kChaseSpeed);
+        int32_t v[3];
+        c.GetForward(v);
+        for (int32_t& k : v) k *= 60;
+        c.SetVelocity(v);
     }
     void policeChaseCreate() {   // CreateStuff
         chase_.stop();
         chaseOver_ = false;
-        chaseCreateCar(kChaseCar, 0x53, 0x13);
-        chaseCreateCar(kCop1, 0x12, 0xA);
-        chaseCreateCar(kCop2, 0x12, 0xA);
+        chaseCreateCar(kChaseCar, chaseCarType_, 0x13);
+        chaseCreateCar(kCop1, chaseCopType_, 0xA);
+        chaseCreateCar(kCop2, chaseCopType_, 0xA);
         chaseDefaultCallbacks();
         script::WhenEnters(*g_, chaseEntity(kChaseCar), chaseTurn_, chase_.call([this] { chaseTurn(); }));
     }
@@ -1271,14 +1247,14 @@ private:
         chase_.stop();
         chaseDefaultCallbacks();
         if (chaseCar(kChaseCar)) {
-            chaseCars_[kChaseCar].speed = 0xF;
+            chaseCars_[kChaseCar].SetSpeed(0xF);
             chaseGoTo(kChaseCar, east, false, 0);
             script::WhenLeaves(*g_, chaseEntity(kChaseCar), chaseTurn_, chase_.call([this] { chaseTurnOver(); }));
         }
-        if (chaseCar(kCop1)) chaseCars_[kCop1].speed = 6;
+        if (chaseCar(kCop1)) chaseCars_[kCop1].SetSpeed(6);
         if (chaseCar(kCop2)) {
             script::WhenEnters(*g_, chaseEntity(kChaseCar), chaseTurn_, chase_.call([this] { chaseSlowSecondCop(); }));
-            chaseCars_[kCop2].speed = 0x2D;
+            chaseCars_[kCop2].SetSpeed(0x2D);
         }
     }
     void chaseTurnOver() {   // TurnOver
@@ -1288,14 +1264,14 @@ private:
         chaseDefaultCallbacks();
         if (chaseCar(kChaseCar)) {
             chaseGoTo(kChaseCar, east, true, 0x20000021);
-            chaseCars_[kChaseCar].speed = kChaseSpeed;
+            chaseCars_[kChaseCar].SetSpeed(kChaseSpeed);
             script::WhenEntersVicinityOf(*g_, chaseEntity(kChaseCar), east, 0xA000, chase_.call([this] { chaseCarWander(); }));
         }
-        if (chaseCar(kCop1)) { chaseGoToCar(kCop1, 0x20000021); chaseCars_[kCop1].speed = kChaseSpeed; }
-        if (chaseCar(kCop2)) { chaseGoToCar(kCop2, 0x20000021); chaseCars_[kCop2].speed = kChaseSpeed; }
+        if (chaseCar(kCop1)) { chaseGoToCar(kCop1, 0x20000021); chaseCars_[kCop1].SetSpeed(kChaseSpeed); }
+        if (chaseCar(kCop2)) { chaseGoToCar(kCop2, 0x20000021); chaseCars_[kCop2].SetSpeed(kChaseSpeed); }
     }
     void chaseSlowSecondCop() {   // SlowDownSecondCop
-        chaseCars_[kCop2].speed = 6;
+        chaseCars_[kCop2].SetSpeed(6);
         chaseGoToCar(kCop2, 0x20000021);
     }
     void chaseCarWander() {   // ChaseCarWander
@@ -1311,9 +1287,9 @@ private:
     void chaseCarDead() {   // ChaseCarDead
         chase_.stop();
         for (int cop : {kCop1, kCop2})
-            if (Vehicle* v = chaseCar(cop)) {
-                v->siren = false;   // ActivateRoofLights(false)
-                chaseCars_[cop].speed = 6;
+            if (chaseCars_[cop].IsValid()) {
+                chaseCars_[cop].ActivateRoofLights(false);
+                chaseCars_[cop].SetSpeed(6);
                 chaseWander(cop);
             }
         chaseCleanUp();
@@ -1346,7 +1322,7 @@ private:
     // there is no marker; the help process starts once (+0x28D0). Entering a vehicle, or the car dying, is
     // FindACarComplete.
     // Not ported: ScriptPlayer::EnableMoreTextForEasyHotwire (it stores Pda +0x1738, which no code in the listing
-    // reads) and Entity::WhenInWater of the car (see carToStealStart).
+    // reads).
     script::Marker carMark_;             // +0x14C8
     bool findCarHelpStarted_ = false;    // +0x28D0
     bool findCarObjectiveShown_ = false; // +0x28D1
@@ -1369,7 +1345,10 @@ private:
             findCarHelpStarted_ = true;
         }
         stateWatch_.when([this] { return g_->playerCar >= 0; }, [this] { setState(&KenA01::findACarComplete); });   // WhenEntersVehicle
-        stateWatch_.when([this] { const Vehicle* v = car(); return v && v->dead(); }, [this] { setState(&KenA01::findACarComplete); });   // WhenDead
+        if (stealCar_.IsValid()) {
+            stealCar_.WhenDead(stateWatch_.call([this] { setState(&KenA01::findACarComplete); }));
+            stealCar_.WhenInWater(stateWatch_.call([this] { setState(&KenA01::findACarComplete); }));
+        }
     }
 
     // cKEN_A01::CheckForHotwiring: in the car to steal, with its alarm not gone off, the car still the one to steal and the player
@@ -1416,11 +1395,9 @@ private:
     // GetToKennys: the car to steal is no more (cCarToSteal's Stop and +0xE9), the restaurant's chevrons
     // The Setup area at +0x1568 is given back (SetCarGensOff, SetRoadNodesOff and SetPedNodesOff(false),
     // Location::Delete).
-    // Not ported: Entity::Release of the copy at +0xF0 (see carToStealCleanup)
     // Not ported: cKEN_A01::SetupEnteredKennysCallback, which the watch at the end only partly is
     void getToKennys() {
-        carToSteal_.stop();
-        carToStealOn_ = false;
+        carToStealCleanup();
         releaseSetupArea();
         const int32_t kenny[3] = {fx(325.86f), fx(-57.59f), 0};
         g_->addChevron(kenny, 0xFFE000FF, 2, 180, 2, 7, 0);   // CreateChevron(.., 180, two, palette 7, style 0)
@@ -1621,7 +1598,8 @@ void Mission_KenA01Enter(Mission& mission, Game& game, KenA01Entry entry) {
         case KenA01Entry::FindACar:
             if (!game.cars.empty()) {
                 m->carUid_ = game.cars[0].uid;
-                m->carToStealStart(game.cars[0]);
+                m->stealCar_ = script::Vehicle(game, game.cars[0]);
+                m->carToStealStart(m->stealCar_);
             }
             m->setState(&KenA01::findACar);
             break;

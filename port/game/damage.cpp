@@ -362,7 +362,7 @@ bool Pedestrians::friendsWith(int ownType, int ownSubtype, int type, int subtype
 // cVehicle::CanBeHit: with Entity::SetPlayerDamageStatus(1) (+0x6E bit 4) only the player can hurt the vehicle, unless the
 // player is driving it
 bool carCanBeHit(const Vehicle& car, const DamageInfo& info, const Source& s) {
-    return entityCanBeHit(car.playerDamageOnly && !car.playerDriving() ? 0x10 : 0, info, s);
+    return entityCanBeHit(car.hitFlags(), info, s);
 }
 
 // cVehicle::Damage. Type 8 (a collision) comes from Vehicle::DoOnCollisionWorking, which has no Game: it is not taken here.
@@ -412,11 +412,12 @@ void damageCar(Game& g, Vehicle& car, const DamageInfo& info) {
     // cVehicle::HandlePlayerCrime, then cEntity::Damage's LastDamagedBy
     if (ownerIsPlayer) g.copCarCrime(car, type, (int)info.damage, sourceCar);
     else car.lastDamagedBy = sourceCar;
+    gEventManager().event(car.damagedCallbacks);   // cEntity::Damage: the listener's +8
     if ((type == 1 || type == 2) && src.player) g.stats.incBulletsThatHit();
     uint32_t amount = type == 4 ? 0 : info.damage;
     if (type == 1 || type == 2) amount >>= 2;
     if (amount) {
-        amount = amount * 100 / 100;                          // +0x9A2, the damage percent: 100 from cVehicle::cVehicle
+        amount = amount * car.damagePercent / 100;            // +0x9A2 (Vehicle::SetDamageTakenMultiplier)
         if (car.playerDriving()) amount = kPlayerDamagePercent * amount / 100;   // gPlayerDamagePercent
         amount = std::max<uint32_t>(amount, 1);
     }

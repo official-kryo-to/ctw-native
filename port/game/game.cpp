@@ -215,18 +215,20 @@ const Model* Game::carModel(int infoId) {
     return r;
 }
 
+int Game::randomPalette(const VehicleInfo& vi) const {   // cVehicleInfo::RandomPalette: bits 0..24 of the allowed mask, else 26
+    std::vector<int> allowed;
+    for (int b = 0; b < 25; ++b)
+        if (vi.paletteMask() >> b & 1) allowed.push_back(b);
+    return allowed.empty() ? 26 : allowed[Rand32Critical((uint32_t)allowed.size())];
+}
+
 int Game::spawnCar(int infoId, const int32_t at[3], int16_t heading, int palette) {
     if (!nextUid) return -1;   // never recycle a handle after uint32_t exhaustion
     if (infoId < 0 || infoId >= (int)vehicleInfos.size()) return -1;
     if (palette < -1 || palette > 26) return -1;
     const VehicleInfo& vi = vehicleInfos[infoId];
     if (vi.type() > 1) return -1;   // cars and bikes (0 = car, 1 = bike; boats, the jet ski, helicopters and the tank are not ported)
-    if (palette < 0) {               // cVehicleInfo::RandomPalette: bits 0..24 of the allowed mask, else 26
-        std::vector<int> allowed;
-        for (int b = 0; b < 25; ++b)
-            if (vi.paletteMask() >> b & 1) allowed.push_back(b);
-        palette = allowed.empty() ? 26 : allowed[Rand32Critical((uint32_t)allowed.size())];
-    }
+    if (palette < 0) palette = randomPalette(vi);
     Collision::Ground g = collision.ground(at[0] / 4096.f, at[1] / 4096.f, at[2] / 4096.f + 3.f);
     int32_t p[3] = {at[0], at[1], (int32_t)lroundf(g.z * 4096.f) + 0x4CC};   // resting on its springs (0.3 up)
     cars.emplace_back();
@@ -247,6 +249,7 @@ bool Game::removeCar(int index) {
     cars[index].releaseEffects();
     cars.erase(cars.begin() + index);
     traffic.forget(uid);
+    carGoTos.erase(uid);
     if (playerCar > index) --playerCar;
     if (task.car > index) --task.car;
     Plugins_EmitEvent(CTW_EVENT_VEHICLE_REMOVED, uid, model);
@@ -607,8 +610,9 @@ int Game::carPopulationByType(int out[20]) const {
     return total;
 }
 
-bool Game::forceFreeVehicle() {   // cGlobalPopulationManager::ForceFreeVehicle(false, false)
-    // the generated vehicle off screen the longest (the lowest +0x99C), never a cop's, the player's or one with
+bool Game::forceFreeVehicle(bool cops) {   // cGlobalPopulationManager::ForceFreeVehicle(false, cops)
+    // the generated vehicle off screen the longest (the lowest +0x99C), a cop's only when asked for and as one with 0xD2 or
+    // more on that timer, never the player's or one with
     // someone getting in or out
     int best = -1, bestTimer = 0x100;
     for (int i = 0; i < (int)cars.size(); ++i) {
@@ -620,9 +624,10 @@ bool Game::forceFreeVehicle() {   // cGlobalPopulationManager::ForceFreeVehicle(
             if (p.seat == 0 && p.type == 10) cop = true;
             if (p.exiting) attached = true;
         }
-        if (cop || attached || c.screenTimer >= bestTimer) continue;
+        const int timer = cop ? std::max((int)c.screenTimer, 0xD2) : c.screenTimer;
+        if ((cop && !cops) || attached || timer >= bestTimer) continue;
         best = i;
-        bestTimer = c.screenTimer;
+        bestTimer = timer;
         if (!bestTimer) break;
     }
     if (best < 0) return false;
@@ -842,6 +847,7 @@ void Game::finishEnter(Vehicle& c) {   // RunPostEnterSeat: in the seat; the doo
     playerSeat = task.seat;
     c.engineOn = !c.needsHotwiring();   // (a car to hotwire starts when it is hotwired)
     c.keep = true;   // a car the player used is not cleaned up (cVehicle +0x945 bit 3)
+    c.scriptKeeps = false;   // (nor when its script lets go)
     player.hidden = true;
     player.attached = false;
     playerCar = (int)(&c - cars.data());

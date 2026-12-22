@@ -108,6 +108,7 @@ public:
     DirectVehicleControl(Action action, uint32_t frames, const Vehicle& vehicle);
     // Process: this frame's yoke (into a fresh one); true when the order is done (that frame still drives)
     bool process(const Vehicle& vehicle, uint32_t frameCounter, Vehicle::Controls& yoke);
+    Action action() const { return action_; }
 private:
     int32_t at_[2];        // +0x18
     Action action_;        // +0x20
