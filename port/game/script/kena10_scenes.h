@@ -5,7 +5,7 @@
 // (cMissionIncidentalEvent) and the help on the blue radar (cMissionFlashingBlueHelpText). The mission keeps them as
 // members and calls each one's tick from its onFrame.
 //
-// Not ported: cCutsceneBookend (the wait before a scene until the player and his car stand where it begins, its fade and
+// Not ported: cCutsceneBookend::Start (the wait before a scene until the player and his car stand where it begins, its fade and
 // its 300 frame limit): the scenes go straight on to what it would call.
 // Not ported: cScriptSequenceBase::PlaySequence's title (0x538, 0x539, 0x53A: the port's sequence screen has no title).
 #pragma once

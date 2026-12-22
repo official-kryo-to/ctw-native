@@ -7,8 +7,8 @@
 // Not ported: cTripSkip and with it cKEN_A10::FadeOutForTripSkip and what follows it (the retry that starts at Ling's: the
 // port has no trip skip; the mission starts at its beginning every time).
 // Not ported: HUDImpl::SetPrimaryObjective (0x53B, 0x53C, 0x53D: the brief's line; the port has no mission brief).
-// Not ported: PDAImpl::GetGPSLockStatus, PDAImpl::SetGPSLockStatus and PDAImpl::SetActivePdaTutorial, with
-// cKEN_A10::CheckGPSTutorialDone and the rest of the GPS lesson: the port's GPS is never locked, and an unlocked one takes
+// Not ported: cKEN_A10::CheckGPSTutorialDone with PDAImpl::GetGPSLockStatus, PDAImpl::SetGPSLockStatus,
+// PDAImpl::SetActivePdaTutorial and the rest of the GPS lesson: the port's GPS is never locked, and an unlocked one takes
 // cKEN_A10::StartGPSTutorial straight to cKEN_A10::DriveToLing.
 // Not ported: cContextHelp::SuppressContextHelp, WorldImpl::WhenResourcesLoaded (a type's model is there once it is loaded)
 // and ScriptPlayer::SetIgnoredBy.
