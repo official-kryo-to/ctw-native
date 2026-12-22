@@ -227,13 +227,13 @@ void CameraImpl::Shake(int32_t amplitude, int32_t decay) const {
     if (g.playerCar >= 0) g.carCam.shake(amplitude, decay);
     else g.camera.shake(amplitude, decay);
 }
-// Not ported: cMiniHud::OverideHudOffInCutscene (`display`: what stays of the HUD), Gui::cCounter::ShowAllCounters and
-// Gui::cHudBar::ShowAllHudBars (the port's HUD goes as a whole while Game::cutscene is on), and the bars'
-// cMiniHud::SetHealthState and cMiniHud::SetArmourState (they have no script-set state here).
+// Not ported: cMiniHud::OverideHudOffInCutscene (`display`: the port's HUD goes as a whole with Game::cutscene)
+// Not ported: cCounter::ShowAllCounters and cHudBar::ShowAllHudBars (they go with the HUD)
+// Not ported: cMiniHud::SetHealthState and cMiniHud::SetArmourState (the bars have no script-set state here)
 void CameraImpl::StartCutscene(bool bars, int) const {
     if (g.playerCar >= 0) std::fill(g.cars[g.playerCar].vel, g.cars[g.playerCar].vel + 3, 0);
     g.widescreen.set(bars);
-    g.cutscene = g.scriptCutscene = true;   // cPadControl off, cPed::SetCutsceneRunning(true)
+    g.cutscene = g.scriptCutscene = true;   // cPlayer::PadControl off, cPlayer::SetCutsceneRunning(true)
 }
 // Not ported: cCamera::RestoreCam's blend over `frames` from a sequence's camera (Game::restoreCam blends over one
 // frame, and only from the minigames' camera; from any other the player's camera is back at once).
@@ -320,9 +320,9 @@ bool WorldImpl::DisplayMissionHelp(int item) const {
 // ---- ScriptPlayer ----
 
 // The player's own fire out and the clock stopped, and running again after it.
-// Not ported: his proofs against damage, his weapon put away and given back (Ped::UseWeaponInSlot; the port's player has
-// neither state), cVehicle::Repair of his vehicle, and ScriptPlayer::MakeAreaSafeForCutscene (the fires, explosions and
-// wrecks within 60 units; its sweep needs cVehicle::Repair too).
+// Not ported: his proofs against damage and Ped::UseWeaponInSlot (his weapon put away and given back): no such state
+// Not ported: cVehicle::Repair of his vehicle (the port has no repair levels)
+// Not ported: ScriptPlayer::MakeAreaSafeForCutscene (fires, explosions and wrecks within 60 units; it repairs too)
 void ScriptPlayer::MakeSafeForCutscene(bool on) const {
     if (on) g.fires.extinguish(Fires::Player, 0);
     WorldImpl{g}.FreezeTime(on);
@@ -335,9 +335,11 @@ void ScriptPlayer::SetWantedMultiplier(int percent) const {
 
 // ---- the cutscene ----
 
-// Not ported, in both of these: ScriptPlayer::SetIgnoredBy (nobody in the port has an ignored-by state for the player),
-// WorldImpl::SetTripTaxiAvailable (the port has no trip taxis) and SoundImpl::SfxIgnoreFade (the port's effects do not
-// follow the screen's fade), PDAImpl::SetControl and Gui::cPda::Enable (the PDA's keys stay live here); in EndCutscene WorldImpl::HideCurrentPlayerVehicle (the port never hides it).
+// Not ported: ScriptPlayer::SetIgnoredBy (nobody in the port has an ignored-by state for the player)
+// Not ported: WorldImpl::SetTripTaxiAvailable (the port has no trip taxis)
+// Not ported: SoundImpl::SfxIgnoreFade (the port's effects do not follow the screen's fade)
+// Not ported: PDAImpl::SetControl and cPda::Enable (the PDA's keys stay live in the port's cutscenes)
+// Not ported: WorldImpl::HideCurrentPlayerVehicle (EndCutscene shows it again; the port never hides it)
 void StartCutscene(Game& g, bool bars, int display) {
     g.hudText.deleteQueue();
     if (bars) g.hudText.clearHelp();
