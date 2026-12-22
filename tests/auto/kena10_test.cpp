@@ -209,12 +209,16 @@ static void bribe() {
     Play p;
     p.toLings();
     // as the pickup does it, before the same frame's wanted update
-    p.g.wanted.forceDropWantedLevel(true);
-    gEventManager().event(p.g.playerListener.policeBribe);
-    p.g.updateWanted();
-    check(p.g.wanted.level() == 0, "a bribe takes both stars");
-    p.frames(3);
-    check(p.blip(kHome[0], kHome[1]), "a police bribe that clears the stars sends him home at once");
+    const auto take = [&p] {
+        p.g.wanted.forceDropWantedLevel(true);
+        gEventManager().event(p.g.playerListener.policeBribe);
+        p.g.updateWanted();
+        p.frames(3);
+    };
+    take();
+    check(p.g.wanted.level() == 1 && !p.blip(kHome[0], kHome[1]), "a bribe takes one star: the police are not lost yet");
+    take();
+    check(p.g.wanted.level() == 0 && p.blip(kHome[0], kHome[1]), "the one that takes the last star sends him home at once");
 }
 
 static void failed() {
