@@ -266,6 +266,13 @@ void DevMenu::build(Game& g) {
             g.trade.startTrading(g, [] {}, 0x3F7, 1);
         });
 
+        // The third mission's tip-off (sent as that mission sends it) and one of the spam, to see the email app
+        action("Send two emails", [this, &g] {
+            g.emails.send(5, 0x572, 0x538, 0xA8, false, false, false);
+            g.emails.send(0x3F9, 0x5CD, 0x56B, 0, true, true, false);
+            toggle();
+        });
+
         // Drug market (cStockMarket + cTradeManager): buy/sell the mid-tier commodity and tick the prices.
         Row drug;
         drug.label = "Drug (mid tier): price / held";
