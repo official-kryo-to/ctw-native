@@ -311,6 +311,7 @@ bool WantedManager::process(uint32_t frame, const int32_t pos[3], bool inVehicle
         const uint16_t old = noCrimeTimer_;
         noCrimeTimer_ = (uint16_t)(old - 1);
         if (old <= 1 && state_ == 2 && minLevel_ == 0) {
+            noCrimeSucceeded_ = true;
             rating_ = 0;
             sync();
             if (state_ != 1) { decayMode_ = 3; state_ = 1; }

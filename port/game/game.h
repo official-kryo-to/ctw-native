@@ -60,6 +60,7 @@
 #include "garages.h"
 #include "scriptgarages.h"
 #include "script/area.h"
+#include "script/missiongarage.h"
 #include "script/population.h"
 #include "markers.h"
 #include "hudtext.h"
@@ -69,6 +70,7 @@
 #include "mission.h"
 #include "actstructure.h"
 #include "globalfader.h"
+#include "script/cutscenebookend.h"
 #include "world/worldrenderer.h"
 #include <cmath>
 #include <cstdint>
@@ -214,6 +216,7 @@ public:
     LocalArea localArea;
     FrameScheduler::Schedule pedSchedule, carSchedule;   // cPopulationManager +12 (peds) / +14 (vehicles)
     void updateView();                       // cBaseCam::RecalculateMatrix of the game camera
+    void updateHudText();                    // the HUD's texts and boxes, and what touches them (HUDText::UpdateText)
     void processNavigationText();            // local zone transition and its misc caption, before physics
     void updateSectors();                    // the held sector and cPlayer::UpdateCriticalArea
     void updatePopulation();                 // cPopulationManager::Update
@@ -301,12 +304,16 @@ public:
     // The script processes' HandleDataEvent(cTakeDownDataEvent) for a car with a pretend level (the event's +0x20): called
     // at once, in cPlayer::OnTakeDown, not queued
     CallBackList pretendTakeDowns;
+    // What a script waits for from the player's own listener (script::ScriptPlayer's When...): cPedListener +0x2C6 the wanted
+    // level changed, +0x2D2 the stars flash in a no-crime period, +0x2CE it is over, +0x2EA the radar turned blue, +0x306 a
+    // police bribe collected
+    struct PlayerListener { CallBackList wantedChanges, wantedFlashes, noCrimeSucceeded, radarBlue, policeBribe; } playerListener;
     // cSmoke::CreateSmoke(owner, pos, life, colour): a cSmoke of its own (not a vehicle's) at pos
     void createSmoke(const int32_t pos[3], int16_t life, int8_t colour);
     void enableExplosionRadiusCheck(bool enable) { explosionRadiusCheck_ = enable; } // native script switch; off at Reset
     struct FreeCamera { bool on = false; WorldCamera cam; } freeCam;   // mods: replaces the game camera
     // cutscenes (cutscene.cpp): the playing sequence (cSequenceManager), its camera and the comic overlay
-    std::unique_ptr<Sequence> sequence;
+    std::shared_ptr<Sequence> sequence;
     SequenceCamera seqCamera;
     ComicScreen comic;
     bool cutscene = false;               // CameraImpl::StartCutscene: no HUD and no player control
@@ -317,6 +324,9 @@ public:
     // before the first tick fire from frame 0 on.
     // cScriptSequenceBase::PlaySequence -> cSequence::Play: bars is CameraImpl::StartCutscene's (1 in every kena01 call)
     Sequence* startSequence(const std::string& name, bool loop = false, bool bars = true);
+    std::shared_ptr<Sequence> loadSequence(const std::string& name);   // the two halves of startSequence
+    Sequence* playSequence(std::shared_ptr<Sequence> seq, bool loop = false, bool bars = true);
+    void setFirstCamera(const Sequence& seq, int frames);   // before it plays: the camera goes to its first key
     void stopSequence();
     void updateSequence();               // cSequenceManager::Update, at the start of each game frame
     void unloadSequence();   // a stopped 2D sequence's app goes (cSequence::UnLoad): the city renders again
@@ -330,6 +340,7 @@ public:
     // (cBaseCam +0x120) the port does not hold.
     bool topScreenCamera(int32_t reference[2], bool& sniper, int16_t& fov) const;
     bool cutsceneKey(int scancode);      // a tap moves on, Escape skips (the hold to skip)
+    script::CutsceneBookend cutsceneBookend;   // gpCutsceneBookend (before `mission`, which lets go of it when it ends)
     // missions (mission.h): the running script, the screen fade, its objective line and radar blips
     std::unique_ptr<Mission> mission;
     bool startMission(const std::string& name);   // false: no such mission
@@ -417,6 +428,9 @@ public:
     std::vector<RadarBlip> blips;
     PopulationSettings population;       // what the script set of cPopulationManager
     script::State script;                // the scripts' callbacks and markers; after all it touches, so that it goes first
+    script::MissionGarages missionGarages;   // GarageManager's live handlers
+    bool exitCarDisabled = false;        // cPlayer +0x1184 bit 15 (ScriptPlayer::SetDisableExitCar): cExitCarPlayer does nothing
+    uint32_t scriptDrive = 0;            // the car whose goto (carGoTos) drives the player in it; 0 none
     static constexpr int kPluginBlips = 0x40000000;   // ids from here on are the plugins' (set_radar_blip)
     // HUDImpl::DisplayObjective(id, 0, 210, true, true, ..) as the missions call it: the queue cleared first
     void showObjective(const std::u16string& text, int frames = 0xD2);
@@ -559,7 +573,7 @@ private:
     bool seqSkipEarly_ = false;               // Escape in a cutscene whose sequence has yet to start
     bool seqPadDown_ = false;                 // BButtonDown: a face button was down last frame
     // sequences that ended, freed at the start of the next frame (their callbacks may still be running)
-    std::vector<std::unique_ptr<Sequence>> retiredSequences_;
+    std::vector<std::shared_ptr<Sequence>> retiredSequences_;
     void retireSequence();
     int deathFrames_ = -1;          // frames since the player died (the death paths set it to 0 with the camera)
     bool deathStarted_ = false;     // updateDeath has seen this death

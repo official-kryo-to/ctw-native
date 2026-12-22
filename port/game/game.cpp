@@ -6,6 +6,7 @@
 #include "pdacontacts.h"
 #include "pdasettings.h"
 #include "script/tradeapp.h"
+#include "script/tradestorageapp.h"
 #include "script/emailapp.h"
 #include "damage.h"
 #include "loadingscreen.h"
@@ -675,7 +676,7 @@ void Game::removeFarCars() {   // cVehicle::ShouldBeDestroyed: more than ~74 uni
 void Game::enterOrExit() {
     if (player.dead || player.reacting() || arrested_ || arrestGrabbed) return;
     if (task.op != CarTask::None) return;
-    if (playerCar >= 0) startExit();
+    if (playerCar >= 0) { if (!exitCarDisabled) startExit(); }
     else startEnter();
 }
 
@@ -1705,28 +1706,33 @@ void Game::processNavigationText() {
     hudText.updateMisc(false,widescreen.amount,widescreen.dir);
 }
 
+// HUDText::UpdateText: g_DynamicHud's UpdateAndLayout, with this frame's press (cTouchScreen) for the boxes
+void Game::updateHudText() {
+    int touch[2], mx, my;
+    const bool pressed = Plugins_HostApi().mouse_clicked(0) != 0;
+    if (pressed) {
+        Host_GetMouse(&mx, &my);
+        HudText::ScreenToHud(mx, my, (int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight(), touch);
+    }
+    const int appBottom = dumpsterApp.active() ? dumpsterApp.hudBottom() : sinkingCar.hudBottom();
+    hudText.update(false, pressed ? touch : nullptr,
+                   sinkingCar.active() || dumpsterApp.active() ? &appBottom : nullptr,
+                   PadInput_TouchesHud(Host_Pad(), playerCar >= 0 ? cars[(size_t)playerCar].infoId : -1));
+}
+
 void Game::tick() {
     stepBlips();
     snapshotPoses();
     multiplayerWorld.advanceVehicles(*this, OS_TimeAccurate());
     updateSequence();
     globalFader.tick();
+    cutsceneBookend.tick();
     screenFade.tick();
     secondaryFade.tick();
     widescreen.update();   // cCamera::Update
     safehouses.tick(*this);
     scriptSwaps.tick(*this);
-    {   // HUDText::UpdateText: g_DynamicHud's UpdateAndLayout, with this frame's press (cTouchScreen) for the boxes
-        int touch[2], mx, my;
-        const bool pressed = Plugins_HostApi().mouse_clicked(0) != 0;
-        if (pressed) {
-            Host_GetMouse(&mx, &my);
-            HudText::ScreenToHud(mx, my, (int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight(), touch);
-        }
-        const int appBottom = dumpsterApp.active() ? dumpsterApp.hudBottom() : sinkingCar.hudBottom();
-        hudText.update(false, pressed ? touch : nullptr,
-                       sinkingCar.active() || dumpsterApp.active() ? &appBottom : nullptr);
-    }
+    updateHudText();
     // RefreshSprite's typing: in a cutscene at cutSceneScale (2 on a screen 1501 or more wide), else 1.5
     HudText::UpdatePrinting(cutscene ? (OS_ScreenGetWidth() >= 0x5DD ? 2.f : 1.5f) : 1.5f);
     {   // UpdateTouch: the left mouse button as pointer 1 (2 down this frame, or a click the host saw; 3 held; 0 up
@@ -1763,6 +1769,7 @@ void Game::tick() {
     // the events raised since the last frame, then the waits that are due) before the mission's own process runs
     gEventManager().frameCounter++;
     gEventManager().process();
+    missionGarages.update(*this);   // GarageManager::CheckGarages, on its Wait
     // CScriptMain::Run's cActStructure::Update. Where the main script runs among a frame's script processes is not
     // established from the listing; here it is before the mission's, so a mission that ends this frame has its
     // world defaults given back on the next.
@@ -1861,7 +1868,11 @@ void Game::tick() {
         if (const auto order = directControls.find(cars[playerCar].uid); order != directControls.end()) {
             dc = Vehicle::Controls{};
             if (order->second.process(cars[playerCar], frame, dc)) directControls.erase(order);
+        } else if (const auto go = carGoTos.find(scriptDrive); go != carGoTos.end() && scriptDrive == cars[playerCar].uid) {
+            dc = Vehicle::Controls{};   // (Vehicle::SetGoTo on his own car: once there he has the controls again)
+            if (go->second.process(*this, cars[playerCar], cars[playerCar].scriptSpeed, dc)) carGoTos.erase(go);
         }
+        else if (playerSeat != 0 && carGoTos.count(cars[playerCar].uid)) dc = carControls(cars[playerCar]);   // a script's driver has the wheel
         if (task.op == CarTask::Braking) {   // cExitCar OP 2: brake against the motion (handbrake when going forward)
             Vehicle& c = cars[playerCar];
             bool back = (int64_t)c.vel[0] * c.fwd[0] + (int64_t)c.vel[1] * c.fwd[1] + (int64_t)c.vel[2] * c.fwd[2] < 0;
@@ -2386,6 +2397,7 @@ void Game::render(int W, int H) {
             // leaving the trade app, by its exit button or the title bar's, goes back to the HUD
             auto* trader = dynamic_cast<TradePdaApp*>(pda.app());
             if (trade.isTrading() && (pda.homeOpen() || (trader && trader->leaving()))) closePda();
+            if (safehouses.atStash() && (pda.homeOpen() || (trader && trader->leaving()))) closePda();
             if (Plugins_HostApi().mouse_clicked(2) != 0 && pda.targetApp() == pda::kAppMap) {
                 if (auto* m = dynamic_cast<MapPdaApp*>(pda.app())) m->clearWaypoint();
             }
@@ -2410,6 +2422,7 @@ void Game::render(int W, int H) {
                         : helpApp == (int)pda::kAppContacts ? 0x3e
                         : helpApp == (int)pda::kAppEmail    ? 0x47
                         : helpApp == (int)pda::kAppTrade    ? 0x44
+                        : helpApp == (int)pda::kAppTradeStorage ? 0x44
                         : helpApp == (int)pda::kAppLoadSave ? 0x42
                         : helpApp == (int)pda::kAppSettings ? 0x4A
                         : helpApp == (int)pda::kAppBrief    ? 0x40
@@ -2660,6 +2673,7 @@ void Game::openPda(int initialApp) {
         }
         if (id == pda::kAppEmail) return std::make_unique<EmailPdaApp>(pda::kAppEmail, *this);
         if (id == pda::kAppTrade) return std::make_unique<TradePdaApp>(pda::kAppTrade, *this);
+        if (id == pda::kAppTradeStorage) return std::make_unique<TradeStoragePdaApp>(pda::kAppTradeStorage, *this);
         if (id == pda::kAppSettings) return std::make_unique<SettingsPdaApp>(*this, pda::kAppSettings);
         if (id == pda::kAppLoadSave) return std::make_unique<LoadSavePdaApp>(*this, pda::kAppLoadSave);
         if (id == pda::kAppBrief)    return std::make_unique<BriefPdaApp>(*this, pda::kAppBrief);
@@ -2691,6 +2705,14 @@ void Game::openPda(int initialApp) {
 
 bool Game::openSafehouseApp() {
     if (!pda.iconsLoaded() && !pda.themeLoaded() && !pda.bodyLoaded()) return false;   // (no PDA art: no app)
+    if (safehouses.atStash()) {
+        // cSafehouseApp::Init: the tutorials 0 and 1 (what a script asks for before he comes in) go on in here
+        const int tutorial = trade.activePdaTutorial();
+        if (tutorial == 0) trade.setActivePdaTutorial(7);
+        else if (tutorial == 1) trade.setActivePdaTutorial(8);
+        openPda(pda::kAppTradeStorage);
+        return true;
+    }
     openPda(pda::kAppLoadSave);
     return true;
 }
@@ -2702,6 +2724,7 @@ void Game::closePda() {
     Plugins_RefreshMouseCapture();
     Audio_SetSfxPaused(false);
     if (trade.isTrading()) trade.endTrading(*this);   // cHudApp::Init
+    if (safehouses.atStash()) { trade.player().save(); trade.stash().save(); }   // cTradeManager::SaveInventory
 }
 
 void Game::cyclePdaApp() {   // Tab: Stats -> Map -> Contacts -> Settings -> Stats
@@ -2712,6 +2735,12 @@ void Game::cyclePdaApp() {   // Tab: Stats -> Map -> Contacts -> Settings -> Sta
 }
 
 bool Game::pdaKey(int k) {   // the PDA is open: switch app, drive the current app, or close
+    if (safehouses.atStash()) {
+        auto* stash = dynamic_cast<TradePdaApp*>(pda.app());
+        if (stash) stash->key(k);
+        if (stash && stash->leaving()) closePda();
+        return true;
+    }
     if (safehouses.saving() && (k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_BACKSPACE)) { closePda(); return true; }
     if (trade.isTrading()) {   // the trade app has the keyboard, and no other app comes after it
         auto* trader = dynamic_cast<TradePdaApp*>(pda.app());
@@ -2869,7 +2898,7 @@ void Game::updateHotwire() {
         // camera (SwitchToCam, one frame); otherwise the minigame camera stays until the player is out
         if (success) restoreCam();
         (void)quit;
-        if (!success && playerCar >= 0 && cars[playerCar].uid == uid) startExit();   // cExitCarPlayer
+        if (!success && playerCar >= 0 && cars[playerCar].uid == uid && !exitCarDisabled) startExit();   // cExitCarPlayer
         if (onHotwire) {
             auto callback = onHotwire;
             callback(success);

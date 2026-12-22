@@ -323,6 +323,11 @@ bool Vehicle::SetGoTo(const Vehicle& mover, bool keepGoing, bool sensible, uint3
     g_->newCarGoTo(*get()).setGoToEntity(mover.uid_, flags, keepGoing, sensible, distance, factor);
     return true;
 }
+bool Vehicle::SetGoTo(const Vehicle& mover, const int32_t offset[3], bool keepGoing, bool sensible, uint32_t flags, int32_t distance, int32_t factor) const {
+    if (!takesOrders()) return false;
+    g_->newCarGoTo(*get()).setGoToEntity(mover.uid_, flags, keepGoing, sensible, distance, factor, offset);
+    return true;
+}
 bool Vehicle::SetWandering(uint32_t flags, int32_t factor) const {
     return takesOrders() && g_->setCarWandering(*get(), flags, factor, get()->scriptSpeed);
 }

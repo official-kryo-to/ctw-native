@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include "script/ped.h"
 
 class Game;
 
@@ -45,7 +46,7 @@ private:
     friend struct DoorTestAccess;
 };
 
-// cDoorHandler (cScriptProcess<cDoorHandler>): the player and a door made for him. Enter: he walks to 2 units in
+// cDoorHandler (cScriptProcess<cDoorHandler>): the player, or a script's ped, and a door made for him. Enter: he walks to 2 units in
 // front of the door (or is already within 2), stops, turns to 3 units behind it, starts the open-door animation
 // as the door opens (sfx 0x27F), and 5 frames later walks through the wall to that point. The door closes once he
 // is within 1 unit of it or 90 frames on, 15 frames later sfx 0x189 plays and he is collidable again; then the
@@ -56,6 +57,9 @@ public:
     // CreateDoor + DoMainStuff for the native player; see the AI-order and pool boundaries in doors-port.md.
     void start(Game& game, const int32_t pos[3], int heading, Action action, std::function<void()> done, bool placeInside,
                int32_t height = 0x4000);
+    // the same with a ped of the script's; once through he is collidable again and the handler's handle on him released
+    void start(Game& game, const script::Ped& who, const int32_t pos[3], int heading, Action action,
+               std::function<void()> done, bool placeInside, int32_t height = 0x4000);
     void release(Game& game);   // a door still there goes, its callback not run, and the player is collidable again
     void tick(Game& game);   // its waits and vicinity checks, once a frame
     void stopCallbacks() { stop(); } // stop waiting without releasing the independently owned door
@@ -64,6 +68,7 @@ public:
 private:
     friend struct DoorTestAccess;
     using State = void (DoorHandler::*)(Game&);
+    void createDoor(Game& game, const int32_t pos[3], int heading, std::function<void()> done, int32_t height);
     void doMainStuff(Game& game, Action action, bool placeInside);
     void stop();   // cScriptProcessBase::Stop: what it was waiting for is dropped
     void waitThen(int frames, State s) { waitFrames_ = frames; waitState_ = s; }
@@ -76,7 +81,12 @@ private:
     void finishClose(Game& game);
     void finished(Game& game);
     void turnTo(Game& game, const int32_t at[3]);   // Entity::TurnTo
+    bool where(Game& game, int32_t out[3]) const;   // false: the ped is gone
+    void walkTo(Game& game, const int32_t at[3]);   // Ped::SetGoTo + SetWalking(true)
+    void setCollision(Game& game, bool on);         // Entity::Set
 
+    script::Ped ped_;                  // +0xE8, when it is not the player
+    bool onPed_ = false;
     DoorProp* door_ = nullptr;
     int32_t through_[3] = {0, 0, 0};   // +0x104: the point on the far side
     std::function<void()> done_;       // +0x128
