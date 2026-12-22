@@ -1867,6 +1867,7 @@ void Game::tick() {
             dc = Vehicle::Controls{};   // (Vehicle::SetGoTo on his own car: once there he has the controls again)
             if (go->second.process(*this, cars[playerCar], cars[playerCar].scriptSpeed, dc)) carGoTos.erase(go);
         }
+        else if (playerSeat != 0 && carGoTos.count(cars[playerCar].uid)) dc = carControls(cars[playerCar]);   // a script's driver has the wheel
         if (task.op == CarTask::Braking) {   // cExitCar OP 2: brake against the motion (handbrake when going forward)
             Vehicle& c = cars[playerCar];
             bool back = (int64_t)c.vel[0] * c.fwd[0] + (int64_t)c.vel[1] * c.fwd[1] + (int64_t)c.vel[2] * c.fwd[2] < 0;

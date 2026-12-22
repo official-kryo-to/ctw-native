@@ -105,6 +105,8 @@ public:
         HandbrakeLeft = 1,   // the same with the wheels hard left
         Forward = 7,         // full throttle, wheels straight
         Reverse = 8,         // full reverse
+        HandbrakeRight = 2,       // the handbrake with the wheels hard right, for its frames
+        HandbrakeTurnRight = 3,   // HandbrakeTurn to the right
         HandbrakeTurn = 4,   // full throttle on the handbrake, wheels hard left, until it has turned (+0x2A) a quarter
         Stop = 11,           // brake to a standstill where it was told, holding the heading (Vehicle::SetStop)
         BrakeStop = 12,      // brake at one and a half, nudging the heading straight every 8th frame
