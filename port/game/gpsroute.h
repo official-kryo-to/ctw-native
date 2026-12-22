@@ -123,6 +123,8 @@ public:
     // route to it from the player
     void plot(Game& g, const int32_t dest[3], bool keepRoute, uint32_t text = 0x4D);
     void clearScripted(bool removeDestinations);   // HUDImpl::ClearScriptedGPSRoute
+    void removeScripted(const int32_t pos[3]);     // cGPS::RemoveScriptedGPSDestination
+    int scriptedDestinations() const { return scriptedCount_; }
     void process(Game& g);                         // Process
     // Render: the strips to draw and their colour (premultiplied by the alpha, as Color4f is given)
     void render(std::vector<std::vector<Vertex>>& strips, float rgba[4]) const;

@@ -12,6 +12,7 @@
 #include "emptytheboot.h"
 #include "drugvanslash.h"
 #include "sound.h"
+#include "script/world.h"
 #include "os/os.h"
 #include <SDL.h>
 #include <algorithm>
@@ -97,8 +98,7 @@ void DevMenu::build(Game& g) {
         action("Stop the mission", [this, &g] {
             g.mission.reset();
             g.stopSequence();
-            g.cutscene = g.scriptCutscene = false;
-            g.seqCamera.active = false;
+            script::EndCutscene(g, 0, true);
             g.blips.erase(std::remove_if(g.blips.begin(), g.blips.end(), [](const RadarBlip& b) { return b.id < Game::kPluginBlips; }),
                           g.blips.end());
             g.hudText.deleteQueue();

@@ -3,6 +3,7 @@
 // See LICENSE in the repository root.
 #include "actstructure.h"
 #include "game.h"
+#include "script/world.h"
 
 // From cActStructure::Reset: nothing is running (+1, +0x2E10 and the halo count beside it cleared) and the cap is
 // four stars, handed to the player at once (ScriptPlayer::SetMaxWantedLevel(4)).
@@ -50,7 +51,7 @@ void ActStructure::update(Game& game) {
 // foot missions, the context help released once mission 0x3BA has no prerequisites left, the emergency services,
 // ambient criminals, trucks and accidents, the trip taxi, the mission and utility garages (locked by missions 0x3BA
 // and 0x3DC), DisableSafehouses(false), the gates, the death and arrest override dropped with mission 0x3B1 passed,
-// the exit-car and hotwire locks, SetIgnoredBy, the cop, ped, car and gang densities, the sinking-car minigame's
+// the exit-car and hotwire locks, SetIgnoredBy, the sinking-car minigame's
 // auto start, the GPS routes, the trip skip, the stock market, dealers, molotovs, toll booths, the building swap of
 // group 13, the petrol station's blip after 0x3B4, the Ammu-Nation app
 // before 0x3BF, the GPS lock by missions 0x3B3 and 0x3B1, the PDA tutorial by email 0x537 and mission 0x3BC, the
@@ -62,6 +63,12 @@ void ActStructure::resetWorldDefaults(Game& game) {
     else if (game.saveGame.isMissionPassed(kMission3B5)) maxWantedLevel_ = 5;
     game.wanted.setMaxLevel(maxWantedLevel_);
     game.wanted.setMultiplier(0x64);
+    const script::WorldImpl world = script::World(game);
+    world.SetCopDensity(100);
+    world.SetAmbientCopPercentageMultiplier(100);
+    world.SetPedDensity(100);
+    world.SetCarDensity(100);
+    for (int type : {0, 3, 5, 7, 8, 0xB, 0xC, 0xF, 0x12, 0x13}) world.SetGangDensity(type, 100, 100);
     game.suppressHotwireTimer = false;
     game.allowSinkingCarAutoStart = true;
     game.pickups.dumpstersLocked = !game.saveGame.isMissionPassed(kMission3B2);

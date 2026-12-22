@@ -192,6 +192,8 @@ struct RadarBlip {
     int8_t cooldown = 0;            // +0x14: frames before a blip that left the radar is tried again
     bool spritesMade = false;       // SetupSprites has run since the last HideBlip
     bool radarShown = false, topShown = false;
+    uint8_t onEntity = 0;           // script::EntityRef: what a script's marker is on (0: a point), and its uid
+    uint32_t entity = 0;
     int32_t radarAt[2] = {0, 0}, topAt[2] = {0, 0};   // SetSpritePos, in Q12 on the 1024 x 768 screen
 };
 

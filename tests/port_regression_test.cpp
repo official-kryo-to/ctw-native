@@ -4067,7 +4067,8 @@ static void scriptCallbackLifetime() {
 // SetDefaultCallbacks watch on the player's death
 static void kenA01Escape() {
     EventManager& events = gEventManager();
-    auto frame = [&events](Mission& m, Game& g) { ++events.frameCounter; events.process(); m.tick(g); };   // cGame::Process
+    auto frame = [&events](Mission& m, Game& g) { g.script.process(g); ++events.frameCounter; events.process(); m.tick(g); };   // cGame::Process
+    auto shore = [](const RadarBlip& b) { return b.marker == 1; };   // GetToShore's Marker
     auto facing = [](int16_t heading, int degrees) { return std::abs((int)(int16_t)(heading - degrees * 0xB6)) < 0x200; };
     {   // drowned: PlayerSurfaces faces 90 degrees and Failed ends the mission and releases the forced weather
         Game g;
@@ -4093,10 +4094,10 @@ static void kenA01Escape() {
         check(!g.cutscene && TheSound().splashActive, "EscapeCarComplete gives the controls back and turns the splash sound on");
         bool shoreBlip = false;
         for (int i = 0; i < 29; ++i) frame(*m, g);
-        for (const RadarBlip& b : g.blips) shoreBlip |= b.id == 4;
+        for (const RadarBlip& b : g.blips) shoreBlip |= shore(b);
         check(!shoreBlip, "GetToShore is thirty frames after EscapeCarComplete");
         frame(*m, g);
-        for (const RadarBlip& b : g.blips) shoreBlip |= b.id == 4;
+        for (const RadarBlip& b : g.blips) shoreBlip |= shore(b);
         check(shoreBlip && !m->finished(), "GetToShore marks the jetty's circle");
         g.player.inWater = false;
         frame(*m, g);   // (out of the water: LeftWater's state change re-arms the watch while he is alive)
@@ -4109,7 +4110,7 @@ static void kenA01Escape() {
         std::unique_ptr<Mission> m = Mission_Create("kena01");
         g.player.inWater = true;
         Mission_KenA01Enter(*m, g, KenA01Entry::GetToShore);
-        auto blip = [&] { for (const RadarBlip& b : g.blips) if (b.id == 4) return true; return false; };
+        auto blip = [&] { for (const RadarBlip& b : g.blips) if (shore(b)) return true; return false; };
         frame(*m, g);
         check(blip() && !g.cutscene, "swimming keeps the shore's marker and the controls");
         g.player.inWater = false;
@@ -4125,7 +4126,7 @@ static void kenA01Escape() {
         g.playerCar = 0;
         g.player.inWater = true;
         Mission_KenA01Enter(*m, g, KenA01Entry::GetToShore);
-        auto blip = [&] { for (const RadarBlip& b : g.blips) if (b.id == 4) return true; return false; };
+        auto blip = [&] { for (const RadarBlip& b : g.blips) if (shore(b)) return true; return false; };
         frame(*m, g);
         g.player.inWater = false;
         frame(*m, g);
@@ -4149,7 +4150,7 @@ static void kenA01Escape() {
 static void kenA01CarToSteal() {
     EventManager& events = gEventManager();
     events.init();
-    auto blip = [](Game& g, int id) { for (const RadarBlip& b : g.blips) if (b.id == id) return true; return false; };
+    auto blip = [](Game& g, int id) { for (const RadarBlip& b : g.blips) if (id == 1 ? b.onEntity != 0 : b.id == id) return true; return false; };   // 1: the car's Marker
     auto setUp = [](Game& g, int playerUnits) {
         g.cars.emplace_back();
         g.cars[0].uid = 7;

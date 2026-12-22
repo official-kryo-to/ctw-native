@@ -704,7 +704,7 @@ void Traffic::wantedModifier(const Game& g, int fields[20], const int current[20
     if (inCar)
         for (int id : {0x12, 0x22, 4, 7, 3, 0x25}) copVehicle |= g.cars[g.playerCar].infoId == id;
     uint32_t cops = (uint32_t)(((uint64_t)((uint32_t)t.copMultiplierInCar[level] * (uint32_t)fields[10]) * 0xCCCCCCCDull) >> 35);
-    cops = (uint32_t)(((uint64_t)(cops * 100u) * 0x51EB851Full) >> 37);   // the population manager's cop percentage (+0x43: 100)
+    cops = (uint32_t)(((uint64_t)(cops * g.population.wantedCop()) * 0x51EB851Full) >> 37);   // the script's percentage (+0x43)
     if (w.actualLevel() > 0 && w.starsLit() < 2)   // IsOnOneStarDimmedProbationary
         cops = (uint32_t)(((uint64_t)((uint32_t)t.probationaryHidePercent[level] * cops) * 0x51EB851Full) >> 37);
     if (copVehicle) ++cops;
@@ -736,7 +736,7 @@ void Traffic::wantedModifier(const Game& g, int fields[20], const int current[20
 }
 
 // The vehicle part of cPopulationManager::Update when the vehicle schedule fired: the zone's profile through
-// WantedModifier (ScaleForIndividualSettings' per-type percentages are all 100: no change), then from two stars on
+// WantedModifier and ScaleForIndividualSettings (what the script set of each type), then from two stars on
 // a cop (freeing a vehicle when full), otherwise a ped type rolled from the stats, generated if there is room (a
 // cop frees one) (GenerateRandomVehicle).
 void Traffic::generateRandom(Game& g, const ZoneInfo& z, bool room) {
@@ -747,6 +747,7 @@ void Traffic::generateRandom(Game& g, const ZoneInfo& z, bool room) {
     std::copy(z.fields, z.fields + 20, fields);
     int population = g.carPopulationByType(current);
     wantedModifier(g, fields, current, maxCars);
+    g.population.scale(fields, 0, g.wanted.level() != 0);
     const WantedManager& w = g.wanted;
     if (w.level() >= 2 && !(w.actualLevel() > 0 && w.starsLit() < 2) && fields[10]) {
         if (population >= maxCars && !g.forceFreeVehicle()) return;

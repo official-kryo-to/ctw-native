@@ -24,6 +24,11 @@ public:
     bool canSetSafehouseLock(const int32_t pos[3], bool locked) const;
     bool setSafehouseLock(const int32_t pos[3], bool locked);
     bool lockAllSafehouses();
+    // For the mission scripts: the door (an index into Garages) of the closest garage of a type (4: any), -1 none; and
+    // the same only where the script's position is at it (lockTarget's distance)
+    int closestPhysical(const int32_t pos[3], int type) const;
+    int physicalNear(const int32_t pos[3], int type) const;
+    bool setMissionLock(const int32_t pos[3], bool locked);   // GarageManager::SetMissionGarageLocked (type 3)
 
 private:
     struct Record {
@@ -43,7 +48,7 @@ private:
     bool canRemove(int id) const;
     void remove(int id);
     void reinstate(int id);
-    int lockTarget(const int32_t pos[3]) const;
+    int lockTarget(const int32_t pos[3], int type = 0) const;
     std::array<Record,27> records_{};
     std::array<Position,27> positions_{};
     int count_ = 0;

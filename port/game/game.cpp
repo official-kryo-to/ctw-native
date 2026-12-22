@@ -342,6 +342,7 @@ void Game::updateCityEmitters() {   // cWorldSector::DataLoaded -> cCityEmitters
 }
 
 void Game::updateWorldObjects() {   // once per game frame, after the vehicles moved
+    script.process(*this);   // the entities' listeners (cEntity::UpdateListener)
     traces.update();
     pickups.update(*this);
     fires.process(*this);
@@ -554,9 +555,9 @@ void Game::updatePopulationAtFocus() {
     const auto* centre = populationPosition();
     const Traffic::ZoneInfo& z = traffic.zoneOrDefault(centre[0], centre[1], t - 0x14000u < 0xFFFF3000u);
     const int pedCount = pedPopulation();
-    int pedCap = std::min(16, (int)(20u * (uint32_t)z.pedDensity * 100u / 7500u));
+    int pedCap = std::min(16, (int)(20u * (uint32_t)z.pedDensity * population.ped / 7500u));
     pedCap = std::min(64, (int)(pedCap * peds.densityScale));   // PC mod API (1 = the original)
-    int carCap = std::min(14, (int)((uint32_t)((1145325ULL * (16u * (uint32_t)z.carDensity * 100u)) >> 32) >> 1));
+    int carCap = std::min(14, (int)((uint32_t)((1145325ULL * (16u * (uint32_t)z.carDensity * population.car)) >> 32) >> 1));
     carCap = std::min(56, (int)(carCap * traffic.densityScale));
     peds.maxPeds = pedCap;
     traffic.maxCars = carCap;
@@ -1508,7 +1509,7 @@ void Game::shakeNearExplosion(const int32_t at[3]) {
 void Game::processTimeCycle() {   // cTimeCycle::Process: the clock, the weather each hour, rain and lightning
     // Not ported: Process RenderLightShadows toggles and email/PDA clock notifications (native shadow chains and phone/email systems are absent).
     TimeCycle& tc = world.timeCycle();
-    if (clockRunning) {
+    if (clockRunning && !script.timeFrozen) {
         const uint32_t before = tc.time();
         tc.advanceFrames(1);
         const uint32_t now = tc.time();

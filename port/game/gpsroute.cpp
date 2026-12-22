@@ -620,6 +620,21 @@ void GpsRoute::clearScripted(bool removeDestinations) {
     }
 }
 
+// The destination at the same x and y (the last of them) is taken out and those after it move up; the route goes with it
+// when it is the one shown. With none left no scripted route is shown.
+void GpsRoute::removeScripted(const int32_t pos[3]) {
+    if (scriptedCount_) {
+        int at = -1;
+        for (int i = 0; i < (int)scriptedCount_; ++i)
+            if (scripted_[i].pos[0] == pos[0] && scripted_[i].pos[1] == pos[1]) at = i;
+        if (at < 0) return;
+        if (scriptedRoute_ == at) clearRoute();
+        for (int i = at; i + 1 < (int)scriptedCount_; ++i) scripted_[i] = scripted_[i + 1];
+        if (--scriptedCount_) return;
+    }
+    scriptedRoute_ = -1;
+}
+
 void GpsRoute::showRoute(bool show) {
     shown_ = show;
     for (uint32_t i = 0; i < entryCount_; ++i) entries_[i].show = show;
