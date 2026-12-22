@@ -19,12 +19,16 @@ import time
 from pathlib import Path
 
 FLEET = Path(os.environ.get('CTW_FLEET', r'C:/Users/union/Documents/GitHub/ctw-fleet'))
-SLOTS = 4
+SLOTS = 3
 STALE = 45 * 60
 
 
+# the builds and tests give way to whatever else the machine is doing (children inherit this priority on Windows)
+GENTLE = getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0)
+
+
 def run(cmd, cwd=None, timeout=None):
-    return subprocess.run(cmd, cwd=cwd, text=True, encoding='utf-8', errors='replace', stdout=subprocess.PIPE,
+    return subprocess.run(cmd, creationflags=GENTLE, cwd=cwd, text=True, encoding='utf-8', errors='replace', stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, timeout=timeout)
 
 
@@ -140,7 +144,7 @@ def verify():
         # kena01, and every mission the commits touch
         touched = run(['git', 'diff', '--name-only', 'main...HEAD', '--', 'port/game/missions'], cwd=str(here)).stdout.split()
         for mission in ['kena01'] + sorted({Path(p).stem for p in touched if p.endswith('.cpp') and (here / p).exists()}):
-            smoke = subprocess.run([str(game), '--data', str(data), '--mission', mission, '--frames', '600',
+            smoke = subprocess.run(creationflags=GENTLE, args=[str(game), '--data', str(data), '--mission', mission, '--frames', '600',
                                     '--shot', str(FLEET / f'slot{index}.bmp')], cwd=str(build), env=env, text=True,
                                    encoding='utf-8', errors='replace', stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
             if smoke.returncode or f'no mission {mission}' in smoke.stdout:
