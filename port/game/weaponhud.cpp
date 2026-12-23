@@ -179,14 +179,59 @@ void WeaponHud_SetWheel(Game& g, bool open) {
     Plugins_RefreshMouseCapture();
 }
 
+// cHudWeaponSelect::ProcessGamepad with the wheel open: past 0.69 of either way the stick's direction is a slot
+// (y down), and cHudWeaponSelect::ToggleGamepadWeaponSelect takes what is in it at once; the wheel stays open
+// Not ported: nothing chosen during a rampage (cRampageManager::IsRampageActive: the port has no rampages)
+// Not ported: the replay's and the odd job's end by the pad's Y (Gui::cPda::ShowMessageBox: the port has neither)
+// Not ported: the wheel in a vehicle, its radio and siren buttons (cAudioManager::CarHasGotARadio: the port's wheel is
+//   the one on foot; the radio app and the siren's keys are there in a car)
+void WeaponHud_PadSelect(Game& g, float x, float y) {
+    if (!gWheel || (!(std::fabs(x) > 0.69f) && !(std::fabs(y) > 0.69f))) return;
+    const float turn = std::atan2(y, x) * 180.f / 3.1415901f;   // (0x40490FD0)
+    const float deg = turn < 0.f ? std::fabs(turn) : 360.f - turn;
+    const int slot = deg >= 337.5f || deg < 22.5f ? 2 : deg < 67.5f ? 1 : deg < 112.5f ? 0 : deg < 157.5f ? 7
+                   : deg < 202.5f ? 6 : deg < 247.5f ? 5 : deg < 292.5f ? 4 : 3;
+    if (slot == 7) return;   // (never placed on the wheel)
+    WeaponManager& m = g.playerWeapons;
+    const Weapon* w = m.inSlot(slot);
+    if (w && !m.locked && slot != m.cur) m.setUse(w->type, false);
+}
+
+// The same with the wheel closed: to the next or last weapon he has; at a wheel only what is fired from one
+void WeaponHud_PadCycle(Game& g, int step) {
+    if (!Weapons_Ok()) return;
+    WeaponManager& m = g.playerWeapons;
+    const bool driving = g.playerCar >= 0 || g.playerBoat >= 0;
+    int slot = m.cur;
+    for (int n = 0; n < 8; ++n) {
+        slot = step > 0 ? ((slot + 1) & 0xF8 ? 0 : slot + 1) : slot == 0 ? 7 : slot - 1;
+        const Weapon* w = m.inSlot(slot);
+        if (!w || m.locked || (driving && ((Weapons_Info(w->type).slot - 2) & 0xFD))) continue;
+        m.setUse(w->type, false);
+        return;
+    }
+}
+
 bool WeaponHud_Key(Game& g, int k) {
+    // (a controller's Back: script/menupad.h opens the wheel while it is held)
+    if (Host_ActiveDevice() == InputDevice::Gamepad && k == SDL_SCANCODE_TAB && g.playerCar < 0) return true;
+    if (gWheel && k != g.pcSettings.keyWheel) {   // PC extra: the keyboard goes round the weapons and closes it
+        WeaponManager& m = g.playerWeapons;
+        const bool pad = Host_ActiveDevice() == InputDevice::Gamepad;
+        if (k == SDL_SCANCODE_RIGHT || k == SDL_SCANCODE_D) m.cycleNext(true);
+        else if (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_A) m.cyclePrev(true);
+        else if (k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_S) m.cycleNext(false);
+        else if (!pad && (k == SDL_SCANCODE_UP || k == SDL_SCANCODE_W)) m.cyclePrev(false);
+        else if (k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_BACKSPACE || k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER ||
+                 (!pad && k == SDL_SCANCODE_SPACE)) WeaponHud_SetWheel(g, false);
+        return true;
+    }
     if (k == g.pcSettings.keyWheel) {
         const bool wasOpen = gWheel;
         WeaponHud_SetWheel(g, !gWheel);
         return wasOpen || gWheel;   // failed opens leave the wheel key available to other UI
     }
-    if (gWheel && k == SDL_SCANCODE_ESCAPE) { WeaponHud_SetWheel(g, false); return true; }
-    return gWheel;   // the paused game takes no other keys while the wheel is open
+    return false;
 }
 
 bool WeaponHud_DrawIcon(int type, float x, float y, float w, float h, float alpha) {

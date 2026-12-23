@@ -150,6 +150,8 @@ public:
     // cPdaApp hooks.
     bool onLoad() override { return bound_; }   // ready once init() has bound the providers
     void onProcess() override {}                // Process (0x7594c8): no stateful per-frame work without live input
+    bool key(int scancode);                     // PC extra: up, down, confirm, and back out of a portrait
+    int focused() const { return focus_; }      // the row they are on
     void onInput(const pda::Touch& t) override; // tap selects a row; implemented via row hit-testing
     void onRender(int w, int h) const override; // Render (0x759d38): draw the rows, then the selected portrait
 
@@ -180,7 +182,7 @@ private:
     AddressKeyFn addressKey_;
     AddressTextFn addrText_;   // AppText PDA_CO resolver for the address line (e_pda_co.gxt)
     std::vector<ContactRow> rows_;
-    int selected_ = -1;
+    int selected_ = -1, focus_ = 0;
     bool bound_ = false;
 
     // SS_Contacts (the cSpriteDataSet at cContactsApp +0x130): the small list avatars AND the large portraits.

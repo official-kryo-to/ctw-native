@@ -8,7 +8,8 @@
 //   mouse     a click on goods, on the other half of the screen (that bag), on the exit button, on the box's buttons
 //             (+ and - held step on, faster and faster)
 //   keyboard, pad   arrows move over the goods and from bag to bag, Tab / Q / E (the shoulders) change the bag, Enter
-//             picks; in the box up / right and down / left step, Enter confirms, Escape cancels; Escape leaves
+//             picks; in the box up / right and down / left step, E and Q ten at a time, Enter confirms, Escape cancels;
+//             Escape leaves. A pad's left stick has the original's pointer (script/menupad.h), A presses at it.
 #pragma once
 #include "gfx/spriteset.h"
 #include "pda.h"
@@ -36,6 +37,7 @@ public:
     bool boxOpen() const { return box_.open; }
     int quantity() const { return box_.value; }
     void step(int by);               // cTradeQuantity::IncValue, cTradeQuantity::DecValue
+    void stepTen(int by);            // PC extra: ten at a time
     void confirm();                  // cTradeQuantity::ComfirmClick
     void cancel();                   // cTradeQuantity::CancelClick
 
@@ -55,6 +57,7 @@ protected:
         uint8_t delay = 5, count = 0; // +0x6D2, +0x6D3
     };
     TradeManager::Offer& boxOffer() const;
+    bool cursorShown() const;        // PC extra: the keyboard or the D-pad is on the goods
     bool buttonsReady() const { return box_.open && !box_.closing && box_.age >= 11; }
     virtual void close();             // cTradeQuantity::Close, cBaseTradeApp::QuantityConfirm_OnClick
     void load();

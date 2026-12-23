@@ -4,6 +4,7 @@
 #include "pda.h"
 
 #include "hud.h"
+#include "script/menupad.h"
 #include "guiwnd.h"   // Gui::PlayHudSfx: the PDA's UI sound effects (cAudioManager::PlayHudSfx)
 #include "gfx/spriteset.h"
 #include "gfx/assets.h"      // engine resource/texture loader (loadBody: the DXT phone bezel from game.pak)
@@ -12,6 +13,7 @@
 #include "os/pak.h"          // Assets_Pak().read() for the theme texture-id table resource
 #include <glad/gl.h>
 #include <stb_image.h>
+#include <algorithm>
 #include <cstdio>
 #include <cmath>
 #include <vector>
@@ -373,6 +375,11 @@ void Pda::setFrameSprites(const SpriteSet* sheet, unsigned texture, int texWidth
     frameTexture_ = texture;
     frameTexW_ = texWidth;
     frameTexH_ = texHeight;
+}
+
+void Pda::drawFrameSprite(int index, float x, float y, float scale, uint32_t tint) const {
+    if (frameSheet_ && frameTexture_)
+        drawAlwaysLoadedSprite(*frameSheet_, frameTexture_, frameTexW_, frameTexH_, index, x, y, scale, 1.f, tint);
 }
 
 void Pda::setScreenMetrics(int screenWidth, int screenHeight) {
@@ -815,7 +822,15 @@ void Pda::handleTouch(const Touch& t) {
         return;
     }
     if (homeOpen_) {
-        if (t.pressed && t.y >= 10.f && t.y <= 58.f && t.x >= 44.f && t.x <= 170.f) {
+        int rows, across;
+        const bool press = finger_.process(t, 1e6f, rows, &across);
+        const float px = finger_.x, py = finger_.y;
+        if (across) {   // PC extra: a finger pulls the row of apps along
+            const int last = (int)galleryEntries().size() - 1, to = std::max(0, std::min(gallerySel_ + across, last));
+            if (to != gallerySel_) { gallerySel_ = to; pdaSfx(0x19d); }
+            return;
+        }
+        if (press && py >= 10.f && py <= 58.f && px >= 44.f && px <= 170.f) {
             if (onClose_) onClose_();
             return;
         }
@@ -824,10 +839,10 @@ void Pda::handleTouch(const Touch& t) {
         const float sx = 44.f, sw = 936.f;
         const float cx = sx + sw * 0.5f, cy = 340.f, slot = 152.f;
         const float baseX = cx - gallerySel_ * slot;
-        const float rel = (t.x - baseX) / slot;
+        const float rel = (px - baseX) / slot;
         const int i = (int)(rel + (rel >= 0.f ? 0.5f : -0.5f));
-        const float dy = t.y - cy;
-        if (i >= 0 && i < n && dy > -76.f && dy < 88.f && t.pressed) {
+        const float dy = py - cy;
+        if (i >= 0 && i < n && dy > -76.f && dy < 88.f && press) {
             gallerySel_ = i;
             if (entries[(size_t)i].pluginButton >= 0) {
                 activatedPlugin_ = entries[(size_t)i].pluginButton;
@@ -914,7 +929,7 @@ void Pda::drawGallery(int width, int height) const {
         const bool sel = (i == gallerySel_);
         const float a = entries[(size_t)i].ported ? 1.f : 0.45f;
         const float r = sel ? 62.f : 42.f;
-        if (sel) fillDisc(ix, cy, r + 11.f, 0.95f, 0.76f, 0.19f, 0.32f);
+        if (sel && Menu_FocusShown()) fillDisc(ix, cy, r + 11.f, 0.95f, 0.76f, 0.19f, 0.32f);
         const float grey = sel ? 0.58f : 0.30f;
         fillDisc(ix, cy, r, grey, grey, grey, a);
         if (iconsLoaded() && entries[(size_t)i].icon >= 0 && entries[(size_t)i].icon < (int)iconSheet_.sprites().size()) {
@@ -933,7 +948,7 @@ void Pda::drawGallery(int width, int height) const {
         const float ns = 1.6f;
         Hud_Text(cx - Hud_TextWidth(g.name, ns) * 0.5f, cy + 88.f, ns,
                  g.ported ? 0xFFFFFFFFu : 0x9AAAB4FFu, g.name);
-        const char* sub = g.ported ? "Enter or Click to Open" : "Unavailable";
+        const std::string sub = g.ported ? Menu_Tip("Enter or Click to Open", "{A} to Open", "Tap to Open") : std::string("Unavailable");
         Hud_Text(cx - Hud_TextWidth(sub, 0.95f) * 0.5f, cy + 122.f, 0.95f,
                  g.ported ? 0xF2C230E0u : 0x70808AFFu, sub);
     }
@@ -946,10 +961,8 @@ void Pda::drawGallery(int width, int height) const {
     }
 
     // Bottom quick navigation bar
-    Hud_Rect(44.f, 684.f, 936.f, 44.f, 0x0A0E14D8u);
-    Hud_Rect(44.f, 684.f, 936.f, 2.f, 0xC01820D0u);
-    const char* tip = "Left/Right or Click: App  -  Enter: Open  -  M: GPS Map  -  F11: Fullscreen  -  Esc: Resume";
-    Hud_Text(512.f - Hud_TextWidth(tip, 1.0f) * 0.5f, 697.f, 1.0f, 0xDCE2E8FFu, tip);
+    Menu_TipBar(Menu_Tip("Left/Right or Click: App  -  Enter: Open  -  F1: Help  -  F11: Fullscreen  -  Esc: Resume",
+                         "Left/Right: App  -  {A}: Open  -  {RS}: Help  -  {B}: Resume", "Swipe: Apps  -  Tap: Open"));
 }
 
 // The white title bar at the top of the PDA screen: the app's heading (title_) centred, Close/Back on the left,
@@ -1016,17 +1029,9 @@ int surroundHalfExcess(int screenW, int screenH) {
 
 // Draw the PDA frame and the hosted app's content area.
 //
-// cPda::Init (0x79fe24) creates the background sprite (+0x1668) from SS_AlwaysLoaded id 0x79 and shows it at
-// cFixed<20,12> scale 0x2000 = 2.0 (cSprite::SetSpriteScale, 0x79ffbc). cPda::Render (0x7a130c) runs the PDA in a
-// 1024x768 ortho (SetAspectCorrectOrthoMatrix with 0x44800000=1024, 0x44400000=768 at 0x7a13cc), draws this sprite
-// behind the app, then calls cPda::RenderPhoneSurround (0x7a1b98) for the bezel. That bezel is a *separate*
-// cTexture (+0x17dc), not part of SS_AlwaysLoaded; the port does not load it, so it is not drawn here (reported).
-//
-// Observation: the id (0x79), sheet (SS_AlwaysLoaded) and scale (2.0) are from the binary. Assumptions: the sprite
-// is anchored at its own stored offX/offY handle with origin (0,0) in the 1024x768 space (cPda::Init adds it at a
-// null position), and it is drawn at full brightness (white) -- cPda::Init writes colour 0xFF0000FF to the sprite's
-// +0x74, but the channel order of that field is unconfirmed, so tinting the art by it is avoided; white shows the
-// art unmodified, which is the intended look.
+// cPda::Render (0x7a130c) runs the PDA in a 1024x768 ortho (SetAspectCorrectOrthoMatrix with 0x44800000=1024,
+// 0x44400000=768 at 0x7a13cc). Its sprite +0x1668 (SS_AlwaysLoaded id 0x79) is no background: it is the controller's
+// pointer (script/menupad.h).
 void Pda::render(int width, int height) const {
     if (bodyTexture_) {
         glEnable(GL_TEXTURE_2D);
@@ -1040,9 +1045,6 @@ void Pda::render(int width, int height) const {
         glEnd();
         glDisable(GL_TEXTURE_2D);
         Hud_Rect(0.f, 0.f, (float)width, (float)height, 0x0A1018A0u);
-    } else if (frameSheet_ && frameTexture_) {
-        drawAlwaysLoadedSprite(*frameSheet_, frameTexture_, frameTexW_, frameTexH_, 0x79,
-                               0.f, 0.f, 2.f, 1.f, 0xFFFFFFFFu);
     } else {
         Hud_Rect(0.f, 0.f, static_cast<float>(width), static_cast<float>(height), 0x0E1216FFu);
     }

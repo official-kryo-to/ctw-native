@@ -5,7 +5,7 @@
 // the stash on the right, and goods moved between them without money. A click on goods opens the quantity box; the arrow
 // under the open bag moves everything it holds, one kind of goods a frame.
 //
-//   as in the trade app (script/tradeapp.h), and T for the arrow; any click or key puts a message away
+//   as in the trade app (script/tradeapp.h), and T (a pad's Y) for the arrow; any click or key puts a message away
 #pragma once
 #include "script/tradeapp.h"
 

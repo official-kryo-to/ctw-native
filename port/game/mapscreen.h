@@ -54,6 +54,8 @@ public:
     void pan(float dxPixels, float dyPixels);
     void zoomBy(float factor);
     void recentreOnPlayer(const Game& game);
+    const int32_t* centre() const { return centre_; }   // the world position in the middle
+    void centreOn(const int32_t pos[3]);
 
     // Draw the map full-screen (pixels, origin top-left). Sets up its own ortho.
     // width/height = the ortho/layout size. vpW/vpH (optional) = the GL viewport size: when set, the ortho is

@@ -125,7 +125,7 @@ void TradeStoragePdaApp::onInput(const pda::Touch& t) {
 
 bool TradeStoragePdaApp::key(int k) {
     if (message_) { message_ = 0; return true; }
-    if (k == SDL_SCANCODE_T && !box_.open) { moveAll(); return true; }
+    if ((k == SDL_SCANCODE_T || k == SDL_SCANCODE_F) && !box_.open) { moveAll(); return true; }
     return TradePdaApp::key(k);
 }
 
@@ -140,7 +140,7 @@ void TradeStoragePdaApp::onRender(int, int) const {
         for (int i = 0; i < TradeInventory::kSlots; ++i) {
             const TradeInventory::Slot& s = bag.slot((uint32_t)i);
             const float x = (float)(kBagX[side] + i % kColumns * kCellW), y = (float)(kBagY + i / kColumns * kCellH);
-            if (open && i == cursor_) Hud_Rect(x - 0x24, y - 0x28, kCellW - 8.f, kCellH - 8.f, 0xFFFFFF30u);
+            if (open && i == cursor_ && cursorShown()) Hud_Rect(x - 0x24, y - 0x28, kCellW - 8.f, kCellH - 8.f, 0xFFFFFF30u);
             sprite(s.item->sprite, x - 0x24 + 0x20, y - 0x28 + 0x1E, 1.f, !s.quantity ? 0.3f : open ? 1.f : 0.6f);
             Hud_Text16(x, y - 0x1C, 1.2f, s.quantity ? kWhite : kGrey, game_.mainText(s.item->nameId));
             if (s.quantity) Hud_Text16(x - 0x24 + 0x37, y - 0x28 + 0x1E + 0x40, 1.4f, kWhite, number(s.quantity));

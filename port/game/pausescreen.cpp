@@ -4,6 +4,7 @@
 #include "pausescreen.h"
 #include "game.h"
 #include "hud.h"
+#include "script/menupad.h"
 #include "plugins.h"
 #include "sound.h"
 #include "os/datafile.h"
@@ -162,7 +163,7 @@ void PauseScreen::render(Game& game, int width, int height) {
     if (selected_ >= (int)shown.size()) selected_ = -1;
     for (int i = 0; i < (int)shown.size(); ++i) {   // hovering picks a button
         float bx, by, bw, bh;
-        if (buttonRect(i, (int)shown.size(), width, height, bx, by, bw, bh) && mx >= bx && mx < bx + bw && my >= by && my < by + bh) {
+        if (buttonRect(i, (int)shown.size(), width, height, bx, by, bw, bh) && !Menu_FocusShown() && mx >= bx && mx < bx + bw && my >= by && my < by + bh) {
             selected_ = i;
             if (OS_TimeAccurate() >= touchReady_ && Plugins_HostApi().mouse_clicked(0)) { press(game, i); return; }
         }
@@ -193,7 +194,7 @@ void PauseScreen::render(Game& game, int width, int height) {
     for (int i = 0; i < (int)shown.size(); ++i) {   // PC: the mods' buttons
         float bx, by, bw, bh;
         if (!buttonRect(i, (int)shown.size(), width, height, bx, by, bw, bh)) continue;
-        const bool hot = i == selected_;
+        const bool hot = i == selected_ && Host_ActiveDevice() != InputDevice::Touch;
         Hud_Rect(bx, by, bw, bh, hot ? 0x3A3320F0u : 0x1A1A1AE0u);
         Hud_Rect(bx, by + bh - 4.f * k, bw, 4.f * k, hot ? 0xF2C230FFu : 0x606060FFu);
         const std::string& label = Plugins_PauseButtons()[(size_t)shown[(size_t)i]].label;

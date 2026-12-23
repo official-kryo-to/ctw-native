@@ -23,6 +23,7 @@ public:
     const char* stationName(int index) const;
     bool stationAvailable(int index) const;
     bool tune(int index, Game& game);
+    bool stepInCar(int step, Game& game);   // cAudioManager::RadioForward, cAudioManager::RadioBackward; false: no radio here
     int volumeLevel() const { return volume_; }
     bool setVolume(int level);
     // The radio app (Gui::cRadioApp): full screen, the game paused, Tab in a car opens and closes it.

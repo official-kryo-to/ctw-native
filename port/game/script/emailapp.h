@@ -5,7 +5,7 @@
 //
 //   mouse     a mail opens it; the two buttons below are the filter and delete (restore, among the deleted ones)
 //   keyboard, pad   up / down choose a mail or scroll the open one, Enter opens, left / right change the filter, Delete
-//             or E (the right shoulder) deletes or restores, Escape goes back
+//             or E deletes or restores, Escape goes back; the pad has the original's bar for the two buttons (menupad.h)
 #pragma once
 #include "gfx/spriteset.h"
 #include "pda.h"
@@ -33,6 +33,8 @@ public:
     int openMail() const { return open_; }                   // the open one's index, -1: the list is shown
     bool asking() const { return asking_; }
     const std::vector<Line>& body() const { return body_; }
+    int filter() const { return filter_; }
+    void scroll(int rows);                                   // PC extra: the wheel and a finger
     void setFilter(int filter);                              // cEmailApp::InitialiseEmails
     void openSelected();
     void deleteOrRestore();                                  // asks first
@@ -53,6 +55,7 @@ private:
     std::vector<int> list_;
     int filter_ = kInbox, selected_ = 0, top_ = 0, open_ = -1, scroll_ = 0;
     bool asking_ = false;
+    pda::MenuFinger finger_;
     std::vector<Line> body_;
     GxtFile texts_;
     SpriteSet sprites_;   // SS_Email
