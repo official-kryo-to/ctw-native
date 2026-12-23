@@ -135,6 +135,20 @@ bool SimpleMover::GetVelocity(int32_t out[3]) const {
     return v != nullptr;
 }
 
+// Ped::IsStanding: cPed +0x348 bit 5, on foot, and not in the water (cEntity +0x64 bit 1). (The player's bit is read from
+// what he does now: the port has no cPed::Process of its own for him.)
+bool SimpleMover::IsStanding() const {
+    if (IsPlayer()) return game_->playerCar < 0 && !game_->player.dead && !game_->player.reacting() && !game_->player.inWater;
+    const Pedestrians::Ped* p = IsPed() ? game_->peds.find(target_.uid) : nullptr;
+    return p && p->handles.standing && !p->vehicle && !p->body.inWater;
+}
+
+bool SimpleMover::InVehicle() const {
+    if (IsPlayer()) return game_->playerCar >= 0;
+    const Pedestrians::Ped* p = IsPed() ? game_->peds.find(target_.uid) : nullptr;
+    return p && p->vehicle;
+}
+
 // ---- Ped ----------------------------------------------------------------------------------------------------------------
 Ped CreatePed(Game& game, int type) {
     int32_t at[3];
@@ -146,8 +160,8 @@ Ped Ped::Of(Game& game, uint32_t uid) { return game.peds.find(uid) ? Ped(game, T
 
 Pedestrians::Ped* Ped::AsPed() const { return IsPed() ? game_->peds.find(target_.uid) : nullptr; }
 
-bool Ped::Release() {   // Entity::Release
-    Pedestrians::Ped* p = AsPed();
+bool Entity::Release() {
+    Pedestrians::Ped* p = IsPed() ? game_->peds.find(target_.uid) : nullptr;
     const bool last = p && p->handles.references == 1;
     if (last) p->handles.random = true;   // cEntity::SetRandom(true)
     drop();
@@ -184,6 +198,22 @@ void Ped::WhenEntersVehicle(const CallBack& callback) const {   // cPed::WhenEnt
 
 void Ped::WhenOutOfAmmo(const CallBack& callback) const {   // cPed::WhenOutOfAmmo
     if (Pedestrians::Ped* p = AsPed()) p->handles.whenOutOfAmmo.add(callback);
+}
+
+void Ped::WhenSetOnFire(const CallBack& callback) const {
+    if (Pedestrians::Ped* p = AsPed()) p->handles.whenSetOnFire.add(callback);
+}
+
+void Ped::WhenStanding(const CallBack& callback) const {
+    if (Pedestrians::Ped* p = AsPed()) p->handles.whenStanding.add(callback);
+}
+
+void Ped::WhenCollisionImminent(const CallBack& callback) const {
+    if (Pedestrians::Ped* p = AsPed()) p->handles.whenCollisionImminent.add(callback);
+}
+
+void Ped::WhenExplosionImminent(const CallBack& callback) const {
+    if (Pedestrians::Ped* p = AsPed()) p->handles.whenExplosionImminent.add(callback);
 }
 
 Entity Ped::GetLastDamageBy() const {   // cEntity::LastDamagedBy: a weak pointer, empty once the damager is gone
@@ -310,6 +340,12 @@ void Ped::ClearThreats() const {
 void Ped::ClearFriends() const {
     if (Pedestrians::Ped* p = AsPed()) { game_->peds.ownThreats(*p); p->friends.fill(0); }
 }
+void Ped::AddThreat(int type) const { if (auto* p = AsPed()) game_->peds.antagonise(*p, type); }
+bool Ped::HasSpottedEntity(const Entity& entity) const {
+    const Pedestrians::Ped* p = AsPed();
+    return p && entity.IsValid() && game_->peds.hasSpotted(*game_, *p, entity.target());
+}
+bool Ped::IsOnFire() const { return AsPed() && Fires_PedOnFire(*game_, target_.uid); }
 void Ped::AddFriend(int type) const { if (auto* p = AsPed()) game_->peds.befriend(*p, type, -1); }
 void Ped::AddFriend(int type, int subtype) const {
     Pedestrians::Ped* p = AsPed();
@@ -354,12 +390,14 @@ void Ped::SetWeaponRangeOverride(unsigned units) const { if (auto* p = AsPed()) 
 void Ped::ClearWeaponRangeOverride() const { if (auto* p = AsPed()) p->script.rangeOverride = 0; }
 
 // ---- its orders ---------------------------------------------------------------------------------------------------------
-// The flags are the task's: 0x20000000 has iAITask::ProcessSubTask ask for a run (Pedestrians::scriptStep).
+// The flags are the task's: 0x20000000 has iAITask::ProcessSubTask ask for a run (Pedestrians::scriptStep), 0x400000 and
+// 0x800000 leave out the detours for a blocked shot and for being stuck, and 0x40000000 has him stay at the point
+// (Pedestrians::onFootGoto).
 // Not ported: Ped::SetGoTo's flags 0x1000000 and 0x2000000 (the jumps over what is in the way: the port's peds have no such
 // animation, they go round it), and any other flag than these (iAITask's blocked and slice branches): one is refused.
 bool Ped::SetGoTo(const int32_t point[3], uint32_t flags) const {
     Pedestrians::Ped* p = AsPed();
-    if (!p || (flags & ~0x2300041Bu)) return false;
+    if (!p || (flags & ~0x63C0041Bu)) return false;
     p->script.reactiveAttack = false;
     game_->peds.setGoTo(*p, point);
     p->script.pending.flags = flags | 0x41B;
@@ -419,9 +457,23 @@ bool Ped::SetExitVehicle(bool delay, bool, bool closeDoor) const {
     return true;
 }
 
-bool Ped::SetDive(const int32_t[3], uint32_t flags) const {   // (a dive out of a vehicle goes the seat's way out)
+bool Ped::SetDive(const int32_t direction[3], uint32_t flags) const {   // (a dive out of a vehicle goes the seat's way out)
     Pedestrians::Ped* p = AsPed();
-    return p && game_->peds.setDive(*p, flags);
+    if (!p) return false;
+    if (p->vehicle) return game_->peds.setDive(*p, flags);
+    game_->peds.setDive(*p, direction);
+    return true;
+}
+
+bool Ped::SetLookAround(int range, uint32_t flags, int time) const {
+    Pedestrians::Ped* p = AsPed();
+    return p && game_->peds.setLookAround(*p, range, flags, time);
+}
+
+bool Ped::SetCrouching(bool crouch) const {
+    Pedestrians::Ped* p = AsPed();
+    if (p) game_->peds.setCrouching(*p, crouch);
+    return p != nullptr;
 }
 
 bool Ped::ClearAllOrders() const { auto* p = AsPed(); return p && game_->peds.clearAllOrders(*p); }

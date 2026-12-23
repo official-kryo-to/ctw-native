@@ -12,10 +12,10 @@
 // as something to aim an order at: SimpleMover::OfPlayer(game), SimpleMover::OfVehicle(game, uid).
 //
 // A method called on a handle that is not valid does nothing and returns false, 0 or an empty handle (the original's
-// would read a null entity). Left out, as the port lacks what they need: Ped::AddThreat and RemoveThreat (the AI sensor
-// cone and cAmbientMonitor), Ped::SetJackVehicle (cNewGetInVehicle on a seat in use), Ped::SetGoTo with an offset,
+// would read a null entity). Left out, as the port lacks what they need: Ped::RemoveThreat and WhenAcquiresTarget (the AI
+// sensor cone and cAmbientMonitor), Ped::SetJackVehicle (cNewGetInVehicle on a seat in use), Ped::SetGoTo with an offset,
 // Ped::SetIdle(ePedIdle, int), Ped::SetPlayAnim, Entity::Attach and Detach on a ped, Entity::Set (the ped's collision
-// flags), and the callbacks other than WhenDead, WhenDamaged, WhenEntersVehicle and WhenOutOfAmmo. (A handle is also an EntityRef: area.h's WhenEnters and
+// flags), and the callbacks other than those below. (A handle is also an EntityRef: area.h's WhenEnters and
 // the others of a place or a vicinity, and HUDImpl::AddBlip, take it as it is.)
 #pragma once
 #include "../events.h"
@@ -42,6 +42,7 @@ public:
     // the point (x to the right, y ahead, z up) from the entity, in the world
     bool GetOffsetInWorldCoords(const int32_t offset[3], int32_t out[3]) const;
     bool IsOnScreen() const;
+    bool Release();   // the last handle's on a ped: the ped is the population's. True when it was the last
 
     operator EntityRef() const {
         return IsPed() ? EntityRef::ped(uid()) : IsVehicle() ? EntityRef::vehicle(uid()) : IsPlayer() ? EntityRef::player() : EntityRef{};
@@ -72,6 +73,9 @@ public:
     bool GetForward(int32_t out[3]) const;
     bool GetRight(int32_t out[3]) const;
     bool GetVelocity(int32_t out[3]) const;
+    // Ped's, here because the player is a SimpleMover
+    bool IsStanding() const;    // on foot, out of the water and no hit, fall or roll has him
+    bool InVehicle() const;     // Ped::GetVehicle's is a valid one
 
 protected:
     using Entity::Entity;
@@ -84,12 +88,15 @@ public:
     Pedestrians::Ped* AsPed() const;           // Entity::AsPed
 
     // Entity's, as the port has them for peds
-    bool Release();             // the last handle's: the ped is the population's. True when it was the last
     void Delete(bool fade = false);
     void WhenDead(const CallBack& callback) const;
     void WhenDamaged(const CallBack& callback) const;
     void WhenEntersVehicle(const CallBack& callback) const;   // by his own way in, not by a warp
     void WhenOutOfAmmo(const CallBack& callback) const;       // each time he fires and the weapon has none left
+    void WhenSetOnFire(const CallBack& callback) const;
+    void WhenStanding(const CallBack& callback) const;        // on his feet again after a hit, a fall or a roll
+    void WhenCollisionImminent(const CallBack& callback) const;   // a vehicle at speed is about to hit him: each frame of it
+    void WhenExplosionImminent(const CallBack& callback) const;   // a grenade or its like is near its end, anywhere
     Entity GetLastDamageBy() const;
     int GetLastDamageType() const;
     void SetTargetable(bool on) const;
@@ -122,6 +129,9 @@ public:
     void SetDropMoney(bool drop) const;
     void SetDropWeapons(bool drop) const;
     void ClearThreats() const;
+    void AddThreat(int type) const;
+    bool HasSpottedEntity(const Entity& entity) const;   // within his weapon's range and his view, whatever stands between
+    bool IsOnFire() const;
     void ClearFriends() const;
     void AddFriend(int type) const;
     void AddFriend(int type, int subtype) const;
@@ -151,7 +161,9 @@ public:
     // do for the plan (the port gets nobody out of it: the order then ends at the door); overPlayer: the player in it too
     bool SetEnterVehicle(uint32_t vehicle, int seat, bool run, bool a, bool mayJack, bool overPlayer) const;
     bool SetExitVehicle(bool delay, bool a, bool closeDoor) const;
-    bool SetDive(const int32_t direction[3], uint32_t flags) const;   // out of a moving vehicle
+    bool SetDive(const int32_t direction[3], uint32_t flags) const;   // out of a moving vehicle; on foot a roll that way
+    bool SetLookAround(int range, uint32_t flags, int time) const;
+    bool SetCrouching(bool crouch) const;
     bool ClearAllOrders() const;
     void SetRunning(bool on) const;
     void SetWalking(bool on) const;

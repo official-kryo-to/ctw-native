@@ -667,6 +667,12 @@ bool Pedestrians::evade(Game& g, Ped& p) {
 // On-foot roll setup (0x6fd7bc): select its native facing quadrant while the impulse keeps its own direction.
 // Sprite rotation is separate from body facing, as in 0x89ac44; a side roll must not turn the NPC toward its car.
 void Pedestrians::startRoll(Ped& p, const int32_t dir[2]) {
+    int32_t way[2];
+    const uint8_t rotation = aimRoll(p, dir, way);
+    beginRoll(p, way, rotation, 0x14);
+}
+
+uint8_t Pedestrians::aimRoll(Ped& p, const int32_t dir[2], int32_t way[2]) {
     const int16_t angle=padAngle(dir[0],dir[1]);
     const int32_t x=(int32_t)(sinf((float)angle*9.587378e-05f)*4096.f);
     const int32_t y=(int32_t)(sinf((float)(angle+0x4000)*9.587378e-05f)*4096.f);
@@ -679,10 +685,15 @@ void Pedestrians::startRoll(Ped& p, const int32_t dir[2]) {
     else if (quadrant==2) { facing=padAngle(-y,x);rotation=1; }
     else if (quadrant==3) { facing=(int16_t)(angle+0x7FFF);rotation=3; }
     p.body.setHeading(facing);
+    way[0]=x;way[1]=y;
+    return rotation;
+}
+
+void Pedestrians::beginRoll(Ped& p, const int32_t way[2], uint8_t rotation, int strength) {
     p.body.playOneShot(0x3C,0x3D,false);
     p.body.setAnimationRotation(rotation);
     p.body.vel[0]=p.body.vel[1]=p.body.vel[2]=0;
-    p.rollVel[0]=x*0x14;p.rollVel[1]=y*0x14;
+    p.rollVel[0]=way[0]*strength;p.rollVel[1]=way[1]*strength;
     p.rollFrames=0;
 }
 
@@ -1161,6 +1172,7 @@ void Pedestrians::update(Game& g) {
     }
     for (Ped& p : peds) {   // cPed::SetDead asks every ped but the player to drop its goodies; cPed::Process drops them
         if (p.body.dead && !p.deathSeen) p.deathSeen = p.dropPending = !p.puppet.on;
+        signals(g, p);
         if (p.body.dead) signalDeath(p);   // (the deaths that come from the ped's own step: run over, drowned)
         if (p.dropPending && !p.vehicle && !p.body.hidden) dropGoodies(g, p);
     }
@@ -1600,6 +1612,10 @@ void Pedestrians::dereference(Game& g, uint32_t uid) {
     p->handles.whenDamaged.clear();
     p->handles.whenEntersVehicle.clear();
     p->handles.whenOutOfAmmo.clear();
+    p->handles.whenSetOnFire.clear();
+    p->handles.whenStanding.clear();
+    p->handles.whenCollisionImminent.clear();
+    p->handles.whenExplosionImminent.clear();
     if (!p->handles.random) {
         p->script.on = true;
         removeMissionPed(g, uid);
@@ -1689,7 +1705,7 @@ bool Pedestrians::removeMissionPed(Game& g, uint32_t uid) {
 // Ped::SetDive(direction, flags, entity) for a ped in a vehicle: cRollOutOfVehicle(direction, flags | 0x41B, entity,
 // false) for AddOrder(task, 1, true), thread 1's pending order. (Its constructor's heading from the direction is
 // replaced by HandleCarJump's before anything reads it.)
-// Not ported: Ped::SetDive on foot (a cAnimation of state 0xB along the direction at strength 0x1E), a target entity
+// Not ported: Ped::SetDive at a target entity
 // (cRollOutOfVehicle::JumpLikeWoo then aims the yoke at it), and flag 0x80000 (state 1: the task ends with its
 // animation and the sub-task's result): such an order is not taken.
 bool Pedestrians::setDive(Ped& p, uint32_t flags) {
@@ -1760,6 +1776,11 @@ void Pedestrians::scriptOrders(Game& g, Ped& p) {
             return;
         }
         if (s.dive.state == Ped::Script::Dive::Begun) {
+            if (s.dive.onFoot) {   // Ped::SetDive on foot: a cAnimation of state 0xB at strength 0x1E
+                beginRoll(p, s.dive.way, s.dive.rotation, 0x1E);
+                s.dive.state = Ped::Script::Dive::Rolling;
+                return;
+            }
             int32_t way[2] = {0, 0x1000};
             if (!p.vehicle || !handleCarJump(g, p, way)) { s.dive = {}; return; }
             if (p.body.dead) { s.dive = {}; return; }
@@ -1785,6 +1806,8 @@ void Pedestrians::scriptOrders(Game& g, Ped& p) {
                 s.kill.go.flags = s.cur.flags | 0x20C0041Bu;
                 std::copy(s.cur.point, s.cur.point + 3, s.kill.go.at);
             }
+            s.go = {};
+            if (s.cur.kind == Ped::Script::Order::GoTo) s.go.flags = s.cur.flags;
             s.flee = {};
             if (s.cur.kind == Ped::Script::Order::ExitVehicle) {
                 s.exit.on = true;
@@ -2099,6 +2122,13 @@ void Pedestrians::scriptStep(Game& g, Ped& p) {
         acted = true;
     } else if (s.cur.kind == Ped::Script::Order::Kill && !s.exit.on) {
         fire = killStep(g, p);
+        acted = true;
+    } else if (s.cur.kind == Ped::Script::Order::GoTo && !s.exit.on && (s.cur.flags & 0x40C00000u)) {
+        acted = !heldGoto(g, p);
+        if (!acted) s.cur = {};
+    } else if (s.cur.kind == Ped::Script::Order::LookAround || s.cur.kind == Ped::Script::Order::Crouch ||
+               (s.cur.kind == Ped::Script::Order::Idle && s.cur.look.faces)) {
+        lookStep(g, p);
         acted = true;
     } else if (s.cur.kind == Ped::Script::Order::GoTo && !s.exit.on) {
         int32_t to[3] = {s.cur.point[0], s.cur.point[1], s.cur.point[2]};
