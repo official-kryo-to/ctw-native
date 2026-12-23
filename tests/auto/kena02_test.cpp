@@ -128,8 +128,8 @@ void passes() {
     r.put(0x1DA947, -0x6923D); r.frames(3); r.put(0x1C3DC2, -0x68EE1); r.frames(3);
     check(r.who(8, -1, 1).IsTargetable(), "then they are");
     int32_t aim[3] = {0, 0, 0};
-    for (const auto& p : g.peds.peds) if (p.type == 8 && p.script.cur.kind != Order::Kill && std::abs(p.script.cur.point[0] - 1834803) < 2) std::copy(p.script.cur.point, p.script.cur.point + 3, aim);
-    check(aim[0] == 1834803, "and one makes for his cover");
+    for (const auto& p : g.peds.peds) if (p.type == 8 && p.script.cur.kind == Order::GoTo && p.script.cur.point[0] == 1857822) std::copy(p.script.cur.point, p.script.cur.point + 3, aim);
+    check(aim[0] == 1857822, "and one makes for his cover");
     r.killAll(8); r.frames(12); check(r.says(1366) && r.who(6).IsValid() && r.who(8).IsValid(), "all dead, one is on the roof beating the owner");
     check((bool)r.who(8).AsPed()->script.constraint, "which he does not leave");
     bool swings = false;
