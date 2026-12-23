@@ -2930,7 +2930,6 @@ void Game::hotwireOver(uint32_t uid, int cls, bool success, bool quit) {
     // cHotWiringApp::Shutdown: hotwired (FinishCode +0x751), a new cFollowCarCam2 tweened from the minigame
     // camera (SwitchToCam, one frame); otherwise the minigame camera stays until the player is out
     if (success) restoreCam();
-    (void)quit;
     if (!success && playerCar >= 0 && cars[playerCar].uid == uid && !exitCarDisabled) startExit();   // cExitCarPlayer
     if (onHotwire) {
         auto callback = onHotwire;
