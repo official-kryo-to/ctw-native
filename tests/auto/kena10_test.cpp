@@ -7,6 +7,7 @@
 #include "driving.h"
 #define private public   // Pedestrians' orders, the world's floor
 #include "game.h"
+#include "lookups.h"
 #undef private
 #include "os/wad.h"
 #include "random.h"
@@ -435,6 +436,29 @@ static void turns() {
     check(slide.process(c, g.frame, yoke), "and no longer");
 }
 
+// Ling gets in on the sequence's cue, by the passenger's door, well before the next scene would put her there
+static void lingGetsIn() {
+    SeatTables t;
+    for (auto& side : t.plans) side[1][0][0] = 2;   // (made up: by the seat's own door)
+    std::ofstream f(dir / "seat_tables.bin", std::ios::binary);
+    f.write("CTWSEAT1", 8);
+    f.write((const char*)t.plans, sizeof t.plans);
+    f.close();
+    check(LoadSeatTables(dir.string()), "the made-up way into a car loads");
+    Play p(true);
+    for (VehicleInfo& v : p.g.vehicleInfos) {   // the passenger's door a unit and a half out, the seat half a unit
+        const int32_t door = 0x1800, seat = 0x800;
+        v.raw[0x95] = 2;
+        std::memcpy(v.raw + 0xA0, &door, 4);
+        std::memcpy(v.raw + 0xE8, &seat, 4);
+    }
+    p.toTheWalk();
+    check(p.until([&] { return p.g.sequence != nullptr; }, 330) && p.ling() && !p.ling()->vehicle, "it plays with her outside");
+    check(p.until([&] { return p.sawLing; }, 200), "she gets in beside the player");
+    check(p.g.sequence && !p.count(0x5E) && p.g.screenFade.level() == 0, "in that scene, before the chase is set up");
+    check(p.until([&] { return p.count(0x5E) > 0; }, 600) && p.ling() && p.ling()->seat == 1, "and is still there for the next");
+}
+
 int main(int, char**) {
     dir = std::filesystem::temp_directory_path() / "ctw_kena10_test";
     std::filesystem::create_directories(dir);
@@ -444,6 +468,7 @@ int main(int, char**) {
     bribe();
     failed();
     bookends();
+    lingGetsIn();
     offset();
     turns();
     std::filesystem::remove_all(dir);

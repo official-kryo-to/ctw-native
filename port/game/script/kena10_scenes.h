@@ -68,6 +68,7 @@ private:
     void preSceneSetup();
     void lingFacePlayerWhenInPosition();
     void shot0StartFinished();
+    void lingEnterVehicle();
     void copsArrive();
     void createCopCar0();
     void stopPoliceCar0();

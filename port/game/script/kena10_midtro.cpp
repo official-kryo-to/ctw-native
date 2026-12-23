@@ -4,8 +4,6 @@
 // kena10::cMidtro: Ling gets in and the police arrive (Takedown0), how two police cars are taken down (Takedown2), and back
 // to Ling's with the player at the wheel (Takedown3).
 //
-// Not ported: Ped::SetEnterVehicle in cMidtro::LingEnterVehicle (the port's peds cannot be told to get in): Ling stands at
-// the car until cMidtro::Shot2StartSetup puts her in it, as it does in the original when she has not got there.
 // Not ported: Ped::AddThreat, Ped::SetStopAnim, Ped::SetPlayAnim and Ped::SetCrouching (the police turn to the player but
 // neither crouch nor aim: the port has no threats of a ped type and no such order).
 // Not ported: SoundImpl::ExpandSfxRadius, WorldImpl::EnableWantedStatTracking and WorldImpl::PurgeAllSkidmarks (nothing in
@@ -61,7 +59,7 @@ void Midtro::start(Game& g, const script::Vehicle& car, const script::VehicleTyp
 
 void Midtro::beginCutscene() {   // cMidtro::BeginCutscene
     script::StartCutscene(*g_, true);
-    load("CSS_KEN_A10_Takedown0.seq", {{2, [this] { copsArrive(); }}}, [this] {   // cMidtro::DoShot2
+    load("CSS_KEN_A10_Takedown0.seq", {{1, [this] { lingEnterVehicle(); }}, {2, [this] { copsArrive(); }}}, [this] {   // cMidtro::DoShot2
         setState([this] { fade([this] { shot2StartSetup(); }, [this] { shot2StartFinished(); }, false); });
     });
     if (g_->playerCar >= 0) script::Vehicle(*g_, g_->cars[g_->playerCar]).SetStop(true);
@@ -112,6 +110,10 @@ void Midtro::lingFacePlayerWhenInPosition() {   // cMidtro::LingFacePlayerWhenIn
 
 void Midtro::shot0StartFinished() {   // cMidtro::Shot0StartFinished
     playLoaded(true);
+}
+
+void Midtro::lingEnterVehicle() {   // cMidtro::LingEnterVehicle (if she is not in by Shot2StartSetup, that puts her in)
+    if (ling_.IsValid() && ling_.IsAlive()) ling_.SetEnterVehicle(player().GetVehicle(), 1, true, false, false, true);
 }
 
 void Midtro::createCopCar0() {   // cMidtro::CreateCopCar0
