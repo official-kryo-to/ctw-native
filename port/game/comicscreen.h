@@ -74,5 +74,6 @@ private:
     bool loaded_ = false;                                   // the app is running (Gui::cPda::RunningAppType 0x3A)
     // the subtitle: a text sprite typed by its Gfx2d::cPrintingText (+0x1F0)
     std::u16string text_;
+    std::u16string line_;                                   // PC extra: its string as the device in use has it
     std::shared_ptr<HudText::Sprite> subtitle_;
 };

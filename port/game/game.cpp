@@ -141,6 +141,7 @@ bool Game::init(const std::string& data, const std::string& mods) {
         mainText_.clear();
         if (text.load(dataDir + "/e_main.gxt"))
             for (size_t i = 0; i < text.count(); ++i) mainText_.push_back(text.get(i));
+        DeviceText::Add("main", mainText_);
     }
     {   // PDA Contacts address/phone strings (e_pda_co.gxt = AppText "PDA_CO"): the per-contact address lines
         GxtFile text;
@@ -154,6 +155,7 @@ bool Game::init(const std::string& data, const std::string& mods) {
         pdaText_.clear();
         if (text.load(dataDir + "/e_pda.gxt"))
             for (size_t i = 0; i < text.count(); ++i) pdaText_.push_back(text.get(i));
+        DeviceText::Add("pda", pdaText_);
     }
     uiText_.load(dataDir);   // e_stats.gxt: the PDA Stats labels (optional; pdaGxt falls back to "#id" if absent)
     pda.loadTheme(dataDir);  // SS_PdaSprites: the PDA app-title banner art (optional; themeLoaded() gates its use)
@@ -2170,6 +2172,7 @@ void Game::tick() {
     safehouses.tick(*this);
     scriptSwaps.tick(*this);
     updateHudText();
+    controllerInstructions.process(OS_TimeAccurate());
     // RefreshSprite's typing: in a cutscene at cutSceneScale (2 on a screen 1501 or more wide), else 1.5
     HudText::UpdatePrinting(cutscene ? (OS_ScreenGetWidth() >= 0x5DD ? 2.f : 1.5f) : 1.5f);
     {   // UpdateTouch: the left mouse button as pointer 1 (2 down this frame, or a click the host saw; 3 held; 0 up
@@ -3031,7 +3034,7 @@ public:
         game_.pdaStats.render(ContentArea{68.f, 84.f, 888.f, 570.f});
         Hud_Rect(44.f, 684.f, 936.f, 44.f, 0x0A0E14DCu);
         Hud_Rect(44.f, 684.f, 936.f, 2.f, 0xC01820D0u);
-        const char* tip = "Left/Right: Category  -  Up/Down: Scroll  -  Esc: Back";
+        const std::string tip = DeviceText::HintText(DeviceText::Hint::PdaStats);
         Hud_Text(512.f - Hud_TextWidth(tip, 0.98f) * 0.5f, 697.f, 0.98f, 0xDCE2E8FFu, tip);
     }
 private:
@@ -3097,7 +3100,7 @@ void Game::openPda(int initialApp) {
     pda.setFrameSprites(&gameplayHud.alwaysLoaded(), gameplayHud.alwaysLoadedTexture(),
                         gameplayHud.alwaysLoadedWidth(), gameplayHud.alwaysLoadedHeight());
     pda.setScreenMetrics((int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight());   // cPda::RenderPhoneSurround bars
-    pda.setHelpTextProvider([this](uint16_t g) { return pdaText(g); });   // cPdaHelpManager tips: e_pda.gxt[g-0x52f]
+    pda.setHelpTextProvider([this](uint16_t g) { return DeviceText::Shown(pdaText(g)); });   // cPdaHelpManager tips: e_pda.gxt[g-0x52f]
     pdaHelpApp_ = -2;   // force the per-frame tip registration to re-run for whatever app opens first
     pda.appFactory = [this](int id, pda::ResetOption) -> std::unique_ptr<pda::PdaApp> {
         if (id == pda::kAppMap) {

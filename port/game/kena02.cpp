@@ -379,6 +379,7 @@ private:
     }
 
     void startFlyKick() {   // CountFlyKicks 0x00ac631c -> PlayerDoneFlyingKick, pass at >= 5.
+        g_->controllerInstructions.activate(ControllerInstructions::FlyingKick, 5.f, OS_TimeAccurate());
         base_ = melee_.countFlyKicks();
         missionHelp(kHelpFlyKick, 0x1C2);
         when([this] { return melee_.countFlyKicks() - base_ >= kFlyKickTarget; },

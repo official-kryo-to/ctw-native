@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "mapscreen.h"
+#include "devicetext.h"
 #include "game.h"
 #include "hud.h"
 #include "gfx/assets.h"
@@ -232,7 +233,7 @@ void MapScreen::render(const Game& game, int width, int height, int vpW, int vpH
         const float barY = (float)height - 64.f;
         Hud_Rect(barX, barY, barW, barH, 0x0A0E14D8u);
         Hud_Rect(barX, barY, barW, 2.f, 0xC01820D0u);
-        const char* mapTip = "Click: Set GPS  -  Right-Click / C: Clear  -  Drag / Wheel: Pan & Zoom  -  Esc: Back";
+        const std::string mapTip = DeviceText::HintText(DeviceText::Hint::PdaMap);
         const float scale = (width >= 900) ? 0.90f : 0.78f;
         Hud_Text((float)width * 0.5f - Hud_TextWidth(mapTip, scale) * 0.5f, barY + 9.f, scale, 0xDCE2E8FFu, mapTip);
     }

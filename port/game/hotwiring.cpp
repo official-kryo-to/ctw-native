@@ -7,6 +7,7 @@
 #include "os/gamefs.h"
 #include "os/pak.h"
 #include "text/gxt.h"
+#include "devicetext.h"
 #include "random.h"
 #include <glad/gl.h>
 #include <algorithm>
@@ -76,6 +77,7 @@ bool HotWiring::start(const std::string& dataDir, int hotwireClass, bool showTim
     const unsigned helpId = hard ? 8u : medium ? 6u : 4u;
     if (!hwire.load(dataDir + "/e_hwire.gxt") || hwire.count() <= helpId) return false;
     std::u16string helpText = hwire.get(helpId);
+    DeviceText::Add("hwire", hwire);
     mode_ = hotwireClass;
     ortho_ = medium ? 1 : 2;   // (+0x128, as +0x75C, DisplayHelp's horizontal justification: unused by the port's HUD)
     if (medium) {

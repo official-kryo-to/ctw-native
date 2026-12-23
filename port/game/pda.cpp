@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "pda.h"
+#include "devicetext.h"
 
 #include "hud.h"
 #include "guiwnd.h"   // Gui::PlayHudSfx: the PDA's UI sound effects (cAudioManager::PlayHudSfx)
@@ -933,7 +934,7 @@ void Pda::drawGallery(int width, int height) const {
         const float ns = 1.6f;
         Hud_Text(cx - Hud_TextWidth(g.name, ns) * 0.5f, cy + 88.f, ns,
                  g.ported ? 0xFFFFFFFFu : 0x9AAAB4FFu, g.name);
-        const char* sub = g.ported ? "Enter or Click to Open" : "Unavailable";
+        const std::string sub = g.ported ? DeviceText::HintText(DeviceText::Hint::PdaOpenApp) : "Unavailable";
         Hud_Text(cx - Hud_TextWidth(sub, 0.95f) * 0.5f, cy + 122.f, 0.95f,
                  g.ported ? 0xF2C230E0u : 0x70808AFFu, sub);
     }
@@ -948,7 +949,7 @@ void Pda::drawGallery(int width, int height) const {
     // Bottom quick navigation bar
     Hud_Rect(44.f, 684.f, 936.f, 44.f, 0x0A0E14D8u);
     Hud_Rect(44.f, 684.f, 936.f, 2.f, 0xC01820D0u);
-    const char* tip = "Left/Right or Click: App  -  Enter: Open  -  M: GPS Map  -  F11: Fullscreen  -  Esc: Resume";
+    const std::string tip = DeviceText::HintText(DeviceText::Hint::PdaHome);
     Hud_Text(512.f - Hud_TextWidth(tip, 1.0f) * 0.5f, 697.f, 1.0f, 0xDCE2E8FFu, tip);
 }
 

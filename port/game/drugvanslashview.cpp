@@ -16,6 +16,7 @@
 //     as SS_SinkingCar.bin. If that .bin is absent from the data dir, the cuts are drawn as plain lines and the
 //     missing asset is reported; nothing is fabricated.
 #include "drugvanslashview.h"
+#include "devicetext.h"
 
 #include "hud.h"
 #include "gfx/assets.h"
@@ -267,10 +268,10 @@ void DrugVanSlashView::render(int W, int H) const {
     }
 
     // Chrome: the state line (Hud_Text is primitive chrome, allowed).
-    const char* label =
+    const std::string label =
         game_.state() == drugvanslash::State::Slashing ? "Slash the doors open" :
         game_.state() == drugvanslash::State::TearingOpen ? "Tearing open..." :
-        game_.state() == drugvanslash::State::Grabbing ? "Tap to grab the stash" : "Done";
+        game_.state() == drugvanslash::State::Grabbing ? DeviceText::HintText(DeviceText::Hint::GrabStash) : "Done";
     Hud_Text(24.f, 24.f, 1.f, 0xFFFFFFFFu, label);
     if (game_.state() == drugvanslash::State::Slashing) {
         char prog[32];

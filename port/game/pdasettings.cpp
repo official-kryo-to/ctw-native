@@ -8,6 +8,7 @@
 #include "audio/audio.h"
 #include "gfx/assets.h"
 #include "os/os.h"
+#include "devicetext.h"
 #include <SDL_scancode.h>
 #include <algorithm>
 #include <cstdio>
@@ -381,7 +382,7 @@ void SettingsPdaApp::onRender(int /*w*/, int /*h*/) const {
     Hud_Rect(44.f, 684.f, 936.f, 44.f, 0x0A0E14DCu);
     Hud_Rect(44.f, 684.f, 936.f, 2.f, 0xC01820D0u);
     const std::string tip = notice_.empty()
-                                ? "Up/Down: Select  -  Left/Right/Click: Change  -  Tab: Switch Tab  -  Esc: Back"
+                                ? DeviceText::HintText(DeviceText::Hint::PdaSettings)
                                 : notice_;
     Hud_Text(512.f - Hud_TextWidth(tip, 0.98f) * 0.5f, 697.f, 0.98f, notice_.empty() ? 0xDCE2E8FFu : 0xF2C230FFu, tip);
 }
@@ -396,7 +397,7 @@ void LoadSavePdaApp::activate(int index) {
     const bool needsConfirm = (selected_ == 4 || selected_ == 5 || selected_ == 6 || selected_ == 7);
     if (needsConfirm && confirmIdx_ != selected_) {
         confirmIdx_ = selected_;
-        status_ = "Press Enter or Click again to confirm.";
+        status_ = DeviceText::HintText(DeviceText::Hint::PdaConfirm);
         TheSound().playHud(0x19d, 127);
         return;
     }
@@ -503,7 +504,7 @@ void LoadSavePdaApp::onRender(int /*w*/, int /*h*/) const {
     }
     Hud_Rect(44.f, 684.f, 936.f, 44.f, 0x0A0E14DCu);
     Hud_Rect(44.f, 684.f, 936.f, 2.f, 0xC01820D0u);
-    const std::string tip = status_.empty() ? "Up/Down: Select  -  Enter/Click: Confirm  -  Esc: Back" : status_;
+    const std::string tip = status_.empty() ? DeviceText::HintText(DeviceText::Hint::PdaSaves) : status_;
     Hud_Text(512.f - Hud_TextWidth(tip, 0.98f) * 0.5f, 697.f, 0.98f, status_.empty() ? 0xDCE2E8FFu : 0xF2C230FFu, tip);
 }
 
@@ -543,13 +544,13 @@ void BriefPdaApp::onRender(int /*w*/, int /*h*/) const {
             const float y = 96.f + vis * 80.f;
             Hud_Rect(kPanelX, y, kPanelW, 68.f, 0x101620E0u);
             Hud_Rect(kPanelX, y, 4.f, 68.f, 0xF2C230FFu);
-            std::string line = utf16ToUtf8(hist[(size_t)i]);
+            std::string line = utf16ToUtf8(DeviceText::Shown(hist[(size_t)i]));
             if (line.size() > 68) line.resize(65), line += "...";
             Hud_Text(kPanelX + 20.f, y + 22.f, 1.1f, 0xF4F6FAFFu, line);
         }
     }
     Hud_Rect(44.f, 684.f, 936.f, 44.f, 0x0A0E14DCu);
     Hud_Rect(44.f, 684.f, 936.f, 2.f, 0xC01820D0u);
-    const char* tip = "Up/Down or Wheel: Scroll  -  Esc: Back";
+    const std::string tip = DeviceText::HintText(DeviceText::Hint::PdaBrief);
     Hud_Text(512.f - Hud_TextWidth(tip, 0.98f) * 0.5f, 697.f, 0.98f, 0xDCE2E8FFu, tip);
 }
