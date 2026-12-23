@@ -536,7 +536,8 @@ static void tripSkip(int way) {
     check(g.playerCar >= 0 && &g.cars[(size_t)g.playerCar] == p.kennys() && g.screenFade.level() == 16 * 4096,
           "with the player in it, while the screen is black");
     check(g.world.timeCycle().time() != clock, "and the clock on by the way there");
-    check(until([&] { return g.wanted.level() == 2; }, 1200) && !g.scriptCutscene && !p.mission->finished(), "the mission goes on: the police to lose");
+    check(until([&] { return !g.scriptCutscene; }, 1200), "the scene there plays and ends");   // (it shows two stars on its way)
+    check(!p.mission->finished() && g.wanted.level() == 2, "the mission goes on: the police to lose");
     p.frames(40);
     check(g.screenFade.level() == 0 && g.playerSeat == 0 && !g.hudText.help().findInQueue(TripSkip::prompt(g)),
           "and he sees where he drives, the offer gone from the screen");
