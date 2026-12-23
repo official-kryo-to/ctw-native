@@ -94,6 +94,7 @@ void constantVelocity(const PedSprites& ps, int anim, const int32_t delta[3], in
 class Game {
 public:
     Game() { wanted.setTakedownListener(&gameplayHud.takedownHud()); }
+    ~Game() { mission.reset(); }             // it takes its props, peds and cameras out of a game that is all there
     bool init(const std::string& dataDir, const std::string& modsDir);
     void run();                             // what is started (newGameOrLoad, startMission) is the caller's
     void shutdown();
