@@ -125,6 +125,15 @@ struct Run {
         for (const auto& p : g.peds.peds) if (p.type == type && p.script.on && !p.body.dead) out.push_back(p.uid);
         return out;
     }
+    std::vector<uint32_t> gang() {
+        std::vector<uint32_t> out;
+        for (uint32_t uid : people(8)) if (g.peds.find(uid)->body.pos[1] < 450 * 4096) out.push_back(uid);
+        return out;
+    }
+    bool fights(uint32_t uid) {   // after the player wherever he goes, not from a node (cCoverPed's attack)
+        const Order& o = order(uid);
+        return o.kind == Order::Kill && !o.strafe && !(o.flags & 0xC00000u);
+    }
     int cars(int id, bool kept = true) {
         int n = 0;
         for (const Vehicle& c : g.cars) n += c.infoId == id && c.keep == kept;
@@ -298,12 +307,58 @@ void gangFight() {
     check(r.markers() == 1, "the gang is not on the radar yet");
     uint32_t goon = 0;
     for (uint32_t uid : r.people(8)) if (r.g.peds.find(uid)->body.pos[1] < 450 * 4096) goon = uid;
+    check(r.order(goon).kind == Order::LookAround, "they look about them");
     r.hurt(goon, 5);
     r.frames(3);
+    r.put(92, 395);   // before the car, neither too near for its cover nor too far for a shot
     check(r.markers() == 3 && r.says(0x537), "one of them hurt, they are, and the player is to kill them all");
+    const auto gang = r.gang();
+    if (gang.size() != 2) { check(false, "there are two of them"); return; }
+    bool hides[2] = {}, shoots[2] = {};
+    for (int i = 0; i < 600; ++i) {
+        r.frames(1, true);
+        for (int k = 0; k < 2; ++k) {
+            const Order& o = r.order(gang[k]);
+            hides[k] |= o.kind == Order::Crouch;
+            shoots[k] |= hides[k] && o.kind == Order::Kill && o.target == Pedestrians::kPlayerTarget;
+        }
+        r.g.player.dead = false;
+        r.g.player.health = 100;
+    }
+    check(hides[0] && hides[1], "both take cover behind the car");
+    check(shoots[0] && shoots[1], "and come out of it to shoot at the player");
     r.kill(goon);
     r.frames(3);
     check(r.markers() == 2 && r.outcome() == Mission::kRunning, "a dead one's marker goes");
+    const uint32_t other = gang[0] == goon ? gang[1] : gang[0];
+    r.frames(30);
+    check(r.order(other).kind == Order::Kill, "and their cover with him: the other goes for the player");
+}
+
+void gangLosesCar() {   // shot up, it is no cover
+    Run r;
+    r.toChase();
+    const auto gang = r.gang();
+    if (gang.size() != 2) { check(false, "there are two of them"); return; }
+    r.hurt(gang[0], 5);
+    r.frames(3);
+    r.put(92, 395);
+    const auto hiding = [&](uint32_t uid) { return r.order(uid).kind == Order::Crouch; };
+    int i = 0;
+    for (; i < 600 && !(hiding(gang[0]) && hiding(gang[1])); ++i) { r.frames(1, true); r.g.player.dead = false; r.g.player.health = 100; }
+    check(i < 600, "both are behind the car");
+    Vehicle* car = nullptr;
+    for (Vehicle& c : r.g.cars) if (!car && c.infoId == 0) car = &c;
+    if (!car) { check(false, "the gang's car stands there"); return; }
+    const auto hit = [&](int health) {
+        car->setHealth((unsigned)health, true);
+        gEventManager().event(car->damagedCallbacks);
+        r.frames(20);
+    };
+    hit(0x32);
+    check(!r.fights(gang[0]) && !r.fights(gang[1]), "a car with some life in it is cover still");
+    hit(0x31);
+    check(r.fights(gang[0]) && r.fights(gang[1]), "one about to burn is not: they come for the player");
 }
 
 void bosses() {   // to the end, the last one going on foot
@@ -459,6 +514,7 @@ int main() {
     chaseFails();
     runnerFights();
     gangFight();
+    gangLosesCar();
     bosses();
     startsAtBosses();
     bossDrivesOff();

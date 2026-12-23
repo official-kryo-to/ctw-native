@@ -4,10 +4,8 @@
 // The people of KEN_A11 (namespace kena11): the man who runs from the house to his gang (cRunner), the gang waiting in the
 // alley (cGang) and the two bosses who come for them (cBoss). port/game/missions/kena11.cpp owns them and calls each one's
 // tick once a frame.
-//
-// Not ported: cCoverManager and cCoverPed, through which the two of the gang fight the player: they stand where they are
-// and do not fire.
 #pragma once
+#include "script/covermanager.h"
 #include "script/ped.h"
 #include "script/pursuit.h"
 #include "script/vehicle.h"
@@ -81,11 +79,17 @@ public:
     void create(Game& g, std::function<void()> onAttack);
     const script::Ped& ped(int i) const { return peds_[i]; }
     const script::Vehicle& car() const { return car_; }
+    script::CoverManager& cover() { return cover_; }
+    void tick(Game& g) { Actor::tick(g); cover_.tick(g); }
 private:
     void setupGoon(const script::Ped& ped);
     void idle();
     void attack();
+    void carDamaged();
     void pedDead();
+    void removeNodes();
+    script::CoverManager cover_;       // +0xE8
+    bool carGone_ = false;             // +0x1B00: the car no longer gives cover
     script::VehicleType carType_;      // +0x1B78
     script::Vehicle car_;              // +0x1B68
     script::Ped peds_[2];              // +0x1B08, +0x1B18
