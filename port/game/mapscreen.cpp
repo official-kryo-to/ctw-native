@@ -4,6 +4,7 @@
 #include "mapscreen.h"
 #include "game.h"
 #include "hud.h"
+#include "script/menupad.h"
 #include "gfx/assets.h"
 #include <glad/gl.h>
 #include <algorithm>
@@ -91,6 +92,11 @@ void MapScreen::open(const Game& game) {
 
 void MapScreen::recentreOnPlayer(const Game& game) {
     game.focus(centre_);
+    clampView();
+}
+
+void MapScreen::centreOn(const int32_t pos[3]) {
+    std::copy(pos, pos + 3, centre_);
     clampView();
 }
 
@@ -232,7 +238,9 @@ void MapScreen::render(const Game& game, int width, int height, int vpW, int vpH
         const float barY = (float)height - 64.f;
         Hud_Rect(barX, barY, barW, barH, 0x0A0E14D8u);
         Hud_Rect(barX, barY, barW, 2.f, 0xC01820D0u);
-        const char* mapTip = "Click: Set GPS  -  Right-Click / C: Clear  -  Drag / Wheel: Pan & Zoom  -  Esc: Back";
+        const std::string mapTip = Menu_Tip("Click / Enter: Set GPS  -  Right-Click / C: Clear  -  Drag / Wheel: Pan & Zoom  -  Esc: Back",
+                                            "{A}: Set GPS  -  {Y}: Clear  -  {X}: You / GPS  -  {LT}/{RT}: Zoom  -  {B}: Back",
+                                            "Tap: Set GPS  -  Drag: Pan");
         const float scale = (width >= 900) ? 0.90f : 0.78f;
         Hud_Text((float)width * 0.5f - Hud_TextWidth(mapTip, scale) * 0.5f, barY + 9.f, scale, 0xDCE2E8FFu, mapTip);
     }

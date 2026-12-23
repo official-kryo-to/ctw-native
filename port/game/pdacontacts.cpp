@@ -11,6 +11,9 @@
 // sprites are referenced by sheet index only.
 #include "pdacontacts.h"
 #include "hud.h"
+#include "script/menupad.h"
+#include <SDL_scancode.h>
+#include <algorithm>
 #include "gfx/spriteset.h"
 #include "os/datafile.h"
 #include "os/gamefs.h"
@@ -218,10 +221,25 @@ bool ContactsPdaApp::loadSheet(const std::string& dataDir) {
 // With only a Touch (window pixels) we reproduce the row hit-test on the same grid the renderer uses.
 void ContactsPdaApp::onInput(const pda::Touch& t) {
     if (!t.pressed) return;
-    if (t.x < kListX || t.x > kListX + kListWidth) return;
-    int idx = (int)((t.y - kListY) / kRowHeight);
-    if (idx < 0 || idx >= (int)rows_.size()) return;
+    const int idx = t.y < kListY || t.x < kListX || t.x > kListX + kListWidth ? -1 : (int)((t.y - kListY) / kRowHeight);
+    if (idx < 0 || idx >= (int)rows_.size()) { closePortrait(); return; }   // PC extra: a press beside the list
+    focus_ = idx;
     select(rows_[idx].contactId);    // SetupContactSprites: show that contact's portrait
+}
+
+bool ContactsPdaApp::key(int k) {
+    const int by = k == SDL_SCANCODE_UP || k == SDL_SCANCODE_W ? -1 : k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_S ? 1 : 0;
+    if (by) {
+        focus_ = std::max(0, std::min(focus_ + by, (int)rows_.size() - 1));
+        if (selected_ >= 0 && focus_ < (int)rows_.size()) select(rows_[focus_].contactId);
+        return true;
+    }
+    if (k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER || k == SDL_SCANCODE_SPACE) {
+        if (focus_ < (int)rows_.size()) select(rows_[focus_].contactId);
+        return true;
+    }
+    if ((k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_BACKSPACE) && selected_ >= 0) { closePortrait(); return true; }
+    return false;
 }
 
 // cContactsApp::Render (0x00759d38): the main pass draws the list rows (RenderLines: scale 1, 0x19E5E5E5, font 4);
@@ -232,6 +250,7 @@ void ContactsPdaApp::onRender(int /*w*/, int /*h*/) const {
     for (int i = 0; i < (int)rows_.size(); ++i) {
         const ContactRow& r = rows_[i];
         const float y = kListY + i * kRowHeight;
+        if (i == focus_ && Menu_FocusShown()) Hud_Rect(kListX - 6.f, y - 2.f, kListWidth + 12.f, kRowHeight - 2.f, 0xF2C23048u);
         // The avatar: cContactsApp::AddContact (0x00759224) adds the row's SS_Contacts sprite by its small index
         // (ContactSmallSpriteIndex; AddContact keeps index 0 when the name id is outside the set). We blit the user's
         // own loaded sprite, fit into the kAvatarSize (0x14) box AddContact reserves and centred in the row. With no
@@ -273,6 +292,8 @@ void ContactsPdaApp::onRender(int /*w*/, int /*h*/) const {
             Hud_Rect(kPortraitX, kPortraitY, 150.f, 150.f, kRowColor);
         }
     }
+    Menu_TipBar(Menu_Tip("Up/Down or Click: Contact  -  Enter: Show  -  Esc: Back", "D-pad: Contact  -  {A}: Show  -  {B}: Back",
+                         "Tap a contact"));
 }
 
 }  // namespace pdacontacts

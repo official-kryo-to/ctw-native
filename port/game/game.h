@@ -6,6 +6,7 @@
 #pragma once
 #include "carcam.h"
 #include "boatcam.h"
+#include "script/menupad.h"
 #include "cargens.h"
 #include "followcam.h"
 #include "gamehud.h"
@@ -101,6 +102,7 @@ public:
     void openMap();                          // build (once) + open the big map on the player
     bool mapKey(int scancode);               // pan/zoom/close while the big map is open
     pda::Pda pda;                            // the PDA shell (Gui::cPda)
+    MenuPad menuPad;                         // the controller in the menus (script/menupad.h)
     PdaStatsApp pdaStats;                    // the Stats app hosted in the PDA
     bool pdaOpen_ = false;
     int pdaHelpApp_ = -2;                    // the app whose cPdaHelpManager tips are currently registered (-2 = none)

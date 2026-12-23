@@ -13,8 +13,9 @@
 // (GetSpriteFromWeaponType(type, 1)) and "clip/rest" 23 below; the held weapon again in the middle (position 8) and the
 // secondary (thrown) weapon at (376, 208) with its count. Pressing a slot lights its background; releasing on it
 // selects the weapon (cPda::TsCommand) and closes the wheel. The game is paused while it is open.
-// PC: Tab opens and closes it on foot (the phone game taps the weapon button), the mouse points and clicks, Esc
-// closes it. Not decoded: the icons' hover render mode (cSprite +0x1F 7 / 8), the HUD sound effects and the rest
+// PC: Tab opens and closes it on foot (the phone game taps the weapon button), the mouse points and clicks, the
+// arrow keys go round the weapons, Enter and Esc close it; a controller holds Back or the D-pad's up and points with
+// the stick (script/menupad.h). Not decoded: the icons' hover render mode (cSprite +0x1F 7 / 8), the HUD sound effects and the rest
 // of the pause panel the wheel shares (money, radar and radio buttons).
 #pragma once
 #include <string>
@@ -27,6 +28,8 @@ bool WeaponHud_Ok();
 void WeaponHud_Render(Game& g, int width, int height);   // button and, when open, the wheel (in the HUD pass)
 bool WeaponHud_Key(Game& g, int scancode);              // Tab / Esc; true if used
 bool WeaponHud_WheelOpen();
+void WeaponHud_PadSelect(Game& g, float x, float y);     // the open wheel: the left stick (y down)
+void WeaponHud_PadCycle(Game& g, int step);              // the closed one: the D-pad to a side
 void WeaponHud_SetWheel(Game& g, bool open);
 // The big SS_Weapons icon of a weapon type, centred in the box (pixels; the mod API's draw_weapon_icon).
 bool WeaponHud_DrawIcon(int type, float x, float y, float w, float h, float alpha);

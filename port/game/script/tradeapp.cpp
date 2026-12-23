@@ -127,6 +127,14 @@ void TradePdaApp::step(int by) {
         sfx(0x19D);
 }
 
+void TradePdaApp::stepTen(int by) {
+    if (!buttonsReady() || box_.refusal != kNone) return;
+    box_.value = (int16_t)std::max(0, std::min(box_.value + by * 10, (int)box_.most));
+    sfx(0x19D);
+}
+
+bool TradePdaApp::cursorShown() const { return Menu_FocusShown() && !game_.menuPad.pointerShown(game_); }
+
 void TradePdaApp::confirm() {
     if (!buttonsReady()) return;
     if (box_.refusal != kNone) { sfx(0x1CD); return; }
@@ -200,6 +208,8 @@ bool TradePdaApp::key(int k) {
         else if (back) cancel();
         else if (up || right) step(1);
         else if (down || left) step(-1);
+        else if (k == SDL_SCANCODE_E || k == SDL_SCANCODE_PAGEUP) stepTen(1);
+        else if (k == SDL_SCANCODE_Q || k == SDL_SCANCODE_PAGEDOWN) stepTen(-1);
         return true;
     }
     const TradeManager::Side other = bag_ == TradeManager::kPlayerOffers ? TradeManager::kDealerOffers
@@ -263,7 +273,7 @@ void TradePdaApp::onRender(int, int) const {
             const TradeItem& item = game_.trade.item(o);
             const float x = (float)(kBagX[side] + i % kColumns * kCellW), y = (float)(kBagY + i / kColumns * kCellH);
             const float alpha = !o.quantity ? 0.3f : open ? 1.f : 0.6f;
-            if (open && i == cursor_) Hud_Rect(x - 0x24, y - 0x28, kCellW - 8.f, kCellH - 8.f, 0xFFFFFF30u);
+            if (open && i == cursor_ && cursorShown()) Hud_Rect(x - 0x24, y - 0x28, kCellW - 8.f, kCellH - 8.f, 0xFFFFFF30u);
             sprite(item.sprite, x - 0x24 + 0x20, y - 0x28 + 0x1E, 1.f, alpha);
             text(x, y - 0x1C, 1.2f, o.quantity ? kWhite : kGrey, game_.mainText(item.nameId));
             if (!o.quantity) continue;

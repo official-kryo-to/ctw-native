@@ -2824,6 +2824,11 @@ void Game::render(int W, int H) {
     radio.renderApp(W, H, *this);
     renderPause(W, H);
     Hud_End();
+    if (Host_ActiveDevice() == InputDevice::KeyboardMouse) {
+        int mx, my;
+        Host_GetMouse(&mx, &my);
+        Menu_PointerUsed((float)mx, (float)my, Host_MouseDown(0) != 0);
+    }
     if (mapScreen.isOpen()) mapScreen.render(*this, W, H);   // the full-screen cMapApp map, over the HUD
     if (pdaOpen_) {   // the PDA shell (Gui::cPda) hosting CTW apps in the PDA's 1024x768 space
         {
@@ -2838,6 +2843,7 @@ void Game::render(int W, int H) {
             t.x = (float)px;
             t.y = (float)py;
             pdaTouchPrev_ = down;
+            if (menuPad.pointerShown(*this)) t = menuPad.pointerTouch();   // the stick's pointer is the finger
             pda.handleTouch(t);
             // leaving the trade app, by its exit button or the title bar's, goes back to the HUD
             auto* trader = dynamic_cast<TradePdaApp*>(pda.app());
@@ -2913,6 +2919,7 @@ void Game::render(int W, int H) {
             Hud_BeginOrtho(1024, 768, W, H);
             Hud_Rect(0.f, 0.f, 1024.f, 768.f, 0x0A1420F0u);   // dark PDA backdrop over the frozen world
             pda.render(1024, 768);
+            menuPad.render(*this);
             Hud_End();
         }
     }
@@ -2944,24 +2951,14 @@ void Game::run() {
     while (running) {
         running = Host_PumpEvents();
         while (int k = Host_PopKey()) {
-            if (key(k)) continue;
+            if (menuPad.swallows(*this, k) || key(k)) continue;
             if (k == pcSettings.keyEnterCar || k == SDL_SCANCODE_RETURN) enterPressed = true;
         }
         if (touchPdaPending_) { touchPdaPending_ = false; key(pcSettings.keyPda); }
-        // the full-screen map / PDA lists zoom or scroll with the wheel
-        if (mapScreen.isOpen()) while (int w = Host_PopWheel()) mapScreen.zoomBy(w > 0 ? 1.2f : 1.f / 1.2f);
-        else if (pdaOpen_ && pda.targetApp() == (int)pda::kAppMap) {
-            if (auto* m = dynamic_cast<MapPdaApp*>(pda.app()))
-                while (int w = Host_PopWheel()) m->zoom(w > 0 ? 1.2f : 1.f / 1.2f);
-        } else if (pdaOpen_ && pda.targetApp() == pda::kAppSettings) {
-            if (auto* s = dynamic_cast<SettingsPdaApp*>(pda.app()))
-                while (int w = Host_PopWheel()) s->scroll(w > 0 ? -1 : 1);
-        } else if (pdaOpen_ && pda.targetApp() == pda::kAppBrief) {
-            if (auto* b = dynamic_cast<BriefPdaApp*>(pda.app()))
-                while (int w = Host_PopWheel()) b->scroll(w > 0 ? -1 : 1);
-        }
+        menuPad.wheel(*this);   // the map zooms and the PDA's lists scroll with the wheel
         if (quitRequested) running = false;
         double now = OS_TimeAccurate();
+        menuPad.update(*this, now - last);
         acc += uiPaused ? 0.0 : (now - last) * std::max(0.f, std::min(gameSpeed, 20.f));
         last = now;
         acc = std::min(acc, 0.25 * std::max(1.f, gameSpeed));   // don't spiral after a stall
@@ -3006,7 +3003,9 @@ void Game::openMap() {
 
 bool Game::mapKey(int k) {   // the full-screen map is open: pan/zoom, or close
     switch (k) {
-    case SDL_SCANCODE_M: case SDL_SCANCODE_ESCAPE: mapScreen.close(); return true;
+    case SDL_SCANCODE_M: case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE: mapScreen.close(); return true;
+    case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: gps.setPlayerDestination(*this, mapScreen.centre()); return true;
+    case SDL_SCANCODE_C: case SDL_SCANCODE_F: gps.clearPlayerDestination(); return true;
     case SDL_SCANCODE_W: case SDL_SCANCODE_UP:     mapScreen.pan(0.f,  60.f); return true;
     case SDL_SCANCODE_S: case SDL_SCANCODE_DOWN:   mapScreen.pan(0.f, -60.f); return true;
     case SDL_SCANCODE_A: case SDL_SCANCODE_LEFT:   mapScreen.pan( 60.f, 0.f); return true;
@@ -3028,13 +3027,38 @@ public:
     void onProcess() override { game_.pdaStats.process(1.f / 30.f); }
     void onRender(int, int) const override {
         Hud_Rect(48.f, 70.f, 928.f, 600.f, 0x0A1018D8u);
-        game_.pdaStats.render(ContentArea{68.f, 84.f, 888.f, 570.f});
-        Hud_Rect(44.f, 684.f, 936.f, 44.f, 0x0A0E14DCu);
-        Hud_Rect(44.f, 684.f, 936.f, 2.f, 0xC01820D0u);
-        const char* tip = "Left/Right: Category  -  Up/Down: Scroll  -  Esc: Back";
-        Hud_Text(512.f - Hud_TextWidth(tip, 0.98f) * 0.5f, 697.f, 0.98f, 0xDCE2E8FFu, tip);
+        game_.pdaStats.render(ContentArea{68.f, 84.f, 888.f, 526.f});
+        // the widget bar's four buttons (cPauseStatsApp), in words
+        static const char* const kNames[4] = {"General", "Crime", "Money", "Scores"};
+        for (int i = 0; i < 4; ++i) {
+            const float x = kBarX + i * kBarW;
+            const bool on = game_.pdaStats.category() == MenuPad::statsCategory(i);
+            Hud_Rect(x, kBarY, kBarW - 8.f, 40.f, on ? 0xC01820E0u : 0x1A2028E0u);
+            if (game_.menuPad.bar().open() && game_.menuPad.bar().index() == i) Hud_Rect(x, kBarY + 36.f, kBarW - 8.f, 4.f, 0xF2C230FFu);
+            Hud_Text(x + (kBarW - 8.f - Hud_TextWidth(kNames[i], 1.f)) * 0.5f, kBarY + 9.f, 1.f, 0xDCE2E8FFu, kNames[i]);
+        }
+        Menu_TipBar(game_.menuPad.bar().open()
+                        ? Menu_Tip("", "{LB}/{RB}: Choose  -  {A}: Open  -  {X}: Close the Bar", "")
+                        : Menu_Tip("Left/Right: Category  -  Up/Down or Wheel: Scroll  -  Esc: Back",
+                                   "Left/Right: Category  -  Up/Down: Scroll  -  {X}: Bar  -  {B}: Back",
+                                   "Swipe: Scroll, Category  -  Tap: Open"));
+    }
+    void onInput(const pda::Touch& t) override {   // PC extra: a finger or the mouse
+        int rows, across;
+        const bool press = finger_.process(t, PdaStatsApp::kRowHeight, rows, &across);
+        for (; rows > 0; --rows) game_.pdaStats.input(PdaStatsApp::Input::ScrollDown);
+        for (; rows < 0; ++rows) game_.pdaStats.input(PdaStatsApp::Input::ScrollUp);
+        if (across) game_.pdaStats.input(across > 0 ? PdaStatsApp::Input::NextCategory : PdaStatsApp::Input::PrevCategory);
+        if (!press) return;
+        if (finger_.y >= kBarY && finger_.y < kBarY + 40.f) {
+            const int i = (int)((finger_.x - kBarX) / kBarW);
+            if (finger_.x >= kBarX && i < 4) game_.pdaStats.setCategory(MenuPad::statsCategory(i));
+        } else   // (the pages the bar does not name)
+            game_.pdaStats.input(finger_.x < 512.f ? PdaStatsApp::Input::PrevCategory : PdaStatsApp::Input::NextCategory);
     }
 private:
+    static constexpr float kBarX = 60.f, kBarY = 624.f, kBarW = 228.f;
+    pda::MenuFinger finger_;
     Game& game_;
 };
 
@@ -3183,6 +3207,17 @@ void Game::cyclePdaApp() {   // Tab: Stats -> Map -> Contacts -> Settings -> Sta
 }
 
 bool Game::pdaKey(int k) {   // the PDA is open: switch app, drive the current app, or close
+    // PC extra: the help behind the title bar's "i", with F1 or the pad's right stick
+    if (k == SDL_SCANCODE_F1 || (k == SDL_SCANCODE_Z && Host_ActiveDevice() == InputDevice::Gamepad)) {
+        if (pda.helpArmed()) { pda.toggleHelp(); return true; }
+    }
+    if (pda.helpShown()) {
+        const int by = k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_A ? -1 : k == SDL_SCANCODE_RIGHT || k == SDL_SCANCODE_D ? 1 : 0;
+        if (by) pda.selectHelpTip(pda.helpCurrentTip() + by);
+        else if (k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_BACKSPACE || k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER ||
+                 k == SDL_SCANCODE_SPACE) pda.toggleHelp();
+        return true;
+    }
     if (safehouses.atStash()) {
         auto* stash = dynamic_cast<TradePdaApp*>(pda.app());
         if (stash) stash->key(k);
@@ -3199,7 +3234,8 @@ bool Game::pdaKey(int k) {   // the PDA is open: switch app, drive the current a
     if (pda.targetApp() == pda::kAppSettings) {
         if (auto* s = dynamic_cast<SettingsPdaApp*>(pda.app())) {
             if (s->capturingKey()) return s->key(k);
-            if (k == SDL_SCANCODE_TAB) { s->setTab((s->tab() + 1) % 4); return true; }
+            if (k == SDL_SCANCODE_TAB || k == SDL_SCANCODE_E) { s->setTab((s->tab() + 1) % 4); return true; }
+            if (k == SDL_SCANCODE_Q) { s->setTab((s->tab() + 3) % 4); return true; }
             if (k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_BACKSPACE) { pda.returnToHome(); return true; }
             if (k == pcSettings.keyPda) { closePda(); return true; }
             if (s->key(k)) return true;
@@ -3219,6 +3255,7 @@ bool Game::pdaKey(int k) {   // the PDA is open: switch app, drive the current a
     }
     if (k == pcSettings.keyPda) { closePda(); return true; }
     if (auto* mail = dynamic_cast<EmailPdaApp*>(pda.app()); mail && mail->key(k)) return true;
+    if (auto* people = dynamic_cast<pdacontacts::ContactsPdaApp*>(pda.app()); people && people->key(k)) return true;
     if (k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_BACKSPACE) { pda.returnToHome(); return true; }
     if (k == SDL_SCANCODE_TAB) { cyclePdaApp(); return true; }
     if (pda.targetApp() == pda::kAppLoadSave) {
@@ -3248,7 +3285,9 @@ bool Game::pdaKey(int k) {   // the PDA is open: switch app, drive the current a
             case SDL_SCANCODE_D: case SDL_SCANCODE_RIGHT: m->screen().pan(-60.f, 0.f); break;
             case SDL_SCANCODE_PAGEUP:   case SDL_SCANCODE_EQUALS: m->screen().zoomBy(1.25f); break;
             case SDL_SCANCODE_PAGEDOWN: case SDL_SCANCODE_MINUS:  m->screen().zoomBy(0.8f);  break;
-            case SDL_SCANCODE_C: m->clearWaypoint(); break;
+            case SDL_SCANCODE_C: case SDL_SCANCODE_DELETE: case SDL_SCANCODE_F: m->clearWaypoint(); break;   // (F: the pad's Y)
+            case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE: m->setWaypoint(); break;
+            case SDL_SCANCODE_X: m->toggleCentre(); break;
             default: break;
             }
             if (k == pcSettings.keyMap) closePda();
@@ -3259,6 +3298,7 @@ bool Game::pdaKey(int k) {   // the PDA is open: switch app, drive the current a
 }
 
 bool Game::key(int k) {
+    if (Host_ActiveDevice() == InputDevice::KeyboardMouse) Menu_KeyUsed();
     if (pauseOpen) return pauseKey(k);
     if (k == SDL_SCANCODE_F3 && !devMenu.open() && Plugins_GameInput()) { devMenu.toggle(); return true; }
     if (devMenu.open()) return devMenu.key(*this, k);   // the menu has the keyboard
@@ -3497,8 +3537,9 @@ bool Game::pauseKey(int k) {
         pauseScreen.select(k == SDL_SCANCODE_DOWN ? 1 : -1);
         return true;
     }
-    if (k == SDL_SCANCODE_RETURN && pauseScreen.pressSelected(*this)) return true;
-    if (k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_BACKSPACE || k == SDL_SCANCODE_RETURN) {
+    const bool enter = k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER;
+    if (enter && pauseScreen.pressSelected(*this)) return true;
+    if (k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_BACKSPACE || enter) {
         TheSound().playHud(326, 127);
         setPause(false);
     }

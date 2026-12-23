@@ -4,6 +4,7 @@
 #include "radio.h"
 #include "game.h"
 #include "hud.h"
+#include "script/menupad.h"
 #include "plugins.h"
 #include "sound.h"
 #include "audio/audio.h"
@@ -358,6 +359,12 @@ void Radio::cycle(int step, Game& game) {
     }
 }
 
+bool Radio::stepInCar(int step, Game& game) {
+    if (!inCar(game) || stations_.empty()) return false;
+    cycle(step, game);
+    return true;
+}
+
 void Radio::volume(int step) {
     volume_ = std::clamp(volume_ + step, 0, 10);
     Audio_SetMusicVolume(volume_ / 10.f);
@@ -515,13 +522,16 @@ void Radio::appPointer(float x, float y, bool down, bool pressed, Game& game) {
 
 bool Radio::appKey(int k, Game& game) {
     if (!app_) {
-        if (k == SDL_SCANCODE_TAB && inCar(game) && !stations_.empty()) { openApp(true, game); return true; }
+        const bool opens = k == game.pcSettings.keyWheel || (k == SDL_SCANCODE_TAB && Host_ActiveDevice() == InputDevice::Gamepad);
+        if (opens && inCar(game) && !stations_.empty()) { openApp(true, game); return true; }
         return false;
     }
+    if (k == game.pcSettings.keyWheel) { openApp(false, game); return true; }
+    if (k != SDL_SCANCODE_ESCAPE && k != SDL_SCANCODE_BACKSPACE && k != SDL_SCANCODE_TAB) TheSound().playHud(0x145, 0x7F);
     switch (k) {
     case SDL_SCANCODE_TAB: case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE: openApp(false, game); break;
-    case SDL_SCANCODE_LEFT: case SDL_SCANCODE_A: appStation(-1, game); break;
-    case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_D: appStation(1, game); break;
+    case SDL_SCANCODE_LEFT: case SDL_SCANCODE_A: case SDL_SCANCODE_Q: appStation(-1, game); break;
+    case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_D: case SDL_SCANCODE_E: appStation(1, game); break;
     case SDL_SCANCODE_UP: case SDL_SCANCODE_W: case SDL_SCANCODE_EQUALS: case SDL_SCANCODE_KP_PLUS:
         volume(1); volumeShownAt_ = OS_TimeAccurate(); break;
     case SDL_SCANCODE_DOWN: case SDL_SCANCODE_S: case SDL_SCANCODE_MINUS: case SDL_SCANCODE_KP_MINUS:
@@ -606,6 +616,9 @@ void Radio::renderApp(int W, int H, Game& game) {
     // centred in the bar (the port's font draws its capitals about five units below y)
     Hud_Text(240.f - Hud_TextWidth(heading, 1.f) * 0.5f, -34, 1.f, 0xFFFFFFFFu, heading);
     drawPdaSprite(backButton_, 8, kAppH - backButton_.def.h - 4);
+    const std::string keys = Menu_Tip("Left/Right: Station  -  Up/Down: Volume  -  Esc: Back",
+                                      "Left/Right: Station  -  Up/Down: Volume  -  {B}: Back", "");   // PC extra
+    Hud_Text(240.f - Hud_TextWidth(keys, 0.5f) * 0.5f, 328, 0.5f, 0xB0B8C0FFu, keys);
     glPopMatrix();
 }
 
