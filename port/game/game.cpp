@@ -249,9 +249,82 @@ int Game::spawnCar(int infoId, const int32_t at[3], int16_t heading, int palette
     return (int)cars.size() - 1;
 }
 
+int Game::spawnBoat(int infoId, const int32_t at[3], int16_t heading, int palette) {
+    if (!nextUid) return -1;
+    if (infoId < 0 || infoId >= (int)vehicleInfos.size()) return -1;
+    if (palette < -1 || palette > 26) return -1;
+    const VehicleInfo& vi = vehicleInfos[infoId];
+    if ((vi.type() & 0xFFFE) != 2) return -1;   // boats are vehicle types 2 and 3 (cVehicleInfoManager: "sea wants boats")
+    if (palette < 0) {               // cVehicleInfo::RandomPalette: bits 0..24 of the allowed mask, else 26
+        std::vector<int> allowed;
+        for (int b = 0; b < 25; ++b)
+            if (vi.paletteMask() >> b & 1) allowed.push_back(b);
+        palette = allowed.empty() ? 26 : allowed[Rand32Critical((uint32_t)allowed.size())];
+    }
+    // Rest the hull on the water surface (Collision::ground reports surface 2 over water, g.z the water height).
+    Collision::Ground g = collision.ground(at[0] / 4096.f, at[1] / 4096.f, at[2] / 4096.f + 3.f);
+    int32_t surfaceZ = (int32_t)lroundf(g.z * 4096.f);
+    int32_t p[3] = {at[0], at[1], surfaceZ};   // it settles to its waterline by buoyancy
+    boats.emplace_back();
+    boats.back().init(vi, infoId, p, heading);
+    boats.back().palette = palette;
+    boats.back().uid = nextUid++;
+    Plugins_EmitEvent(CTW_EVENT_VEHICLE_SPAWNED, boats.back().uid, infoId);
+    return (int)boats.size() - 1;
+}
+
+bool Game::openWater(float x, float y, float radius) {
+    if (!collision.ok()) return true;   // no world loaded: the open sea, as Boat::waterSurfaceZ takes it
+    if (collision.ground(x, y, 3.f).surface != 2) return false;
+    for (int a = 0; a < 8; ++a) {
+        const float ang = a * (6.2831853f / 8.f);
+        if (collision.ground(x + std::cos(ang) * radius, y + std::sin(ang) * radius, 3.f).surface != 2) return false;
+    }
+    return true;
+}
+
+int Game::spawnBoatNear(int infoId, const int32_t from[3], int16_t heading) {
+    if (infoId < 0 || infoId >= (int)vehicleInfos.size() || (vehicleInfos[infoId].type() & 0xFFFE) != 2) return -1;
+    const VehicleInfo& vi = vehicleInfos[infoId];
+    // the hull's half width and half length (record +0x28 / +0x2A, Boat::hx / hy) and a little room round it
+    const float radius = std::max(std::abs(vi.s16(0x28)), std::abs(vi.s16(0x2A))) / 4096.f + 1.5f;
+    const float ang = heading * (6.2831853f / 65536.f);   // headings turn clockwise: forward = (sin h, cos h)
+    const float x0 = from[0] / 4096.f, y0 = from[1] / 4096.f;
+    for (float d = radius + 3.f; d <= 60.f; d += 3.f)
+        for (int k = 0; k < 16; ++k) {   // straight ahead, then 22.5 degrees either side in turn, round to behind
+            const float a = ang + (k & 1 ? 1 : -1) * ((k + 1) / 2) * (6.2831853f / 16.f);
+            const float x = x0 + std::sin(a) * d, y = y0 + std::cos(a) * d;
+            if (!openWater(x, y, radius)) continue;
+            bool taken = false;   // clear of the boats already there (a second spawn does not land on the first)
+            for (const Boat& o : boats) {
+                const float ox = o.pos[0] / 4096.f - x, oy = o.pos[1] / 4096.f - y, room = radius + o.boundRadius() / 4096.f;
+                if (ox * ox + oy * oy < room * room) { taken = true; break; }
+            }
+            if (taken) continue;
+            const int32_t at[3] = {(int32_t)lroundf(x * 4096.f), (int32_t)lroundf(y * 4096.f), from[2]};
+            return spawnBoat(infoId, at, heading);
+        }
+    return -1;
+}
+
+void Game::stepBoat(Boat& b) {
+    if (!scriptedBoatYoke.empty()) {   // testing: a scripted yoke for every boat (the player's too)
+        b.yoke = Boat::Controls{};
+        for (const BoatYokeSpan& s : scriptedBoatYoke)
+            if (boatFrame >= s.from && boatFrame < s.to) { b.yoke.throttle = s.throttle; b.yoke.steer = s.steer; }
+    }
+    b.act(&collision);
+    if (b.waterSplashed) {   // Explosion::AddExplosion(boat, pos, 8, 1.0, vel) from cBoat::CalcForces
+        b.waterSplashed = false;
+        addWaterSplash(b.pos, 8, b.vel, b.mass());
+    }
+    b.process(&collision);
+    if (&b == &boats.back()) ++boatFrame;
+}
+
 bool Game::removeCar(int index) {
     if (index < 0 || index >= (int)cars.size() || index == playerCar ||
-        (task.op != CarTask::None && index == task.car)) return false;
+        (task.op != CarTask::None && !task.boat && index == task.car)) return false;
     for (int occupant : cars[index].seatUser) if (occupant != -1) return false;
     const uint32_t uid = cars[index].uid;
     const int model = cars[index].infoId;
@@ -260,7 +333,7 @@ bool Game::removeCar(int index) {
     traffic.forget(uid);
     carGoTos.erase(uid);
     if (playerCar > index) --playerCar;
-    if (task.car > index) --task.car;
+    if (!task.boat && task.car > index) --task.car;   // (a boat task indexes boats)
     Plugins_EmitEvent(CTW_EVENT_VEHICLE_REMOVED, uid, model);
     return true;
 }
@@ -434,6 +507,7 @@ void Game::viewCamera(WorldCamera& cam) const {
         cam.zFar = 150.f;
     }
     else if (playerCar >= 0) carCam.toWorldCamera(cam);
+    else if (playerBoat >= 0) boatCam.toWorldCamera(cam);
     else if (scope.active) scope.toWorldCamera(*this, cam);
     else camera.toWorldCamera(cam);
     if (fovOverride > 0.f && !minigameCam.active()) cam.fovY = fovOverride;
@@ -680,6 +754,7 @@ void Game::enterOrExit() {
     if (player.dead || player.reacting() || arrested_ || arrestGrabbed) return;
     if (task.op != CarTask::None) return;
     if (playerCar >= 0) { if (!exitCarDisabled) startExit(); }
+    else if (playerBoat >= 0) startExitBoat();
     else startEnter();
 }
 
@@ -742,6 +817,16 @@ void Game::startEnter(int target) {   // FindSuitableVehicles (within 10 units) 
         int64_t dx = cars[i].pos[0] - player.pos[0], dy = cars[i].pos[1] - player.pos[1];
         int64_t d2 = dx * dx + dy * dy;
         if (d2 < (int64_t)0xA000 * 0xA000 && (best < 0 || d2 < bestD)) { best = i; bestD = d2; }
+    }
+    if (target < 0) {   // FindSuitableVehicles walks every vehicle, boats too (the port keeps them apart): nearest wins
+        int bestBoat = -1;
+        for (int i = 0; i < (int)boats.size(); ++i) {
+            if (boats[i].seatUser[0] == -2) continue;
+            const int64_t dx = boats[i].pos[0] - player.pos[0], dy = boats[i].pos[1] - player.pos[1];
+            const int64_t d2 = dx * dx + dy * dy;
+            if (d2 < (int64_t)0xA000 * 0xA000 && ((best < 0 && bestBoat < 0) || d2 < bestD)) { bestBoat = i; bestD = d2; }
+        }
+        if (bestBoat >= 0) { startEnterBoat(bestBoat); return; }
     }
     if (best < 0) return;
     task = CarTask{};
@@ -807,6 +892,11 @@ void Game::startEnter(int target) {   // FindSuitableVehicles (within 10 units) 
 }
 
 void Game::carDoorTarget(int32_t out[3]) {
+    if (task.boat) {   // a boat: its door's spawn point
+        if (task.car < 0 || task.car >= (int)boats.size()) { std::copy(player.pos, player.pos + 3, out); return; }
+        int32_t door[3]; boats[task.car].doorSpawnPoint(task.door, door); boats[task.car].localToWorld(door, out);
+        return;
+    }
     if (task.car < 0 || task.car >= (int)cars.size()) { std::copy(player.pos, player.pos + 3, out); return; }
     const auto& car = cars[task.car];
     while (task.waypointIndex < task.waypointCount) {
@@ -879,6 +969,7 @@ void Game::startExit() {   // cExitCar: which way out depends on the speed (mIns
 
 bool Game::tickTask(bool stickHeld, int16_t stickHeading) {
     if (task.op == CarTask::None) return false;
+    if (task.boat) return tickBoatTask(stickHeld, stickHeading);
     if (task.car < 0 || task.car >= (int)cars.size() || cars[task.car].dead() || player.dead) {
         task = CarTask{};
         player.attached = false;
@@ -1024,10 +1115,342 @@ bool Game::tickTask(bool stickHeld, int16_t stickHeading) {
     return false;
 }
 
+// ---- the player's boat (Bateaux D): cNewGetInVehicle, cPlayer::FillInDrivingYoke and cExitCar for a cBoat ---------
+static const int32_t kEnterExitRadius = 0x1400;   // ENTER_EXIT_RADIUS (1.25)
+
+// A vehicle's collision box, as doorClear builds it.
+template <class V> static Collision::Box entityBox(const V& o) {
+    Collision::Box b{};
+    b.cx = o.pos[0]; b.cy = o.pos[1]; b.cz = o.pos[2] + o.hz;
+    b.hx = o.hx; b.hy = o.hy; b.hz = o.hz;
+    b.angle = (int16_t)-o.heading();
+    return b;
+}
+
+// The vehicles a sphere at p (or moving a -> p) touches, but for `skip` (the predicate excluding the boat).
+static bool sphereHitsVehicle(const Game& g, const int32_t* a, const int32_t p[3], int32_t r, const Boat* skip) {
+    int32_t contact[3], n[3], depth, t;
+    auto hit = [&](const Collision::Box& box) {
+        return a ? Collision::sweptSphereVBox(a, p, r, box, contact, t) : Collision::sphereVBox(p, r, box, contact, n, depth);
+    };
+    for (const Vehicle& o : g.cars) if (hit(entityBox(o))) return true;
+    for (const Boat& o : g.boats) if (&o != skip && hit(entityBox(o))) return true;
+    return false;
+}
+
+bool Game::boatDoorClear(const Boat& b, int seat) {
+    // cVehicle::IsDoorValid's world test, as doorClear for a car, with its boat branch: the sphere at the seat's offset
+    // (ENTER_EXIT_RADIUS + 0.01 up) is put ENTER_EXIT_RADIUS above the ground (or the water) under it. It must not
+    // touch the static world's boxes or another vehicle, and the ground at the door's spawn point must be at most a
+    // unit below the boat and not steeper than 0xB4E. (As doorClear: the drop from 50 units above is not ported; the
+    // sphere is tested where it is, against boxes only.)
+    if (seat >= b.numSeats()) return false;
+    int32_t local[3], p[3], contact[3], n[3], depth;
+    b.seatOffset(seat, local);
+    local[2] = kEnterExitRadius + 0x28;
+    b.localToWorld(local, p);
+    p[2] = (int32_t)lroundf(collision.ground(p[0] / 4096.f, p[1] / 4096.f, p[2] / 4096.f).z * 4096.f) + kEnterExitRadius;
+    Collision::Candidates cand;
+    collision.candidates(p, kEnterExitRadius, false, cand);
+    for (const Collision::Box* box : cand.boxes)
+        if (Collision::sphereVBox(p, kEnterExitRadius, *box, contact, n, depth)) return false;
+    if (sphereHitsVehicle(*this, nullptr, p, kEnterExitRadius, &b)) return false;
+    b.doorSpawnPoint(seat, local);
+    b.localToWorld(local, p);
+    const Collision::Ground gr = collision.ground(p[0] / 4096.f, p[1] / 4096.f, b.pos[2] / 4096.f);
+    return b.pos[2] / 4096.f - gr.z <= 1.f && gr.normal[2] * 4096.f > (float)0xB4E;
+}
+
+void Game::startEnterBoat(int index) {   // cVehicle::GetPlan for a boat's driver's seat (as startEnter for a car)
+    Boat& b = boats[index];
+    task = CarTask{};
+    task.op = CarTask::GotoDoor;
+    task.boat = true;
+    task.car = index;
+    int32_t local[3], d0[3], d1[3];
+    b.doorSpawnPoint(0, local); b.localToWorld(local, d0);
+    b.doorSpawnPoint(1, local); b.localToWorld(local, d1);
+    auto dist2 = [&](const int32_t* w) {
+        const int64_t dx = w[0] - player.pos[0], dy = w[1] - player.pos[1], dz = w[2] - player.pos[2];
+        return dx * dx + dy * dy + dz * dz;
+    };
+    const bool driverSide = dist2(d1) >= dist2(d0);   // GetPedFacingToVehicleSide
+    // ops 9 / 10 (IsDoorValidForBike: a single seat): straight on from the nearer side, without a position test
+    if (b.numSeats() <= 1) { task.door = driverSide ? 0 : 1; return; }
+    // {1} the driver's side, {6, 1} in on the passenger's side and across, {100} warp in (the passenger's side tries
+    // {6, 1} first), with the boat branch of IsDoorValid
+    const bool viaPassenger = b.seatUser[0] != -2 && b.seatUser[1] == -1 && boatDoorClear(b, 1);
+    const bool driverDoor = boatDoorClear(b, 0);
+    if (driverSide ? driverDoor : !viaPassenger && driverDoor) return;
+    if (viaPassenger) { task.seat = task.door = 1; task.shuffle = true; return; }
+    finishEnterBoat(b);   // cNewGetInVehicle::HandleWarp
+    task = CarTask{};
+}
+
+void Game::finishEnterBoat(Boat& b) {   // RunPostEnterSeat: in the seat
+    b.seatUser[task.seat] = -2;
+    playerSeat = task.seat;
+    // Not ported: an open-topped boat's driver drawn at cBoat::GetPedRenderPos (cPed::Render); the port hides him in it
+    player.hidden = true;
+    player.attached = false;
+    playerBoat = (int)(&b - boats.data());
+    Plugins_EmitEvent(CTW_EVENT_PLAYER_ENTERED_VEHICLE, b.uid, b.infoId);
+    // cCamera::CreateNextCameraType: a vehicle of type 2 or 3 gets cFollowBoatCam, tweened from the outgoing view
+    int32_t previousView[3]; camera.position(previousView);
+    boatCam.setBehind(b);
+    boatCam.inherit(previousView, camera.yaw, camera.pitch(), camera.blockedFrames());
+}
+
+Boat::Controls Game::boatControls() {
+    // cPlayer::FillInDrivingYoke: +0x38 accelerate +1 / brake -1 (both held: 0), +0x3C steer -1 / +1 (the stick past
+    // 0.15), +0x60 the handbrake. A boat (vehicle type 2 / 3) skips the snap-to-axis steer, the only writer of +0xA2;
+    // +0x99 and +0xA5 are not the player's. (cBoat::Act reads no burnout button.)
+    Boat::Controls c;
+    if (gameKeyboard() && !cutscene) {
+        const Uint8* ks = SDL_GetKeyboardState(nullptr);
+        const HostPad& pad = Host_Pad();
+        const bool gas = ks[SDL_SCANCODE_W] || ks[SDL_SCANCODE_UP] || (pad.connected && pad.rt > 0.5f);
+        const bool brake = ks[SDL_SCANCODE_S] || ks[SDL_SCANCODE_DOWN] || (pad.connected && pad.lt > 0.5f);
+        if (gas != brake) c.throttle = gas ? 0x1000 : -0x1000;
+        const bool l = ks[SDL_SCANCODE_A] || ks[SDL_SCANCODE_LEFT] || (pad.connected && pad.lx < -0.15f);
+        const bool r = ks[SDL_SCANCODE_D] || ks[SDL_SCANCODE_RIGHT] || (pad.connected && pad.lx > 0.15f);
+        if (l) c.steer = -0x1000;
+        else if (r) c.steer = 0x1000;
+        c.handbrake = ks[SDL_SCANCODE_SPACE] || (pad.connected && pad.a);
+    }
+    if (scriptedInput) {
+        c.throttle = scriptedDrive * 0x1000; c.steer = scriptedSteer * 0x1000;
+        c.handbrake = scriptedHandbrakeFrame >= 0 && (int)frame >= scriptedHandbrakeFrame;
+    }
+    if (arrestStopVehicle || arrestGrabbed || hotwiring.active()) c = Boat::Controls{};
+    return c;
+}
+
+void Game::startExitBoat() {   // cPlayerInVehicle: the exit button -> cExitCarPlayer (state 1)
+    task = CarTask{};
+    task.op = CarTask::LeaveBoat;
+    task.boat = true;
+    task.car = playerBoat;
+    task.seat = playerSeat;
+    task.exitState = 1;
+}
+
+// cExitCar::GetEntryOffsetFromOp: where an exit op puts the ped (the boat's frame), half a unit back
+static void boatEntryOffset(const Boat& b, int op, int32_t o[3]) {
+    o[0] = o[1] = o[2] = 0;
+    if (op >= 1 && op <= 4) b.doorSpawnPoint(op - 1, o);
+    else if (op == 10) { b.doorSpawnPoint(0, o); o[0] = -o[0]; }
+    else if (op == 1001) o[1] = kEnterExitRadius + b.hy;
+    else if (op == 1002) o[1] = -kEnterExitRadius - b.hy;
+    else if (op == 1003) o[2] = 0x2000;
+    o[1] -= 0x800;
+}
+
+// cExitCar::GetExitOffsetFromOp: where the ped starts (the boat's frame); returns the seat it leaves by (4: none)
+static int boatExitOffset(const Boat& b, int op, int32_t o[3]) {
+    o[0] = o[1] = o[2] = 0;
+    if (op >= 1 && op <= 4) { b.seatOffset(op - 1, o); return op - 1; }
+    if (op == 10) { b.seatOffset(0, o); o[0] = -o[0]; }
+    else if (op == 1001) o[1] = kEnterExitRadius + b.hy;
+    else if (op == 1002) o[1] = -kEnterExitRadius - b.hy;
+    else o[2] = 0x2000;   // 1003: on top
+    return 4;
+}
+
+bool Game::boatExitClear(const Boat& b, int op, const int32_t seat[3], const int32_t exit[3], bool boatRule) {
+    // cExitCar::CanGetOutOfCarInThisPosition: nothing at the exit point (GetSphereCollision 0x8000000C, not the boat),
+    // nothing on the way from the seat (0x80000F08: its boxes include CCollision::mBox, the slab on the ground or
+    // water under the seat, as GenerateBoxCandidateList adds it). Not ported: the 0x8000000C query's flag 4 entities
+    // and the sweep's cylinders and meshes - the port's sphere queries take boxes and the vehicles.
+    if (sphereHitsVehicle(*this, nullptr, exit, kEnterExitRadius, &b)) return false;
+    int32_t contact[3], n[3];
+    if (collision.ok() && collision.sweptSphereHitsBoxes(seat, exit, kEnterExitRadius, contact, n)) return false;
+    if (sphereHitsVehicle(*this, seat, exit, kEnterExitRadius, &b)) return false;
+    if (!boatRule) return collision.ground(exit[0] / 4096.f, exit[1] / 4096.f, exit[2] / 4096.f).surface != 2;
+    // cExitCar::CheckExitValidityForBoat: out into the water only when the opposite way has no dry exit
+    int other;
+    switch (op) {
+    case 1: other = (unsigned)b.numSeats() < 2 ? 10 : 2; break;
+    case 2: case 10: other = 1; break;
+    case 3: other = 4; break;
+    case 4: other = 3; break;
+    case 1001: other = 1002; break;
+    case 1002: other = 1001; break;
+    default: return true;
+    }
+    if (collision.ground(exit[0] / 4096.f, exit[1] / 4096.f, exit[2] / 4096.f).surface != 2) return true;
+    return !boatExitValid(b, other, false);
+}
+
+bool Game::boatExitValid(const Boat& b, int op, bool boatRule) {   // cExitCar::CheckExitValidity for a boat
+    int32_t seatL[3], exitL[3], seatW[3], exitW[3];
+    if ((op >= 1 && op <= 4) || op == 10) {
+        const int seat = op == 10 ? 0 : op - 1;
+        if (op != 10 && seat >= b.numSeats()) return false;
+        b.seatOffset(seat, seatL);
+        boatEntryOffset(b, op, exitL);
+        seatL[2] = exitL[2] = kEnterExitRadius;
+        b.localToWorld(seatL, seatW);
+        b.localToWorld(exitL, exitW);
+        // the boat branch: on flat ground (and but for op 10 not water) both go ENTER_EXIT_RADIUS + 0.01 above it
+        const Collision::Ground g = collision.ground(exitW[0] / 4096.f, exitW[1] / 4096.f, (exitW[2] + kEnterExitRadius) / 4096.f);
+        const int16_t tilt = (int16_t)(uint16_t)((uint16_t)lroundf(g.normal[2] * 4096.f) - 0x1000);
+        if ((tilt < 0 ? -tilt : tilt) <= 0x27 && (op == 10 || g.surface != 2))
+            seatW[2] = exitW[2] = (int32_t)lroundf(g.z * 4096.f) + kEnterExitRadius + 0x28;
+    } else if (op == 1001 || op == 1002) {   // over the bow or the stern
+        const int32_t reach = kEnterExitRadius + b.hy;
+        for (int k = 0; k < 3; ++k) {
+            const int32_t along = (int32_t)(((int64_t)b.fwd[k] * reach) >> 12);
+            exitW[k] = b.pos[k] + (op == 1001 ? along : -along) + (int32_t)(((int64_t)kEnterExitRadius * b.up[k]) >> 12);
+            seatW[k] = b.pos[k];
+        }
+    } else return false;
+    return boatExitClear(b, op, seatW, exitW, boatRule);
+}
+
+int Game::boatExitOp(const Boat& b) {   // cExitCar::GetExitOffset: the first plan whose op passes, else 1003
+    static const int kDriver[6] = {1, 2, 3, 4, 1001, 1002};   // cSeats::mExitCarPlan, the driver's seat
+    static const int kSingle[4] = {1, 10, 1001, 1002};        // cSeats::mSingleSeatExitCarPlan
+    const bool several = (unsigned)b.numSeats() > 1;
+    for (int i = 0; i < (several ? 6 : 4); ++i)
+        if (boatExitValid(b, several ? kDriver[i] : kSingle[i], true)) return several ? kDriver[i] : kSingle[i];
+    return 1003;   // no way out: seat 4, op 1003, on top 2.0 up
+}
+
+bool Game::tickBoatTask(bool stickHeld, int16_t stickHeading) {
+    if (task.car < 0 || task.car >= (int)boats.size() || player.dead) {
+        task = CarTask{};
+        player.attached = false;
+        return false;
+    }
+    Boat& b = boats[task.car];
+    const int body = player.bodySet * 0x113;
+    auto place = [&]() {   // cAttachedManager: the ped follows the boat
+        b.localToWorld(task.off, player.pos);
+        player.setHeading((int16_t)(b.heading() + task.heading));
+        player.vel[0] = player.vel[1] = player.vel[2] = 0;
+    };
+    auto slideIntoSeat = [&]() {   // cNewGetInVehicle::AddSlideIntoSeatAnim: a boat's 0x9E / 0x9F (the jet ski's 0x5A / 0x5B)
+        task.heading = 0;
+        int32_t seat[3];
+        b.seatOffset(task.seat, seat);
+        int32_t d[3] = {seat[0] - task.off[0], seat[1] - task.off[1], seat[2] - task.off[2]};
+        if (!b.openTop()) d[2] = -0xCCC;   // into a closed cabin: sinking 0.8
+        const int32_t rel[3] = {player.pos[0] - b.pos[0], player.pos[1] - b.pos[1], player.pos[2] - b.pos[2]};
+        const bool right = (int64_t)b.right[0] * rel[0] + (int64_t)b.right[1] * rel[1] + (int64_t)b.right[2] * rel[2] > 0;
+        const int anim = b.jetSki() ? 0x5A : 0x9E;
+        player.playOneShot(anim, anim + 1, right);
+        constantVelocity(pedSprites, anim + body, d, task.vel);
+    };
+    switch (task.op) {
+    case CarTask::GotoDoor: {
+        if (stickHeld) {   // cGetInVehiclePlayer: pushing the stick away from the way the ped faces cancels
+            int s = (int)(sinf(stickHeading * 9.587378e-05f) * 4096), co = (int)(cosf(stickHeading * 9.587378e-05f) * 4096);
+            if ((int64_t)player.fwd[0] * s + (int64_t)player.fwd[1] * co < 0) { task = CarTask{}; return false; }
+        }
+        // cNewGetInVehicle::Process: more than 20 units from the boat, the entry fails
+        const int64_t dx = b.pos[0] - player.pos[0], dy = b.pos[1] - player.pos[1], dz = b.pos[2] - player.pos[2];
+        if (dx * dx + dy * dy + dz * dz >= 0x190000001LL) { task = CarTask{}; return false; }
+        int32_t sp[3], w[3];
+        b.doorSpawnPoint(task.door, sp);
+        b.localToWorld(sp, w);
+        if (dist2d(player.pos, w) > 0x2000) return false;   // the normal on-foot update walks (or swims) there
+        std::copy(sp, sp + 3, task.off);
+        player.attached = true;
+        slideIntoSeat();   // state 3: a boat has no door to open
+        task.op = CarTask::SlideIn;
+        place();
+        return true;
+    }
+    case CarTask::SlideIn: {
+        const bool done = player.stepOneShot(&pedSprites);
+        if (!done) for (int i = 0; i < 3; ++i) task.off[i] += task.vel[i];
+        place();
+        if (!done) return true;
+        if (task.shuffle) {   // plan {6, 1}: op 1 slides across to the driver's seat
+            task.shuffle = false;
+            task.seat = 0;
+            slideIntoSeat();
+            return true;
+        }
+        finishEnterBoat(b);
+        task = CarTask{};
+        return true;
+    }
+    case CarTask::LeaveBoat:
+        switch (task.exitState) {
+        case 1: task.exitState = 2; return true;   // no delay for the player
+        case 2: {
+            if (b.inWater) { task.exitState = 3; return true; }   // in the water: out at once, whatever the speed
+            // SetNextOperation(false) by mInstructionsBoatVehicle: below 21951 straight out (7), below 91465 braking (2)
+            // Not ported: 91465..164637's roll-out (state 6, cRollOutOfVehicle) and the 60-frame schedule's
+            // SetNextOperation(true): the boat keeps braking, as Game::startExit's car does.
+            const uint64_t v2 = (uint64_t)((int64_t)b.vel[0] * b.vel[0] + (int64_t)b.vel[1] * b.vel[1]);
+            if ((int32_t)(uint32_t)std::sqrt((double)v2) < 21951) task.exitState = 7;
+            const int64_t ahead = (int64_t)b.vel[0] * b.fwd[0] + (int64_t)b.vel[1] * b.fwd[1] + (int64_t)b.vel[2] * b.fwd[2];
+            b.yoke = Boat::Controls{};   // the brake yoke against the motion (+0xA5 going ahead)
+            b.yoke.throttle = ahead >= 0 ? -0x1000 : 0x1000;
+            b.yoke.holdReverse = ahead >= 0;
+            return true;
+        }
+        case 3: task.exitState = 7; return true;   // GetExitOffset, OpenDoor (a boat has no door), then 7
+        case 7: {   // GetExitOffset; attached at the exit offset (2.5 lower unless open-topped); AddExitCarAnimation
+            task.exitOp = boatExitOp(b);
+            const int seat = boatExitOffset(b, task.exitOp, task.off);
+            if (!b.openTop()) task.off[2] -= 0x2800;
+            task.heading = 0;
+            int32_t entry[3], end[3];
+            boatEntryOffset(b, task.exitOp, entry);
+            std::copy(entry, entry + 3, end);
+            if (!((task.exitOp >= 1 && task.exitOp <= 4) || task.exitOp == 10)) boatExitOffset(b, task.exitOp, end);
+            // the motion to there, times cVehicle::VehicleScale (1.1)
+            int32_t d[3];
+            for (int i = 0; i < 3; ++i) d[i] = (int16_t)(((int32_t)(int16_t)(end[i] - task.off[i]) * 0x1199) >> 12);
+            player.playOneShot(0xE, 0xF, task.exitOp == 10 || (seat & 1));
+            constantVelocity(pedSprites, 0xE + body, d, task.vel);
+            // the exit point in the world, not under the ground (+0x40). cVehicle::JackSeat, given the entry point
+            // raised the same way, frees the seat.
+            b.localToWorld(end, task.end);
+            const float endGround = collision.ground(task.end[0] / 4096.f, task.end[1] / 4096.f, task.end[2] / 4096.f).z;
+            task.end[2] = std::max(task.end[2], (int32_t)lroundf(endGround * 4096.f));
+            b.seatUser[task.seat] = -1;
+            b.yoke = Boat::Controls{};   // nobody drives it now
+            player.hidden = false;
+            player.attached = true;
+            place();
+            task.exitState = 8;
+            return true;
+        }
+        case 8: {   // the animation; done: off the boat (cPed::OnExitedVehicle), dropped onto the water if it floats
+            const bool done = player.stepOneShot(&pedSprites);
+            if (!done) for (int i = 0; i < 3; ++i) task.off[i] += task.vel[i];
+            place();
+            if (!done) return true;
+            player.attached = false;
+            if (b.inWater) player.pos[2] = (int32_t)lroundf(collision.ground(player.pos[0] / 4096.f, player.pos[1] / 4096.f, player.pos[2] / 4096.f).z * 4096.f);
+            Plugins_EmitEvent(CTW_EVENT_PLAYER_EXITED_VEHICLE, b.uid, b.infoId);
+            playerBoat = -1;
+            int32_t previousView[3]; boatCam.position(previousView);
+            camera.reset(player.pos, player.heading());
+            camera.inherit(previousView, boatCam.yaw(), boatCam.pitch(), boatCam.blockedFrames());
+            task.exitState = 4;
+            return true;
+        }
+        default:   // 4 -> 5: an exit that is no longer valid puts the ped at the exit point
+            if (task.exitOp != 1003 && !boatExitValid(b, task.exitOp, true)) std::copy(task.end, task.end + 3, player.pos);
+            task = CarTask{};
+            return false;
+        }
+    default: break;
+    }
+    return false;
+}
+
 // the stick angle in game units (clockwise from "up"), as cPad::PadAngle
 static int16_t padAngle(float x, float y) { return (int16_t)(atan2f(x, y) * 10430.f); }
 
-void Game::killInVehicle(Vehicle& car) {
+// Out of the seat and dead beside the driver's door, a car's or a boat's.
+template <class V> void Game::killInVehicle(V& car) {
     uint32_t blocked;
     leaveCarView(deathEye_, deathYaw_, deathPitch_, blocked);
     int32_t door[3]; car.doorSpawnPoint(0, door); car.localToWorld(door, player.pos);
@@ -1039,7 +1462,7 @@ void Game::killInVehicle(Vehicle& car) {
     player.placeOnGround(&collision);
     player.playOneShot(0x18, 0x19, false);   // cAnimation: the on-ground death response
     Plugins_EmitEvent(CTW_EVENT_PLAYER_EXITED_VEHICLE, car.uid, car.infoId);
-    playerCar = -1; task = CarTask{}; enterPressed = false;
+    playerCar = playerBoat = -1; task = CarTask{}; enterPressed = false;
     deathFrames_ = 0; deathCameraSettled_ = false;
     radio.update(*this);
 }
@@ -1120,17 +1543,20 @@ void Game::knockOffDriver(Vehicle& car, const int32_t dir[3]) {   // cVehicle::K
 }
 
 void Game::pullPlayerOutOfCar() {   // Gui::cSinkingCarApp::PullPlayerOutOfCar -> cVehicle::RemovePed(player, false, false)
-    if (playerCar < 0 || playerCar >= (int)cars.size()) return;
-    Vehicle& car = cars[playerCar];
+    if (playerCar >= 0 && playerCar < (int)cars.size()) pullPlayerOut(cars[playerCar]);
+    else if (playerBoat >= 0 && playerBoat < (int)boats.size()) pullPlayerOut(boats[playerBoat]);
+}
+
+template <class V> void Game::pullPlayerOut(V& car) {
     for (int& occupant : car.seatUser) if (occupant == -2) occupant = -1;
     player.hidden = player.attached = false;
     std::copy(car.pos, car.pos + 3, player.pos);
     player.vel[0] = player.vel[1] = player.vel[2] = 0;
     player.placeOnGround(&collision);
     Plugins_EmitEvent(CTW_EVENT_PLAYER_EXITED_VEHICLE, car.uid, car.infoId);
-    playerCar = -1; task = CarTask{}; enterPressed = false;
     int32_t previousView[3]; uint16_t viewYaw, viewPitch; uint32_t blocked;
     leaveCarView(previousView, viewYaw, viewPitch, blocked);
+    playerCar = playerBoat = -1; task = CarTask{}; enterPressed = false;
     camera.reset(player.pos, player.heading());
     camera.inherit(previousView, viewYaw, viewPitch, blocked);
     radio.update(*this);
@@ -1510,6 +1936,7 @@ unsigned Game::explosionParticleCount(const int32_t at[3]) const {
     if (player.dead || arrested_) std::copy(deathEye_,deathEye_+3,eye);
     else if (minigameCam.active()) minigameCam.position(eye);
     else if (playerCar >= 0) carCam.position(eye);
+    else if (playerBoat >= 0) boatCam.position(eye);
     else camera.position(eye);
     int64_t d2 = 0;
     for (int k = 0; k < 3; ++k) { const int64_t d = (int64_t)eye[k]-at[k]; d2 += d*d; }
@@ -1521,6 +1948,7 @@ void Game::shakeNearExplosion(const int32_t at[3]) {
     int32_t playerPos[3]; focus(playerPos);
     if (!CameraShake::nearExplosion(playerPos,at)) return;
     if (playerCar >= 0) carCam.shake(0x2000,0xB33);
+    else if (playerBoat >= 0) boatCam.shake(0x2000,0xB33);
     else camera.shake(0x2000,0xB33);
 }
 
@@ -1566,6 +1994,11 @@ bool Game::damagePlayer(int amount) {
         if (!player.health) killInVehicle(cars[playerCar]);
         return true;
     }
+    if (playerBoat >= 0 && playerBoat < (int)boats.size()) {
+        player.health = std::max(0, player.health - (int)player.fixDamageForArmour((unsigned)amount));
+        if (!player.health) killInVehicle(boats[playerBoat]);
+        return true;
+    }
     player.takeDamage(amount);
     addBlood(player.pos, 3);
     return true;
@@ -1578,7 +2011,8 @@ bool Game::giveWeapon(int type, int ammo, bool replace) {   // cPlayer::GiveWeap
 }
 
 uint16_t Game::cameraYaw() const {   // the active camera's yaw (cBaseCam +0xE8)
-    return minigameCam.active() ? minigameCam.yaw() : playerCar >= 0 ? carCam.yaw() : camera.yaw;
+    return minigameCam.active() ? minigameCam.yaw() : playerCar >= 0 ? carCam.yaw()
+         : playerBoat >= 0 ? boatCam.yaw() : camera.yaw;
 }
 
 void Game::finishShortFrame() {
@@ -1844,9 +2278,11 @@ void Game::tick() {
         if (dx * dx + dy * dy < 0x800 * 0x800) scriptWalk.on = false;
         else { stickHeld = true; stickHeading = padAngle(dx, dy); walk = scriptWalk.walking; sprint = false; }
     }
-    if (playerCar >= 0) {   // driving: cPlayer::FillInDrivingYoke (accelerate / brake-reverse / steer / handbrake)
+    if (playerCar >= 0 || playerBoat >= 0) {   // driving: cPlayer::FillInDrivingYoke (accelerate / brake-reverse / steer / handbrake)
         Vehicle::Controls dc;
-        if (gameKeyboard() && !cutscene) {
+        if (playerBoat >= 0) {
+            if (task.op == CarTask::None) boats[playerBoat].yoke = boatControls();   // (cExitCar holds it while leaving)
+        } else if (gameKeyboard() && !cutscene) {
             const Uint8* ks = SDL_GetKeyboardState(nullptr);
             bool gas = ks[SDL_SCANCODE_W] || ks[SDL_SCANCODE_UP];
             bool brake = ks[SDL_SCANCODE_S] || ks[SDL_SCANCODE_DOWN];
@@ -1868,22 +2304,24 @@ void Game::tick() {
             PadInput_Driving(Host_Pad(), dc, TheSound().horn, pcSettings.controllerLayout);
             if (dc.burnout) dc.throttle = -0x1000;
         }
-        if (scriptedInput) {
+        if (scriptedInput && playerCar >= 0) {
             dc.throttle = scriptedDrive * 0x1000; dc.steer = scriptedSteer * 0x1000;
             dc.handbrake = scriptedHandbrakeFrame >= 0 && (int)frame >= scriptedHandbrakeFrame;
             dc.burnout = scriptedBurnoutFrom >= 0 && (int)frame >= scriptedBurnoutFrom && (int)frame < scriptedBurnoutTo;
             if (dc.burnout) dc.throttle = -0x1000;
         }
         // a script's order on the car: the player's, ahead of cPlayerInVehicle (the controls), until it is done
-        if (const auto order = directControls.find(cars[playerCar].uid); order != directControls.end()) {
+        if (const auto order = playerCar < 0 ? directControls.end() : directControls.find(cars[playerCar].uid);
+            order != directControls.end()) {
             dc = Vehicle::Controls{};
             if (order->second.process(cars[playerCar], frame, dc)) directControls.erase(order);
-        } else if (const auto go = carGoTos.find(scriptDrive); go != carGoTos.end() && scriptDrive == cars[playerCar].uid) {
+        } else if (const auto go = carGoTos.find(scriptDrive);
+                   playerCar >= 0 && go != carGoTos.end() && scriptDrive == cars[playerCar].uid) {
             dc = Vehicle::Controls{};   // (Vehicle::SetGoTo on his own car: once there he has the controls again)
             if (go->second.process(*this, cars[playerCar], cars[playerCar].scriptSpeed, dc)) carGoTos.erase(go);
         }
-        else if (playerSeat != 0 && carGoTos.count(cars[playerCar].uid)) dc = carControls(cars[playerCar]);   // a script's driver has the wheel
-        if (task.op == CarTask::Braking) {   // cExitCar OP 2: brake against the motion (handbrake when going forward)
+        else if (playerCar >= 0 && playerSeat != 0 && carGoTos.count(cars[playerCar].uid)) dc = carControls(cars[playerCar]);   // a script's driver has the wheel
+        if (task.op == CarTask::Braking && playerCar >= 0) {   // cExitCar OP 2: brake against the motion (handbrake when going forward)
             Vehicle& c = cars[playerCar];
             bool back = (int64_t)c.vel[0] * c.fwd[0] + (int64_t)c.vel[1] * c.fwd[1] + (int64_t)c.vel[2] * c.fwd[2] < 0;
             dc = Vehicle::Controls{};
@@ -1899,7 +2337,7 @@ void Game::tick() {
         tickTask(false, 0);
         Weapons_PlayerFrame(*this, false, 0);   // the weapon timers keep running in a vehicle
         weaponCycle = 0;
-        if (playerCar < 0) { // camera updates once after the exit task, as cPlayer::UpdateCamera does
+        if (playerCar < 0 && playerBoat < 0) { // camera updates once after the exit task, as cPlayer::UpdateCamera does
             camera.update(player.pos, player.heading(), player.vel, &collision, cutscene);
             finishShortFrame();
             return;
@@ -1948,6 +2386,7 @@ void Game::tick() {
                 c.processDamage(frame, !multiplayerWorld.client());
                 if (!multiplayerWorld.client()) c.checkForDriverFallingOut();
             }
+            for (Boat& b : boats) stepBoat(b);
         }
         if (!multiplayerWorld.client()) traffic.afterPhysics(*this);
         projectiles.process(*this);
@@ -1955,11 +2394,11 @@ void Game::tick() {
         processVehicleReactions();
         processVehicleDeaths();
         if (!multiplayerWorld.client()) processPlayerInVehicle();
-        if (playerCar < 0) {
+        if (playerCar < 0 && playerBoat < 0) {
             finishShortFrame();
             return;
         }
-        if (playerSeat == 0 && cars[playerCar].infoId == 6) {
+        if (playerCar >= 0 && playerSeat == 0 && cars[playerCar].infoId == 6) {
             bool fire = false, throwing = false;
             if (!cutscene && !scriptedInput) {
                 const uint8_t* ks = SDL_GetKeyboardState(nullptr);
@@ -1971,7 +2410,7 @@ void Game::tick() {
             }
             fireTruckCannon.fireTruckAct(*this, cars[playerCar], fire);
         }
-        if (playerSeat == 0 && speedScale != 1.f && dc.throttle > 0) {   // mods: the speed changer nudges the driven vehicle's speed
+        if (playerCar >= 0 && playerSeat == 0 && speedScale != 1.f && dc.throttle > 0) {   // mods: the speed changer nudges the driven vehicle's speed
             Vehicle& me = cars[playerCar];
             if (speedScale < 1.f || me.speed() < (int32_t)(30.f * 4096.f * speedScale)) {
                 float k = 1.f + (speedScale - 1.f) * 0.04f;
@@ -1981,17 +2420,18 @@ void Game::tick() {
         updateWorldObjects();
         TheParticles().update(frame,world.timeCycle().time(),playerCar >= 0 ? cars[playerCar].pos : player.pos);
         TheSkidmarks().process();
-        if (cars[playerCar].isBike() && player.hidden) {   // cPed::AnimatePedInVehicle on a bike
+        if (playerCar >= 0 && cars[playerCar].isBike() && player.hidden) {   // cPed::AnimatePedInVehicle on a bike
             const Vehicle& c = cars[playerCar];
             bool backwards = (int64_t)c.vel[0] * c.fwd[0] + (int64_t)c.vel[1] * c.fwd[1] + (int64_t)c.vel[2] * c.fwd[2] <= 0;
             if (c.bikeLeaning()) player.ride(0xA6, 0xA7, &pedSprites);                        // stopped, a foot down
             else if (c.bikeReversing() && backwards) player.ride(0xA4, 0xA5, &pedSprites);   // pushing it backwards
             else player.ride(0x5C, 0x5D, &pedSprites);
         }
-        Vehicle& me = cars[playerCar];
+        Physical& me = playerBoat >= 0 ? static_cast<Physical&>(boats[playerBoat]) : cars[playerCar];
         if (player.hidden) { player.pos[0] = me.pos[0]; player.pos[1] = me.pos[1]; player.pos[2] = me.pos[2]; }
         if (minigameCam.active()) { int32_t at[3]; playerFollowPoint(at); minigameCam.update(at, &collision); }
-        else carCam.update(me, &collision);
+        else if (playerBoat >= 0) boatCam.update(me, &collision);   // CreateNextCameraType: cFollowBoatCam
+        else carCam.update(cars[playerCar], &collision);
         updateView();
         updateSectors();
         updatePopulation();
@@ -2134,6 +2574,7 @@ void Game::tick() {
             c.processDamage(frame, !multiplayerWorld.client());
             if (!multiplayerWorld.client()) c.checkForDriverFallingOut();
         }
+        for (Boat& b : boats) stepBoat(b);
     }
     if (!multiplayerWorld.client()) traffic.afterPhysics(*this);
     projectiles.process(*this);
@@ -2180,6 +2621,7 @@ void Game::renderModels(const WorldCamera& cam, int passes) {
     renderProps(cam, true);
     pickups.renderModels(*this);
     for (const Vehicle& c : cars) c.render(carModel(c.infoId));   // (lit by the world renderer's lights)
+    for (const Boat& b : boats) b.render(carModel(b.infoId));     // (boats share the vehicle model cache)
     renderScriptProps();
     projectiles.render(*this);
     PropLibrary::passes = PropLibrary::Opaque | PropLibrary::Translucent;
@@ -2194,8 +2636,8 @@ void Game::renderGroundMarks() {   // after the opaque models, before the water 
     }
     TheSkidmarks().render();
     // the player's weapon, which the original draws with the peds' own Render, before the water
-    if (playerCar < 0) FlameThrower_RenderJet(*playerWeapons.current());   // cFlameThrower::Render
-    if (playerCar < 0) Tazer_RenderWire(*playerWeapons.current());          // cTazer::Render
+    if (playerCar < 0 && playerBoat < 0) FlameThrower_RenderJet(*playerWeapons.current());   // cFlameThrower::Render
+    if (playerCar < 0 && playerBoat < 0) Tazer_RenderWire(*playerWeapons.current());          // cTazer::Render
 }
 
 void Game::renderCharacters() {
@@ -2213,7 +2655,7 @@ void Game::renderCharacters() {
     }
     if (!player.hidden) {
         auto pose=player.renderPose(&pedSprites,0,13,CTW_CHARACTER_PLAYER,characterAlpha);
-        if (player.attached && task.car >= 0 && task.car < (int)cars.size()) {
+        if (player.attached && !task.boat && task.car >= 0 && task.car < (int)cars.size()) {
             // The vehicle's own right, forward and up. The ped's turn towards the door while it opens (task.heading)
             // is in pose.heading: a replacement's door clips are made for a body lined up with the vehicle.
             const Vehicle& car = cars[task.car];
@@ -3040,6 +3482,10 @@ void Game::leaveCarView(int32_t eye[3], uint16_t& yaw, uint16_t& pitch, uint32_t
         minigameCam.position(eye); yaw = minigameCam.yaw(); pitch = minigameCam.pitch();
         blockedFrames = minigameCam.blockedFrames();
         minigameCam.stop();
+        return;
+    }
+    if (playerBoat >= 0) {
+        boatCam.position(eye); yaw = boatCam.yaw(); pitch = boatCam.pitch(); blockedFrames = boatCam.blockedFrames();
         return;
     }
     carCam.position(eye); yaw = carCam.yaw(); pitch = carCam.pitch(); blockedFrames = carCam.blockedFrames();

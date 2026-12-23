@@ -161,10 +161,11 @@ void Runner::trigger() {   // WAIT_Trigger
     else wait(delay_, [this] { setState([this] { attack(); }); });
 }
 
-void Runner::attack() {   // ATTACK, without its order (see kena11_people.h): he goes on with the one he has
+void Runner::attack() {   // ATTACK
     state_ = kAttack;
     ped_.SetBurstTime(1);
     ped_.SetFireChance(1);
+    ped_.SetKill(script::SimpleMover::OfPlayer(*g_), 0);
     wait(RandomInt(20, 40), [this] { setState([this] { strafe(); }); });
 }
 
@@ -245,6 +246,9 @@ void Gang::attack() {   // ATTACK
     for (int i = 0; i < 2; ++i) {
         if (!peds_[i].IsAlive()) continue;
         markers_[i] = script::HUD(*g_).AddBlip(peds_[i], script::kRadarOnly, script::kLongRange);
+        peds_[i].WhenOutOfAmmo(process().call([this] {   // ATTACK_PedOtuOfAmmo
+            for (const script::Ped& ped : peds_) if (ped.IsAlive() && !ped.GetAmmo(2)) ped.GiveWeapon(5, 0x32, false);
+        }));
         peds_[i].WhenDead(process().call([this] { pedDead(); }));
     }
     if (const auto attacking = onAttack_) attacking();
@@ -311,11 +315,12 @@ void Boss::create(Game& g, const script::Vehicle& vehicle) {
     else setState([this] { enter(); });
 }
 
-void Boss::setDefaultCallbacks() {   // GLOBAL, GLOBAL_Dead
+void Boss::setDefaultCallbacks() {   // GLOBAL, GLOBAL_Dead, GLOBAL_OutOfAmmo
     ped_.WhenDead(process().call([this] {
         if (const auto told = onDead) told();
         release();
     }));
+    ped_.WhenOutOfAmmo(process().call([this] { ped_.GiveWeapon(5, 0x32, false); }));
 }
 
 void Boss::release() {
@@ -359,7 +364,30 @@ void Boss::passenger() {
     whenOutOfVehicle(ped_, [this] { setState([this] { attack(); }); });
 }
 
-void Boss::attack() { state_ = kAttack; }   // (without its order: see kena11_people.h)
+void Boss::attack() {   // ATTACK: two and a half to three and a third seconds of it, then he moves about
+    state_ = kAttack;
+    ped_.SetKill(script::SimpleMover::OfPlayer(*g_), 0);
+    wait(RandomInt(0x4B, 0x64), [this] { setState([this] { strafe(); }); });   // ATTACK_TimeOut
+}
+
+void Boss::strafe() {   // STRAFE
+    state_ = kStrafe;
+    side_ = RandomInt(0, 2) ? -0x6000 : 0x6000;
+    edges_ = RandomInt(2, 5);
+    strafeEdge();
+}
+
+void Boss::strafeEdge() {   // STRAFE_Edge: six units on, across the way to the player, every ten frames
+    if (edges_-- == 0) { setState([this] { attack(); }); return; }
+    int32_t him[3], at[3];
+    g_->focus(him);
+    ped_.GetPosition(at);
+    int32_t side[3] = {less(him[1], at[1]), less(0, less(him[0], at[0])), 0};
+    Normalise3(side);
+    for (int k = 0; k < 3; ++k) at[k] = plus(at[k], (int32_t)(uint32_t)((uint64_t)((int64_t)side_ * side[k]) >> 12));
+    ped_.SetKillStrafe(script::SimpleMover::OfPlayer(*g_), at, 0);
+    wait(0xA, [this] { strafeEdge(); });
+}
 
 // SetEscape: the other one is dead. In a car he fights on; else he makes for one in the alley, failing that the one they
 // came in, and runs only when that is gone or the player has it

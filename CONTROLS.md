@@ -71,7 +71,7 @@ more than a second. Escape (Start) skips a whole cutscene; Space, Enter or a con
 
 | Cheat Example mod | |
 | --- | --- |
-| F7 | Spawn menu: vehicles and weapons (Enter spawns the first match) |
+| F7 | Spawn menu: vehicles (boats go on the nearest open water) and weapons (Enter spawns the first match) |
 | Shift (in a vehicle) | Nitro, when switched on |
 | F8 | Free camera |
 | W A S D, mouse | Free camera: move, look |

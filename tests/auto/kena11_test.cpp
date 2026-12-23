@@ -288,13 +288,15 @@ void runnerFights() {
     r.frames(3);
     check(r.order(runner).kind == Order::Idle, "there he waits");
     r.put(80, 400);
-    bool sidestep = false, follows = false;
+    bool sidestep = false, follows = false, fights = false;
     for (int i = 0; i < 120; ++i) {
         r.frames(1);
         const Order& o = r.order(runner);
         follows |= o.kind == Order::GoTo && o.who.kind == Pedestrians::Target::OfPlayer;
         sidestep |= o.kind == Order::GoTo && o.who.kind == Pedestrians::Target::None;
+        fights |= o.kind == Order::Kill && o.target == Pedestrians::kPlayerTarget;
     }
+    check(fights, "he goes for him");
     check(follows && sidestep, "until the player is among them: then he comes at him from side to side");
     check(r.outcome() == Mission::kRunning, "and it goes on");
 }
@@ -322,9 +324,18 @@ void bosses() {   // to the end, the last one going on foot
     check(car && car->keep && g.peds.find(men[0])->vehicle == car->uid && g.peds.find(men[1])->vehicle == car->uid,
           "they come in one car");
     r.frames(0xB4 + 14);
-    check(r.order(men[0]).kind == Order::ExitVehicle && r.order(men[1]).kind == Order::ExitVehicle, "after six seconds they get out");
+    const auto after = [&](uint32_t uid) { return r.order(uid).kind == Order::Kill && r.order(uid).target == Pedestrians::kPlayerTarget; };
+    check(after(men[0]) && r.order(men[1]).kind == Order::ExitVehicle, "after six seconds they get out, the driver to fight");
     r.frames(80, true);
     check(!g.peds.find(men[0])->vehicle && !g.peds.find(men[1])->vehicle, "and stand in the alley");
+    check(after(men[0]) && after(men[1]), "both after the player");
+    int sides = 0, stands = 0;
+    for (int i = 0; i < 250; ++i) { r.frames(1); (r.order(men[1]).strafe ? sides : stands) += after(men[1]); }
+    check(sides >= 20 && stands >= 0x4B, "in turns: a fight where he is, then from side to side");
+    script::Ped::Of(g, men[1]).RemoveAllWeapons();
+    gEventManager().event(g.peds.find(men[1])->handles.whenOutOfAmmo);
+    r.frames(2);
+    check(script::Ped::Of(g, men[1]).GetWeapon(2) == 5 && script::Ped::Of(g, men[1]).GetAmmo(2) == 0x32, "out of rounds he has his pistol again");
     // the player in their car, and no other left: nothing for him to take (his own would do, even a wreck)
     for (size_t i = 0; i < g.cars.size(); ++i) {
         if (g.cars[i].infoId != 1) { g.cars[i].setReplicatedHealth(0, true); continue; }

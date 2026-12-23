@@ -1002,8 +1002,10 @@ void PedWeaponYoke::setFire(bool fire) {   // sWeaponYoke::SetFire: only a chang
 // the shot is to miss (+0x10), which cBulletBasedWeapon::Fire and cMeleeBasedWeapon::Fire answer by entering the
 // firing state without a bullet or a blow. A ped's melee burst ends with each swing. cPed::FirePrimary does not fire
 // in the water.
+// cWeaponManager::Fire tells whether the weapon has ammunition left, and cPed::FirePrimary raises the ped's out of ammo
+// list (its listener's +0x52) when it has none.
 // Not ported: cWeaponManager +2, set on the press (the port's manager has no such byte); cPed::FirePrimary's
-// cEventManager::Event of the ped's fired, reloading and reloaded lists (the port's peds have no listener lists); and the
+// cEventManager::Event of the ped's fired and reloading lists (no script of the port listens to them); and the
 // weapons other than fists, nightstick, pistol, Uzi and AK47 (pedFires), whose fire the port has only for the player
 // (they do not fire).
 bool Weapons_PedFrame(Game& g, Player& shooter, WeaponManager& m, PedFire& f, bool inVehicle, uint32_t uid) {
@@ -1055,6 +1057,8 @@ bool Weapons_PedFrame(Game& g, Player& shooter, WeaponManager& m, PedFire& f, bo
                     }
                 } else fireWeapon(g, now, &shooter, uid);
             }
+            if (!shooter.inWater && !now.ammoCount())
+                if (Pedestrians::Ped* p = g.peds.find(uid)) gEventManager().event(p->handles.whenOutOfAmmo);
             if (pedMelee) f.burst = 0;
             fired = true;
         }

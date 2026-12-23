@@ -46,7 +46,7 @@ void Vehicle::drop(bool random) {
     if (c->scriptKeeps) c->keep = c->scriptKeeps = false;
     if (random) return;
     const int index = (int)(c - g->cars.data());
-    if (index == g->playerCar || (g->task.op != Game::CarTask::None && index == g->task.car)) return;
+    if (index == g->playerCar || g->task.onCar(index)) return;
     for (int user : c->seatUser) if (user == -2) return;
     g->peds.discardOccupants(*c);
     g->removeCar(index);
