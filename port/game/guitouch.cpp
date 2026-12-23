@@ -155,9 +155,9 @@ bool TouchScreen::isBeingDragged() const {   // cTouchScreen::IsBeingDragged
     return dragStart[0] != dragEnd[0] || dragStart[1] != dragEnd[1];
 }
 
-// The drag's vector, start less end, in 20.12.
-// Not ported: the on-screen gamepad's vector (cOSWGamepad +1 set: +0xC; the port has no on-screen gamepad)
+// The drag's vector, start less end, in 20.12; the controller's (+0xC) while that is in use.
 void TouchScreen::dragVector(int32_t out[2]) const {   // cTouchScreen::DragVector
+    if (gamepad) { out[0] = padVector[0]; out[1] = padVector[1]; return; }
     if (dragStart[0] == dragEnd[0] && dragStart[1] == dragEnd[1]) { out[0] = out[1] = 0; return; }
     out[0] = (int32_t)((uint32_t)(dragStart[0] - dragEnd[0]) << 12);
     out[1] = (int32_t)((uint32_t)(dragStart[1] - dragEnd[1]) << 12);

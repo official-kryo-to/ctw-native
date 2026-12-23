@@ -5,6 +5,7 @@
 #include "game.h"
 #include "hudtext.h"
 #include "lookups.h"
+#include "minigameinput.h"
 #include "pickups.h"
 #include "random.h"
 #include "weapons.h"
@@ -128,12 +129,6 @@ std::u16string gxtFormat(const Game& g, int id, std::initializer_list<GxtArg> ar
     return last = out;
 }
 
-void help(Game& g, int id, int h, int v) {   // HUDImpl::DisplayHelp(id, font 0, 999999999, now, clear, false, none, h, v)
-    // Not ported: HUDText::AddHelpToBrief (the brief's cScriptTextTree is not in the port) and the MissionText fallback
-    const std::u16string text = g.mainText(id);
-    if (!text.empty()) g.hudText.displayHelpAligned(text, 999999999u, true, true, nullptr, h, v, kAppType);
-}
-
 void sfx(int sample, int volume) {   // cAudioManager::PlaySfx(sample, volume, channel, loop 2, 0, false)
     if (Gui::PlaySfx) Gui::PlaySfx(sample, volume);
 }
@@ -199,6 +194,10 @@ void DumpsterApp::start(Game& g, const std::vector<SpriteDef>& data, const Dumps
     tables_ = &t;
     spriteData = data;
     state_ = 0;
+    lastShoulder_ = 0;
+    helpId_ = 0;
+    help_.clear();
+    helpShown_.clear();
     finished_ = finishCode_ = false;
     pickup_ = nullptr;
     for (auto*& i : items_) i = nullptr;
@@ -359,8 +358,7 @@ void DumpsterApp::process(Game& g) {
         return;
     }
     window_.process();   // cPdaApp::Process: cContainerWnd::Process
-    // Not ported: cDumpsterWeaponStashApp::ProcessController (cPlayer::GetPad) and cPdaApp::Process's keyboard key 0
-    //   (LIB_KeyboardState) clicking the exit button: the port has neither the pad's words nor the key.
+    processController(g);
     TouchScreen* ts = Gui::gTouchScreen;
     if (state_ == 0 && ts && ts->dragMagnitude() >= 0x29) {   // cDumpsterWeaponStashApp::Process
         int32_t d[2];
@@ -487,31 +485,107 @@ void DumpsterApp::process(Game& g) {
         }
     } else if (state_ == 6) {
         g.hudText.setTextBoxTouchedRequired(true);
-        if (g.hudText.isTextBoxBeingTouched()) {
+        if (g.hudText.isTextBoxBeingTouched() || TheMinigameInput().keyAct /* PC extra */) {
             givePickupToPlayer(g, false);
             state_ = 3;
         }
     }
+    refreshHelp(g);
     // with the minigame task gone the PDA goes back to the HUD (cPda::LoadApp(0x10))
     // Not ported: cPda::IsTransitioning (the port's PDA does not transition between apps)
     if (!hasTask) unload = true;
 }
 
+// cDumpsterWeaponStashApp::ProcessController: the left stick pushed up (0xE14 or more) opens the lid; the shoulders in
+// turn (a new press, the other not held and not the one pressed last) throw the first of the bags out, the left one
+// (bit 9) to the left; with no bag left the lower button takes what the dumpster holds.
+// Trash_OnPress is given a message whose place the original never sets (what the stack holds): 0, 0 here. It only picks
+// among the bags held, and this one flies at once.
+void DumpsterApp::processController(Game& g) {
+    const MinigameInput& in = TheMinigameInput();
+    if (state_ == 0 && in.stick[1] <= -0xE14) topOnDrag(g);
+    bool hit = false;
+    if (!(in.held & 0x100) && (in.pressed & 0x200) && lastShoulder_ != 0x200) {
+        lastShoulder_ = 0x200;
+        hit = true;
+    }
+    if (!(in.held & 0x200) && (in.pressed & 0x100) && lastShoulder_ != 0x100) {
+        lastShoulder_ = 0x100;
+        hit = true;
+    }
+    TouchScreen* ts = Gui::gTouchScreen;
+    if (hit && ts && items_[0] && items_[0]->sprite && items_[0]->sprite->shown && count_) {
+        Gui::OnClickParams p;
+        p.wnd = items_[0];
+        trashOnPress(p);
+        ts->padVector[0] = in.held & 0x200 ? 0x1000 : -0x1000;
+        ts->padVector[1] = 0x1000;
+        const bool gamepad = ts->gamepad;
+        ts->gamepad = true;   // (PC extra: the keyboard's throw goes the same way)
+        items_[0]->setFlying();
+        ts->gamepad = gamepad;
+    }
+    // (outline_: before the lid is open the original would read through a null pointer)
+    if (count_ == 0 && (in.pressed & 1) && state_ != 3 && outline_) {
+        outline_->show(false);
+        pickup_->sprite->setPriority(2);
+        givePickupToPlayer(g, true);
+    }
+}
+
+void DumpsterApp::leave() {
+    if (window()) onExitButtonPress();
+}
+
+// HUDImpl::DisplayHelp(id, font 0, frames, now, clear, false, none, h, v)
+// Not ported: HUDText::AddHelpToBrief (the brief's cScriptTextTree is not in the port) and the MissionText fallback
+void DumpsterApp::showHelp(Game& g, int id, const std::u16string& text, unsigned frames, int h, int v) {
+    helpId_ = id;
+    help_ = text;
+    helpFrames_ = frames;
+    helpH_ = h;
+    helpV_ = v;
+    helpShown_.clear();
+    refreshHelp(g);
+}
+
+void DumpsterApp::refreshHelp(Game& g) {
+    std::u16string text = help_;
+    if (state_ == 0) {   // (the original has no text yet: its picture is of a finger)
+        text = MinigameText("Push {stick} up to open the dumpster. {leave} leaves.",
+                            "Drag the lid up, or press W, to open the dumpster. {leave} leaves.");
+    } else if (state_ == 3 || help_.empty()) {
+        return;
+    } else if (helpId_ == 0x126) {   // "Touch here to take ..."
+        const std::u16string touch = u"Touch here", how = MinigameText("Press {help}", "Press {act} or click here");
+        if (!how.empty() && text.compare(0, touch.size(), touch) == 0) text.replace(0, touch.size(), how);
+    } else {
+        const std::u16string how = count_
+            ? MinigameText("Press {left} and {right} in turn to throw them out.", "Drag them out, or press {left} and {right} in turn.")
+            : MinigameText("Press {act} to take what is there.", "Click what is there, or press {act}, to take it.");
+        if (!how.empty()) text += u" " + how;
+    }
+    if (text == helpShown_) return;
+    helpShown_ = text;
+    if (text.empty()) g.hudText.clearHelp();
+    else g.hudText.displayHelpAligned(text, helpFrames_, true, true, nullptr, helpH_, helpV_, kAppType);
+}
+
 // cDumpsterWeaponStashApp::Top_OnDrag: the lid opens
 // Not ported: the cCockroach sprites' offsets (0, -0x1D6) / (0, -0xA5) (see start)
 void DumpsterApp::topOnDrag(Game& g) {
+    state_ = 1;
     if (random_) {
         hudBottom_ = 0x124;
-        if (g.dumpsters.firstHelpSeen) help(g, 0x1A8, 2, 3);
+        if (g.dumpsters.firstHelpSeen) showHelp(g, 0x1A8, g.mainText(0x1A8), 999999999u, 2, 3);
         else {
-            help(g, 0x1A7, 2, 3);
+            showHelp(g, 0x1A7, g.mainText(0x1A7), 999999999u, 2, 3);
             g.dumpsters.firstHelpSeen = true;
         }
     } else {
-        help(g, 0x19D, 2, 2);
+        showHelp(g, 0x19D, g.mainText(0x19D), 999999999u, 2, 2);
     }
     sfx(0x27E, 100);
-    state_ = 1;
     Pickups::Pickup* p = g.pickups.find(g.dumpsters.pickup);
     if (p && closed_) {
         g.pickups.setState(*p, 3);
@@ -752,8 +826,8 @@ void DumpsterApp::swapWeapon(Game& g) {
     const int old = carried ? carried->type : 0;
     const std::u16string a = g.mainText(Weapons_Info(w).textId).substr(0, 0x3F);   // (UnicodeStrcpy, 0x40)
     const std::u16string b = g.mainText(Weapons_Info(old).textId).substr(0, 0x3F);
-    g.hudText.displayHelpAligned(gxtFormat(g, 0x126, {textArg(a), textArg(b)}), 0, true, true, nullptr, 1, 0, kAppType);
     state_ = 6;
+    showHelp(g, 0x126, gxtFormat(g, 0x126, {textArg(a), textArg(b)}), 0, 1, 0);
 }
 
 void DumpsterApp::rejectWeapon(Game& g) {   // cDumpsterWeaponStashApp::RejectWeapon

@@ -29,13 +29,23 @@ void StrokeRegion::broadcastDelta(float d) {
         if (v) v->addChange(v->modifyChange(d));
 }
 
-// cStrokeRegion::Update (without the gamepad branch): idle, tracking (1) or touched outside (2)
-void StrokeRegion::update(bool anyTouch, bool released, float x, float y) {
+// cStrokeRegion::Update: idle, tracking (1) or touched outside (2)
+void StrokeRegion::update(bool anyTouch, bool released, float x, float y, const StrokePad& pad) {
+    static bool padUsed = false;   // byte_105CBF5: a region had the controller last (one for all of them)
+    if (pad.active) {
+        padUsed = true;
+        touchPointer_ = false;
+        state_ = 1;
+    } else if (padUsed) {
+        padUsed = false;
+        state_ = 0;
+    }
     const StrokeVec p{x, y};
     auto enter = [&] {   // loc_82E284: tracking from this point
         last_ = p;
         if (touchState_ != 1) broadcastTouchState(1);
         touchState_ = state_ = 1;
+        touchPointer_ = true;
     };
     auto outside = [&] {   // loc_82E340
         if (touchState_ != 2) broadcastTouchState(2);
@@ -58,6 +68,11 @@ void StrokeRegion::update(bool anyTouch, bool released, float x, float y) {
         else outside();
         return;
     case 1:
+        if (!touchPointer_) {
+            if (pad.active) broadcastDelta(computeGamepadDelta(pad));
+            else letGo();
+            return;
+        }
         if (released) { letGo(); return; }
         if (!isValidInput(p)) { outside(); return; }
         broadcastDelta(computeDelta(p, last_));
@@ -122,4 +137,25 @@ float StrokeWinding::computeDelta(const StrokeVec& cur, const StrokeVec& last) c
     if (s < -1.0f) s = -1.0f;
     else if (!(s <= 1.0f)) s = 1.0f;   // (B.LE: a NaN becomes 1)
     return std::asin(s);
+}
+
+// cCircularStrokePath::ComputeGamepadDelta: the way the left stick moved since the last call (last less now, an angle in
+// degrees); asin(0.9) forward while that angle grows, back while it falls, none while the stick is still. The last
+// stick and angle are the function's own, one for every circle.
+float StrokeWinding::computeGamepadDelta(const StrokePad& pad) const {
+    if (pad.keys) return pad.turn;
+    static int32_t lastX = 0, lastY = 0;   // dword_105CB20, dword_105CB24
+    static float lastAngle = 0;            // dword_105CB30
+    const float dy = (float)lastY * (1.f / 4096.f) - (float)pad.y / 4096.f;   // (0x39800000)
+    const float dx = (float)lastX * (1.f / 4096.f) - (float)pad.x / 4096.f;
+    const float angle = std::atan2(dy, dx) * 180.f / 3.14159203f;   // (0x43340000, 0x40490FD0)
+    float r = 0;
+    if (angle != 0.f) {
+        if (lastAngle - angle > 0.f) r = -0.9f;   // (0xBF666666)
+        if (angle - lastAngle > 0.f) r = 0.9f;    // (0x3F666666)
+    }
+    lastAngle = angle;
+    lastX = pad.x;
+    lastY = pad.y;
+    return std::asin(r);
 }

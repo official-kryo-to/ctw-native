@@ -75,6 +75,7 @@ public:
     // the constructor, then Init. sprites: SS_Dumpster.bin's cSpriteData; randomStuff: the task's +0x44
     void start(Game& g, const std::vector<SpriteDef>& sprites, const DumpsterTables& tables, bool randomStuff);
     void process(Game& g);   // the PDA's frame for it: ProcessIntro while its state (+0x138) is 1, else Process
+    void leave();            // cPdaApp::Process: the key 0 (Escape) clicks the exit button
     void stop(Game& g);      // the app unloaded (cPda::LoadApp): DeInit, then Shutdown
     bool active() const { return active_; }
     bool isFinished() const { return finished_; }    // IsFinished: +0x19C
@@ -130,6 +131,9 @@ private:
     void processIntro();
     void transitionSprites(int dx, int dy);
     void topOnDrag(Game& g);
+    void processController(Game& g);
+    void showHelp(Game& g, int id, const std::u16string& text, unsigned frames, int h, int v);
+    void refreshHelp(Game& g);    // PC extra: the help says what to press on the device in use
     void loadDumpsterContents();
     void buildDumpster();
     void trashOnPress(const Gui::OnClickParams& p);
@@ -153,6 +157,7 @@ private:
     bool active_ = false;
     int pdaState_ = 0;
     bool random_ = false;              // +0x194
+    int lastShoulder_ = 0;             // +0x190
     int state_ = 0;                    // +0x198
     bool finished_ = false, finishCode_ = false;   // +0x19C, +0x19D
     Gui::Button* pickup_ = nullptr;    // +0x1A0
@@ -191,4 +196,8 @@ private:
     int32_t slide_ = 0;                // +0x434
     bool firstVisible_ = true;         // +0x438
     int hudBottom_ = 40;               // cPdaApp +0x188
+    // PC extra: the help the original shows (its text, frames and place) and what the box was given last
+    int helpId_ = 0, helpH_ = 2, helpV_ = 2;
+    unsigned helpFrames_ = 999999999u;
+    std::u16string help_, helpShown_;
 };
