@@ -366,6 +366,8 @@ public:
     Sequence* startSequence(const std::string& name, bool loop = false, bool bars = true);
     std::shared_ptr<Sequence> loadSequence(const std::string& name);   // the two halves of startSequence
     Sequence* playSequence(std::shared_ptr<Sequence> seq, bool loop = false, bool bars = true);
+    // cSequence::SetSceneMusicAndStart: this eAmbience at once, until the sequence stops (nothing without a sequence)
+    void setSceneMusicAndStart(Sequence* seq, int ambience);
     void setFirstCamera(const Sequence& seq, int frames);   // before it plays: the camera goes to its first key
     void stopSequence();
     void updateSequence();               // cSequenceManager::Update, at the start of each game frame

@@ -30,5 +30,6 @@ struct PedYoke {
     bool turn = false;           // +0xAF: +0x20 is the way to go or to face
     int16_t heading = 0;         // +0x20
     bool aimed = false;          // +0x58: the task's target is the one to aim at
+    bool crouch = false;         // +0x78: the ped crouches
     uint32_t cover = 0;          // +0: the vehicle the ped is behind (its uid), which its shots pass
 };

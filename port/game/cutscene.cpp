@@ -54,6 +54,9 @@ Sequence* Game::playSequence(std::shared_ptr<Sequence> seq, bool loop, bool bars
     seq->fastForward = [this] { seqCamera.tick(); };
     sequence = std::move(seq);
     cutscene = true;   // cSequence::Play: MakeSafeForCutscene, EnableControls(false), StartCutscene
+    // (its ScriptPlayer::SetIgnoredBy; the missions' scenes with a StartCutscene of their own switch the wrappers off)
+    sequence->camWrappers = !scriptCutscene;
+    if (sequence->camWrappers) player.setIgnoredBy(true, true);
     widescreen.set(bars);
     comic.end();   // (loading a sequence unloads the last one: cSequence::UnLoad)
     if (sequence->hasOverlay()) comic.begin(*sequence, world.timeCycle());
@@ -62,8 +65,16 @@ Sequence* Game::playSequence(std::shared_ptr<Sequence> seq, bool loop, bool bars
     return sequence.get();
 }
 
-void Game::retireSequence() {   // cSequence::Stop's end: EndCutscene, the player's controls back
+void Game::setSceneMusicAndStart(Sequence* seq, int ambience) {
+    if (!seq) return;
+    seq->sceneMusic = ambience;
+    radio.playPauseStream(ambience, false);
+}
+
+void Game::retireSequence() {   // cSequence::Stop's end: EndCutscene, the player's controls back, the scene's music out
     if (!sequence) return;
+    if (sequence->camWrappers) player.setIgnoredBy(false, false);
+    if (sequence->sceneMusic != -1) radio.stopPauseStream();
     const bool keepComic = sequence->restoreComic;
     retiredSequences_.push_back(std::move(sequence));
     cutscene = scriptCutscene;

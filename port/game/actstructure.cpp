@@ -479,7 +479,7 @@ bool ActStructure::switchContactHalos(Game& game, bool on) {
 // foot missions, the context help released once mission 0x3BA has no prerequisites left, the emergency services,
 // ambient criminals, trucks and accidents, the trip taxi, the utility garages (locked by missions 0x3BA
 // and 0x3DC), DisableSafehouses(false), the gates, the death and arrest override dropped with mission 0x3B1 passed,
-// the hotwire lock, SetIgnoredBy, the sinking-car minigame's
+// the hotwire lock, the sinking-car minigame's
 // auto start, the GPS routes, the trip skip, the stock market, dealers, molotovs, toll booths, the building swap of
 // group 13, the petrol station's blip after 0x3B4, the Ammu-Nation app
 // before 0x3BF, the GPS lock by missions 0x3B3 and 0x3B1, the PDA tutorial by email 0x537 and mission 0x3BC, the
@@ -492,6 +492,7 @@ void ActStructure::resetWorldDefaults(Game& game) {
     else if (game.saveGame.isMissionPassed(kMission3B5)) maxWantedLevel_ = 5;
     game.wanted.setMaxLevel(maxWantedLevel_);
     game.exitCarDisabled = false;   // SetDisableExitCar(false)
+    script::ScriptPlayer{game}.SetIgnoredBy(false, false);
     game.wanted.setMultiplier(0x64);
     const script::WorldImpl world = script::World(game);
     world.SetCopDensity(100);

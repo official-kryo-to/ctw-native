@@ -1017,8 +1017,7 @@ private:
             g_->showObjective(text(0x53A));
             inWaterHelpInit();
         }
-        // Not ported: ScriptPlayer::SetIgnoredBy(false, false) (the port has no ignored-by flag on the player; the
-        // SetIgnoredBy(true, true) of StartCutscene is not ported either)
+        script::ScriptPlayer{*g_}.SetIgnoredBy(false, false);
     }
     script::Area shore_;         // +0x1530
     script::Marker shoreMark_;   // +0x1540

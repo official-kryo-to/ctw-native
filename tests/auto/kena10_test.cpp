@@ -124,8 +124,10 @@ struct Play {
     std::unique_ptr<Game> game = std::make_unique<Game>();
     Game& g = *game;
     std::unique_ptr<Mission> mission = Mission_Create_kena10();
+    int aiming = 0;                           // the police with their guns up and told to crouch
     bool sawChase = false, sawLing = false;   // the player beside a driver, Ling in the car, while a scene played
     bool held = false;   // Ling cannot get on
+    bool music = false, unheeded = true;   // the scene's music with a sequence; ignored in every frame of a cutscene
     explicit Play(bool files = false, const int32_t* traffic = nullptr, const char* scene = nullptr) {
         world(g);
         floor(g);
@@ -145,6 +147,8 @@ struct Play {
     void frame() {
         ++g.frame;
         g.updateSequence();
+        music |= g.sequence && g.radio.pauseStream() == 0x1D;
+        if (g.scriptCutscene) unheeded &= !g.player.heededByPeds && !g.player.heededByPolice;
         g.globalFader.tick();
         g.cutsceneBookend.tick();
         ++gEventManager().frameCounter;
@@ -165,6 +169,13 @@ struct Play {
             g.peds.scriptStep(g, p);
             p.body.advance(&g.collision, true);
         }
+        int guns = 0;
+        for (const auto& p : g.peds.peds) {
+            const auto& order = p.script.pending.kind ? p.script.pending : p.script.cur;
+            guns += p.type == 0xA && (p.playAnim.on || p.playAnim.pending) && p.playAnim.next.upper == 0xEA && p.playAnim.next.hold &&
+                    order.kind == Pedestrians::Ped::Script::Order::Crouch;
+        }
+        aiming = std::max(aiming, guns);
         for (const auto& p : g.peds.peds) sawLing |= p.type == 6 && p.subtype == 8 && p.vehicle && p.seat == 1;
     }
     void frames(int n) { while (n-- > 0) frame(); }
@@ -242,6 +253,10 @@ static void passed() {
     check(p.until([&] { return g.scriptCutscene; }, 5), "arriving starts the scene");
     check(p.until([&] { return !g.scriptCutscene; }, 900), "which ends");
     check(p.sawChase && p.sawLing, "Ling got in, and the player rode in the chase");
+    check(p.aiming == 2, "the two policemen aimed at him, on a knee");
+    for (const auto& ped : g.peds.peds)
+        check(ped.type != 0xA || (ped.script.cur.kind != Pedestrians::Ped::Script::Order::Crouch && (!ped.playAnim.on || ped.playAnim.cur.stop)),
+              "and are up again after the scene");
     p.frames(3);
     check(p.kennys() && g.playerCar >= 0 && &g.cars[(size_t)g.playerCar] == p.kennys() && g.playerSeat == 0,
           "the player is back at the wheel of Kenny's car");
@@ -358,6 +373,8 @@ static void bookends() {
         check(ling.fwd[0] * x + ling.fwd[1] * y > 3900 * std::hypot(x, y), "looking at the player");
         check(p.until([&] { return p.count(0x12) == 1; }, 420), "the police come");
         check(p.until([&] { return !p.g.scriptCutscene; }, 900) && !p.ling() && p.g.playerCar >= 0, "and she is gone after the scene");
+        check(p.music && p.g.radio.pauseStream() == -1, "the intro had its music, and it is over");
+        check(p.unheeded && p.g.player.heededByPeds && p.g.player.heededByPolice, "nobody heeded the player while the scenes had him");
     }
     {
         Play p(true);

@@ -3,7 +3,6 @@
 // See LICENSE in the repository root.
 // kena11::cRunner, cGang and cBoss, and the walk along points of cRoute (see kena11_people.h for what they cannot do).
 // Not ported: Entity::Set and Ped::SetUseUmbrella on them (the port's peds have neither the collision flags nor umbrellas)
-// Not ported: Ped::SetConstraintArea and Ped::ClearConstraintArea (the area cKill and the gotos keep a ped in)
 #include "script/kena11_people.h"
 #include "fixedmath.h"
 #include "game.h"
@@ -145,6 +144,7 @@ void Runner::route() {
 
 void Runner::routeDone() {
     ped_.SetRunning(false);
+    ped_.SetConstraintArea(area_);
     setState([this] { waitForPlayer(); });
 }
 
@@ -197,6 +197,7 @@ void Runner::approach() {   // APPROACH
 // the nodes of a shot-up car away, is not here either
 void Gang::create(Game& g, std::function<void()> onAttack) {
     g_ = &g;
+    placeAlley(g, area_);
     carType_.Load(g, 0);
     car_ = script::CreateVehicle(g, carType_);
     const int32_t at[3] = {fx(76.93), fx(383.39), 0};
@@ -219,6 +220,7 @@ void Gang::setupGoon(const script::Ped& ped) {
     ped.SetPlayerDamageStatus(1);
     ped.SetDamageTakenMultiplier(0xC8);
     ped.SetTargetable(true);
+    ped.SetConstraintArea(area_);
     ped.GiveWeapon(5, 0x32, false);
     ped.SetDropWeapons(true);
     ped.SetAccuracy(0x2000);
@@ -356,12 +358,16 @@ void Boss::stopCar() {   // ENTER_Dest
 
 void Boss::getOut() {   // ENTER_GetOut
     vehicle_.AllOccupantsLeave(true);
+    ped_.SetConstraintArea(area_);
     setState([this] { attack(); });
 }
 
 void Boss::passenger() {
     state_ = kPassenger;
-    whenOutOfVehicle(ped_, [this] { setState([this] { attack(); }); });
+    whenOutOfVehicle(ped_, [this] {   // PASSENGER_ExitsVehicle
+        ped_.SetConstraintArea(area_);
+        setState([this] { attack(); });
+    });
 }
 
 void Boss::attack() {   // ATTACK: two and a half to three and a third seconds of it, then he moves about
@@ -393,6 +399,7 @@ void Boss::strafeEdge() {   // STRAFE_Edge: six units on, across the way to the 
 // came in, and runs only when that is gone or the player has it
 void Boss::setEscape(std::function<void()> onEscaped) {
     onEscaped_ = std::move(onEscaped);
+    ped_.ClearConstraintArea();
     if (ped_.GetVehicle()) { setState([this] { attack(); }); return; }
     const auto look = [this] {
         const script::Vehicle found = anyVehicleIn(*g_, area_);

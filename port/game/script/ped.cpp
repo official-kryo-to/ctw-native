@@ -404,6 +404,40 @@ bool Ped::SetIdle(uint32_t, bool stop) const {
     return true;
 }
 
+bool Ped::SetIdle(PedIdle kind, int frames) const {
+    Pedestrians::Ped* p = AsPed();
+    if (!p) return false;
+    game_->peds.setIdle(*p, (int)kind, frames);
+    return true;
+}
+
+void Ped::SetConstraintArea(const Area& area) const {
+    if (Pedestrians::Ped* p = AsPed()) p->script.constraint = area.place();   // cPed::SetConstraint
+}
+
+void Ped::ClearConstraintArea() const {
+    if (Pedestrians::Ped* p = AsPed()) p->script.constraint.reset();
+}
+
+bool Ped::SetCrouching(bool on) const {
+    Pedestrians::Ped* p = AsPed();
+    if (!p) return false;
+    game_->peds.setCrouching(*p, on);
+    return true;
+}
+
+bool Ped::SetPlayAnim(int legs, int upper, bool hold) const {
+    Pedestrians::Ped* p = AsPed();
+    return p && game_->peds.setPlayAnim(*p, legs, upper, hold);
+}
+
+bool Ped::SetStopAnim() const {
+    Pedestrians::Ped* p = AsPed();
+    if (!p) return false;
+    game_->peds.setStopAnim(*p);
+    return true;
+}
+
 bool Ped::SetEnterVehicle(uint32_t vehicle, int seat, bool run, bool a, bool mayJack, bool overPlayer) const {
     Pedestrians::Ped* p = AsPed();
     if (!p) return false;

@@ -10,8 +10,7 @@
 // Not ported: cKEN_A10::CheckGPSTutorialDone with PDAImpl::GetGPSLockStatus, PDAImpl::SetGPSLockStatus,
 // PDAImpl::SetActivePdaTutorial and the rest of the GPS lesson: the port's GPS is never locked, and an unlocked one takes
 // cKEN_A10::StartGPSTutorial straight to cKEN_A10::DriveToLing.
-// Not ported: cContextHelp::SuppressContextHelp, WorldImpl::WhenResourcesLoaded (a type's model is there once it is loaded)
-// and ScriptPlayer::SetIgnoredBy.
+// Not ported: cContextHelp::SuppressContextHelp and WorldImpl::WhenResourcesLoaded (a type's model is there once it is loaded).
 // Not ported: PDAImpl::SetControl (the PDA's keys stay live in the port's cutscenes).
 #include "game.h"
 #include "script/kena10_scenes.h"
@@ -193,6 +192,7 @@ private:
         script::WhenEnters(*g_, script::EntityRef::player(), goal_, process().call([this] {
             player().MakeSafeForCutscene(true);
             g_->cutscene = g_->scriptCutscene = true;   // ScriptPlayer::EnableControls(false, true)
+            player().SetIgnoredBy(true, true);
             go(&KenA10::startMidtroCutscene);
         }));
         near_.SetToCircularArea(*g_, kLot, 0x50000);

@@ -3,10 +3,6 @@
 // See LICENSE in the repository root.
 // KEN_A12: three cars, two of them to be hot-wired, have to be in the garage before six hours of the city's clock are up.
 // Any order; the third brings two policemen out of a door when its hot-wiring goes wrong or he leaves it.
-//
-// Not ported: cGarageMonitor::PlayerFarFromGarage and WhenPlayerCloseToGarage with their MakeIgnorePlayer and
-// MakeNotIgnorePlayer, and ScriptPlayer::SetIgnoredBy in MainCleanup: near the garage the police and the gangs ignore him,
-// and nothing in the port has such a state.
 #include "camerafollow.h"
 #include "doors.h"
 #include "game.h"
@@ -204,8 +200,7 @@ private:
 
     // ---- cIntro ----------------------------------------------------------------------------------------------------
     // cIntro::Begin: he comes out of Kenny's.
-    // Not ported: cScriptSequenceBase::SetSceneMusicAndStart (the scene's music, ambience 0x1D) and SetCamWrappers (the
-    // port's sequence camera has no wrapper to leave out)
+    // Not ported: cScriptSequenceBase::SetCamWrappers (the port's sequence camera has no wrapper to leave out)
     void introBegin() {
         script::StartCutscene(*g_, true, 0);
         Sequence* s = g_->startSequence("CSS_KEN_A12_Intro.seq");
@@ -213,6 +208,7 @@ private:
             s->setCallback(0, [this] { door_.start(*g_, kKennysDoor, 0, DoorHandler::kLeave, nullptr, true); });   // SequenceWalkOut
             s->setCallback(Sequence::kEnded, [this] { sequenceEnd(); });
             s->setCallback(Sequence::kSkipped, [this] { sequenceEnd(); });
+            g_->setSceneMusicAndStart(s, 0x1D);
         } else intro_.wait(1, [this] { sequenceEnd(); });   // (the game's data is not there)
         const int32_t at[3] = {kKennysDoor[0], kKennysDoor[1] - 0x3000, 0};   // three units in front, at heading 0
         placePlayer(at);
@@ -224,10 +220,27 @@ private:
         endIntro();
     }
 
+    // ---- cGarageMonitor: near the garage the police and the gangs ignore him
+    void playerFarFromGarage() {   // cGarageMonitor::PlayerFarFromGarage, to cGarageMonitor::MakeIgnorePlayer
+        monitor_.stop();
+        script::WhenEntersVicinityOf(*g_, player(), kGarageCentre, 0x23000, monitor_.call([this] {
+            script::ScriptPlayer{*g_}.SetIgnoredBy(true, true);
+            playerCloseToGarage();
+        }));
+    }
+    void playerCloseToGarage() {   // cGarageMonitor::WhenPlayerCloseToGarage, to cGarageMonitor::MakeNotIgnorePlayer
+        monitor_.stop();
+        script::WhenLeavesVicinityOf(*g_, player(), kGarageCentre, 0x26000, monitor_.call([this] {
+            script::ScriptPlayer{*g_}.SetIgnoredBy(false, false);
+            playerFarFromGarage();
+        }));
+    }
+
     // cKEN_A12::EndIntro.
     // Not ported: HUDImpl::SetPrimaryObjective(0x530) (the mission's page in the PDA)
     void endIntro() {
         script::ScriptPlayer{*g_}.SetWantedMultiplier(0x41);
+        playerFarFromGarage();
         makeMissionCars();
         blipCars();
         clock_.Init(*g_, 0x6000);
@@ -486,6 +499,7 @@ private:
 
     // cKEN_A12::MainCleanup. The cars stay in the city.
     void mainCleanup() {
+        script::ScriptPlayer{*g_}.SetIgnoredBy(false, false);
         script::ScriptPlayer{*g_}.SetWantedMultiplier(100);
         hud().ClearScriptedGPSRoute(true);
         hud().RemoveAllGPSDestinations();
@@ -498,7 +512,7 @@ private:
     }
 
     Game* g_ = nullptr;
-    ScriptProcess process_, intro_;
+    ScriptProcess process_, intro_, monitor_;
     CallBack onEntered_, onExited_, onDead_;
     int prevCar_ = -1;
     bool busted_ = false;

@@ -688,7 +688,7 @@ int main() {
     }
     check(outAt > 0 && g.cars[0].seatUser[0] == -1 && !actor.flee.on && !actor.body.attached && !actor.body.hidden,
           "the goto got the ped out of the car, after its delay and the exit animation, and it does not flee");
-    check(actor.script.cur.kind == Pedestrians::Ped::Script::Order::None &&
+    check(actor.script.cur.kind == Pedestrians::Ped::Script::Order::Idle && actor.script.cur.idle[0].kind == 4 &&
           std::llabs((int64_t)actor.body.pos[0] - goal[0]) <= 0x1000 && std::llabs((int64_t)actor.body.pos[1] - goal[1]) <= 0x1000,
           "the goto ends within a unit of its point and the ped stands there");
     check(farthest >= 8 * 4096 && farthest <= 14 * 4096, "the ped walked the route to the point and did not run past it");

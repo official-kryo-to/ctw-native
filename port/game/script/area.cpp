@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "script/area.h"
+#include "fixedmath.h"
 #include "game.h"
 #include <algorithm>
 #include <cmath>
@@ -92,6 +93,26 @@ struct AreaPrimitive : Place {   // sAreaPrimitive
         if (shape == kCuboid && (d[2] < sub(-kMargin, half[2]) || d[2] > add32(half[2], kMargin))) return true;
         return d[0] < sub(-kMargin, half[0]) || d[0] > add32(half[0], kMargin) || d[1] < sub(-kMargin, half[1]) ||
                d[1] > add32(half[1], kMargin);
+    }
+
+    // sAreaPrimitive::Constrain: a sphere brings pos in along the way to its centre; so does a cuboid, by its x half size
+    // for the radius. A circle and a rectangle cut x and y to the square or the rectangle around the centre.
+    bool constrain(int32_t p[3]) const override {
+        if (shape == kSphere || shape == kCuboid) {
+            int32_t d[3] = {sub(p[0], pos[0]), sub(p[1], pos[1]), sub(p[2], pos[2])};
+            if ((int64_t)half[0] * half[0] >= (int64_t)d[0] * d[0] + (int64_t)d[1] * d[1] + (int64_t)d[2] * d[2]) return false;
+            Normalise3(d);
+            for (int k = 0; k < 3; ++k) p[k] = add32(pos[k], (int32_t)(uint32_t)((uint64_t)((int64_t)d[k] * half[0]) >> 12));
+            return true;
+        }
+        bool moved = false;
+        for (int k = 0; k < 2; ++k) {
+            const int32_t least = sub(pos[k], half[k]), most = add32(half[k], pos[k]);
+            if (p[k] >= least && most >= p[k]) continue;
+            p[k] = p[k] < least ? least : most;
+            moved = true;
+        }
+        return moved;
     }
 
     // sAreaPrimitive::SetRoadNodesOff: every road node in the area, counted

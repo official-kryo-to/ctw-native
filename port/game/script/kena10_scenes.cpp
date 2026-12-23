@@ -3,7 +3,7 @@
 // See LICENSE in the repository root.
 // KEN_A10's intro and outro, its incidental event and the blue radar's help (kena10_scenes.h).
 //
-// Not ported: ScriptPlayer::SetIgnoredBy, WorldImpl::SetEmergencyServicesActive, Entity::SetTimeSlicing and
+// Not ported: WorldImpl::SetEmergencyServicesActive, Entity::SetTimeSlicing and
 // CameraImpl::SetCutsceneRunning (the port has none of the states they set).
 #include "script/kena10_scenes.h"
 #include "game.h"
@@ -77,7 +77,7 @@ void Intro::begin(Game& g) {   // cIntro::Begin
             const int32_t door[3] = {0x145A14, -0x3B999, 0};
             door_.start(*g_, door, 0, DoorHandler::kLeave, nullptr, true);
         }}, {1, [this] { if (createCar) createCar(); }}}, [this] { setState([this] { end(); }); });
-        g_->radio.playPauseStream(0x1D, false);   // SetSceneMusicAndStart
+        g_->setSceneMusicAndStart(sequence_.get(), 0x1D);
         if (!g_->player.dead) {
             g_->scriptWalk.on = false;            // Ped::ClearAllOrders
             const int32_t at[3] = {0x145FAE, -0x3D7D7, 0};
@@ -98,7 +98,6 @@ void Intro::playSequenceNow() {   // cIntro::PlaySequenceNow
 void Intro::end() {   // cIntro::End
     stop();
     g_->cutsceneBookend.Release();   // (its area is all it has)
-    g_->radio.stopPauseStream();   // (the scene's music goes with its sequence)
     script::EndCutscene(*g_, 0, false);
     if (done) done();
 }
@@ -120,6 +119,7 @@ void Outro::begin(Game& g) {   // cOutro::Begin
         if (fadeNeeded) {
             player().MakeSafeForCutscene(true);
             g_->cutscene = g_->scriptCutscene = true;   // ScriptPlayer::EnableControls(false, true)
+            player().SetIgnoredBy(true, true);
             fade([this] { setup(); }, [this] { setupFinished(); }, false);
         } else {
             script::StartCutscene(*g_, true);

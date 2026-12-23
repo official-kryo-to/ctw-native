@@ -204,6 +204,7 @@ static void passes() {
 
     p.put(kSecond);
     check(p.touchTrade() && g.trade.dealer() == 0x3F9 && g.trade.activePdaTutorial() == 0xA, "the second trade");
+    check(!g.player.heededByPeds && !g.player.heededByPolice, "nobody disturbs him in it");
     uint32_t quantity = 0, price = 0;
     g.trade.getTrade(kCoke, &quantity, &price);
     check(quantity == 5 && price == 5, "five bags of coke at five");
@@ -222,9 +223,11 @@ static void passes() {
     }
     check(p.until([&] { return g.trade.activePdaTutorial() == 1; }), "then he has to get home");
     check(script::ScriptPlayer{g}.GetWantedLevel() == 2 && !g.cutscene && !p.ped(1, 2), "wanted, and the seller is gone");
+    check(g.player.heededByPeds && g.player.heededByPolice, "the police see him on his way");
 
     p.put(kHome);
     check(p.until([&] { return p.waitsAtDoor(); }), "home again");
+    check(!g.player.heededByPeds && !g.player.heededByPolice, "but not by the apartment");
     p.leaveHouse();
     check(script::ScriptPlayer{g}.GetWantedLevel() == 0, "the police have lost him");
     p.frames(62);
@@ -234,6 +237,7 @@ static void passes() {
     p.leaveHouse();
     p.frames(63);
     check(p.outcome == Mission::kPassed && g.actStructure.isMissionPassed(g, 0x3B3), "the mission is passed");
+    check(g.player.heededByPeds && g.player.heededByPolice, "and the ignoring over");
     check(!g.cutscene && !g.emails.hasBeenSent(0x5CD) && p.stashed(kCoke) == 5 && g.population.ambientCop == 100,
           "the coke is his to keep and the rest is put back");
 }

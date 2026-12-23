@@ -279,7 +279,14 @@ int main() {
         const double x = s.ped(s.shooter).body.pos[0] / 4096.0, y = s.ped(s.shooter).body.pos[1] / 4096.0;
         const int health = s.g.cars[0].health();
         bool hit = false;
-        for (int i = 0; i < 200; ++i) hit = s.hit() || hit;
+        int low = 0, turns = 0;
+        for (int i = 0; i < 200; ++i) {
+            const bool was = s.ped(s.shooter).body.crouching;
+            hit = s.hit() || hit;
+            low += s.ped(s.shooter).body.crouching;
+            turns += was != s.ped(s.shooter).body.crouching;
+        }
+        check(low > 60 && low < 140 && turns >= 2, "it crouches behind it and stands up to fire, by turns");
         check(s.ped(s.shooter).script.kill.cover.state == 2 && std::abs(y - 6) < 1.3 && s.from(s.shooter, x, y) < 0.2,
               "behind a low car a ped keeps its place");
         check(hit && s.g.cars[0].health() == health, "and hurts its target over it");

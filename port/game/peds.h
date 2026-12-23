@@ -63,6 +63,7 @@
 #include <memory>
 
 class Game;
+namespace script { struct Place; }
 class PedSprites;
 struct PedLight;
 
@@ -161,6 +162,7 @@ public:
         // before the next process drops the pending one), cIdle when there is none.
         struct Script {
             bool on = false;
+            std::shared_ptr<script::Place> constraint;   // cPed +0x2F0: the area its gotos keep it in
             bool reactiveAttack = false;   // ambient cPed::HandleReaction(Attack) cKill order
             uint8_t moveRate = 0;      // cPed +0x35B (Ped::SetWalking: 2)
             // cNewGetInVehicle (getinvehicle.cpp): +0x18 its state, +0x20 the seat it is about and +0x1C the one it is for,
@@ -176,8 +178,20 @@ public:
                 int32_t off[3]{};        // where the vehicle holds him, his heading in it and his way a frame
                 int16_t heading = 0, vel[3]{};
             };
+            // cIdle: +0x24 its kind (ePedIdle; 0xF stands), +0x1C the frames left (0: no end), +0x20 the frames to the
+            // next animation, +0x18 the heading it keeps, +0x28 the pair's pose this frame; its sub-task a
+            // cOneShotAnimationTask or a cIdle (the next of Order::idle)
+            struct IdleTask {
+                enum Sub { NoSub, Shot, Nested } sub = NoSub;
+                int kind = 0xF;
+                uint32_t time = 0, wait = 0;
+                int16_t heading = 0;
+                bool turn = false, paired = false;
+                bool begun = false, flip = false;   // the one-shot's
+                int upper = 0, legs = 0;
+            };
             struct Order {
-                enum Kind { None, GoTo, ExitVehicle, Kill, Idle, Flee, EnterVehicle } kind = None;
+                enum Kind { None, GoTo, ExitVehicle, Kill, Idle, Flee, EnterVehicle, Crouch } kind = None;
                 Target who;            // cTarget::Set(entity): what a GoTo follows (None: the point), what a Flee is from
                 uint32_t target = 0;   // cKill's cTarget::Set(entity): the ped to kill
                 uint32_t flags = 0;    // cKill's task flags (iAITask +0xC)
@@ -186,7 +200,9 @@ public:
                 int delayFrames = 0;     // cExitCar +0x38, rolled by its constructor
                 bool closeDoor = false;  // cExitCar +0x4D
                 GetIn getIn;             // cNewGetInVehicle as its constructor made it
+                std::array<IdleTask, 2> idle;   // cIdle, and cCrouch's heading
             } cur, pending;
+            bool ending = false;         // the running cIdle or cCrouch has its last frame (the stop request)
             GetIn getIn;                 // ... and as it runs
             // cExitCar as the order's task, or as ClearedVehicle's sub-task of a goto: state 1 counts the delay down,
             // then the ped gets out (exitOccupant) and the task ends once it is out
@@ -277,6 +293,16 @@ public:
             bool on = false, pending = false;
             bool overReaction = false;    // pending over a cAnimation thread 2 was running when it was ordered
         } dazed;
+        // Ped::SetPlayAnim's cOneShotAnimationTask, also on thread 2 (pedposes.cpp)
+        struct PlayAnim {
+            struct Task {
+                int upper = 0, legs = 0;              // +0x18, +0x1C
+                bool hold = false, stop = false;      // +0x52, +0x54
+                bool begun = false;                   // +0x50, +0x51
+            } cur, next;
+            bool on = false, pending = false;
+            bool overReaction = false;    // ordered while a damage response's cAnimation was running
+        } playAnim;
         uint8_t moneyTier = 0;
         bool dropWeapon = true, dropMoney = true, dropPending = false, deathSeen = false;
         uint32_t socialFriend = 0;
@@ -360,6 +386,11 @@ public:
     void setWalking(Ped& p, bool walking);                  // Ped::SetWalking
     void setGoTo(Ped& p, const Target& who);                // Ped::SetGoTo(entity, 0)
     void setIdle(Ped& p, bool stop);                        // Ped::SetIdle(flags, stop)
+    void setIdle(Ped& p, int kind, int frames);             // Ped::SetIdle(ePedIdle, int)
+    void setCrouching(Ped& p, bool crouching);              // Ped::SetCrouching
+    bool setPlayAnim(Ped& p, int legs, int upper, bool hold);   // Ped::SetPlayAnim
+    void setStopAnim(Ped& p);                               // Ped::SetStopAnim
+    static void giveOrder(Ped& p, const Ped::Script::Order& o);   // a script's order for thread 0
     void setFlee(Game& g, Ped& p, const Target& from, uint32_t flags);   // Ped::SetFlee(entity, flags)
     bool clearAllOrders(Ped& p);                            // Ped::ClearAllOrders
     bool targetPos(const Game& g, const Target& t, int32_t out[3]) const;   // cTarget::GetWorldPos of an entity; false: gone
@@ -456,6 +487,11 @@ private:
     void getInOver(Game& g, Ped& p);
     void getInReset(Game& g, Ped& p);
     void getInSleep(Game& g, Ped& p);
+    void scriptWeapons(Game& g, Ped& p, bool fire);   // cPed::HandleWeapons for a ped with its own weapon manager
+    bool playAnimThread(Game& g, Ped& p, bool& begin);
+    bool playAnimStep(Game& g, Ped& p);
+    static bool oneShot(Game& g, Ped& p, bool& begun, int upper, int legs, bool flip);
+    static bool idleStep(Game& g, Ped& p, Ped::Script::IdleTask* t, Player::Input& in);
     static void scriptSleep(Ped& p);      // cAITaskThread::OnSleep for thread 0: thread 2's cDazed takes the hub
     bool scriptGoto(Game& g, Ped& p, const int32_t to[3], int32_t radius, int least, int most, const Target& ignore);
     bool scriptFlee(Game& g, Ped& p);     // cFleeOnFoot::Process on foot; true: a goto had the frame
@@ -495,6 +531,7 @@ private:
     void startRoll(Ped& p, const int32_t dir[2]);   // dir: unit vector (Q12)
     // the on-foot goto's way round an obstacle (ignore: the goto's own target entity)
     void pedAvoidance(Game& g, const Ped& p, int32_t target[3], const Target& ignore);
+    static bool keptInArea(Ped& p);   // it was outside, and is put back
     static void linkPoint(const int32_t a[3], const int32_t b[3], int32_t ratio, int32_t out[2]);   // cTarget's point on a link
     bool handleCarJump(Game& g, Ped& p, int32_t dir[2]);   // cRollOutOfVehicle::HandleCarJump
     bool roll(Game& g, Ped& p);                     // true while rolling

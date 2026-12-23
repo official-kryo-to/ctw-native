@@ -55,6 +55,7 @@ int32_t Player::currentSpeed() const {
     const int32_t base=mulq(kBaseSpeed,weaponMovementScale); // native 0x87cd44/0x87cd54, before gait rounding
     if (inWater) return mulq(kSwimMul[level_], base) * 30;   // the swim table, without the hold factor
     int32_t s = mulq(kLevelMul[level_],base);
+    if (crouching) s = (int32_t)(((int64_t)s << 11) >> 12);
     if (level_ != 3) s = (int32_t)(((int64_t)s * kHoldMul) >> 12);
     return s * 30;
 }
@@ -130,6 +131,7 @@ void Player::act(const Input& in, const PedSprites* sprites) {
     if (reacting()) { actReaction(sprites); return; }
     // cPed::Act
     updateSpeed(in);
+    crouching = in.crouch;
     if (!in.taskAnimation) animate(sprites);
     if (onGround_ || inWater) {   // velocity from the facing, only while standing on something or swimming
         int32_t sp = (int32_t)(currentSpeed() * speedScale);
@@ -419,6 +421,7 @@ void Player::reactionPose(int state) {
 
 bool Player::actReaction(const PedSprites* sprites, bool vehicleAbove, bool onFire, const int32_t* camera) {
     if (!reacting()) return false;
+    crouching = false;
     ++reactionTicks_;
     if (reactionAge_ < UINT32_MAX) ++reactionAge_;
     if ((reaction_ == 5 || reaction_ == 1) && recoveryAge_ < UINT32_MAX) ++recoveryAge_;
@@ -1085,7 +1088,7 @@ void Player::playOneShot(int upper, int legs, bool flip, bool preserveSpeed) {
     if (!preserveSpeed) level_ = 0;
 }
 
-bool Player::stepOneShot(const PedSprites* sprites) {   // cOneShotAnimationTask::Process
+bool Player::stepOneShot(const PedSprites* sprites, bool rounds) {   // cOneShotAnimationTask::Process
     // A one-frame sprite can finish immediately while a replacement mesh's
     // animation still needs to run. This clock follows simulation, even once
     // the sprite holds its final frame; it never advances from rendering.
@@ -1093,9 +1096,20 @@ bool Player::stepOneShot(const PedSprites* sprites) {   // cOneShotAnimationTask
     if (!sprites || !sprites->ok()) return true;
     if (doneUpper_ && doneLegs_) return true;
     const int step = 0x88 >> 4;   // (0x88 << timeslice) >> 4
-    if (!doneUpper_) doneUpper_ = sprites->advanceOneShot(animUpper_, frameUpper_, step);
-    if (!doneLegs_) doneLegs_ = sprites->advanceOneShot(animLegs_, frameLegs_, step);
+    const auto animate = [&](int anim, int& frame) {   // cPedSprite::AnimateHelper
+        if (!rounds || sprites->oneShot(anim)) return sprites->advanceOneShot(anim, frame, step);
+        frame = sprites->advance(anim, frame, step);
+        return false;
+    };
+    if (!doneUpper_) doneUpper_ = animate(animUpper_, frameUpper_);
+    if (!doneLegs_) doneLegs_ = animate(animLegs_, frameLegs_);
     return false;
+}
+
+void Player::holdPair(int upper, int legs, const PedSprites* sprites) {
+    playOneShot(upper, legs, flip_, true);
+    if (!sprites || !sprites->ok()) return;
+    for (int i = 0; i < 2; ++i) frameUpper_ = sprites->advance(animUpper_, frameUpper_, 0x88 >> 4);
 }
 
 // The sprites' heights for the cAnimation poses the port keeps (cPedSprite::Z through dazeZ): state 2's 0x303 and the
@@ -1144,6 +1158,17 @@ void Player::render(const PedSprites* sprites, const PedLight* light, const int3
                       upperParts);
         if (!noLegs)
             sprites->draw(p, h, animLegs_, frameLegs_, palUpper, palLegs, posed[2] / 4096.f, posed[3] / 4096.f, light, flip_);
+        glDisable(GL_ALPHA_TEST);
+        glDisable(GL_BLEND);
+        glDisable(GL_TEXTURE_2D);
+        return;
+    }
+    if (crouching && !dead) {   // cPed::RenderCrouching: the legs along the facing and the upper body along the fire
+        for (int i = 0; i < 4; ++i)   // direction, at their heights (cPedSprite::Z) over 2.5; the legs' top for both ends
+            posed[i] = (int32_t)((((int64_t)dazeZ(std::min(i, 2), sprites, camera) << 32) / 0x2800) >> 20);
+        sprites->draw(p, h, animLegs_, frameLegs_, palUpper, palLegs, posed[2] / 4096.f, posed[3] / 4096.f, light, flip_);
+        sprites->draw(p, atan2f((float)-fireDir[0], (float)fireDir[1]), animUpper_, frameUpper_, palUpper, palUpper,
+                      posed[0] / 4096.f, posed[1] / 4096.f, light, flip_, upperParts);
         glDisable(GL_ALPHA_TEST);
         glDisable(GL_BLEND);
         glDisable(GL_TEXTURE_2D);

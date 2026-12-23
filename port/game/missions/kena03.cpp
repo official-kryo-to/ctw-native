@@ -5,8 +5,6 @@
 // another; coke bought from him, two police cars, and the coke home to the stash with the police after him.
 //
 // Not ported, for what the port lacks:
-//  - Not ported: ScriptPlayer::SetIgnoredBy (nobody can be told to ignore the player), and with it
-//    cMissionIgnoreManager, which does nothing else.
 //  - Not ported: cDealerCam::SetActive (a script has no hold on the camera's field of view).
 //  - Not ported: cKEN_A03::DealerFled (nothing in the mission runs the callback the dealer keeps for it).
 //  - Not ported: WorldImpl::WhenResourcesLoaded (the port loads a vehicle type at once).
@@ -18,10 +16,10 @@
 //  - Not ported: WorldImpl::DealerFound (cAmbDealerHandler: its dealers, their blips and their achievements).
 //  - Not ported: WorldImpl::MoveLastPlayerVehicleIfInArea, and cMidtro2::MoveLastPlayerVehicle, which is only that (the
 //    port does not keep the last vehicle the player left).
-//  - Not ported: Entity::Set (a ped's script collision flags), Ped::SetPlayAnim and Ped::SetStopAnim (the aiming pose).
+//  - Not ported: Entity::Set (a ped's script collision flags).
 //  - Not ported: PadImpl::WhenPressed (no script callbacks on the pad: the police wait their 60 frames out).
-//  - Not ported: cScriptSequenceBase::SetSceneMusicAndStart and cScriptSequenceBase::SetCamWrappers (Game::startSequence
-//    has neither), nor the text id cScriptSequenceBase::PlaySequence is given.
+//  - Not ported: cScriptSequenceBase::SetCamWrappers (Game::startSequence has none), nor the text id
+//    cScriptSequenceBase::PlaySequence is given.
 #include "game.h"
 #include "script/ped.h"
 #include "script/vehicle.h"
@@ -196,9 +194,11 @@ struct Cop {
         if (!pedAlive()) return;
         ped.SetGoTo(kCopWalk[index], kRun);
         area.SetToCircularArea(*g, kCopWalk[index], 0x1000);
-        script::WhenEnters(*g, ped, area, process.call([this] {   // CopPointAtPlayer, but for the pose
+        script::WhenEnters(*g, ped, area, process.call([this] {   // CopPointAtPlayer
             process.stop();
-            if (pedAlive()) ped.TurnTo(script::SimpleMover::OfPlayer(*g));
+            if (!pedAlive()) return;
+            ped.TurnTo(script::SimpleMover::OfPlayer(*g));
+            ped.SetPlayAnim(1, 0xEA, false);   // his gun up
         }));
     }
     void cutsceneFinished() {      // CutsceneFinished
@@ -209,6 +209,7 @@ struct Cop {
     }
     void attackPlayer() {          // AttackPlayer: then he is one of the town's police
         if (!pedAlive()) { cleanup(); return; }
+        ped.SetStopAnim();
         ped.SetKill(script::SimpleMover::OfPlayer(*g), 0);
         ped.WhenDead(process.call([this] { cleanup(); }));
         process.wait(0x1E, [this] { cleanup(); });
@@ -302,8 +303,24 @@ private:
         if (help_kind_ == 3) helpIn(4, 0x12C);
     }
 
+    // ---- cMissionIgnoreManager: on the way home the police and the gangs leave him alone near the apartment ----
+    ScriptProcess ignore_;
+    script::Area ignoreArea_;   // +0xE8
+    void waitUntilNearSafehouse() {   // WaitUntilNearSafehouse
+        ignore_.stop();
+        script::ScriptPlayer{*g_}.SetIgnoredBy(false, false);
+        ignoreArea_.SetToCircularArea(*g_, kSafehouse, 0x28000);
+        script::WhenEnters(*g_, player(), ignoreArea_, ignore_.call([this] { ignoredNearSafehouse(); }));
+    }
+    void ignoredNearSafehouse() {   // NearSafehouse
+        ignore_.stop();
+        script::ScriptPlayer{*g_}.SetIgnoredBy(true, true);
+        script::WhenLeaves(*g_, player(), ignoreArea_, ignore_.call([this] { waitUntilNearSafehouse(); }));
+    }
+
     // ---- the scenes ----
     ScriptProcess scene_, camera_;
+    std::shared_ptr<Sequence> intro_;  // cIntro's, loaded ahead for its music
     std::function<void()> sceneDone_;
     DoorHandler door_;                 // cIntro +0x350
     script::Ped cameraPed_;            // cMidtro1 +0x448
@@ -320,9 +337,12 @@ private:
         if (done) done();
     }
     void play(const char* name, int slot, void (KenA03::*at)(), void (KenA03::*end)()) {
+        play(g_->loadSequence(name), slot, at, end);
+    }
+    void play(std::shared_ptr<Sequence> loaded, int slot, void (KenA03::*at)(), void (KenA03::*end)()) {
         const auto ended = scene_.callback([this, end] { scene_.wait(1, [this, end] { scene_.stop(); (this->*end)(); }); });
-        Sequence* s = g_->startSequence(name);
-        if (!s) { ended(); return; }
+        if (!loaded) { ended(); return; }
+        Sequence* s = g_->playSequence(std::move(loaded));
         s->setCallback(slot, scene_.callback([this, at] { (this->*at)(); }));
         s->setCallback(Sequence::kEnded, ended);
         s->setCallback(Sequence::kSkipped, ended);
@@ -348,6 +368,8 @@ private:
 
     void introBegin() {   // cIntro::Begin
         script::StartCutscene(*g_, true, 0);
+        intro_ = g_->loadSequence("CSS_KEN_A03_Intro.seq");
+        g_->setSceneMusicAndStart(intro_.get(), 0x1D);
         if (!g_->player.dead) {
             const int32_t at[3] = {1335214, -251863, 0};
             g_->scriptWalk.on = false;   // Ped::ClearAllOrders
@@ -364,7 +386,7 @@ private:
         }
         script::GetCamera(*g_).FadeIn(0xF, scene_.call([this] { introPlay(); }), false, true);
     }
-    void introPlay() { play("CSS_KEN_A03_Intro.seq", 0, &KenA03::introWalkOut, &KenA03::introEnd); }
+    void introPlay() { play(std::move(intro_), 0, &KenA03::introWalkOut, &KenA03::introEnd); }
     void introWalkOut() {   // cIntro::WalkOut: he comes out of Kenny's door
         const int32_t kennys[3] = {1333780, -244121, 0};
         door_.start(*g_, kennys, 0, DoorHandler::kLeave, nullptr, true);
@@ -590,6 +612,7 @@ private:
         help_.stop();
         const int money = script::ScriptPlayer{*g_}.GetMoney();
         if (dealer_ == 1 && money <= 4) { setState(&KenA03::waitBeforeNoMoneyFail); return; }
+        script::ScriptPlayer{*g_}.SetIgnoredBy(true, true);
         if (dealer_ && dealer().index == 1) {
             g_->trade.clearTrades();
             g_->trade.addTrade(0x452, money > 0x18 ? 5 : 1, 5);
@@ -621,6 +644,7 @@ private:
         const script::CameraImpl camera = script::GetCamera(*g_);
         if (!camera.IsScreenFaded(true, false)) camera.FadeToBlack(0, true, true);
         clearForScene();
+        script::ScriptPlayer{*g_}.SetIgnoredBy(false, false);
         scene(&KenA03::midtro1Begin, &KenA03::midtroFinished);
     }
     void midtroFinished() {   // MidtroFinished
@@ -662,6 +686,7 @@ private:
     void doMidtro2() {   // DoMidtro2: any vehicle where the two of them will stand goes
         const int32_t him[3] = {2525880, 1779220, 0};
         clearForScene();
+        script::ScriptPlayer{*g_}.SetIgnoredBy(false, false);
         for (const int32_t* at : {kDealerPos[1], him}) {
             script::Area area;
             area.SetToCircularArea(*g_, at, 0x5000);
@@ -683,6 +708,7 @@ private:
         hud().PlotGPSRoute(kRouteHome, false, 0x54E);
         script::World(*g_).SetNearestSafehouseBlipped(true, false);
         helpIn(5, 0xD2);
+        waitUntilNearSafehouse();
         wait(0x1E, [this] { hud().DisplayObjective(0x542); });   // WaitBeforeGivingObjective
         houseArea_.SetToCircularArea(*g_, kSafehouse, 0x28000);
         script::WhenEnters(*g_, player(), houseArea_, to(&KenA03::nearSafehouseAtEnd));
@@ -742,6 +768,8 @@ private:
         clearHud();
         g_->trade.clearTrades();
         for (uint32_t drug : {0x448, 0x44E, 0x452}) g_->trade.removePlayerInventory(drug, 0x32);
+        ignore_.stop();
+        script::ScriptPlayer{*g_}.SetIgnoredBy(false, false);
         for (Cop& c : cops_) c.cleanup();   // cMidtro2::PoliceCleanup
         script::World(*g_).SetAmbientCopPercentageMultiplier(0x64);
     }

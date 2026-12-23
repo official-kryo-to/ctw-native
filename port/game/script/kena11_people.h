@@ -86,6 +86,7 @@ private:
     void idle();
     void attack();
     void pedDead();
+    script::Area area_;                // +0x1B58
     script::VehicleType carType_;      // +0x1B78
     script::Vehicle car_;              // +0x1B68
     script::Ped peds_[2];              // +0x1B08, +0x1B18

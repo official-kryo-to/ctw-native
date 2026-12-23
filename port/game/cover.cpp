@@ -211,8 +211,7 @@ void Pedestrians::findCover(const Game& g, Ped& p, const int32_t target[3]) {
 // to within a unit of it, 2 fights from it. A place that is no longer good (its vehicle moved, blew up, or the target
 // is out of 1.25 or 1.5 times the range or has come round) is let go for another. In place the ped's own shots pass the
 // vehicle (cWeaponManager::Fire's gpHACK_DONT_HIT_ENITY). The flag 0x80000 has it crouch there and not shoot past it.
-// Not ported: cPed::HandleCrouching (yoke +0x78: a crouching ped is drawn lower and moves at half speed: Player has no
-// such pose; it stands), the yoke's aim along the side (+0x22, +0xB0), which cKill's own target replaces.
+// Not ported: the yoke's aim along the side (+0x22, +0xB0), which cKill's own target replaces.
 bool Pedestrians::coverStep(Game& g, Ped& p, const int32_t target[3], PedYoke& y) {
     auto& c = p.script.kill.cover;
     const uint32_t flags = p.script.cur.flags;
@@ -323,7 +322,7 @@ void Pedestrians::crouchStep(Ped& p, const int32_t target[3], bool andFire, PedY
         if (c.change) c.turn = Cover::NoTurn;
         if (stand) { standAndFire(p, target, y); return; }
     }
-    y.turn = true;
+    y.crouch = y.turn = true;
     y.heading = c.heading;
     constrainWalkSpeed(y.rates, 0, 0);
 }
