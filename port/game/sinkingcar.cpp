@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "sinkingcar.h"
+#include "minigameinput.h"
 #include "hud.h"
 #include "random.h"
 #include "gfx/assets.h"
@@ -109,6 +110,8 @@ bool SinkingCar::start(const std::string& dataDir, int style, std::function<void
 
 void SinkingCar::stop() {
     active_ = false;
+    help_.clear();
+    showHelp_ = nullptr;
     done_ = nullptr;
 }
 
@@ -173,21 +176,43 @@ void SinkingCar::AppWindow::onPress(const Gui::OnClickParams& p) {
     }
 }
 
-// ProcessController: a new press of R (pad bit 9) or L (bit 8), the other not held and not the last one pressed
-void SinkingCar::shoulder(int which) {
-    if (!active_ || state_ != 2) return;
-    const Uint8* ks = SDL_GetKeyboardState(nullptr);
-    const int code = which ? 0x200 : 0x100;
-    const bool otherHeld = which ? ks[SDL_SCANCODE_Q] : ks[SDL_SCANCODE_E];
-    if (otherHeld || lastShoulder_ == code) return;
-    lastShoulder_ = code;
-    const int x = 200 + (int)Rand32NonCritical(0xAA);
-    const int y = 600 + (int)Rand32NonCritical(0x3E);
-    hitScreen(x, y);
-    if (hits_ >= needed_) {
-        if (fade) fade(true, 2);
-        ++state_;
+// cSinkingCar::ProcessController: the left shoulder (the pad's bit 9) or the right one (bit 8) newly pressed, the other
+// not held and not the one pressed last, hits the window somewhere in its middle
+void SinkingCar::processController() {
+    const MinigameInput& in = TheMinigameInput();
+    bool hit = false;
+    if (!(in.held & 0x100) && (in.pressed & 0x200) && lastShoulder_ != 0x200) {
+        lastShoulder_ = 0x200;
+        hit = true;
     }
+    if (!(in.held & 0x200) && (in.pressed & 0x100) && lastShoulder_ != 0x100) {
+        lastShoulder_ = 0x100;
+        hit = true;
+    }
+    if (!hit || state_ != 2) return;
+    const int x = (int)Rand32NonCritical(0xAA);
+    const int y = (int)Rand32NonCritical(0x3E);
+    hitScreen(x + 0xC8, y + 0x258);
+    if (hits_ < needed_) return;
+    if (fade) fade(true, 2);   // the player's cScreenFade::FadeOut(2, true, false)
+    ++state_;
+}
+
+void SinkingCar::setHelp(const std::u16string& text, std::function<void(const std::u16string&)> show) {
+    help_ = text;
+    showHelp_ = std::move(show);
+    helpShown_.clear();
+    refreshHelp();
+}
+
+void SinkingCar::refreshHelp() {
+    if (help_.empty() || !showHelp_ || state_ > 2) return;
+    std::u16string text = MinigameText("Press {left} and {right} in turn to smash the vehicle's window and escape!",
+                                       "Click the vehicle's window, or press {left} and {right} in turn, to smash it and escape!");
+    if (text.empty()) text = help_;
+    if (text == helpShown_) return;
+    helpShown_ = text;
+    showHelp_(text);
 }
 
 void SinkingCar::launch(Bubble& b, int x, int y) {   // cSinkingCarBubble::Launch
@@ -253,7 +278,8 @@ void SinkingCar::sounds() {
 
 void SinkingCar::process(uint32_t frame) {
     if (!active_) return;
-    // cSinkingCar::Process (ProcessController runs as the keys arrive: shoulder)
+    refreshHelp();
+    processController();   // cSinkingCar::Process
     for (Shard& s : shards_) {   // ProcessGlassShards: on the DS screen's 256 x 192 bounds
         if (!s.on) continue;
         --s.life;

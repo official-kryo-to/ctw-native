@@ -49,7 +49,9 @@ public:
     // the app's window (cPdaApp: a container at (0, 0), 1024 x 768, 0x40 children) while it runs: the touches reach
     // its OnPress through Gui::PdaProcessInput
     Gui::ContainerWnd* window() { return active_ ? &window_ : nullptr; }
-    void shoulder(int which);                     // ProcessController: L (0) and R (1) pressed in turn
+    // PC extra: the help text (the original's, 0x19C) and where it is shown; process shows it again, saying what to
+    // press, when the device in use changes
+    void setHelp(const std::u16string& text, std::function<void(const std::u16string&)> show);
     void render(int W, int H) const;
     int state() const { return state_; }          // +0x19C: 2 playing, 3/4 escaping, 5 drowning
     int cracks() const { return hits_; }
@@ -83,6 +85,10 @@ private:
     };
     struct Shard { bool on = false; int pos[2] = {0, 0}; int32_t vel[2] = {0, 0}; int life = 0; };
     void hitScreen(int x, int y);
+    void processController();                     // cSinkingCar::ProcessController
+    void refreshHelp();
+    std::u16string help_, helpShown_;
+    std::function<void(const std::u16string&)> showHelp_;
     void processBubbles(BubbleArea& a);
     void launch(Bubble& b, int x, int y);
     void sounds();

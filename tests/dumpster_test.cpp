@@ -7,6 +7,7 @@
 #include "game.h"
 #include "guiwnd.h"
 #include "random.h"
+#include "os/os.h"
 #include <SDL.h>
 #include "lookups.h"
 #include "weapons.h"
@@ -572,6 +573,7 @@ static void wired() {
 
 int main() {
     SDL_Init(0);
+    Host_TestDevice(InputDevice::Touch);   // (the original's own help texts)
     buttons();
     throwable();
     rectOn();

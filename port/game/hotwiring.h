@@ -62,12 +62,12 @@ public:
     bool active() const { return active_; }
     void process(uint32_t frame, float timeOfDay);   // cHotWiringApp::Process, once per 30 Hz frame
     void render(int W, int H) const;
-    // the mouse as cTouchScreen's touch: held, released, at window pixels
+    // the mouse or a finger as cTouchScreen's touch: held, released, at window pixels
     void touch(bool down, int x, int y, int W, int H);
     // the app's window (cPdaApp: a container at the transition's offset, 1024 x 768, 0x40 children) with the exit
     // button's, once the intro is done (the PDA's input waits for the app's state 2, +0x138), until it finishes
     Gui::ContainerWnd* window() { return active_ && !finished_ && pdaState_ == 2 ? &app_ : nullptr; }
-    void quit() { if (active_ && !finished_) finish(false, true); }   // OnExitButtonPress
+    void quit() { if (active_ && !finished_) onExitButtonPress(); }   // (cPdaApp::Process: the key 0 clicks the exit button)
     int state() const { return state_; }
     int orthoMode() const { return ortho_; }   // cPdaApp +0x128
     std::function<void(int sample, int volume)> playSfx;
@@ -102,12 +102,15 @@ private:
     void toApp(int x, int y, int W, int H, float& ax, float& ay) const;
     void drawSprite(const SpriteSet& set, unsigned tex, int tw, int th, const Sprite& s, int W, int H) const;
     void drawBackground(int texture, float x, float y, int W, int H) const;
+    void startEasy(const std::vector<uint8_t>& backgrounds);   // Init_EasyMode
     void winding(int sprite);                 // states 2..4: the turn and its arrow
     void ratchet();
     void finish(bool success, bool quit);
     // AddMinigameExitButton's window: 84 x 84 about (exitX_, exitY_), its click (message 0) OnExitButtonPress
     void addExitButton();
     void onExitButtonPress();   // cHotWiringApp::OnExitButtonPress
+    StrokePad strokePad() const;       // the controller for the turns, or the keyboard in its place
+    std::u16string hint() const;       // PC extra: the help text for the device in use
     // MiniGameTimerBar::Render(ox, oy) (RenderPostBGPreSprites, layer 5 with the transition's offset)
     void drawTimer(int ox, int oy, int W, int H) const;
 
@@ -236,6 +239,7 @@ private:
     int pdaState_ = 0;                         // cPdaApp +0x138: 1 the intro, 2 running
     Transition transition_;                    // +0x174 .. +0x184
     bool helpShown_ = false;                   // +0x758
+    std::u16string hintShown_;                 // PC extra: the text the help box was given last
     std::u16string help_;                      // the e_hwire.gxt string the help shows (+0x754 0x533 - 0x52F)
     Tex timerFrame_, timerBar_;                // the frame (meta 1) and the bar (meta 0) textures
     bool touchDown_ = false;

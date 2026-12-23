@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "hotwiring.h"
+#include "minigameinput.h"
 #include "hud.h"
 #include "gfx/assets.h"
 #include "os/gamefs.h"
@@ -96,14 +97,23 @@ bool HotWiring::start(const std::string& dataDir, int hotwireClass, bool showTim
         active_ = true;
         return true;
     }
+    done_ = std::move(done);
+    timer_ = showTimer && sprites_.sprites().size() >= 2;
+    startEasy(backgrounds);
+    help_ = helpText;
+    helpShown_ = false;
+    active_ = true;
+    return true;
+}
+
+// Init_EasyMode
+void HotWiring::startEasy(const std::vector<uint8_t>& backgrounds) {
     exitX_ = kExitX;
     exitY_ = kExitY;
     timerLayer_ = 5;
     timerUp_ = false;
     dashboard_ = tableEntry(backgrounds, 0x4E);
     frameLine_ = tableEntry(backgrounds, 0x4F);
-    done_ = std::move(done);
-    // Init_EasyMode
     screwdriver_ = {5, 0x21C, 0x286, true, 1, 0, 3};
     glow_ = {8, 0x208, 0x272, true, 1, 0, 3};
     line_ = StrokeFatLine{};
@@ -132,7 +142,6 @@ bool HotWiring::start(const std::string& dataDir, int hotwireClass, bool showTim
     ratchetStep_ = 0;
     zoomA_[0] = zoomB_[0] = 374; zoomA_[1] = zoomB_[1] = 218; zoomScale_ = 1;   // g_EasyMode_NoZoom
     // the timer bar, when shown: 300 frames, at (700, 720) with the bar 14, 13 in (qword_47B778); +0x72C = 5
-    timer_ = showTimer && sprites_.sprites().size() >= 2;
     timerFrames_ = 0; timerLimit_ = 0x12C;
     timerX_ = 0x2BC; timerY_ = 0x2D0; timerOffX_ = 0xE; timerOffY_ = 0xD;
     epilogue_ = false;
@@ -142,10 +151,6 @@ bool HotWiring::start(const std::string& dataDir, int hotwireClass, bool showTim
     // the app's init (the intro, state 1), then the transition from (0x21E, 0) to (0, 0)
     pdaState_ = 1;
     transition_.set(0x21E, 0, 0, 0);
-    help_ = helpText;
-    helpShown_ = false;
-    active_ = true;
-    return true;
 }
 
 // cPdaApp::SetTransitionOffset(Vec2d16 a, Vec2d16 b): start and current at a, the target at b, the ease from 0
@@ -219,9 +224,54 @@ void HotWiring::finish(bool success, bool quit) {
     if (done) done(success, quit);
 }
 
+StrokePad HotWiring::strokePad() const {
+    const MinigameInput& in = TheMinigameInput();
+    StrokePad pad;
+    pad.active = in.gamepad;
+    pad.x = in.stick[0];
+    pad.y = in.stick[1];
+    if (!pad.active && in.turn != 0 && !touchDown_) {
+        // PC extra: a key held turns as the stick does, at half its speed (about two and a half turns a second)
+        pad.active = pad.keys = true;
+        pad.turn = (float)in.turn * std::asin(0.9f) * 0.5f;
+    }
+    return pad;
+}
+
+std::u16string HotWiring::hint() const {
+    std::u16string how;
+    const auto turn = [this](bool clockwise, bool screw) {
+        const std::string way = clockwise ? "clockwise" : "counterclockwise", key = clockwise ? "D" : "A";
+        const std::string what = !screw ? "the wires" : mode_ == 1 ? "the screwdriver" : "each screw";
+        return MinigameText(("Turn {stick} " + way + ".").c_str(),
+                            ("Turn " + what + " " + way + " with the mouse, or hold " + key + ".").c_str());
+    };
+    if (mode_ == 1) {
+        if (state_ <= 1) how = MinigameText("Press {act} to put the screwdriver in the ignition lock. {leave} gives up.",
+                                            "Drag the screwdriver to the ignition lock, or press {act}. {leave} gives up.");
+        else how = turn(state_ == 3, true);
+        return how.empty() ? help_ : how;
+    }
+    if (mode_ == 2) {
+        if (mediumState_ <= 2) how = turn(false, true);
+        else if (mediumState_ <= 6) how = MinigameText("Hold {left} and {right} to put the wires in place.",
+                                                       "Drag each wire to its place, or press {act}.");
+        else how = turn(true, false);
+    } else if (hardState_ == 0) {
+        how = MinigameText("Press {act} to plug the cable in. {leave} gives up.", "Drag the cable to its socket, or press {act}. {leave} gives up.");
+    } else {
+        how = MinigameText("Press {act} when the marked number shows its digit of the code.",
+                           "Click the marked number when it shows its digit of the code, or press {act}.");
+    }
+    if (how.empty()) return help_;
+    std::u16string text = help_;
+    while (!text.empty() && text.back() == 0) text.pop_back();   // (e_hwire.gxt's string 8 ends with one)
+    return text + u" " + how;
+}
+
 // states 2..4: the region, the arrow's fade and its turn (+0x804, +0x810)
 void HotWiring::winding(int sprite) {
-    wind_.update(touchDown_, !touchDown_, touchX_, touchY_);
+    wind_.update(touchDown_, !touchDown_, touchX_, touchY_, strokePad());
     arrowFade_ = arrowIn_ ? std::min(arrowFade_ + arrowStep_, 1.f) : std::max(arrowFade_ - arrowStep_, 0.f);
     Sprite& a = arrows_[sprite];
     a.rotation = (uint16_t)(int16_t)(int32_t)(turn_.value / -6.2831807f * 65536.f);   // (0xC0C90FD0, 16 fraction bits)
@@ -239,8 +289,13 @@ void HotWiring::process(uint32_t frame, float timeOfDay) {
     }
     // the help text, once: the original's DisplayHelp(text, 0, 0, false, true, false, true, null, 2, 3). Its
     // justifications are not used by the port's HUD, and its brief entry is not ported (see the header)
-    if (!helpShown_ && !help_.empty()) {
-        if (hud) hud->displayHelp(help_, 0, false, true);
+    // PC extra: again when the device in use changes, and at each step with a keyboard or a controller
+    if (!help_.empty() && !epilogue_) {
+        const std::u16string text = hint();
+        if (!helpShown_ || text != hintShown_) {
+            if (hud) hud->displayHelp(text, 0, helpShown_, true);
+            hintShown_ = text;
+        }
         helpShown_ = true;
     }
     exitAlpha_ = std::min(exitAlpha_ + 0.2f, 1.f);   // (the exit button fades in: cSprite +0x70 0.2 towards +0x7C 1)
@@ -265,7 +320,7 @@ void HotWiring::process(uint32_t frame, float timeOfDay) {
     }
     switch (state_) {
     case 0: {
-        line_.update(touchDown_, !touchDown_, touchX_, touchY_);
+        line_.update(touchDown_, !touchDown_, touchX_, touchY_, strokePad());
         momentum_.update();
         const StrokeVec p = line_.position(linePos_.value);
         const int sx = (int)(p.x + (float)(0x21C - (int)kLineA.x)), sy = (int)(p.y + (float)(0x286 - (int)kLineA.y));
@@ -277,7 +332,8 @@ void HotWiring::process(uint32_t frame, float timeOfDay) {
         glow_.y = (float)(sy - 0x14);
         glow_.alpha = (glowMax_ - glowMin_) * glowFade_ + glowMin_;
         const float dy = p.y - kLineB.y, dx = p.x - kLineB.x;
-        if (!(std::sqrt(dy * dy + dx * dx) < 3.0f)) break;
+        // (or the pad's +0xE bit 0, cPlayer::GetPad: the lower button puts it in)
+        if (!(std::sqrt(dy * dy + dx * dx) < 3.0f) && !(TheMinigameInput().pressed & MinigameInput::kAct)) break;
         // in the ignition
         screwdriver_.shown = glow_.shown = false;
         inserted_[0].shown = true;
@@ -589,8 +645,8 @@ bool HotWiring::startHard(const std::vector<uint8_t>& backgrounds) {
 }
 
 // Process_HardMode.
-// Not ported: the pad's +0xE bit 0 (cPlayer::GetPad), which takes the cable and the digits as well as a touch (the
-// port's input has no such bit); cAudioManager::PlaySfx's fifth argument (minus the digit, for the digit sounds:
+// The pad's lower button (cPlayer::GetPad, +0xE bit 0) plugs the cable in and enters the digit as a touch does.
+// Not ported: cAudioManager::PlaySfx's fifth argument (minus the digit, for the digit sounds:
 // the port's HUD sound takes a sample and a volume); and state 5's cAudioManager +0x2D00 (0x46).
 void HotWiring::processHard() {
     switch (hardState_) {
@@ -603,7 +659,7 @@ void HotWiring::processHard() {
         cable_[1].x = cable_[0].x - 8;
         cable_[1].y = cable_[0].y - 13;
         cable_[1].alpha = nubGlow_.alpha();
-        if (!(std::fabs(lamda_ - sliderLength_) < 3.f)) break;
+        if (!(std::fabs(lamda_ - sliderLength_) < 3.f) && !(TheMinigameInput().pressed & MinigameInput::kAct)) break;
         cable_[0].shown = cable_[1].shown = false;
         plug_.shown = true;
         if (playSfx) playSfx(0x2B9, 0x7F);
@@ -632,7 +688,7 @@ void HotWiring::processHard() {
         b.glow.update();
         b.ring.alpha = b.glow.alpha();
         if (hardState_ == 2) {
-            if (!pressed) break;
+            if (!pressed && !(TheMinigameInput().pressed & MinigameInput::kAct)) break;
             if (entered_[current_] == code_[current_]) {
                 if (playSfx) playSfx(0x144, 0x7F);
                 locked_[current_] = true;
@@ -875,7 +931,7 @@ bool HotWiring::startMedium(const std::vector<uint8_t>& backgrounds) {
 
 // states 5 and 6 (cSlider::UpdateSlider at +0x3E0): a wire dragged along its slider (the nub's glow, the wire at the nub through
 // g_ZoomAfterPanelRemoval, its target's glow pulsing while it is held); at the end the next wire, or the starter.
-// Not ported: the pad's +0xC 0x300 (cPlayer::GetPad: both bits put the wire in place; the port's input has no such bits).
+// Both shoulders of the pad held (cPlayer::GetPad, +0xC 0x300) put it in place too.
 void HotWiring::wireDrag(int wire) {
     updateSlider();
     nubGlow_.update();
@@ -885,7 +941,9 @@ void HotWiring::wireDrag(int wire) {
     pulser_.update();
     wireGlow_[wire].shown = nubGrabbed_;
     wireGlow_[wire].alpha = pulser_.alpha;
-    if (!(std::fabs(lamda_ - sliderLength_) < 3.f)) return;
+    const MinigameInput& in = TheMinigameInput();
+    const bool both = (in.held & (MinigameInput::kLeft | MinigameInput::kRight)) == (MinigameInput::kLeft | MinigameInput::kRight);
+    if (!both && !in.keyAct /* PC extra */ && !(std::fabs(lamda_ - sliderLength_) < 3.f)) return;
     placeWire(wire, 0x9F, 0x235);
     wires_[wire][2].shown = false;
     wireGlow_[wire].shown = false;
@@ -933,7 +991,7 @@ void HotWiring::twisting() {
         for (Sprite& s : sparks_) s.shown = false;
         sparkOn_ = false;
     }
-    wind_.update(touchDown_, !touchDown_, touchX_, touchY_);
+    wind_.update(touchDown_, !touchDown_, touchX_, touchY_, strokePad());
     arrowFadeStep();
     twistArrow_.rotation = rotationOf(turn_.value);
     twistArrow_.alpha = arrowAlpha();
@@ -973,7 +1031,7 @@ void HotWiring::processMedium() {
         updateFallingWotsits();
         return;
     case 2: {   // a screw: three turns anticlockwise
-        wind_.update(touchDown_, !touchDown_, touchX_, touchY_);
+        wind_.update(touchDown_, !touchDown_, touchX_, touchY_, strokePad());
         arrowFadeStep();
         screwArrow_.rotation = rotationOf(turn_.value);
         screwArrow_.alpha = arrowAlpha();

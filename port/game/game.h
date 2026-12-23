@@ -383,6 +383,9 @@ public:
     void showWinLose(const std::u16string& text, int frames);
     SinkingCar sinkingCar;               // the sinking-car minigame (cSinkingCarApp), over everything while it runs
     TouchScreen touchScreen;             // gTouchScreen: the left mouse button is its pointer 1
+    void hotwireOver(uint32_t uid, int cls, bool success, bool quit);   // cPlayerInVehicleHotwire::OnFinished for the car uid
+    void updateTouch();                  // UpdateTouch, for the mouse and the fingers
+    bool minigameKey(int k);             // PC extra: a key while a minigame runs
     bool touchPointerDown = false;       // (the pointer's button as UpdateTouch saw it last frame)
     bool pdaTouchPrev_ = false;          // the PDA shell's own mouse-as-touch pressed-edge latch (handleTouch)
     // cGenericPlayerMiniGameTask for the sinking car: the app with the game's sound, fade and splash; drowned, the

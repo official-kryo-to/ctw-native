@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "game.h"
+#include "minigameinput.h"
 #include "pdamap.h"
 #include "pdacontacts.h"
 #include "pdasettings.h"
@@ -1723,6 +1724,37 @@ void Game::updateHudText() {
                    PadInput_TouchesHud(Host_Pad(), playerCar >= 0 ? cars[(size_t)playerCar].infoId : -1));
 }
 
+// UpdateTouch: each finger as a pointer of its own (2 to 6), or the left mouse button as pointer 1 (2 down this frame, or
+// a click the host saw; 3 held; 0 up this frame; 1 up), at its place in the running app's space (TransformTouches); then
+// cGame::Process's gFrontendFrameCounter and cTouchScreen::Update, and the PDA's touch step for the app on the window
+// layer. (The hotwiring app reads the touch itself: the finger down the longest, or the mouse.)
+// Not ported: the skip of the update while cGame +0x10 is 2 (a game state the port has not)
+// Not ported: the time demo's touch screen (gTimeDemoTouch) and cGestureManager::Update (no gestures here)
+// Not ported: UseKeyboard's skip of the pointers (the mouse is always the touch here)
+void Game::updateTouch() {
+    const int W = (int)OS_ScreenGetWidth(), H = (int)OS_ScreenGetHeight();
+    MinigameInput& in = TheMinigameInput();
+    in.sample(!pauseOpen && !devMenu.open(), gameKeyboard());
+    in.step();
+    const auto point = [&](int handle, int state, int x, int y) {
+        if (TransformTouch(pdaOrtho(), W, H, x, y)) touchScreen.pointer((uintptr_t)handle, state, x, y);
+    };
+    int mx, my;
+    Host_GetMouse(&mx, &my);
+    const bool fingers = Host_ActiveDevice() == InputDevice::Touch;   // (a finger is a mouse to the host too)
+    const bool down = (Host_MouseDown(0) || Plugins_HostApi().mouse_clicked(0) != 0) && !fingers;
+    point(1, down ? (touchPointerDown ? 3 : 2) : (touchPointerDown ? 0 : 1), mx, my);
+    touchPointerDown = down;
+    for (const auto& p : in.pointers) point(2 + p.slot, p.state, p.x, p.y);
+    const bool finger = !down && !in.pointers.empty() && in.pointers[0].state != 0;
+    if (finger) { mx = in.pointers[0].x; my = in.pointers[0].y; }
+    hotwiring.touch(down || finger, mx, my, W, H);
+    touchScreen.gamepad = in.gamepad;
+    ++touchScreen.frontendFrame;
+    touchScreen.update();
+    Gui::PdaProcessInput(touchScreen, pdaWindow());
+}
+
 void Game::tick() {
     stepBlips();
     snapshotPoses();
@@ -1738,23 +1770,7 @@ void Game::tick() {
     updateHudText();
     // RefreshSprite's typing: in a cutscene at cutSceneScale (2 on a screen 1501 or more wide), else 1.5
     HudText::UpdatePrinting(cutscene ? (OS_ScreenGetWidth() >= 0x5DD ? 2.f : 1.5f) : 1.5f);
-    {   // UpdateTouch: the left mouse button as pointer 1 (2 down this frame, or a click the host saw; 3 held; 0 up
-        // this frame; 1 up), at its place in the running app's space (TransformTouches); then cGame::Process's
-        // gFrontendFrameCounter and cTouchScreen::Update, and the PDA's touch step for the app on the window layer.
-        // Not ported: the skip of the update while cGame +0x10 is 2 (a game state the port has not)
-        // Not ported: the time demo's touch screen (gTimeDemoTouch) and cGestureManager::Update (no gestures here)
-        // Not ported: UseKeyboard's skip of the pointers (the mouse is always the touch here)
-        int mx, my;
-        Host_GetMouse(&mx, &my);
-        const bool down = Host_MouseDown(0) || Plugins_HostApi().mouse_clicked(0) != 0;
-        const int state = down ? (touchPointerDown ? 3 : 2) : (touchPointerDown ? 0 : 1);
-        touchPointerDown = down;
-        if (TransformTouch(pdaOrtho(), (int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight(), mx, my))
-            touchScreen.pointer(1, state, mx, my);
-        ++touchScreen.frontendFrame;
-        touchScreen.update();
-        Gui::PdaProcessInput(touchScreen, pdaWindow());
-    }
+    updateTouch();
     sinkingCar.process(frame);
     processDumpsterApp();
     updateHotwire();
@@ -1883,7 +1899,10 @@ void Game::tick() {
             dc.throttle = back ? 0x1000 : -0x1000;
             dc.handbrake = !back;
         } else if (task.op == CarTask::ClimbOut) dc = Vehicle::Controls{};
-        if (hotwiring.active()) dc = Vehicle::Controls{};   // (the hotwire task holds the yoke)
+        if (hotwiring.active()) {   // (the hotwire task holds the yoke)
+            dc = Vehicle::Controls{};
+            TheSound().horn = false;
+        }
         if (arrestStopVehicle || arrestGrabbed) {
             dc = Vehicle::Controls{};
             dc.throttle = -4096;
@@ -2336,14 +2355,7 @@ void Game::render(int W, int H) {
     applyGrade(W, H);
     deathScreen.render(W, H);   // the death app: the captured frame's shards over black
     renderCutscene(W, H);       // the comic overlay and its subtitles
-    if (hotwiring.active()) {   // the dashboard over the world; the mouse is the touch
-        hotwiring.render(W, H);
-        int mx, my;
-        Host_GetMouse(&mx, &my);
-        if (!pauseOpen) {
-            hotwiring.touch(Host_MouseDown(0), mx, my, W, H);
-        }
-    }
+    if (hotwiring.active()) hotwiring.render(W, H);   // the dashboard over the world
     if (sinkingCar.active()) sinkingCar.render(W, H);   // the minigame's panel over the world
     if (dumpsterApp.active()) dumpsterApp.render(W, H);   // the dumpster search over the world (cPda::Render)
     if (safeCrackOn_) {   // dev-menu visual safe-cracking: the dial over the world, the mouse is the touch
@@ -2501,6 +2513,7 @@ void Game::run() {
     bool running = true;
     while (running) {
         running = Host_PumpEvents();
+        TheMinigameInput().sample(!uiPaused && !pauseOpen && !devMenu.open(), gameKeyboard());
         while (int k = Host_PopKey()) {
             if (key(k)) continue;
             if (k == pcSettings.keyEnterCar || k == SDL_SCANCODE_RETURN) enterPressed = true;
@@ -2816,6 +2829,21 @@ bool Game::pdaKey(int k) {   // the PDA is open: switch app, drive the current a
     return true;
 }
 
+// PC extra: a minigame has the keyboard. Escape or Backspace (a controller's right button comes as that) leaves where the
+// original has an exit button, which its own key 0 clicks (cPdaApp::Process); a controller's Start still pauses, as
+// Escape does where there is no leaving. The rest is the minigame's (minigameinput.h).
+bool Game::minigameKey(int k) {
+    if (!hotwiring.active() && !sinkingCar.active() && !dumpsterApp.active()) return false;
+    const bool escape = k == SDL_SCANCODE_ESCAPE && Host_ActiveDevice() != InputDevice::Gamepad;
+    if (escape || k == SDL_SCANCODE_BACKSPACE || (hotwiring.active() && k == pcSettings.keyEnterCar)) {
+        if (hotwiring.active()) { hotwiring.quit(); return true; }
+        if (dumpsterApp.active()) { dumpsterApp.leave(); return true; }
+    }
+    if (k == SDL_SCANCODE_ESCAPE) return false;
+    TheMinigameInput().key(k);
+    return true;
+}
+
 bool Game::key(int k) {
     if (pauseOpen) return pauseKey(k);
     if (k == SDL_SCANCODE_F3 && !devMenu.open() && Plugins_GameInput()) { devMenu.toggle(); return true; }
@@ -2828,6 +2856,7 @@ bool Game::key(int k) {
     if (Plugins_Key(k)) return true;   // (an open mod menu closes on Esc here)
     // (a camera or tool that has only the player's controls leaves Escape to the pause screen)
     if (!Plugins_GameInput() && (Plugins_KeyboardTaken() || k != SDL_SCANCODE_ESCAPE)) return true;
+    if (!cutscene && !sequence && minigameKey(k)) return true;
     const bool havePdaArt = pda.iconsLoaded() || pda.themeLoaded() || pda.bodyLoaded();
     if (k == pcSettings.keyMap) {
         if (havePdaArt) openPda(pda::kAppMap);
@@ -2840,14 +2869,7 @@ bool Game::key(int k) {
         return true;
     }
     if (cutsceneKey(k)) return true;
-    if (hotwiring.active() && (k == pcSettings.keyEnterCar || k == SDL_SCANCODE_RETURN)) {
-        hotwiring.quit();
-        return true;
-    }
-    if (sinkingCar.active()) {   // the pad's L and R (LB / RB arrive as Q / E) in turn smash the window
-        if (k == SDL_SCANCODE_Q || k == SDL_SCANCODE_E) sinkingCar.shoulder(k == SDL_SCANCODE_E);
-        if (k != SDL_SCANCODE_ESCAPE) return true;
-    }
+    if (sinkingCar.active() && k != SDL_SCANCODE_ESCAPE) return true;
     if (safeCrackOn_) { if (k == SDL_SCANCODE_ESCAPE) { safeCrackOn_ = false; restoreCam(); } return true; }
     if (drugVanSlash.active()) { if (k == SDL_SCANCODE_ESCAPE) { drugVanSlash.stop(); restoreCam(); } return true; }
     if (k == SDL_SCANCODE_ESCAPE && !radio.appOpen()) {
@@ -2890,28 +2912,30 @@ void Game::updateHotwire() {
     };
     const bool showTimer = !suppressHotwireTimer && hotwireAttempts[cls] != 0;
     hotwiring.hud = &hudText;   // the help text (HUDImpl::DisplayHelp: g_HelpText in g_DynamicHud)
-    const bool started = hotwiring.start(dataDir, cls, showTimer, [this, uid, cls](bool success, bool quit) {
-        Vehicle* car = nullptr;
-        for (Vehicle& v : cars) if (v.uid == uid) car = &v;
-        if (quit && car) car->tryToTriggerAlarm(true);   // the hotwire task's Process: EventuallyStartCarAlarm, then he gets out
-        if (success && car) {
-            hotwireLearnt[car->infoId >> 5 & 3] |= 1u << (car->infoId & 31);
-            if (hotwireAttempts[cls] <= 0xE) ++hotwireAttempts[cls];
-            car->carGenerated = false;
-            car->engineOn = true;
-        } else if (car) car->immobiliserFired = true;
-        // cHotWiringApp::Shutdown: hotwired (FinishCode +0x751), a new cFollowCarCam2 tweened from the minigame
-        // camera (SwitchToCam, one frame); otherwise the minigame camera stays until the player is out
-        if (success) restoreCam();
-        (void)quit;
-        if (!success && playerCar >= 0 && cars[playerCar].uid == uid && !exitCarDisabled) startExit();   // cExitCarPlayer
-        if (onHotwire) {
-            auto callback = onHotwire;
-            callback(success);
-        }
-    });
+    const bool started = hotwiring.start(dataDir, cls, showTimer, [this, uid, cls](bool success, bool quit) { hotwireOver(uid, cls, success, quit); });
     if (!started) { c.carGenerated = false; c.engineOn = true; return; }   // (a class not ported yet)
     startMinigameCam(cls == 2 ? -0xA000 : 0xA000);   // Init_MediumMode -10 (qword_47F010), Easy and Hard +10
+}
+
+void Game::hotwireOver(uint32_t uid, int cls, bool success, bool quit) {
+    Vehicle* car = nullptr;
+    for (Vehicle& v : cars) if (v.uid == uid) car = &v;
+    if (quit && car) car->tryToTriggerAlarm(true);   // the hotwire task's Process: EventuallyStartCarAlarm, then he gets out
+    if (success && car) {
+        hotwireLearnt[car->infoId >> 5 & 3] |= 1u << (car->infoId & 31);
+        if (hotwireAttempts[cls] <= 0xE) ++hotwireAttempts[cls];
+        car->carGenerated = false;
+        car->engineOn = true;
+    } else if (car) car->immobiliserFired = true;
+    // cHotWiringApp::Shutdown: hotwired (FinishCode +0x751), a new cFollowCarCam2 tweened from the minigame
+    // camera (SwitchToCam, one frame); otherwise the minigame camera stays until the player is out
+    if (success) restoreCam();
+    (void)quit;
+    if (!success && playerCar >= 0 && cars[playerCar].uid == uid && !exitCarDisabled) startExit();   // cExitCarPlayer
+    if (onHotwire) {
+        auto callback = onHotwire;
+        callback(success);
+    }
 }
 
 // ---- the dumpster search (dumpsterapp.h) on the PDA ----
