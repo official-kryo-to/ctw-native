@@ -14,7 +14,7 @@
 // A method called on a handle that is not valid does nothing and returns false, 0 or an empty handle (the original's
 // would read a null entity). Left out, as the port lacks what they need: Ped::AddThreat and RemoveThreat (the AI sensor
 // cone and cAmbientMonitor), Ped::SetJackVehicle (cNewGetInVehicle on a seat in use), Ped::SetGoTo with an offset,
-// Ped::SetIdle(ePedIdle, int), Ped::SetPlayAnim, Entity::Attach and Detach on a ped, Entity::Set (the ped's collision
+// Entity::Attach and Detach on a ped, Entity::Set (the ped's collision
 // flags), and the callbacks other than WhenDead, WhenDamaged and WhenEntersVehicle. (A handle is also an EntityRef: area.h's WhenEnters and
 // the others of a place or a vicinity, and HUDImpl::AddBlip, take it as it is.)
 #pragma once
@@ -76,6 +76,8 @@ public:
 protected:
     using Entity::Entity;
 };
+
+enum PedIdle : int {};   // ePedIdle: cIdle's kinds (3 fidgets all the time, 4 now and then)
 
 class Ped : public SimpleMover {
 public:
@@ -145,6 +147,12 @@ public:
     bool SetFlee(const SimpleMover& from, uint32_t flags) const;
     bool SetKill(const SimpleMover& target, uint32_t flags) const;
     bool SetIdle(uint32_t flags, bool stop) const;
+    bool SetIdle(PedIdle kind, int frames) const;     // 0 frames: until another order
+    bool SetCrouching(bool on) const;
+    // The generic animations for his legs and his upper body, over his orders. They stay on their last frame with `hold`,
+    // and one that is no one-shot goes round: until SetStopAnim
+    bool SetPlayAnim(int legs, int upper, bool hold) const;
+    bool SetStopAnim() const;
     // The vehicle's uid; seat -1: the driver's or the nearest that is free, -2: the first free one. mayJack: a seat in use will
     // do for the plan (the port gets nobody out of it: the order then ends at the door); overPlayer: the player in it too
     bool SetEnterVehicle(uint32_t vehicle, int seat, bool run, bool a, bool mayJack, bool overPlayer) const;

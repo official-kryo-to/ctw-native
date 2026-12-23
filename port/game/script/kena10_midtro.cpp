@@ -4,8 +4,7 @@
 // kena10::cMidtro: Ling gets in and the police arrive (Takedown0), how two police cars are taken down (Takedown2), and back
 // to Ling's with the player at the wheel (Takedown3).
 //
-// Not ported: Ped::AddThreat, Ped::SetStopAnim, Ped::SetPlayAnim and Ped::SetCrouching (the police turn to the player but
-// neither crouch nor aim: the port has no threats of a ped type and no such order).
+// Not ported: Ped::AddThreat (the port has no threats of a ped type).
 // Not ported: SoundImpl::ExpandSfxRadius, WorldImpl::EnableWantedStatTracking and WorldImpl::PurgeAllSkidmarks (nothing in
 // the port reads or keeps what they set).
 // Not ported: WorldImpl::SetEnableAmbientCriminal, WorldImpl::SetAmbientAccidentEnabled and
@@ -188,9 +187,12 @@ void Midtro::policePedCrouch(int which) {   // cMidtro::PoliceCarPed0Crouch, cMi
     wait(which == 0 ? 0xA : 0x1E, [this, which] { faceThePlayer(which); });
 }
 
-void Midtro::faceThePlayer(int which) {   // PauseBeforeCrouchPed0 and 1, without the crouch (above)
+void Midtro::faceThePlayer(int which) {   // cMidtro::PauseBeforeCrouchPed0 and 1: his gun up, and down on a knee after it
     const script::Ped& cop = cops_[which];
-    if (cop.IsValid() && cop.IsAlive()) cop.TurnTo(script::SimpleMover::OfPlayer(*g_));
+    if (!cop.IsValid() || !cop.IsAlive()) return;
+    cop.TurnTo(script::SimpleMover::OfPlayer(*g_));
+    cop.SetPlayAnim(1, 0xEA, true);
+    cop.SetCrouching(true);
 }
 
 // ---- Takedown2: the chase, and two police cars taken down
@@ -357,6 +359,7 @@ void Midtro::shot3End() {   // cMidtro::SetStateToShot3End, then cMidtro::SceneO
 void Midtro::releaseCop(int which) {
     const script::Ped& cop = cops_[which];
     if (!cop.IsValid() || !cop.IsAlive()) return;
+    cop.SetStopAnim();
     cop.ClearAllOrders();
     cop.TurnTo(script::SimpleMover::OfPlayer(*g_));
     cop.SetAccuracy((int16_t)(script::RandomInt(0x14, 0x23) * 0xB6));

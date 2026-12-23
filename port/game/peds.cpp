@@ -1107,7 +1107,8 @@ void Pedestrians::update(Game& g) {
         if (p.puppet.on) { p.body.obstacles = still; puppetStep(g, p); continue; }
         // (cAITaskHub::Process runs the hub's current thread: while thread 2's cDazed is it, the orders' threads 0 and 1
         // wait, their pending orders too)
-        if (underOrders(p) && !p.dazed.on) scriptOrders(g, p);
+        if (p.vehicle) p.playAnim = {};   // Not ported: a cOneShotAnimationTask of a ped that is put in a vehicle
+        if (underOrders(p) && !p.dazed.on && !p.playAnim.on) scriptOrders(g, p);
         const bool getsIn = p.script.cur.kind == Ped::Script::Order::EnterVehicle && !p.body.dead;
         if (p.script.getIn.on && !getsIn) {   // (its order is gone, or he is dead)
             if (p.body.dead) p.script.cur = {};
@@ -1120,8 +1121,9 @@ void Pedestrians::update(Game& g) {
             continue;
         }
         p.body.obstacles = still;
-        bool beginDazed = false;
-        if ((p.dazed.on || p.dazed.pending) && dazedThread(g, p, beginDazed)) {}
+        bool beginDazed = false, beginAnim = false;
+        if ((p.playAnim.on || p.playAnim.pending) && playAnimThread(g, p, beginAnim)) {}
+        else if ((p.dazed.on || p.dazed.pending) && dazedThread(g, p, beginDazed)) {}
         else if (p.body.reacting()) {
             p.body.actReaction(&g.pedSprites, vehicleAbove(g, p.body), Fires_PedOnFire(g, p.uid), g.view.pos);
             p.movementPrepared = true;
@@ -1130,9 +1132,16 @@ void Pedestrians::update(Game& g) {
         else if (p.deadFrames >= 0) { p.body.stepOneShot(&g.pedSprites); p.movementPrepared = true; }
         else if (underOrders(p)) scriptStep(g, p);
         else if (!policeStep(g, p)) wander(g, p);
-        if (beginDazed) {   // cAITaskThread::OnSleep for thread 0, then BeginPending on thread 2
+        if (beginDazed || beginAnim) {   // cAITaskThread::OnSleep for thread 0, then BeginPending on thread 2
             getInSleep(g, p);
             if (underOrders(p)) scriptSleep(p);
+        }
+        if (beginAnim) {
+            p.playAnim.cur = p.playAnim.next;
+            p.playAnim.on = true;
+            p.playAnim.pending = false;
+        }
+        if (beginDazed) {
             p.dazed.cur = p.dazed.next;
             p.dazed.on = true;
             p.dazed.pending = false;
@@ -1480,15 +1489,13 @@ void Pedestrians::setWalking(Ped& p, bool walking) {   // Ped::SetWalking: +0x35
     else if (p.script.moveRate == 2) p.script.moveRate = 0;
 }
 
-namespace {
 // an order for cAITaskHub's thread 0 from the script: the ped is its, whatever it was doing of its own
-void giveOrder(Pedestrians::Ped& p, const Pedestrians::Ped::Script::Order& o) {
+void Pedestrians::giveOrder(Ped& p, const Ped::Script::Order& o) {
     p.script.on = true;
     p.script.reactiveAttack = false;
     p.flee = {};
     p.script.pending = o;
 }
-}  // namespace
 
 // Ped::SetGoTo(entity, 0): the same goto on cTarget::Set(entity).
 void Pedestrians::setGoTo(Ped& p, const Target& who) {
@@ -1530,10 +1537,10 @@ bool Pedestrians::clearAllOrders(Ped& p) {
     s.dive = {};
     p.rollFrames = -1;
     p.dazed = {};
+    p.playAnim = {};
+    s.ending = false;
     if (p.body.reacting()) { p.body.resetReaction(); p.deadFrames = -1; }
-    Ped::Script::Order idle;
-    idle.kind = Ped::Script::Order::Idle;
-    giveOrder(p, idle);
+    setIdle(p, 4, 0);
     s.fire.yoke.setFire(false);
     return true;
 }
@@ -1578,8 +1585,8 @@ void Pedestrians::dereference(Game& g, uint32_t uid) {
     using Order = Ped::Script::Order;
     p->script.on = p->script.reactiveAttack = false;
     p->ambientDisabled = false;
-    if (p->script.pending.kind == Order::Idle) p->script.pending = {};
-    if (p->script.cur.kind == Order::Idle) p->script.cur = {};
+    for (Order* o : {&p->script.pending, &p->script.cur})
+        if (o->kind == Order::Idle || o->kind == Order::Crouch) *o = {};
     if (p->script.weapons) {
         p->weapon = p->script.weapons->current()->type;
         if (!underOrders(*p)) p->body.upperAim = false;
@@ -1743,6 +1750,9 @@ void Pedestrians::scriptOrders(Game& g, Ped& p) {
         if (p.rollFrames >= 0) return;
         s.dive = {};
     }
+    // cPed::Think: a ped the script holds that has no order gets one from cPed::ApplyDefaultOrders, on foot cIdle(4)
+    if (s.cur.kind == Ped::Script::Order::None && s.pending.kind == Ped::Script::Order::None && s.on && !s.reactiveAttack &&
+        !p.vehicle && !s.exit.on) setIdle(p, 4, 0);
     if (s.pending.kind != Ped::Script::Order::None) {
         if (s.cur.kind == Ped::Script::Order::None) {
             s.cur = s.pending;
@@ -1757,7 +1767,8 @@ void Pedestrians::scriptOrders(Game& g, Ped& p) {
             }
             if (s.cur.kind == Ped::Script::Order::EnterVehicle) s.getIn = s.cur.getIn;
         } else {
-            s.cur = {};
+            s.ending = !p.vehicle && (s.cur.kind == Ped::Script::Order::Idle || s.cur.kind == Ped::Script::Order::Crouch);
+            if (!s.ending) s.cur = {};
             s.exit = {};
             return;
         }
@@ -1828,6 +1839,8 @@ void Pedestrians::scriptSleep(Ped& p) {
     s.exit = {};
     s.kill = {};
     s.flee = {};   // (cFleeOnFoot::Reset: its state 0)
+    s.ending = false;
+    s.pending.idle[0].sub = Ped::Script::IdleTask::NoSub;
 }
 
 namespace {
@@ -2074,10 +2087,25 @@ void Pedestrians::scriptStep(Game& g, Ped& p) {
     } else if (s.cur.kind == Ped::Script::Order::Flee && !s.exit.on) acted = scriptFlee(g, p);
     else if (s.cur.kind == Ped::Script::Order::EnterVehicle && !s.exit.on) acted = getInStep(g, p);
     if (!acted) {
-        Player::Input in;   // cIdle
+        Player::Input in;
+        if (!s.exit.on && s.cur.kind == Ped::Script::Order::Idle) {
+            if (idleStep(g, p, s.cur.idle.data(), in)) s.cur = {};
+        } else if (!s.exit.on && s.cur.kind == Ped::Script::Order::Crouch) {   // cCrouch::Process: turned so, still
+            in.crouch = in.moving = true;
+            in.heading = s.cur.idle[0].heading;
+            in.maxLevel = 0;
+        }
         p.body.act(in, &g.pedSprites);
         p.movementPrepared = true;
+        std::copy(p.body.fwd, p.body.fwd + 3, p.body.fireDir);
     }
+    if (s.ending) s.cur = {};
+    s.ending = false;
+    scriptWeapons(g, p, fire);
+}
+
+void Pedestrians::scriptWeapons(Game& g, Ped& p, bool fire) {
+    auto& s = p.script;
     if (!s.weapons) return;
     // cPed::HandleWeapons (sWeaponYoke::SetFire with the yoke's fire) and, every frame, cPed::HandleWeaponsAlways
     s.fire.yoke.setFire(fire);
@@ -2210,7 +2238,8 @@ void Pedestrians::puppetStep(Game& g, Ped& p) {
 bool Pedestrians::daze(Game& g, Ped& p, uint32_t damage, bool replace) {
     if (p.puppet.on || p.vehicle || p.body.dead || p.script.dive.state != Ped::Script::Dive::None) return false;
     auto& d = p.dazed;
-    if (d.pending && !replace) return false;
+    if ((d.pending || p.playAnim.pending) && !replace) return false;
+    p.playAnim.pending = false;
     d.next = {};
     d.next.heading = p.body.heading();
     d.next.timer = (uint16_t)damage;

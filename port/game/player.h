@@ -50,6 +50,7 @@ public:
         bool sprintReleased = false;// yoke +0x6C
         uint8_t maxLevel = 3;       // yoke +0xAD (3 for the player; a PC walk key lowers it to 1)
         bool taskAnimation = false; // yoke +0xA9/+0xAA: a task supplies sprite cycles instead of locomotion
+        bool crouch = false;        // yoke +0x78
     };
 
     int32_t pos[3] = {-1000 * 4096, -1590 * 4096, 0};   // feet
@@ -60,6 +61,7 @@ public:
     int bodySet = 1, palUpper = 4, palLegs = 5;
     bool blockedByWater = false;
     bool inWater = false;          // cEntity +0x64 bit 1: swimming
+    bool crouching = false;        // cPed +0x338 bit 3 (cPed::HandleCrouching: the yoke's +0x78): lower, at half speed
     bool splashed = false;         // fell in this frame (the game makes the type 9 splash)
     // Entity::Set(eScriptCollisionFlags) 1: cEntity +0x6D set with +0x6E bit 2, so cEntity::IsCollidable is false and
     // cPed::Integrate moves the ped without ConstrainByCollision (through walls) and stops its fall; 0 clears it
@@ -169,7 +171,10 @@ public:
     bool invulnerable = false;   // PC: a mod's puppet (another player's character) ignores damage and knockdowns here
     void setHeading(int16_t h);
     void playOneShot(int upper, int legs, bool flip, bool preserveSpeed = false); // body-set-0 animation ids
-    bool stepOneShot(const PedSprites* sprites);        // true when both halves have finished
+    // true when both halves have finished; `rounds`: an animation that is no one-shot goes round and never has
+    bool stepOneShot(const PedSprites* sprites, bool rounds = false);
+    void holdPair(int upper, int legs, const PedSprites* sprites);   // cIdle's pose: from frame 0, the upper two steps on
+    bool reactionAnim() const { return doorReaction_ != 0; }         // cPed +0xEB
     // cPed::AnimatePedInVehicle on a bike: loop this pair (switching keeps the phase), one step a frame
     void ride(int upper, int legs, const PedSprites* sprites);
     // cPed::Render in a vehicle with GetPedRenderPos: the legs and upper body drawn at their own points with the

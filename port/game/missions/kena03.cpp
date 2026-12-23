@@ -18,7 +18,7 @@
 //  - Not ported: WorldImpl::DealerFound (cAmbDealerHandler: its dealers, their blips and their achievements).
 //  - Not ported: WorldImpl::MoveLastPlayerVehicleIfInArea, and cMidtro2::MoveLastPlayerVehicle, which is only that (the
 //    port does not keep the last vehicle the player left).
-//  - Not ported: Entity::Set (a ped's script collision flags), Ped::SetPlayAnim and Ped::SetStopAnim (the aiming pose).
+//  - Not ported: Entity::Set (a ped's script collision flags).
 //  - Not ported: PadImpl::WhenPressed (no script callbacks on the pad: the police wait their 60 frames out).
 //  - Not ported: cScriptSequenceBase::SetSceneMusicAndStart and cScriptSequenceBase::SetCamWrappers (Game::startSequence
 //    has neither), nor the text id cScriptSequenceBase::PlaySequence is given.
@@ -196,9 +196,11 @@ struct Cop {
         if (!pedAlive()) return;
         ped.SetGoTo(kCopWalk[index], kRun);
         area.SetToCircularArea(*g, kCopWalk[index], 0x1000);
-        script::WhenEnters(*g, ped, area, process.call([this] {   // CopPointAtPlayer, but for the pose
+        script::WhenEnters(*g, ped, area, process.call([this] {   // CopPointAtPlayer
             process.stop();
-            if (pedAlive()) ped.TurnTo(script::SimpleMover::OfPlayer(*g));
+            if (!pedAlive()) return;
+            ped.TurnTo(script::SimpleMover::OfPlayer(*g));
+            ped.SetPlayAnim(1, 0xEA, false);   // his gun up
         }));
     }
     void cutsceneFinished() {      // CutsceneFinished
@@ -209,6 +211,7 @@ struct Cop {
     }
     void attackPlayer() {          // AttackPlayer: then he is one of the town's police
         if (!pedAlive()) { cleanup(); return; }
+        ped.SetStopAnim();
         ped.SetKill(script::SimpleMover::OfPlayer(*g), 0);
         ped.WhenDead(process.call([this] { cleanup(); }));
         process.wait(0x1E, [this] { cleanup(); });

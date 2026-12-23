@@ -255,6 +255,7 @@ bool Pedestrians::killStep(Game& g, Ped& p) {
         in.maxLevel = (uint8_t)y.rates.max;
         in.sprint = y.rates.sprint;
     }
+    in.crouch = y.crouch;
     p.body.act(in, &g.pedSprites);
     p.movementPrepared = true;
     if (y.turn && y.rates.max) p.wantsMovement = true;
