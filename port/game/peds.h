@@ -193,6 +193,7 @@ public:
                 Target who;            // cTarget::Set(entity): what a GoTo follows (None: the point), what a Flee is from
                 uint32_t target = 0;   // cKill's cTarget::Set(entity): the ped to kill
                 uint32_t flags = 0;    // cKill's task flags (iAITask +0xC)
+                bool strafe = false;   // cKill's constructor for Ped::SetKillStrafe: it goes to `point` first
                 int32_t point[3]{};    // cTarget::Set(point)
                 int delayFrames = 0;     // cExitCar +0x38, rolled by its constructor
                 bool closeDoor = false;  // cExitCar +0x4D
@@ -265,6 +266,7 @@ public:
             bool deathEvent = false;       // cEntity::TriggerDeathEvent's lists have been queued
             CallBackList whenDead, whenDamaged;   // +0x80: +0xC, +8
             CallBackList whenEntersVehicle;       // ... +0x66
+            CallBackList whenOutOfAmmo;           // ... +0x52
         } handles;
         bool ownThreats = false;           // the lists below are the ped's own (false: still its record's)
         std::array<uint8_t, 7> enemies{}, friends{};   // cPed +0x1F2, +0x1F9 (cThreats)
@@ -418,6 +420,11 @@ public:
     // Ped::SetKill(target, flags): a cKill order. False when the order is not taken.
     static constexpr uint32_t kPlayerTarget = 0xFFFFFFFFu;   // cKill targeting the local cPlayer
     bool setKill(Ped& p, uint32_t target, uint32_t flags);
+    // Ped::SetKill(cPlayer, flags): the same scripted cKill order on the local player. The unprovoked order the gang
+    // family and scripted enemies give; the provoked reactive attack (react) keeps its own path and guards.
+    bool setKillPlayer(Ped& p, uint32_t flags);
+    // Ped::SetKillStrafe: the same with a run to `point` first, firing at the target (a ped's uid or kPlayerTarget)
+    bool setKillStrafe(Ped& p, uint32_t target, const int32_t point[3], uint32_t flags);
     // cPed::HandleReaction's Attack path, forced: a cKill order on the local player. setKill cannot target the
     // player (find() has no player ped), so a mission can call this to make a ranged-armed ped engage the player.
     void attackPlayer(Ped& p);

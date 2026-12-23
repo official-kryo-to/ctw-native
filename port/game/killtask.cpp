@@ -111,7 +111,8 @@ void Pedestrians::standAndFire(const Ped& p, const int32_t target[3], PedYoke& y
 //  2 out of the weapon's range (cKill::OutOfRange) it makes for 0.8 of the range from the target (cKill::CreateGoto);
 //    as soon as it is within the range, it is 1, or 4 for a ped that may not move or take cover (flag 0x100000); 6 while attached;
 //  1 takes cover (coverStep); 3 goes round what stopped its shots, beginning with a detour; 4 stands and fires
-//    (cStandStillAndFire); 6 the same while attached, else 2.
+//    (cStandStillAndFire); 6 the same while attached, else 2; 5 (Ped::SetKillStrafe) comes with its goto, to a point of its
+//    own at a run, and once there does nothing more until another order.
 // With one, the sub-task goes first and then says how to go on (below). Shots that are blocked are state 3, unless the
 // ped went round something within the last 120 frames (+0x3C). A state that changed drops the sub-task
 // (iAITask::HandleStdTaskRequests). A ped may move (cKill::IsAllowedToMove) unless it is attached, the task has the flag
@@ -194,7 +195,7 @@ bool Pedestrians::killStep(Game& g, Ped& p) {
         }
     } else {
         bool done = false;
-        if (k.sub == Kill::Goto) done = onFootGoto(g, p, k.go, targetPos, who, y);
+        if (k.sub == Kill::Goto) done = k.state == 5 ? onFootGoto(g, p, k.go, k.go.at, Target{}, y) : onFootGoto(g, p, k.go, targetPos, who, y);
         else if (k.sub == Kill::TakeCover) done = coverStep(g, p, targetPos, y);
         else standAndFire(p, targetPos, y);
         int next = k.state;
@@ -216,6 +217,10 @@ bool Pedestrians::killStep(Game& g, Ped& p) {
                 if (!safe() && mayMove() && !noCover) next = 1;
                 else if (outOfRange && mayMove()) next = 2;
                 y.aimed = true;
+                break;
+            case 5:
+                y.aimed = true;
+                if (done) k.sub = Kill::NoSub;   // cTargetHarness is done, and iAITask::HandleStdTaskRequests drops it
                 break;
             case 6:
                 if (!p.body.attached) k.state = 2;   // (and so the sub-task goes)

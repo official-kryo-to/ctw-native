@@ -14,8 +14,8 @@
 // A method called on a handle that is not valid does nothing and returns false, 0 or an empty handle (the original's
 // would read a null entity). Left out, as the port lacks what they need: Ped::AddThreat and RemoveThreat (the AI sensor
 // cone and cAmbientMonitor), Ped::SetJackVehicle (cNewGetInVehicle on a seat in use), Ped::SetGoTo with an offset,
-// Entity::Attach and Detach on a ped, Entity::Set (the ped's collision
-// flags), and the callbacks other than WhenDead, WhenDamaged and WhenEntersVehicle. (A handle is also an EntityRef: area.h's WhenEnters and
+// Entity::Attach and Detach on a ped, Entity::Set (the ped's collision flags), and the callbacks other than WhenDead,
+// WhenDamaged, WhenEntersVehicle and WhenOutOfAmmo. (A handle is also an EntityRef: area.h's WhenEnters and
 // the others of a place or a vicinity, and HUDImpl::AddBlip, take it as it is.)
 #pragma once
 #include "../events.h"
@@ -91,6 +91,7 @@ public:
     void WhenDead(const CallBack& callback) const;
     void WhenDamaged(const CallBack& callback) const;
     void WhenEntersVehicle(const CallBack& callback) const;   // by his own way in, not by a warp
+    void WhenOutOfAmmo(const CallBack& callback) const;       // each time he fires and the weapon has none left
     Entity GetLastDamageBy() const;
     int GetLastDamageType() const;
     void SetTargetable(bool on) const;
@@ -146,6 +147,7 @@ public:
     bool SetGoTo(const SimpleMover& target, uint32_t flags) const;
     bool SetFlee(const SimpleMover& from, uint32_t flags) const;
     bool SetKill(const SimpleMover& target, uint32_t flags) const;
+    bool SetKillStrafe(const SimpleMover& target, const int32_t point[3], uint32_t flags) const;   // to the point first
     bool SetIdle(uint32_t flags, bool stop) const;
     bool SetIdle(PedIdle kind, int frames) const;     // 0 frames: until another order
     bool SetCrouching(bool on) const;
