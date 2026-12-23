@@ -138,6 +138,31 @@ void run(const std::filesystem::path& dir) {
     WeaponHud_Key(game, SDL_SCANCODE_TAB);
     Host_TestMouse(704, 344, 1, 0); draw();
     check(game.playerWeapons.current()->type == 5 && !WeaponHud_WheelOpen(), "a full click can also select the pistol");
+    {   // the original's wheel on a controller: Back opens it when let go, the stick points, Back closes it
+        HostPad pad;
+        pad.connected = true;
+        const auto set = [&] { Host_TestPad(&pad); };
+        Host_TestDevice(InputDevice::Gamepad);
+        game.pcSettings.controllerLayout = 2;
+        pad.back = true; set(); game.padWheelButton();
+        check(!WeaponHud_WheelOpen(), "a held Back does not open the wheel yet");
+        pad.back = false; set(); game.padWheelButton();
+        check(WeaponHud_WheelOpen() && game.uiPaused, "letting go of it does");
+        Host_TestMouse(0, 0, 0, 0);
+        pad.ly = 0.65f; set(); draw();
+        check(game.playerWeapons.current()->type == 5, "a stick short of 0.69 picks nothing");
+        pad.ly = 1; set(); draw();
+        check(game.playerWeapons.current()->type == 0 && WeaponHud_WheelOpen(), "up is the first slot, and the wheel stays");
+        pad.ly = 0; pad.lx = 1; set(); draw();
+        check(game.playerWeapons.current()->type == 5, "right is the third");
+        pad.lx = 0; pad.up = pad.lb = true; set(); draw(); pad.up = pad.lb = false; set(); draw();
+        check(WeaponHud_WheelOpen(), "the D-pad's up with the left shoulder is not the wheel's");
+        pad.up = true; set(); draw(); pad.up = false; set(); draw();
+        check(!WeaponHud_WheelOpen() && !game.uiPaused, "without it, it closes the wheel");
+        game.pcSettings.controllerLayout = 0;
+        Host_TestPad(nullptr);
+        Host_TestDevice(InputDevice::KeyboardMouse);
+    }
     WeaponHud_Key(game, SDL_SCANCODE_TAB);
     Host_TestMouse(10, 10, 1, 0); draw();
     check(!WeaponHud_WheelOpen() && !game.uiPaused && !Audio_SfxPaused(), "a complete click outside the slots closes the wheel");
