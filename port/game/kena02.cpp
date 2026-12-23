@@ -60,6 +60,7 @@ public:
     ~KenA02() override;
     int id() const override { return 0x3B2; }
     void start(Game& game) override;
+    bool testScene(const std::string& scene) override { scene_ = scene; return scene == "dojo" || scene == "restaurant"; }
     using Mission::tick;
 protected:
     void onFrame(Game& game) override;
@@ -154,6 +155,7 @@ private:
     script::Marker dumpsterBlip_, restaurantBlip_, dojoBlip_, pistolBlip_;   // +0x5FD8, +0x5FF0, +0x6008, +0x6020
     script::Ped ling_;                       // +0x6048
     script::VehicleType ambulance_;          // +0x6064
+    std::string scene_;                      // PC extra: testScene
 };
 
 KenA02::~KenA02() {
@@ -184,6 +186,17 @@ void KenA02::start(Game& game) {   // cKEN_A02::Init, cKEN_A02::ShowIntro
     ambulance_.Load(game, 8);
     wait(1, [this] {
         stop();
+        if (scene_ == "dojo") {   // PC extra (testScene): in the street by the dojo
+            script::ScriptPlayer{*g_}.WarpToPosition(kMark);
+            g_->world.loadAllNow(kMark[0] / 4096.f, kMark[1] / 4096.f);
+            to(&KenA02::setUpMission);
+            return;
+        }
+        if (scene_ == "restaurant") {   // PC extra (testScene): as Ling is shot
+            g_->tripSkip.setCurrent(0);
+            to(&KenA02::tripSkipTriggered);
+            return;
+        }
         intro_.done = [this] { to(&KenA02::setUpMission); };
         intro_.begin(*g_);
     });

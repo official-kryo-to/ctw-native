@@ -176,7 +176,7 @@ int main(int argc, char** argv) {
         if (!strcmp(argv[i], "--money")) startMoney = atoi(argv[i + 1]);
         if (!strcmp(argv[i], "--seq")) sequenceName = argv[i + 1];
         if (!strcmp(argv[i], "--mission")) missionName = argv[i + 1];
-        if (!strcmp(argv[i], "--scene")) sceneName = argv[i + 1];   // testing, with --mission: kena10 ling, kena11 boss
+        if (!strcmp(argv[i], "--scene")) sceneName = argv[i + 1];   // testing, with --mission: kena10 ling, kena11 boss, kena02 dojo or restaurant, jaoa01 garage
         if (!strcmp(argv[i], "--swap")) sscanf(argv[i + 1], "%d:%d", &swapGroup, &swapState);
         if (!strcmp(argv[i], "--teleport"))   // shot mode: put the player (or his car) at X Y on frame F
             sscanf(argv[i + 1], "%d:%f:%f", &teleportFrame, &teleportX, &teleportY);

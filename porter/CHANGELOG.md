@@ -5,10 +5,21 @@ covers both. The newest is on top; the release workflow publishes the entry of t
 
 ## 0.8.0
 
-- **Four more story missions**, in the original's order: after the first mission comes KEN_A10 (drive to Ling's and lose
-  the police), then KEN_A02, KEN_A11 (chase a man into his gang's alley), KEN_A12 (steal three cars against the clock)
-  and KEN_A03 (sell and buy drugs, and get them home). Contacts' markers appear on the radar as missions open up, a
-  failed mission can be tried again, and passed missions pay. In KEN_A11 the gang and the bosses do not fight back yet.
+- **Five more story missions**: after the first mission comes KEN_A10 (drive to Ling's and lose the police), then KEN_A02,
+  KEN_A11 (chase a man into his gang's alley), KEN_A12 (steal three cars against the clock) and KEN_A03 (sell and buy
+  drugs, and get them home); then JAO_A01, where you follow a car, steal it and sabotage its engine in a new minigame.
+  Contacts' markers appear on the radar as missions open up, a failed mission can be tried again, and passed missions pay.
+- **KEN_A02 redone from the original**: all of the dojo's lessons, Ling and the dumpster, and the fight at the restaurant
+  and on its roof, with its scenes, music and camera.
+- **Enemies fight properly**: gangs and bosses shoot back, take cover, pop out of it and go round what blocks their shot.
+- **Skip the drive**: when you try a mission again after getting past its first part, a help box offers to skip ahead
+  (touch it, LB + D-pad up, or T).
+- **One control system for keyboard and mouse, controller and touch**: the game notices which one you use and switches at
+  once. Help texts, menus and minigames name the right key or button, for Xbox, PlayStation and Nintendo controllers, and
+  the on-screen touch controls are the original's and only show on touch. The whole PDA and the hotwiring, sinking car and
+  dumpster minigames work with all three. Three controller layouts: Modern, PSP Classic and the original's own.
+- **Mission brief**: the PDA's Brief page is the original's, with each objective and what was said during it.
+- **Boats** can be driven, with their own camera, by FehlmannDy (not steered by touch yet).
 - **Drug trading**: the trade app with dealers in missions, your own bag of goods, and the stash in your safehouse, which
   opens when you go in during a mission.
 - **Email**: the PDA's inbox with new-mail icon, reading with pictures, deleting and restoring.

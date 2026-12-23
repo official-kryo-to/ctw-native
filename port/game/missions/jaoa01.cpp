@@ -533,6 +533,7 @@ public:
     enum Reason { kNone, kCarDead, kCarLost, kSpotted, kOutOfTime, kTooDamaged };   // +0xEF4
     std::function<void(int text, int message)> fail;                   // WorldImpl::MissionFinished(false, ..)
     std::function<void()> pass;                                        // WorldImpl::MissionFinished(true, ..)
+    bool atGarage = false;                                             // PC extra: testScene
 
     // From cJAO_A01::Init
     void init(Game& g) {
@@ -544,6 +545,7 @@ public:
         intro_.done = [this] { setState([this] { introCutsceneDone(); }); };
         outro_.cleanUp = [this] { car_.cleanup(true); };   // cJAO_A01::OutroCleanUp
         outro_.done = [this] { wait(0x3C, [this] { setState([this] { passed(); }); }); };   // cJAO_A01::EndOutro, cJAO_A01::SetStateToPassed
+        if (atGarage) { wait(1, [this] { setState([this] { startAtGarage(); }); }); return; }
         wait(1, [this] { setState([this] { intro_.begin(*g_); }); });   // WhenResourcesLoaded -> ResourcesLoaded
     }
     void tick() {
@@ -586,6 +588,16 @@ private:
 
     // Not ported: HUDImpl::SetPrimaryObjective, 0x534 here and 0x535 with the deadline (the mission brief's line; the
     // port has no brief)
+    void startAtGarage() {   // PC extra (testScene): in the stolen car, in front of Chan's garage
+        car_.createCar(*g_, target_);
+        car_.car.SetPosition(kGarageFront, true, false);
+        script::ScriptPlayer{*g_}.WarpIntoVehicle(car_.car.uid(), 0);
+        g_->world.loadAllNow(kGarageFront[0] / 4096.f, kGarageFront[1] / 4096.f);
+        clockRuns_ = hotwired_ = true;
+        clock_.Init(*g_, 0x2C00);
+        clock_.Start(process().call([this] { outOfTime(); }));
+        takeCarToChan();
+    }
     void introCutsceneDone() {   // From cJAO_A01::IntroCutsceneDone
         const int32_t at[3] = {392929, 617635, 0};
         parkedArea_.SetToCircularArea(*g_, at, 0x5000);
@@ -922,6 +934,7 @@ private:
 class JaoA01 : public Mission {
 public:
     int id() const override { return 0x3BF; }
+    bool testScene(const std::string& scene) override { return script_.atGarage = scene == "garage"; }
     void start(Game& game) override {
         loadText(game.dataDir, "JAO_A01");
         script_.fail = [this, &game](int text, int message) {
