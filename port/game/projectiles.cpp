@@ -375,8 +375,12 @@ void Projectiles::process(Game& g) {
         } else if (p.kind == Molotov) {
             p.vel[2] -= (1370112 * 30) >> 12;
         }
-        // cBaseProjectile::Process: the lifetime (HelperExplosionCallbacks at 60 is not ported)
+        // cBaseProjectile::Process: the lifetime; at 60 every ped is told of the explosion to come, near or far
+        // (cPed::OnExplosionImminent, from HelperExplosionCallbacks).
+        // Not ported: cLocalAreaKnowledge::OnAIEvent (what HelperExplosionCallbacks tells the ambient peds near it)
         p.lifetime = (int16_t)(p.lifetime - 2);
+        if (p.lifetime == 60)
+            for (const Pedestrians::Ped& ped : g.peds.peds) gEventManager().event(ped.handles.whenExplosionImminent);
         if (p.lifetime <= 0) {
             p.lifetime = 0;
             destroy(g, p);

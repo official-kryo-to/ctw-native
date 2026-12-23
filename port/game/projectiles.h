@@ -8,8 +8,8 @@
 // cBaseProjectile (a cObject): velocity (cSimpleMover +0xB8) is in units per second, 30 x what the launcher passes;
 // Integrate moves it by v x 17 / 512 a frame and sweeps its sphere (+0x68, the bound radius) against the statics
 // (CCollision::GetSphereCollision 0xF00); on a hit the projectile is put at the contact plus the normal x radius and
-// OnCollision runs. Lifetime (+0x110, -1 = 90) drops by 2 a frame; at 60 HelperExplosionCallbacks warns the peds
-// (not ported); at 0 the projectile is destroyed, which is when the fused ones explode. Entity collisions follow the
+// OnCollision runs. Lifetime (+0x110, -1 = 90) drops by 2 a frame; at 60 the peds with a script's callback for it are
+// told; at 0 the projectile is destroyed, which is when the fused ones explode. Entity collisions follow the
 // collide-against flags: 2 peds, 4 dynamic props (not ported), 8 vehicles.
 //
 //   cGrenade     gravity 1338 x 30 a frame, bounces at half speed (event 107 when still fast), water: no explosion

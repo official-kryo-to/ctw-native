@@ -409,6 +409,7 @@ void Fires_SetPedOnFire(Game& g, uint32_t uid) {   // cPed::SetOnFire(the player
         // a ped set on fire by someone burns until it dies (lifetime -1); a style-1 fire with an emitter
         g.fires.start(g, p.body.pos, Fires::Ped, uid, -1, 1, true, true);
         g.wanted.registerCrime(p.type == 10 ? WantedManager::BurnCop : WantedManager::BurnPed, g.frame);
+        gEventManager().event(p.handles.whenSetOnFire);
         return;
     }
 }

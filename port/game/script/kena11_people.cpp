@@ -192,25 +192,33 @@ void Runner::approach() {   // APPROACH
 
 // ---- cGang
 
-// Not ported: cCoverManager and cCoverPed (the two nodes behind the car, each man's way to one, his looking out and
-// shooting from it: they end in cKill on the player), so the gang stands at its places and ATTACK_CarDamaged, which takes
-// the nodes of a shot-up car away, is not here either
+namespace {
+constexpr int32_t kGoonPlace[2][3] = {{fx(73.08), fx(381.38), 0}, {fx(76.40), fx(380.62), 0}};   // behind the car: nodes too
+constexpr int32_t kGoonOpen[2][3] = {{fx(73.34), fx(388.19), 0}, {fx(79.94), fx(379.46), 0}};    // out at either end of it
+constexpr int kGoonHeading[2] = {0x1E, 0x14};
+}
+
+// Create.
 void Gang::create(Game& g, std::function<void()> onAttack) {
     g_ = &g;
     placeAlley(g, area_);
+    for (int i = 0; i < 2; ++i)
+        cover_.AddNode(kGoonPlace[i], kGoonOpen[i], kGoonHeading[i], script::kPopOutOpen, 0x5000, 0x19000);
     carType_.Load(g, 0);
     car_ = script::CreateVehicle(g, carType_);
     const int32_t at[3] = {fx(76.93), fx(383.39), 0};
     car_.SetPosition(at, true, false);
     car_.SetHeading(0x7D);
-    static constexpr int32_t kPlace[2][3] = {{fx(73.08), fx(381.38), 0}, {fx(76.40), fx(380.62), 0}};
-    static constexpr int kHeading[2] = {0x1E, 0x14};
     for (int i = 0; i < 2; ++i) {
         peds_[i] = script::CreatePed(g, kGangster);
-        peds_[i].SetPosition(kPlace[i], true);
-        peds_[i].SetHeading(kHeading[i]);
+        peds_[i].SetPosition(kGoonPlace[i], true);
+        peds_[i].SetHeading(kGoonHeading[i]);
         setupGoon(peds_[i]);
+        cover_.AddPed(g, peds_[i], script::kPresetAttack, true);
     }
+    const auto threeSeconds = [](script::CoverPed::Waits& w) { w.inCover[0] = 90; w.inCover[1] = 120; };
+    threeSeconds(cover_.waits);
+    for (int i = 0; i < script::CoverManager::kPeds; ++i) if (cover_.ped(i).ped().IsAlive()) threeSeconds(cover_.ped(i).waits);
     onAttack_ = std::move(onAttack);
     setState([this] { idle(); });
 }
@@ -245,6 +253,10 @@ void Gang::idle() {
 }
 
 void Gang::attack() {   // ATTACK
+    if (car_.IsAlive()) {
+        carGone_ = false;
+        car_.WhenDamaged(process().call([this] { carDamaged(); }));
+    }
     for (int i = 0; i < 2; ++i) {
         if (!peds_[i].IsAlive()) continue;
         markers_[i] = script::HUD(*g_).AddBlip(peds_[i], script::kRadarOnly, script::kLongRange);
@@ -253,13 +265,27 @@ void Gang::attack() {   // ATTACK
         }));
         peds_[i].WhenDead(process().call([this] { pedDead(); }));
     }
+    cover_.SetTarget(script::SimpleMover::OfPlayer(*g_));
+    cover_.start(*g_);
     if (const auto attacking = onAttack_) attacking();
     if (peds_[0].IsAlive() || peds_[1].IsAlive()) return;
     if (const auto told = onEnemyDead) told();
 }
 
-void Gang::pedDead() {   // ATTACK_PedDead
-    for (int i = 0; i < 2; ++i) if (!peds_[i].IsAlive()) markers_[i].Delete();
+void Gang::removeNodes() { for (const auto& place : kGoonPlace) cover_.RemoveNode(place); }
+
+void Gang::carDamaged() {   // ATTACK_CarDamaged: a car about to burn is no cover
+    if (carGone_ || !car_.IsAlive() || car_.GetHealth() > 0x31) return;
+    removeNodes();
+    carGone_ = true;
+}
+
+void Gang::pedDead() {   // ATTACK_PedDead: with either dead both nodes go, and the other comes out
+    for (int i = 0; i < 2; ++i) {
+        if (peds_[i].IsAlive() || !markers_[i].IsValid()) continue;
+        markers_[i].Delete();
+        removeNodes();
+    }
     if (const auto told = onEnemyDead) told();
 }
 

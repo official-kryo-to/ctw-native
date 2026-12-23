@@ -191,7 +191,7 @@ public:
                 int upper = 0, legs = 0;
             };
             struct Order {
-                enum Kind { None, GoTo, ExitVehicle, Kill, Idle, Flee, EnterVehicle, Crouch } kind = None;
+                enum Kind { None, GoTo, ExitVehicle, Kill, Idle, Flee, EnterVehicle, LookAround, Crouch } kind = None;
                 Target who;            // cTarget::Set(entity): what a GoTo follows (None: the point), what a Flee is from
                 uint32_t target = 0;   // cKill's cTarget::Set(entity): the ped to kill
                 uint32_t flags = 0;    // cKill's task flags (iAITask +0xC)
@@ -201,6 +201,15 @@ public:
                 bool closeDoor = false;  // cExitCar +0x4D
                 GetIn getIn;             // cNewGetInVehicle as its constructor made it
                 std::array<IdleTask, 2> idle;   // cIdle, and cCrouch's heading
+                // cLookAround: +0x20 its state (0 turning left, 1 right, 2 back), +0x24 the frames in it, +0x26 the frames
+                // it lasts (not counted for the flag 0x40000000), +0x28 the heading,
+                // +0x2A how far off it, +0x2C the frames of a state and +0x2D when they are not random
+                struct Look {
+                    int state = 0;
+                    uint16_t timer = 0, range = 0;
+                    int16_t heading = 0, offset = 0;
+                    uint8_t frames = 0, time = 0;
+                } look;
             } cur, pending;
             bool ending = false;         // the running cIdle or cCrouch has its last frame (the stop request)
             GetIn getIn;                 // ... and as it runs
@@ -220,6 +229,7 @@ public:
                 uint8_t detour = 0;
                 bool begin = false;
             };
+            OnFootGoto go;               // a GoTo with one of the flags 0x40C00000
             // cKill as the order's task: +0x38 its state (Pedestrians::killStep), +0x3C the frames before it goes round
             // something again, and its sub-task
             struct KillTask {
@@ -252,6 +262,9 @@ public:
             // (and its pending order) waits for it.
             struct Dive {
                 enum State { None, Pending, Begun, Rolling } state = None;
+                bool onFoot = false;         // Ped::SetDive on foot: the cAnimation alone, its way and quadrant already chosen
+                int32_t way[2] = {0, 0};
+                uint8_t rotation = 0;
             } dive;
             std::shared_ptr<WeaponManager> weapons;   // cPed +0x160: a mission ped's own weapon manager
             PedFire fire;                             // cPed +0x200 (sWeaponYoke), +0x356, +0x363, +0x364
@@ -269,6 +282,9 @@ public:
             CallBackList whenDead, whenDamaged;   // +0x80: +0xC, +8
             CallBackList whenEntersVehicle;       // ... +0x66
             CallBackList whenOutOfAmmo;           // ... +0x52
+            CallBackList whenSetOnFire, whenStanding;                    // ... +0x76, +0x8E
+            CallBackList whenCollisionImminent, whenExplosionImminent;   // ... +0x92, +0x96
+            bool standing = true;          // cPed +0x348 bit 5: no cAnimation had the ped in its last process
         } handles;
         bool ownThreats = false;           // the lists below are the ped's own (false: still its record's)
         std::array<uint8_t, 7> enemies{}, friends{};   // cPed +0x1F2, +0x1F9 (cThreats)
@@ -393,6 +409,9 @@ public:
     static void giveOrder(Ped& p, const Ped::Script::Order& o);   // a script's order for thread 0
     void setFlee(Game& g, Ped& p, const Target& from, uint32_t flags);   // Ped::SetFlee(entity, flags)
     bool clearAllOrders(Ped& p);                            // Ped::ClearAllOrders
+    bool setLookAround(Ped& p, int range, uint32_t flags, int time);   // Ped::SetLookAround
+    bool hasSpotted(const Game& g, const Ped& p, const Target& who) const;   // Ped::HasSpottedEntity
+    void antagonise(Ped& p, int type) const;                // cPed::SetAllEnemy
     bool targetPos(const Game& g, const Target& t, int32_t out[3]) const;   // cTarget::GetWorldPos of an entity; false: gone
     // cEntity::OnReferenced / OnDereferenced: a script's handle on the ped comes or goes. The last one gone, a random ped
     // is the population's again and any other is destroyed.
@@ -432,6 +451,7 @@ public:
     void attackPlayer(Ped& p);
     // Ped::SetDive(direction, flags, no entity) for a ped in a vehicle: it jumps out and rolls. False when not taken.
     bool setDive(Ped& p, uint32_t flags);
+    void setDive(Ped& p, const int32_t direction[3]);       // Ped::SetDive on foot
     enum ReactionKind { None = 0, Flee = 1, Attack = 2, VehicleReaction = 3, FleeOrGetIn = 4, Roll = 5, Idle = 6 };
     // cPed::GetReactionHelper: the first record for the action (or any action, 9) whose Rand32Critical(100) roll is
     // within its chance; then AdjustPedInVehicleReaction (a vehicle reaction makes a driver drive away, a passenger
@@ -493,6 +513,9 @@ private:
     static bool oneShot(Game& g, Ped& p, bool& begun, int upper, int legs, bool flip);
     static bool idleStep(Game& g, Ped& p, Ped::Script::IdleTask* t, Player::Input& in);
     static void scriptSleep(Ped& p);      // cAITaskThread::OnSleep for thread 0: thread 2's cDazed takes the hub
+    bool heldGoto(Game& g, Ped& p);       // a GoTo by onFootGoto; true: it is done
+    void lookStep(Game& g, Ped& p);       // cLookAround::Process
+    void signals(Game& g, Ped& p);        // the end of cPed::Process: standing again, a car about to hit him
     bool scriptGoto(Game& g, Ped& p, const int32_t to[3], int32_t radius, int least, int most, const Target& ignore);
     bool scriptFlee(Game& g, Ped& p);     // cFleeOnFoot::Process on foot; true: a goto had the frame
     bool killOver(const Game& g, const Ped& p) const;    // cKill::Process's first tests: the target is gone or dead
@@ -529,6 +552,8 @@ private:
     void contacts(Game& g); // dynamic sphere contacts, after Act and before Integrate
     bool evade(Game& g, Ped& p);   // true while the ped evades the player's car
     void startRoll(Ped& p, const int32_t dir[2]);   // dir: unit vector (Q12)
+    static uint8_t aimRoll(Ped& p, const int32_t dir[2], int32_t way[2]);   // its quadrant: turns the ped, the sprite's rotation
+    static void beginRoll(Ped& p, const int32_t way[2], uint8_t rotation, int strength);
     // the on-foot goto's way round an obstacle (ignore: the goto's own target entity)
     void pedAvoidance(Game& g, const Ped& p, int32_t target[3], const Target& ignore);
     static bool keptInArea(Ped& p);   // it was outside, and is put back
