@@ -182,19 +182,24 @@ compatibility with the original.
   the PDA (**Esc** / **P**). Saves are the original's slot files (`savegame0` / `savegame1` in `saves`, 3504 bytes).
   Inside, the PDA's save page stays open until you close it; during a mission the safehouse opens the drug stash.
 - **The story after the first mission:** cActStructure's missions, prerequisites and rewards, and the contacts' markers
-  that start them. In order: KEN_A10, KEN_A02 (*Pursuit Farce*), KEN_A11, KEN_A12 and KEN_A03. In KEN_A11 the gang and
-  the bosses stand armed but do not attack; the last boss gets into a car and drives off. Each has an automatic test on
-  synthetic data; what each leaves out is listed at the top of its file in `port/game/missions`.
+  that start them. In order: KEN_A10, KEN_A02 (*Pursuit Farce*), KEN_A11, KEN_A12, KEN_A03 and JAO_A01 (with the engine
+  sabotage minigame). Gangs and bosses shoot, take cover and pop out of it (cCoverManager, cCoverPed). Each has an
+  automatic test on synthetic data; what each leaves out is listed in its file in `port/game/missions` (KEN_A02:
+  `port/game/kena02.cpp`).
+- **Trip skip and mission brief:** a second try at a mission offers to skip its first part (cTripSkip: KEN_A02, KEN_A10,
+  KEN_A11), and the PDA's Brief page is the original's tree of objectives and lines (cScriptTextTree).
+- **Boats:** they float and can be driven, with cFollowBoatCam (by FehlmannDy). A touch screen does not steer them yet.
 - **Trading and email:** the trade app with a dealer in missions, the player's and the stash's goods, and the PDA's email
   app (inbox, important and deleted mails). Only missions and spam send mail; there is no stock market.
 - **Mission garages:** they open for the player's car, drive it in, shut and tell the mission.
 - **PDA and Pause Menu:** **Esc** / **P** / controller **Start** opens the PDA (`Gui::cPda`: Home carousel with
   real app icons, white title bar, clock, contextual `"i"` help bubbles, **GPS Map** with click-to-set route via **M**,
   **Settings** with Graphics/VSync/Fullscreen/Draw Distance/Weapon HUD Icon toggle/PDA Themes, Top-Down Mouse Aim,
-  rebindable keyboard keys, **PSP Classic** or **Modern** controller layout, Touch Screen & Audio, **Load / Save**,
+  rebindable keyboard keys, **Modern**, **PSP Classic** or **Original** controller layout, Touch Screen & Audio, **Load / Save**,
   **Stats**, **Contacts**, **Brief**, **Music Player**, and mod entries like **MULTIPLAYER**).
-- **PC extras:** game controllers (Modern Xbox/PS or **PSP Classic** Xbox/PS layout + twin-stick right-stick aim),
-  touch screen input (plus optional virtual touch overlay), native Top-Down Mouse Aim, fullscreen (**F11** / **Alt+Enter**),
+- **PC extras:** the device in use (keyboard and mouse, controller or touch) is noticed at once, and help texts, menus and
+  minigames name its keys or buttons; game controllers (Xbox, PlayStation and Nintendo names, twin-stick aim), the
+  original's touch pad on a touch screen, native Top-Down Mouse Aim, fullscreen (**F11** / **Alt+Enter**),
   and Linux builds. Persistent settings save to `saves/settings.ini`.
 - **Tools:** the Porter, which makes the game from your APK and lets you pick which bundled mods to include, and a
   showcase viewer for the game's assets.
@@ -229,7 +234,7 @@ compatibility with the original.
 
 ## Not there yet
 
-- Missions after KEN_A03, full combat, the rest of the police response (helicopters, SWAT and the
+- Missions after JAO_A01, full combat, the rest of the police response (helicopters, SWAT and the
   higher levels' units, route-finding pursuit) and the rest of the original gameplay HUD.
 - The GPS's 3D world markers along the road, Trade Info / Ammu-Nation PDA apps, and HUD fades. The radar
   work is a subset of the HUD, not complete UI parity.
@@ -251,7 +256,7 @@ compatibility with the original.
   complete carjacking reactions and specialised traffic/task branches remain incomplete. The Fire Truck's roof water cannon (`cFireTruck::Act` / `KnockOverPeds` / `CWaterCannon::PutOutFires`) sprays when pressing Fire while driving, and Pay 'n' Spray garages (`cVehicle::Respray`, `GarageHandler::IsValidResprayCar` / `DoneRespray`) repair, respray and clear wanted levels for $200.
 - Scripted, aiming and specialised cameras, shake through camera-mode/death transitions, and the hidden-player
   visibility aid.
-- Boats, the jet ski, helicopters and the tank.
+- The jet ski, helicopters and the tank.
 - The SDK covers what is ported (v10 adds giving the player weapons, v11 switching them, v13 multiplayer); wanted
   levels, money, missions, saves and custom audio remain unavailable to mods.
 - Weapons: the weapon table, cWeaponManager (slots, switching, ammo and clips, reloads), the weapon wheel and HUD button, and firing for the pistols, SMGs, shotguns, rifles and the minigun (accuracy spread, wall hits, peds and vehicles hit, damage and deaths, bullet traces, fire sounds); fists, nightstick, bat and chainsaw hits; the original auto-aim (cPlayerSensorCone: target priorities and distance bands, the 45-degree fire cone, the turning fire direction and the target marker); the RPG, grenades, molotovs, flash bangs and proximity mines (cBaseProjectile physics, bounces, fuses, the throw power and its arc, explosion types 0 to 3); the sword's delayed swing hit; cMuzzleFlashes (per-weapon flash type, size and jitter, drawn additively); wall ricochet sounds (AddRicochet); armour absorption and the radar's armour arc; blood drops (cParticleEmitterBlood) for bullet, minigun, melee and run-over damage; the flamethrower (its pilot light, flame particles, smoke and setting people and vehicles on fire); burning (cFire: burning people take damage until they die, vehicle fires, molotov ground fires and petrol flames that ignite whoever walks into them, sliding fires that stop at walls, and the looping fire sound); the taser (its dart, wire, electric arc, sparks and steam, shocks that end with the victim on fire, and its charge); the sniper rifle's scope (the top-down scope camera and model, zoom, and shots that hit whoever is under the crosshair). Every melee weapon also hits street furniture, with one hit sound per thing hit. The chainsaw holds a ped at 10 health with his blood spraying and the gib sound, and letting go makes the cut that kills him; chainsaw and blast kills throw the ped back and can sever his limbs, which fly, land and lie as long as the body does. A flash bang whites out the player's screen and dazes the people near it, mission peds included (their orders wait for the daze); burning peds stagger and run about. Not yet: the cut body's two halves drawn apart, the other weapons' water splashes, the gamepad lock-on and target cycling, hit reactions and AI peds using their guns. Grenades and molotovs splash when they land in water, and a grenade that goes off in water makes the water explosion (a push with no damage, a ring, droplets, plumes and black smoke). Muzzle flashes stay up for one simulation tick (the original clears them after one 30 Hz draw).
