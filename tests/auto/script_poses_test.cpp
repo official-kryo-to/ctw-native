@@ -106,7 +106,11 @@ int main() {
         s.frame(20);
         const int32_t stopped = s.body().pos[1];
         s.frame(10);
-        check(s.aims() && s.body().pos[1] == stopped && stopped - y < 4096, "he stands and aims");
+        check(s.aims(), "he aims");
+        check(s.body().pos[1] == stopped, "and stands");
+        // (cPed's slowing: a few frames at a run, 0.4 units each, and four at a walk)
+        if (stopped - y >= 3 * 4096) std::fprintf(stderr, "went on for %d\n", stopped - y);
+        check(stopped - y < 3 * 4096, "after a few steps");
         s.ped.SetStopAnim();
         s.frame(200);
         check(s.body().pos[1] > 6 * 4096 && s.p().script.cur.kind != Order::GoTo, "then he walks the rest");
