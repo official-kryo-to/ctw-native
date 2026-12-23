@@ -20,8 +20,7 @@
 //   cMapApp::ProcessMap    0x791794  The touch model: cTouchScreen DragStarted stops momentum and arms the drag;
 //                                     IsBeingDragged pans cRadar's offset by (prev - current) touch pixels;
 //                                     DragEnded seeds cScrollMomentum via ApplyForce(last delta). A SingleClicked
-//                                     that barely moved (<0x3f px) sets a GPS waypoint (cMapApp::SetupWaypoint) --
-//                                     left unmapped here (needs cGPS; see notes).
+//                                     that barely moved (<0x3f px) sets a GPS waypoint (cMapApp::SetupWaypoint).
 //   cMapApp::ProcessOutro  0x790868  Calls the base shutdown (vtable +0x10) and sets AppState (+0x138) to its gone
 //                                     state. Reproduced as an instant onLeave.
 //   cScrollMomentum        0x7be73c..0x7be814  Stop / ApplyForce / Process: the pan fling. Velocity decays by 0.75
@@ -29,7 +28,7 @@
 //                                     below that. Ported faithfully in MapPanMomentum below.
 //
 // Not ported (documented, not faked): the dealers/favourites/contacts/POI sub-menus and their gamepad navigation
-// (cWidgetBar), the GPS waypoint plot on tap (cMapApp::SetupWaypoint / cGPS), the taxi overlay (cMapTaxiOverlay),
+// (cWidgetBar), the taxi overlay (cMapTaxiOverlay),
 // the PDA tutorials, and the per-zone name label (cMapApp::ProcessMap's GXT lookup). There is NO pinch/zoom gesture
 // in cMapApp -- the bottom-screen map is a single fixed scale (2.5 world units/pixel); zoom() below is a port-only
 // convenience (e.g. for a mouse wheel) and is marked as such.
@@ -96,6 +95,9 @@ public:
     void setGame(const Game& game) { game_ = &game; mutableGame_ = nullptr; }
     void setGame(Game& game) { game_ = &game; mutableGame_ = &game; }
     void clearWaypoint();
+    void setWaypoint();       // where the view's middle is (the pad's A)
+    void toggleCentre();      // the view goes to the GPS destination, and the next time back to the player (the pad's X)
+    void padFrame(float x, float y);   // a 30 Hz frame: the left stick (y down) and the view's way to its target
 
     // Access to the adapted MapScreen (for Lane B's blip/legend hooks, or a port-only zoom binding).
     MapScreen& screen() { return screen_; }
@@ -124,7 +126,14 @@ private:
     float introAlpha_ = 0.f;
 
     // ProcessMap drag state.
+    void plot(const int32_t pos[3]);
+    void goTo(bool destination);
+    bool padButton(float x, float y);
     MapPanMomentum momentum_;    // cMapApp +0x190 (cScrollMomentum)
+    MapPanMomentum stick_;       // the same, pushed by the stick: in the original's pixels, 2.5 world units each
+    bool atDestination_ = false; // cMapApp +0x1b5
+    int goFrame_ = -1;           // the view's way to a target: its frame, -1 none
+    int32_t goFrom_[3]{}, goTo_[3]{};
     bool dragging_ = false;      // cMapApp +0x1b4
     bool prevDown_ = false;
     bool dragMoved_ = false;

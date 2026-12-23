@@ -8,7 +8,7 @@
 // app factory; this shell owns everything around the app's content area.
 //
 // Ported routines and their evidence (observation unless marked assumption):
-//   cPda::Init             0x79fe24  creates the clock text sprite (+0x1700) and background (+0x1668), singleton.
+//   cPda::Init             0x79fe24  creates the clock text sprite (+0x1700) and the pad's pointer (+0x1668), singleton.
 //   cPda::Enable           0x7a3b5c  +0x1735 = enable & WorldImpl::HaveShownStings().
 //   cPda::Process          0x7a21e8  per-frame: step transition, route input when the app is interactive, run the
 //                                     app's state machine, defered loading, clock flash, loading-overlay fade.
@@ -74,6 +74,18 @@ enum class AppState : int {
 
 // A touch, mirroring the port's sTouch usage (window pixels; held while down).
 struct Touch { bool down = false; bool pressed = false; float x = 0, y = 0; };
+
+// PC extra: a list under a finger. A tap is known when the finger lifts, and a finger that moves scrolls; a mouse
+// presses at once (it has its wheel).
+class MenuFinger {
+public:
+    // True for a press at x, y. rows: how far the finger pulled the list towards its end; across: the same sideways
+    bool process(const Touch& t, float pitch, int& rows, int* across = nullptr);
+    float x = 0, y = 0;
+private:
+    bool down_ = false, moved_ = false;
+    float fromX_ = 0, fromY_ = 0;
+};
 
 // The content hosted inside the PDA frame. The base reproduces cPdaApp's shared state machine
 // (ProcessAllStates); a concrete app overrides the hooks to supply its content. The shell owns the frame and
@@ -156,12 +168,14 @@ public:
     // Draw the frame and the hosted app's content area.
     void render(int width, int height) const;
 
-    // Hand the shell the always-loaded sprite sheet so render() can draw the real PDA frame art. cPda::Init
-    // (0x79fe24) builds the background sprite from SS_AlwaysLoaded id 0x79 (cTaskBar::GetSpriteDataAllwaysLoaded,
-    // which indexes the sheet directly by id) and shows it at scale 2.0 behind the app. The orchestrator passes
+    // Hand the shell the always-loaded sprite sheet for the title bar's back button and the controller's pointer (the
+    // sprite cPda::Init builds from id 0x79 at scale 2.0). The orchestrator passes
     // the sheet and texture from GameplayHud::alwaysLoaded() / alwaysLoadedTexture() and the PNG's pixel size
     // from alwaysLoadedWidth()/Height(). With a null sheet, render() falls back to the dark backdrop.
     void setFrameSprites(const SpriteSet* sheet, unsigned texture, int texWidth, int texHeight);
+
+    // One of that sheet's sprites, over the PDA (the controller's pointer, script/menupad.h)
+    void drawFrameSprite(int index, float x, float y, float scale, uint32_t tint) const;
 
     // cPda::RenderPhoneSurround (0x7a1b98): the widescreen letterbox. The original reads the real screen size and
     // computes a half-excess (width*768/height, minus 1024, halved), fills one black quad across the whole widened
@@ -363,7 +377,7 @@ private:
     bool loadingShown_ = false;            // the +0x17d0 sprite exists
 
     // The always-loaded sheet for the PDA frame art (set by the orchestrator; null -> dark backdrop fallback).
-    const SpriteSet* frameSheet_ = nullptr;   // +0x1668 background is SS_AlwaysLoaded id 0x79
+    const SpriteSet* frameSheet_ = nullptr;   // SS_AlwaysLoaded
     unsigned frameTexture_ = 0;
     int frameTexW_ = 0, frameTexH_ = 0;
 
@@ -406,6 +420,7 @@ private:
     float helpAlpha_ = 0.f;               // +0x808: overlay fade alpha (target 1 when on, 0 when off)
 
     std::vector<PluginEntry> pluginEntries_;
+    MenuFinger finger_;
     int activatedPlugin_ = -1;
     std::function<void()> onClose_;
 

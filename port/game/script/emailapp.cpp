@@ -4,6 +4,7 @@
 #include "script/emailapp.h"
 #include "game.h"
 #include "hud.h"
+#include "script/menupad.h"
 #include "os/datafile.h"
 #include "os/gamefs.h"
 #include "sound.h"
@@ -228,8 +229,19 @@ bool EmailPdaApp::key(int k) {
     return false;
 }
 
-void EmailPdaApp::onInput(const pda::Touch& t) {
-    if (!t.pressed) return;
+void EmailPdaApp::scroll(int rows) {
+    if (asking_) return;
+    if (open_ >= 0) { scroll_ = std::max(0, std::min(scroll_ + rows, (int)body_.size() - kLines)); return; }
+    top_ = std::max(0, std::min(top_ + rows, (int)list_.size() - kRows));
+    selected_ = std::max(top_, std::min(selected_, top_ + kRows - 1));
+}
+
+void EmailPdaApp::onInput(const pda::Touch& touch) {
+    int rows;
+    const bool press = finger_.process(touch, (open_ >= 0 ? kLineH : kRowH) * kUnit, rows);
+    if (rows) scroll(rows);
+    if (!press) return;
+    const pda::MenuFinger& t = finger_;
     const float x = t.x / kUnit, y = t.y / kUnit;
     if (asking_) {
         if (y >= 180 && y < 215 && x >= 140 && x < 340) answer(x < 240);
@@ -285,7 +297,7 @@ void EmailPdaApp::onRender(int, int) const {
         for (int i = top_; i < (int)list_.size() && i < top_ + kRows; ++i) {
             const Email& e = game_.emails.email(list_[i]);
             const float y = (float)(kListY + (i - top_) * kRowH);
-            if (i == selected_) Hud_Rect(8 * kUnit, (y + 1) * kUnit, 464 * kUnit, (kRowH - 2) * kUnit, 0xFFFFFF30u);
+            if (i == selected_ && Menu_FocusShown()) Hud_Rect(8 * kUnit, (y + 1) * kUnit, 464 * kUnit, (kRowH - 2) * kUnit, 0xFFFFFF30u);
             const bool unread = e.flags & Email::kUnread;
             sprite(e.flags & Email::kHighPriority ? unread ? 5 : 9 : unread ? 6 : 15, 0x15, y + 0xC);
             text(0x3D, y + 6, unread ? kWhite : kDim, heading(e), 1.6f);
@@ -293,6 +305,9 @@ void EmailPdaApp::onRender(int, int) const {
         if (list_.empty()) text(0x3D, kListY + 20.f, kWhite, emailText(0x9B), 1.6f);
     }
     text(0x14, kButtonY - 6, kDim, game_.mainText(kFilterNames[filter_]), 1.4f);
+    if (const PadWidgetBar& bar = game_.menuPad.bar(); bar.open())
+        Hud_Rect(((bar.index() ? kDeleteX : kFilterX) - kButton) * kUnit, (kButtonY - kButton) * kUnit, 2 * kButton * kUnit,
+                 2 * kButton * kUnit, 0xF2C23060u);
     sprite(1, kFilterX, kButtonY);
     sprite(filter_ == kDeletedMails ? 0x10 : 0, kDeleteX, kButtonY);
     if (!asking_) return;
@@ -302,4 +317,6 @@ void EmailPdaApp::onRender(int, int) const {
     text(76, 150, kWhite, emailText(question + 1), 1.2f);
     text(170, 190, kWhite, game_.mainText(0xDD), 1.8f);
     text(280, 190, kWhite, game_.mainText(0xDE), 1.8f);
+    const std::string keys = Menu_Tip("Enter / Esc", "{A} / {B}", "");
+    text(200, 172, kDim, Hud_Utf8To16(keys), 1.f);
 }

@@ -4,6 +4,7 @@
 #include "pdasettings.h"
 #include "game.h"
 #include "hud.h"
+#include "script/menupad.h"
 #include "sound.h"
 #include "audio/audio.h"
 #include "gfx/assets.h"
@@ -213,7 +214,8 @@ void SettingsPdaApp::adjustRow(int rowId, int dir, bool activate) {
     case S_KeyWheel: case S_KeyPda: case S_KeyMap: case S_KeyHorn:
         if (activate) {
             captureRow_ = rowId;
-            notice_ = "Press a new key (Esc cancels).";
+            notice_ = Menu_Tip("Press a new key (Esc cancels).", "Press a new key on the keyboard ({B} cancels).",
+                               "Press a new key on a keyboard (a tap cancels).");
             TheSound().playHud(0x145, 127);
             return;
         }
@@ -266,7 +268,9 @@ void SettingsPdaApp::scroll(int delta) {
 
 bool SettingsPdaApp::key(int scancode) {
     if (captureRow_ >= 0) {
-        if (scancode == SDL_SCANCODE_ESCAPE) {
+        const bool pad = Host_ActiveDevice() == InputDevice::Gamepad;   // (a button is no key to bind)
+        if (pad && scancode != SDL_SCANCODE_ESCAPE && scancode != SDL_SCANCODE_BACKSPACE) return true;
+        if (pad || scancode == SDL_SCANCODE_ESCAPE) {
             captureRow_ = -1;
             notice_ = "Keybind cancelled.";
             TheSound().playHud(0x19d, 127);
@@ -315,9 +319,13 @@ bool SettingsPdaApp::key(int scancode) {
     return false;
 }
 
-void SettingsPdaApp::onInput(const pda::Touch& t) {
-    if (!t.pressed) return;
-    captureRow_ = -1;
+void SettingsPdaApp::onInput(const pda::Touch& touch) {
+    int rowsPulled;
+    const bool press = finger_.process(touch, kRowPitch, rowsPulled);
+    if (rowsPulled) scroll(rowsPulled);
+    if (!press) return;
+    const pda::MenuFinger& t = finger_;
+    if (captureRow_ >= 0) { captureRow_ = -1; notice_.clear(); }
     // Top category tabs
     const float tabW = (kPanelW - 24.f) / 4.f;
     if (t.y >= kTabY && t.y <= kTabY + kTabH) {
@@ -362,7 +370,7 @@ void SettingsPdaApp::onRender(int /*w*/, int /*h*/) const {
         const int idx = scroll_ + vis;
         if (idx >= (int)rows.size()) break;
         const float y = kListY + vis * kRowPitch;
-        const bool hot = (idx == selected_);
+        const bool hot = idx == selected_ && Menu_FocusShown();
         const RowDesc& r = rows[(size_t)idx];
         Hud_Rect(kPanelX, y, kPanelW, kRowH, hot ? 0x2E2816ECu : 0x101620DCu);
         if (hot) {
@@ -378,12 +386,11 @@ void SettingsPdaApp::onRender(int /*w*/, int /*h*/) const {
         Hud_Text(kPanelX + kPanelW - 22.f - vw, y + 16.f, 1.2f, vcol, v);
     }
 
-    Hud_Rect(44.f, 684.f, 936.f, 44.f, 0x0A0E14DCu);
-    Hud_Rect(44.f, 684.f, 936.f, 2.f, 0xC01820D0u);
-    const std::string tip = notice_.empty()
-                                ? "Up/Down: Select  -  Left/Right/Click: Change  -  Tab: Switch Tab  -  Esc: Back"
-                                : notice_;
-    Hud_Text(512.f - Hud_TextWidth(tip, 0.98f) * 0.5f, 697.f, 0.98f, notice_.empty() ? 0xDCE2E8FFu : 0xF2C230FFu, tip);
+    Menu_TipBar(notice_.empty()
+                    ? Menu_Tip("Up/Down: Select  -  Left/Right/Click: Change  -  Tab: Switch Tab  -  Esc: Back",
+                               "Up/Down: Select  -  Left/Right or {A}: Change  -  {LB}/{RB}: Switch Tab  -  {B}: Back",
+                               "Swipe: Scroll  -  Tap the left or right half: Change")
+                    : notice_, !notice_.empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -396,7 +403,7 @@ void LoadSavePdaApp::activate(int index) {
     const bool needsConfirm = (selected_ == 4 || selected_ == 5 || selected_ == 6 || selected_ == 7);
     if (needsConfirm && confirmIdx_ != selected_) {
         confirmIdx_ = selected_;
-        status_ = "Press Enter or Click again to confirm.";
+        status_ = Menu_Tip("Press Enter or Click again to confirm.", "Press {A} again to confirm.", "Tap again to confirm.");
         TheSound().playHud(0x19d, 127);
         return;
     }
@@ -493,7 +500,7 @@ void LoadSavePdaApp::onRender(int /*w*/, int /*h*/) const {
     };
     for (int i = 0; i < 8; ++i) {
         const float y = 94.f + i * 70.f;
-        const bool hot = (i == selected_);
+        const bool hot = i == selected_ && Menu_FocusShown();
         const bool warn = (i == confirmIdx_);
         Hud_Rect(kPanelX, y, kPanelW, 60.f, warn ? 0x521818EEu : (hot ? 0x2E2816ECu : 0x101620DCu));
         if (hot) Hud_Rect(kPanelX, y + 58.f, kPanelW, 2.f, warn ? 0xFF5555FFu : 0xF2C230FFu);
@@ -501,10 +508,8 @@ void LoadSavePdaApp::onRender(int /*w*/, int /*h*/) const {
         const float rw = Hud_TextWidth(rows[i].second, 1.05f);
         Hud_Text(kPanelX + kPanelW - 20.f - rw, y + 20.f, 1.05f, 0xBCC8D8FFu, rows[i].second);
     }
-    Hud_Rect(44.f, 684.f, 936.f, 44.f, 0x0A0E14DCu);
-    Hud_Rect(44.f, 684.f, 936.f, 2.f, 0xC01820D0u);
-    const std::string tip = status_.empty() ? "Up/Down: Select  -  Enter/Click: Confirm  -  Esc: Back" : status_;
-    Hud_Text(512.f - Hud_TextWidth(tip, 0.98f) * 0.5f, 697.f, 0.98f, status_.empty() ? 0xDCE2E8FFu : 0xF2C230FFu, tip);
+    Menu_TipBar(status_.empty() ? Menu_Tip("Up/Down: Select  -  Enter/Click: Confirm  -  Esc: Back",
+                                           "Up/Down: Select  -  {A}: Confirm  -  {B}: Back", "Tap a row") : status_, !status_.empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -524,9 +529,10 @@ bool BriefPdaApp::key(int scancode) {
 }
 
 void BriefPdaApp::onInput(const pda::Touch& t) {
-    if (!t.pressed) return;
-    if (t.y < 384.f) scroll(-1);
-    else scroll(1);
+    int rows;
+    const bool press = finger_.process(t, 80.f, rows);
+    if (rows) scroll(rows);
+    if (press) scroll(finger_.y < 384.f ? -1 : 1);
 }
 
 void BriefPdaApp::onRender(int /*w*/, int /*h*/) const {
@@ -548,8 +554,5 @@ void BriefPdaApp::onRender(int /*w*/, int /*h*/) const {
             Hud_Text(kPanelX + 20.f, y + 22.f, 1.1f, 0xF4F6FAFFu, line);
         }
     }
-    Hud_Rect(44.f, 684.f, 936.f, 44.f, 0x0A0E14DCu);
-    Hud_Rect(44.f, 684.f, 936.f, 2.f, 0xC01820D0u);
-    const char* tip = "Up/Down or Wheel: Scroll  -  Esc: Back";
-    Hud_Text(512.f - Hud_TextWidth(tip, 0.98f) * 0.5f, 697.f, 0.98f, 0xDCE2E8FFu, tip);
+    Menu_TipBar(Menu_Tip("Up/Down or Wheel: Scroll  -  Esc: Back", "Up/Down: Scroll  -  {B}: Back", "Swipe: Scroll"));
 }

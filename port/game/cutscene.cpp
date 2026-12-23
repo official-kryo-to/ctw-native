@@ -198,8 +198,9 @@ bool Game::startSinkingCar(int style, std::function<void(bool)> done) {
     //   id - count - 1); a text that is not there is not shown.
     if (started) {
         const std::u16string help = mainText(0x19C);
-        if (!help.empty())
-            hudText.displayHelpAligned(help, 999999999u, true, true, nullptr, 1, 3, 0x55);
+        sinkingCar.setHelp(help, [this](const std::u16string& text) {
+            hudText.displayHelpAligned(text, 999999999u, true, true, nullptr, 1, 3, 0x55);
+        });
         startMinigameCam(-0xA000);
     }
     return started;

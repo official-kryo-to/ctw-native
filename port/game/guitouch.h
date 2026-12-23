@@ -43,6 +43,8 @@ struct TouchScreen {
     int16_t last[2] = {0, 0};       // +0 (the first touch's +0xA)
     bool dragStarted = false;       // +4
     bool released = false;          // +5
+    int32_t padVector[2] = {0, 0};  // +0xC: the drag's vector while the controller is in use (a minigame sets it)
+    bool gamepad = false;           // (gOSWGamepad +1: the controller is in use)
     int32_t mode = 0;               // +0x14
     bool b18 = false;               // +0x18
     int32_t clicks = 0;             // +0x1C

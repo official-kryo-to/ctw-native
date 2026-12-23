@@ -17,11 +17,21 @@
 //   Momentum  the last change is its velocity; untouched (or outside) it keeps moving, x K a frame; IsMoving while
 //             touched or faster than 0.1
 //   OneWay    keeps only changes the right way (mode 0: > 0, 1: >= 0, 2: < 0, 3: <= 0), remembers if the last was
-// Gamepad input (cOSWGamepad) is not ported: the PC drives the minigames with the mouse.
+// With the controller in use (gOSWGamepad +1) and an app that takes it (cPdaApp +0x18C, set by every app the port has
+// regions in) there is no touch: the region tracks, and each frame's move is the path's own (ComputeGamepadDelta): none
+// for a line, asin(0.9) one way or the other for a circle, as the left stick turns.
 #pragma once
+#include <cstdint>
 #include <vector>
 
 struct StrokeVec { float x = 0, y = 0; };
+
+struct StrokePad {   // gOSWGamepad for a region
+    bool active = false;       // +1
+    int32_t x = 0, y = 0;      // +0x14, +0x18: the left stick (20.12, y down)
+    bool keys = false;         // PC extra: the keyboard in the controller's place, with its own turn a frame
+    float turn = 0;
+};
 
 struct StrokeValue {   // cStrokeRegion::ActualVariable
     float value = 0, min = 0, max = 0;
@@ -72,18 +82,19 @@ public:
     void unbindAll() { vars_[2] = nullptr; count_ = 0; }   // (UnBindAll clears the count and the third slot)
     void reset() { state_ = 0; touchState_ = -1; }
     // touch: down at (x, y) in the app's space, or released (cTouchScreen's last touch; none while never touched)
-    void update(bool anyTouch, bool released, float x, float y);
+    void update(bool anyTouch, bool released, float x, float y, const StrokePad& pad = {});
     int state() const { return state_; }
 
 protected:
     virtual bool isValidInput(const StrokeVec&) const { return true; }
     virtual float computeDelta(const StrokeVec& cur, const StrokeVec& last) const = 0;
+    virtual float computeGamepadDelta(const StrokePad& pad) const = 0;
 
 private:
     void broadcastTouchState(int s);
     void broadcastDelta(float d);
     int state_ = 0, touchState_ = -1, count_ = 0;
-    bool tracking_ = false;   // (a touch was taken when the tracking started)
+    bool touchPointer_ = false;   // +0x10: tracking a touch, not the controller
     StrokeVec last_;
     StrokeVariable* vars_[3] = {nullptr, nullptr, nullptr};
 };
@@ -100,6 +111,7 @@ protected:
     float computeDelta(const StrokeVec& cur, const StrokeVec& last) const override {
         return (cur.y - last.y) * dir_.y + (cur.x - last.x) * dir_.x;
     }
+    float computeGamepadDelta(const StrokePad&) const override { return 0.f; }   // cLinearStrokePath::ComputeGamepadDelta
 
 private:
     std::vector<StrokeVec> outline_;
@@ -114,6 +126,7 @@ public:
 protected:
     bool isValidInput(const StrokeVec& p) const override;
     float computeDelta(const StrokeVec& cur, const StrokeVec& last) const override;
+    float computeGamepadDelta(const StrokePad& pad) const override;
 
 private:
     StrokeVec centre_;

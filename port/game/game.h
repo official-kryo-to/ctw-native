@@ -6,6 +6,7 @@
 #pragma once
 #include "carcam.h"
 #include "boatcam.h"
+#include "script/menupad.h"
 #include "cargens.h"
 #include "followcam.h"
 #include "gamehud.h"
@@ -102,6 +103,7 @@ public:
     void openMap();                          // build (once) + open the big map on the player
     bool mapKey(int scancode);               // pan/zoom/close while the big map is open
     pda::Pda pda;                            // the PDA shell (Gui::cPda)
+    MenuPad menuPad;                         // the controller in the menus (script/menupad.h)
     PdaStatsApp pdaStats;                    // the Stats app hosted in the PDA
     bool pdaOpen_ = false;
     int pdaHelpApp_ = -2;                    // the app whose cPdaHelpManager tips are currently registered (-2 = none)
@@ -416,6 +418,9 @@ public:
     void showWinLose(const std::u16string& text, int frames);
     SinkingCar sinkingCar;               // the sinking-car minigame (cSinkingCarApp), over everything while it runs
     TouchScreen touchScreen;             // gTouchScreen: the left mouse button is its pointer 1
+    void hotwireOver(uint32_t uid, int cls, bool success, bool quit);   // cPlayerInVehicleHotwire::OnFinished for the car uid
+    void updateTouch();                  // UpdateTouch, for the mouse and the fingers
+    bool minigameKey(int k);             // PC extra: a key while a minigame runs
     bool touchPointerDown = false;       // (the pointer's button as UpdateTouch saw it last frame)
     bool pdaTouchPrev_ = false;          // the PDA shell's own mouse-as-touch pressed-edge latch (handleTouch)
     // cGenericPlayerMiniGameTask for the sinking car: the app with the game's sound, fade and splash; drowned, the
