@@ -106,10 +106,18 @@ const char* h_vehicle_name(int id) {
     if (!g_vehName.empty()) g_vehName[0] = (char)toupper((unsigned char)g_vehName[0]);
     return g_vehName.c_str();
 }
-int h_vehicle_spawnable(int id) { return id >= 0 && id < h_vehicle_count() && TheGame().vehicleInfos[id].type() <= 1; }
+bool isBoatInfo(int id) { return (TheGame().vehicleInfos[id].type() & 0xFFFE) == 2; }   // types 2 boat, 3 jet ski
+int h_vehicle_spawnable(int id) {   // cars, bikes and boats: the types the player can drive
+    return id >= 0 && id < h_vehicle_count() && (TheGame().vehicleInfos[id].type() <= 1 || isBoatInfo(id));
+}
 int h_spawn_vehicle(int id) {
     Game& g = TheGame();
     if (!h_vehicle_spawnable(id)) return 0;
+    if (isBoatInfo(id)) {   // on open water near the player (or the vehicle or boat they drive), ahead first
+        if (g.playerBoat >= 0) return g.spawnBoatNear(id, g.boats[g.playerBoat].pos, g.boats[g.playerBoat].heading()) >= 0;
+        if (g.playerCar >= 0) return g.spawnBoatNear(id, g.cars[g.playerCar].pos, g.cars[g.playerCar].heading()) >= 0;
+        return g.spawnBoatNear(id, g.player.pos, g.player.heading()) >= 0;
+    }
     int32_t at[3] = {g.player.pos[0] + g.player.fwd[0] * 6, g.player.pos[1] + g.player.fwd[1] * 6, 0};
     if (g.playerCar >= 0) {
         const Vehicle& c = g.cars[g.playerCar];
@@ -158,21 +166,30 @@ const char* h_text_input() { return g_text.c_str(); }
 
 // Vehicle pictures: the model of a parked car of that type, drawn with its own light into a HUD rectangle.
 std::map<int, std::unique_ptr<Vehicle>> g_previews;
+std::map<int, std::unique_ptr<Boat>> g_boatPreviews;   // boats and the jet ski are cBoat entities, not cars
 void h_draw_vehicle(int id, float x, float y, float w, float h, float yaw) {
     Game& g = TheGame();
     if (id < 0 || id >= (int)g.vehicleInfos.size() || w < 2 || h < 2) return;
     const Model* m = g.carModel(id);
     if (!m) return;
+    const bool boat = isBoatInfo(id);
     std::unique_ptr<Vehicle>& v = g_previews[id];
-    if (!v) {
+    std::unique_ptr<Boat>& b = g_boatPreviews[id];
+    if (boat ? !b : !v) {
         const VehicleInfo& info = g.vehicleInfos[id];
         std::vector<int> palettes;   // one of its paint jobs (cVehicleInfo::RandomPalette: bits 0..24, else 26)
         for (int bit = 0; bit < 25; ++bit)
             if (info.paletteMask() >> bit & 1) palettes.push_back(bit);
         const int palette = palettes.empty() ? 26 : palettes[(size_t)id * 7 % palettes.size()];
         const int32_t at[3] = {0, 0, 0};
-        v = std::make_unique<Vehicle>();
-        v->init(info, id, at, 0, palette);
+        if (boat) {
+            b = std::make_unique<Boat>();
+            b->init(info, id, at, 0);
+            b->palette = palette;
+        } else {
+            v = std::make_unique<Vehicle>();
+            v->init(info, id, at, 0, palette);
+        }
     }
     // a camera orbiting the model's bounding box, looking slightly down
     float c[3], r = 0;
@@ -220,7 +237,7 @@ void h_draw_vehicle(int id, float x, float y, float w, float h, float yaw) {
     glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE);
     glEnable(GL_COLOR_MATERIAL);
     glEnable(GL_DEPTH_TEST);
-    v->render(m);
+    if (boat) b->render(m); else v->render(m);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_LIGHTING);
     glDisable(GL_CULL_FACE);
@@ -447,6 +464,7 @@ void Plugins_Shutdown() {
     }
     g_plugins.clear();
     g_previews.clear();
+    g_boatPreviews.clear();
     g_tick.clear(); g_hud.clear(); g_keys.clear(); g_frame.clear();
     g_characters.clear();
     for(auto& item:g_characterModels)item.second->release();

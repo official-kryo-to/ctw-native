@@ -5,6 +5,7 @@
 // cGame::Process, and renders every display frame.
 #pragma once
 #include "carcam.h"
+#include "boatcam.h"
 #include "cargens.h"
 #include "followcam.h"
 #include "gamehud.h"
@@ -29,6 +30,7 @@
 #include "scriptswaps.h"
 #include "gpsroute.h"
 #include "vehicle.h"
+#include "boat.h"
 #include "gfx/model.h"
 #include "gfx/pedsprites.h"
 #include "world/collision.h"
@@ -80,11 +82,14 @@
 #include <string>
 #include <vector>
 
+// (cOneShotAnimationTask::AddConstantVelocity over the animation's frames)
+void constantVelocity(const PedSprites& ps, int anim, const int32_t delta[3], int16_t out[3]);
+
 class Game {
 public:
     Game() { wanted.setTakedownListener(&gameplayHud.takedownHud()); }
     bool init(const std::string& dataDir, const std::string& modsDir);
-    void run();
+    void run();                             // what is started (newGameOrLoad, startMission) is the caller's
     void shutdown();
 
     // one fixed game frame / one display frame
@@ -152,13 +157,27 @@ public:
     // The scripts' goto orders, by the car's uid (Vehicle::SetGoTo, thread 0 of its hub): carControls runs them. What is
     // here outlives the script's handle on the car, as the hub's order does. (Before `mission`, whose handles let go last.)
     std::map<uint32_t, VehicleGoTo> carGoTos;
+    std::vector<Boat> boats;                 // cBoat entities (Bateaux B: they appear on the water and float)
     int playerCar = -1;                      // the car the player drives (index into cars), -1 = on foot
     int playerSeat = 0;                      // shared vehicles: 0 drives, 1..3 ride as passengers
     MultiplayerWorld multiplayerWorld;
     FollowCarCam carCam;
+    int playerBoat = -1;                     // the boat the player drives (index into boats), -1 = none (Bateaux D)
+    FollowBoatCam boatCam;                   // cFollowBoatCam: the camera while the player drives a boat
     bool enterPressed = false;               // the enter/exit button this frame
 
     int spawnCar(int infoId, const int32_t pos[3], int16_t heading, int palette = -1);   // index or -1
+    int spawnBoat(int infoId, const int32_t pos[3], int16_t heading, int palette = -1);  // a boat (type 2), on water
+    // The spawn menus (the mods' spawn_vehicle, the dev menu): a boat put on open water near `from`, the nearest spot
+    // ahead of `heading` first, facing it. Index or -1 when there is no open water within 60 units. Tooling, not a
+    // routine of the original (it creates boats from mission scripts and cAmbientBoatManager only).
+    int spawnBoatNear(int infoId, const int32_t from[3], int16_t heading);
+    bool openWater(float x, float y, float radius);   // water under the point and all round it at radius
+    // a boat's frame: cVehicle::Process -> cBoat::Act with its yoke, the water splash it raised, then the integrator
+    void stepBoat(Boat& b);
+    struct BoatYokeSpan { int from = 0, to = 0; int32_t throttle = 0, steer = 0; };
+    std::vector<BoatYokeSpan> scriptedBoatYoke;   // testing: every boat's yoke over these frames (--boat-yoke)
+    int boatFrame = 0;                            // frames stepped, for scriptedBoatYoke
     bool removeCar(int index);               // maintains task/player indices, releases effects and emits removal
     CarGenManager carGens;
     RoadNetwork roads;   // ai.bin
@@ -247,7 +266,7 @@ public:
     // door, the door opens, the get-in animation slides him into the seat; getting out brakes first, opens the door
     // and plays the get-out animation.
     struct CarTask {
-        enum Op { None, GotoDoor, OpenDoor, SlideIn, Braking, ClimbOut } op = None;
+        enum Op { None, GotoDoor, OpenDoor, SlideIn, Braking, ClimbOut, LeaveBoat } op = None;
         int car = -1, seat = 0;
         int door = 0;                   // the door spawn point walked to (bikes: the nearer side)
         int32_t off[3] = {0, 0, 0};     // attached offset (car space)
@@ -258,7 +277,22 @@ public:
         bool shuffle = false;           // plan {6, 1}: in by the passenger door, then across to the driver's seat
         int32_t waypoints[3][3]{};       // multiplayer passenger approach, in the moving car's local frame
         int waypointCount = 0, waypointIndex = 0;
+        bool boat = false;              // `car` indexes boats (a boat's getting in or out)
+        bool onCar(int index) const { return op != None && !boat && index == car; }   // busy with cars[index]
+        int exitState = 0, exitOp = 0;  // cExitCar for a boat: its state (+0x2C) and exit op (+0x24)
     } task;
+    // A boat (Bateaux D): getting in (cNewGetInVehicle), the player's yoke (cPlayer::FillInDrivingYoke) and getting
+    // out (cExitCarPlayer / cExitCar)
+    void startEnterBoat(int index);
+    bool boatDoorClear(const Boat& b, int seat);   // the world part of cVehicle::IsDoorValid, its boat branch
+    void finishEnterBoat(Boat& b);
+    void startExitBoat();
+    bool tickBoatTask(bool stickHeld, int16_t stickHeading);
+    Boat::Controls boatControls();                // cPlayer::FillInDrivingYoke's fields cBoat::Act reads
+    bool boatExitValid(const Boat& b, int op, bool boatRule);   // cExitCar::CheckExitValidity
+    // cExitCar::CanGetOutOfCarInThisPosition
+    bool boatExitClear(const Boat& b, int op, const int32_t seat[3], const int32_t exit[3], bool boatRule);
+    int boatExitOp(const Boat& b);                // cExitCar::GetExitOffset's plan: the first valid exit op
     void startEnter(int target = -1);
     void carDoorTarget(int32_t out[3]);   // next approach waypoint, then the actual door
     bool doorClear(const Vehicle& c, int seat);   // the world part of cVehicle::IsDoorValid
@@ -345,7 +379,7 @@ public:
     script::CutsceneBookend cutsceneBookend;   // gpCutsceneBookend (before `mission`, which lets go of it when it ends)
     // missions (mission.h): the running script, the screen fade, its objective line and radar blips
     std::unique_ptr<Mission> mission;
-    bool startMission(const std::string& name);   // false: no such mission
+    bool startMission(const std::string& name, const std::string& scene = {});   // false: no such mission, or scene of it
     ScreenFade screenFade, secondaryFade; // player +114C/+1168; the Android game renders the first state
     GlobalFader globalFader;
     // cCamera's widescreen bars (+0xD the way they are going, +0x10 how far): cCamera::SetWideScreeneffect from
@@ -485,6 +519,7 @@ public:
     // A panel of the game that is used with the pointer is up: the pause screen, the radio, the weapon wheel, the
     // developer menu, the hotwiring and sinking-car minigames. A mod's mouse look gives the cursor back for it.
     bool cursorNeeded() const;
+    bool touchControlsShown() const;   // by themselves while a finger is what was used last; always, if set so
     // The original HUD pause screen, opened by the PC binding Esc / controller Start.
     bool pauseOpen = false;
     PauseScreen pauseScreen;
@@ -569,7 +604,8 @@ private:
     void finishShortFrame();             // the effects, sound and plugin updates of a frame that ends early
     void processTimeCycle();
     void drawDebug(int width, int height);   // F3 (debughud.cpp)
-    void killInVehicle(Vehicle& car);
+    template <class V> void killInVehicle(V& car);
+    template <class V> void pullPlayerOut(V& car);
     void updateDeath();
     bool arrested_ = false;
     bool bustedDisplay_ = false;

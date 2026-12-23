@@ -42,6 +42,7 @@ private:
     bool timerRun_ = false;                               // hotwiring with the timer bar
     int carStyle_ = 0;                                    // eSinkingVehicleStyle for the minigame
     std::shared_ptr<int> alive_ = std::make_shared<int>(0);   // (the proxy of its callbacks)
+    int boatPick_ = -1;                                   // the World page's boat to spawn (a vehicle-info id)
     std::string status_;                                  // the last action's result
     int lastMouse_[2] = {-1, -1};
     ctw::DrugMarket market_;                              // the Economy page's drug market (seeded once)

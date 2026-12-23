@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 #include <chrono>
 #include <filesystem>
 
@@ -150,6 +151,7 @@ bool Host_Init(const char* title, int w, int h) {
     g_headless = headless;
     g_fullscreen = false;
     if (headless) SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+    SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "0");   // a button by its place, on a Nintendo pad too
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER | SDL_INIT_TIMER) != 0) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return false;
@@ -179,15 +181,66 @@ bool Host_Init(const char* title, int w, int h) {
 }
 #include <deque>
 static std::deque<int> g_keys;
-static SDL_GameController* g_pad = nullptr;
+static SDL_GameController* g_pad = nullptr;          // the one used last
+static std::vector<SDL_GameController*> g_pads;      // every one connected
+static InputDevice g_device = InputDevice::KeyboardMouse;
+static PadBrand g_testBrand = PadBrand::Xbox;
+static bool g_brandTesting = false;
+static int g_mouseTravel = 0;                        // since another device was last used
+static std::vector<HostTouch> g_touches;
+static const std::vector<HostTouch>* g_touchesTest = nullptr;
 static HostPad g_padState, g_padTest;
 static bool g_padTesting = false;
 const HostPad& Host_Pad() { return g_padTesting ? g_padTest : g_padState; }
 void Host_TestPad(const HostPad* pad) { g_padTesting = pad != nullptr; if (pad) g_padTest = *pad; }
-static void padOpen() {
-    if (g_pad) return;
-    for (int i = 0; i < SDL_NumJoysticks(); ++i)
-        if (SDL_IsGameController(i) && (g_pad = SDL_GameControllerOpen(i))) return;
+static SDL_JoystickID padId(SDL_GameController* pad) { return SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad)); }
+static SDL_GameController* padOf(SDL_JoystickID id) {
+    for (SDL_GameController* pad : g_pads) if (padId(pad) == id) return pad;
+    return nullptr;
+}
+static void padOpen() {   // every one there is; the first until another is used
+    for (int i = 0; i < SDL_NumJoysticks(); ++i) {
+        if (!SDL_IsGameController(i) || padOf(SDL_JoystickGetDeviceInstanceID(i))) continue;
+        if (SDL_GameController* pad = SDL_GameControllerOpen(i)) g_pads.push_back(pad);
+    }
+    if (!g_pad && !g_pads.empty()) g_pad = g_pads.front();
+}
+static void use(InputDevice device) {
+    if (g_device != device) g_mouseTravel = 0;
+    g_device = device;
+    if (g_win) SDL_ShowCursor(device == InputDevice::KeyboardMouse ? SDL_ENABLE : SDL_DISABLE);
+}
+static void padClose(SDL_JoystickID id) {
+    SDL_GameController* const gone = padOf(id);
+    if (!gone) return;
+    g_pads.erase(std::find(g_pads.begin(), g_pads.end(), gone));
+    SDL_GameControllerClose(gone);
+    if (g_pad != gone) return;
+    g_pad = g_pads.empty() ? nullptr : g_pads.front();
+    if (g_device == InputDevice::Gamepad) use(InputDevice::KeyboardMouse);   // (until something is used again)
+}
+InputDevice Host_ActiveDevice() { return g_device; }
+void Host_TestDevice(InputDevice device, PadBrand brand) { use(device); g_testBrand = brand; g_brandTesting = true; }
+PadBrand Host_PadBrand() {
+    if (g_brandTesting || !g_pad) return g_testBrand;
+    switch (SDL_GameControllerGetType(g_pad)) {
+    case SDL_CONTROLLER_TYPE_PS3: case SDL_CONTROLLER_TYPE_PS4: case SDL_CONTROLLER_TYPE_PS5: return PadBrand::PlayStation;
+    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO: case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT: case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
+        return PadBrand::Nintendo;
+    default: return PadBrand::Xbox;
+    }
+}
+const std::vector<HostTouch>& Host_Touches() { return g_touchesTest ? *g_touchesTest : g_touches; }
+void Host_TestTouches(const std::vector<HostTouch>* touches) { g_touchesTest = touches; }
+static void touchEvent(const SDL_TouchFingerEvent& e, unsigned type) {
+    const int x = (int)std::lround(std::clamp(e.x, 0.f, 1.f) * (float)g_w), y = (int)std::lround(std::clamp(e.y, 0.f, 1.f) * (float)g_h);
+    if (type == SDL_FINGERDOWN) { g_touches.push_back({(long long)e.fingerId, x, y, true, false}); return; }
+    for (HostTouch& t : g_touches) {
+        if (t.id != (long long)e.fingerId || t.released) continue;
+        t.x = x; t.y = y;
+        t.released = type == SDL_FINGERUP;
+    }
 }
 static float padStick(Sint16 v) { return v < 0 ? v / 32768.f : v / 32767.f; }
 static void padRead() {
@@ -215,6 +268,10 @@ static void padRead() {
         p.x = held(SDL_CONTROLLER_BUTTON_X); p.y = held(SDL_CONTROLLER_BUTTON_Y);
         p.lb = held(SDL_CONTROLLER_BUTTON_LEFTSHOULDER); p.rb = held(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
         p.rsClick = held(SDL_CONTROLLER_BUTTON_RIGHTSTICK); p.up = held(SDL_CONTROLLER_BUTTON_DPAD_UP);
+        p.down = held(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+        p.left = held(SDL_CONTROLLER_BUTTON_DPAD_LEFT); p.right = held(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+        p.lsClick = held(SDL_CONTROLLER_BUTTON_LEFTSTICK);
+        p.start = held(SDL_CONTROLLER_BUTTON_START); p.back = held(SDL_CONTROLLER_BUTTON_BACK);
         for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX; ++b) p.any = p.any || held((SDL_GameControllerButton)b);
     }
     g_padState = p;
@@ -314,7 +371,7 @@ void Host_SetStickDeadzone(float deadzone) { g_stickDeadzone = std::clamp(deadzo
 float Host_GetStickDeadzone() { return g_stickDeadzone; }
 void Host_SetTouchEnabled(bool on) {
     g_touchEnabled = on;
-    if (!on) { g_touchDown = false; g_testTouchDown = -1; }
+    if (!on) { g_touchDown = false; g_testTouchDown = -1; g_touches.clear(); }
 }
 bool Host_IsTouchEnabled() { return g_touchEnabled; }
 bool Host_TouchActive() {
@@ -339,9 +396,25 @@ void Host_GetMouse(int* x, int* y) {
     *y = wh ? wy * dh / wh : wy;
 }
 bool Host_PumpEvents() {
+    g_touches.erase(std::remove_if(g_touches.begin(), g_touches.end(), [](const HostTouch& t) { return t.released; }), g_touches.end());
+    for (HostTouch& t : g_touches) t.pressed = false;
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_QUIT) return false;
+        // which device this is: SDL also sends a finger's events as a mouse's, which do not count; a mouse has to be moved,
+        // not nudged; a stick or trigger has to be pushed half way, past any drift
+        if (e.type == SDL_KEYDOWN) use(InputDevice::KeyboardMouse);
+        if ((e.type == SDL_MOUSEBUTTONDOWN && e.button.which != SDL_TOUCH_MOUSEID) ||
+            (e.type == SDL_MOUSEWHEEL && e.wheel.which != SDL_TOUCH_MOUSEID)) use(InputDevice::KeyboardMouse);
+        if (e.type == SDL_MOUSEMOTION && e.motion.which != SDL_TOUCH_MOUSEID && g_device != InputDevice::KeyboardMouse &&
+            (g_mouseTravel += std::abs(e.motion.xrel) + std::abs(e.motion.yrel)) > 24) use(InputDevice::KeyboardMouse);
+        if (g_touchEnabled && e.type == SDL_FINGERDOWN) use(InputDevice::Touch);
+        if (e.type == SDL_CONTROLLERBUTTONDOWN || (e.type == SDL_CONTROLLERAXISMOTION && std::abs((int)e.caxis.value) > 0x4000)) {
+            if (SDL_GameController* const pad = padOf(e.type == SDL_CONTROLLERBUTTONDOWN ? e.cbutton.which : e.caxis.which)) {
+                g_pad = pad;
+                use(InputDevice::Gamepad);
+            }
+        }
         if (e.type == SDL_MOUSEWHEEL) {
             const int direction = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1;
             for (int i = 0; i < std::abs(e.wheel.y); ++i) g_wheel.push_back((e.wheel.y > 0 ? 1 : -1) * direction);
@@ -359,6 +432,7 @@ bool Host_PumpEvents() {
         if (e.type == SDL_TEXTINPUT) g_text += e.text.text;
         if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button >= 1 && e.button.button <= 3) g_clicks |= 1 << (e.button.button - 1);
         if (g_touchEnabled && (e.type == SDL_FINGERDOWN || e.type == SDL_FINGERMOTION || e.type == SDL_FINGERUP)) {
+            touchEvent(e.tfinger, e.type);
             const float fx = std::clamp(e.tfinger.x, 0.f, 1.f);
             const float fy = std::clamp(e.tfinger.y, 0.f, 1.f);
             g_touchX = (int)std::lround(fx * (float)g_w);
@@ -384,14 +458,8 @@ bool Host_PumpEvents() {
             g_dx = g_dy = 0;   // never turn the camera with movement from outside the focused game
         }
         if (e.type == SDL_CONTROLLERDEVICEADDED) padOpen();
-        if (e.type == SDL_CONTROLLERDEVICEREMOVED && g_pad &&
-            e.cdevice.which == SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(g_pad))) {
-            SDL_GameControllerClose(g_pad);
-            g_pad = nullptr;
-            padOpen();   // another one, if any
-        }
-        if (e.type == SDL_CONTROLLERBUTTONDOWN && g_pad &&
-            e.cbutton.which == SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(g_pad)))
+        if (e.type == SDL_CONTROLLERDEVICEREMOVED) padClose(e.cdevice.which);
+        if (e.type == SDL_CONTROLLERBUTTONDOWN && g_pad && e.cbutton.which == padId(g_pad))
             if (const int k = padKey(e.cbutton.button)) g_keys.push_back(k);
     }
     padRead();
@@ -405,8 +473,13 @@ void Host_Shutdown() {
     g_touchDown = false;
     g_testTouchX = g_testTouchY = -1;
     g_testTouchDown = -1;
-    if (g_pad) SDL_GameControllerClose(g_pad);
+    for (SDL_GameController* pad : g_pads) SDL_GameControllerClose(pad);
+    g_pads.clear();
     g_pad = nullptr;
+    g_device = InputDevice::KeyboardMouse;
+    g_brandTesting = false;
+    g_touches.clear();
+    g_touchesTest = nullptr;
     g_padState = HostPad{};
     if (g_gl) SDL_GL_DeleteContext(g_gl);
     if (g_win) SDL_DestroyWindow(g_win);

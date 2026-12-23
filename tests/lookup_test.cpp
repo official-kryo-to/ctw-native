@@ -141,6 +141,21 @@ int main() {
     save(path, bytes);
     check(!dumpsters.load(path.string()) && !dumpsters.loaded, "short dumpster table rejected");
 
+    // seat_tables.bin: the plans by side, seat, plan and step
+    bytes.clear();
+    append(bytes, "CTWSEAT1", 8);
+    int32_t plans[2 * 4 * 6 * 4] = {};
+    plans[1] = 11; plans[4] = 12; plans[24] = 13; plans[96] = 14; plans[191] = 15;
+    append(bytes, plans, sizeof plans);
+    save(path, bytes);
+    SeatTables seats;
+    check(seats.load(path.string()) && seats.loaded && seats.plans[0][0][0][1] == 11 && seats.plans[0][0][1][0] == 12 &&
+          seats.plans[0][1][0][0] == 13 && seats.plans[1][0][0][0] == 14 && seats.plans[1][3][5][3] == 15,
+          "seat plans decode in order");
+    bytes.pop_back();
+    save(path, bytes);
+    check(!seats.load(path.string()) && !seats.loaded, "short seat table rejected");
+
     RenderTables renderFixture;
     renderFixture.renderList[0] = 3;
     renderFixture.layerSlot[0][0] = 5;

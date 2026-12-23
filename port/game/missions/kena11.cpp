@@ -20,6 +20,7 @@ public:
     ~KEN_A11() override { if (g_) door_.release(*g_); }
     int id() const override { return 0x3BB; }
     void start(Game& game) override;
+    bool testScene(const std::string& scene) override { return atBosses_ = scene == "boss"; }
     using Mission::tick;
 protected:
     void onFrame(Game& game) override;
@@ -61,6 +62,7 @@ private:
     Gang gang_;                           // +0xC08
     Boss bosses_[2];                      // +0x27A8, +0x2938
     int active_ = 0;                      // +0x2AC8
+    bool atBosses_ = false;               // PC extra: testScene
     AccidentScene accident_;              // +0x2AD0
     Runner runner_;                       // +0x2FF8
 };
@@ -69,7 +71,16 @@ void KEN_A11::start(Game& game) {   // Init, Init_DelayStart
     g_ = &game;
     loadText(game.dataDir, "KEN_A11");
     for (Boss& boss : bosses_) boss.loadCar(game);
-    wait(1, [this] { to(&KEN_A11::intro); });
+    wait(1, [this] {
+        if (!atBosses_) { to(&KEN_A11::intro); return; }
+        // PC extra (testScene): in the alley with a pistol, as the bosses come
+        const int32_t alley[3] = {fx(81), fx(383), 0};
+        std::copy(alley, alley + 3, g_->player.pos);
+        g_->player.placeOnGround(&g_->collision);
+        g_->world.loadAllNow(81.f, 383.f);
+        g_->giveWeapon(5, 100, false);
+        to(&KEN_A11::boss);
+    });
 }
 
 void KEN_A11::onFrame(Game& game) {

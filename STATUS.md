@@ -183,7 +183,7 @@ compatibility with the original.
   Inside, the PDA's save page stays open until you close it; during a mission the safehouse opens the drug stash.
 - **The story after the first mission:** cActStructure's missions, prerequisites and rewards, and the contacts' markers
   that start them. In order: KEN_A10, KEN_A02 (*Pursuit Farce*), KEN_A11, KEN_A12 and KEN_A03. In KEN_A11 the gang and
-  the bosses stand armed but do not attack, and the last boss does not drive off. Each has an automatic test on
+  the bosses stand armed but do not attack; the last boss gets into a car and drives off. Each has an automatic test on
   synthetic data; what each leaves out is listed at the top of its file in `port/game/missions`.
 - **Trading and email:** the trade app with a dealer in missions, the player's and the stash's goods, and the PDA's email
   app (inbox, important and deleted mails). Only missions and spam send mail; there is no stock market.

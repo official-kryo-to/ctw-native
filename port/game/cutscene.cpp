@@ -207,9 +207,10 @@ bool Game::startSinkingCar(int style, std::function<void(bool)> done) {
 
 // ---- missions (mission.h) ----
 
-bool Game::startMission(const std::string& name) {
+bool Game::startMission(const std::string& name, const std::string& scene) {
     std::unique_ptr<Mission> m = Mission_Create(name);
     if (!m) { std::fprintf(stderr, "no mission %s\n", name.c_str()); return false; }
+    if (!scene.empty() && !m->testScene(scene)) { std::fprintf(stderr, "%s has no scene %s\n", name.c_str(), scene.c_str()); return false; }
     mission = std::move(m);
     // mission launch cleans up an active non-purchasing safehouse handler, and leaves the structure owing the world
     // its defaults when the mission is over

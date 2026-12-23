@@ -5,11 +5,8 @@
 // alley (cGang) and the two bosses who come for them (cBoss). port/game/missions/kena11.cpp owns them and calls each one's
 // tick once a frame.
 //
-// Not ported: Ped::SetKill and Ped::SetKillStrafe on the player (another change's): the runner follows and sidesteps the
-// player but strikes no blow, the gang and the bosses stand where they are, and none of them fires. A boss still in his
-// car when the other one dies stays in it (cKill would get him out).
-// Not ported: cBoss::STRAFE with STRAFE_Edge, and the end of ATTACK that leads to it (they only time those orders)
-// Not ported: Ped::WhenOutOfAmmo and GetAmmo, which give a boss his pistol again (nobody fires, so nobody runs out)
+// Not ported: cCoverManager and cCoverPed, through which the two of the gang fight the player: they stand where they are
+// and do not fire.
 #pragma once
 #include "script/ped.h"
 #include "script/pursuit.h"
@@ -105,7 +102,8 @@ public:
     void release();
     const script::Ped& ped() const { return ped_; }
     const script::Vehicle& vehicle() const { return vehicle_; }
-    enum State { kNone, kEnter, kPassenger, kAttack, kEscapeToCar, kEscapeOnFoot, kFleeOnFoot };
+    enum State { kNone, kEnter, kPassenger, kAttack, kStrafe, kEscapeToCar, kEscapeInCar, kFleeInCar, kSwerve,
+                 kEscapeOnFoot, kFleeOnFoot };
     State state() const { return state_; }
 private:
     void setDefaultCallbacks() override;
@@ -114,7 +112,15 @@ private:
     void getOut();
     void passenger();
     void attack();
+    void strafe();
+    void strafeEdge();
     void escapeToCar();
+    void escapeInCar();
+    void nextInCar();
+    void fleeInCar();
+    void carDamaged();
+    void swerve();
+    void fightWithoutCar();
     void escapeOnFoot();
     void atPoint();
     void fleeOnFoot();
@@ -123,10 +129,13 @@ private:
     script::Vehicle vehicle_;               // +0x110
     script::VehicleType carType_;           // +0x120
     std::function<void()> onEscaped_;       // +0x130
+    int edges_ = 0;                         // +0x128: how many more times STRAFE sends him to a side
+    int32_t side_ = 0;                      // +0x12C: how far, and to which
     script::Area area_, target_;            // +0x150, +0x160
     int spawn_ = 0;                         // +0x170
     const int32_t (*route_)[3] = nullptr;   // +0x178
     int count_ = 0, index_ = 0;             // +0x180, +0x184
+    int health_ = 0;                        // +0x188: the vehicle's, when last looked at
     State state_ = kNone;
 };
 

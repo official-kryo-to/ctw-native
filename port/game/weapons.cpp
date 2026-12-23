@@ -524,8 +524,12 @@ void traceAndFlash(Game& g, Weapon& w, const int32_t origin[3], int32_t dir[3], 
             const int64_t d = cylinderDistance(g.player.pos, Player::kRadius, start, dir2, reach2);
             if (d >= 0 && closest > d) { closest = d; best = {3, -1, d}; }
         }
+        // cWeaponManager::Fire's gpHACK_DONT_HIT_ENITY: the vehicle a ped is in cover behind
+        const Pedestrians::Ped* self = shooter && uid ? g.peds.find(uid) : nullptr;
+        const uint32_t behind = self ? self->script.fire.yoke.cover : 0;
         for (size_t i = 0; i < g.cars.size(); ++i) {
             const Vehicle& c = g.cars[i];
+            if (behind && c.uid == behind) continue;
             if ((!shooter && (int)i == g.playerCar) || !WorldSectors::inBox(body.pos, reach, c.pos[0], c.pos[1]) ||
                 !g.sectors.loadedAt(c.pos[0], c.pos[1])) continue;
             const int64_t d = cylinderDistance(c.pos, c.boundRadius(), start, dir2, reach2);
@@ -579,6 +583,24 @@ void traceAndFlash(Game& g, Weapon& w, const int32_t origin[3], int32_t dir[3], 
             DamageTarget target;
             target.car = &g.cars[best.index];
             Damage(g, target, bullet);   // cVehicle::Damage takes a quarter of a bullet
+        }
+    }
+    // The shot of a ped with its own weapon manager stopped before the target it aims at, by something else or by a wall
+    // (as far as the reach there), distances from the shot's origin: cPed::OnShotBlocked's mark on the manager.
+    // Not ported: OnShotBlocked's cPed +0x2E8 and +0x330 (for 60 frames the ped's cAISensorCone leaves the thing in the
+    // way out of its own targets: the port's peds have no such cone).
+    if (Pedestrians::Ped* ped = shooter && uid && !harmless ? g.peds.find(uid) : nullptr; ped && ped->script.weapons) {
+        const uint32_t aimed = ped->script.fire.yoke.target;
+        const bool atPlayer = aimed == Pedestrians::kPlayerTarget;
+        const Pedestrians::Ped* other = aimed && !atPlayer ? g.peds.find(aimed) : nullptr;
+        const bool hitIt = atPlayer ? best.kind == 3 : other && best.kind == 1 && &g.peds.peds[best.index] == other;
+        if ((atPlayer || other) && !hitIt && (best.kind || walled)) {
+            int32_t at[3];
+            if (atPlayer) g.focus(at);
+            else std::copy(other->body.pos, other->body.pos + 3, at);
+            int64_t d2 = 0;
+            for (int k = 0; k < 3; ++k) d2 += (int64_t)(at[k] - origin[k]) * (at[k] - origin[k]);
+            if (((best.kind ? best.dist : (int64_t)reach2) << 12) < d2) ped->script.weapons->shotBlocked = true;
         }
     }
     g.traces.add(muzzle, traceVec, traceKind);
@@ -980,13 +1002,16 @@ void PedWeaponYoke::setFire(bool fire) {   // sWeaponYoke::SetFire: only a chang
 // the shot is to miss (+0x10), which cBulletBasedWeapon::Fire and cMeleeBasedWeapon::Fire answer by entering the
 // firing state without a bullet or a blow. A ped's melee burst ends with each swing. cPed::FirePrimary does not fire
 // in the water.
+// cWeaponManager::Fire tells whether the weapon has ammunition left, and cPed::FirePrimary raises the ped's out of ammo
+// list (its listener's +0x52) when it has none.
 // Not ported: cWeaponManager +2, set on the press (the port's manager has no such byte); cPed::FirePrimary's
-// cEventManager::Event of the ped's fired, reloading and reloaded lists (the port's peds have no listener lists); and the
+// cEventManager::Event of the ped's fired and reloading lists (no script of the port listens to them); and the
 // weapons other than fists, nightstick, pistol, Uzi and AK47 (pedFires), whose fire the port has only for the player
 // (they do not fire).
 bool Weapons_PedFrame(Game& g, Player& shooter, WeaponManager& m, PedFire& f, bool inVehicle, uint32_t uid) {
     if (!gOk || &shooter == &g.player || !uid) return false;
     PedWeaponYoke& y = f.yoke;
+    m.shotBlocked = false;   // cWeaponManager::UpdateInSlice, at the end of cPed::Act
     // cWeaponManager::UpdateAlways
     updateWeapon(g, *m.current(), &shooter, uid);
     if (m.secondary != m.cur) {
@@ -1032,6 +1057,8 @@ bool Weapons_PedFrame(Game& g, Player& shooter, WeaponManager& m, PedFire& f, bo
                     }
                 } else fireWeapon(g, now, &shooter, uid);
             }
+            if (!shooter.inWater && !now.ammoCount())
+                if (Pedestrians::Ped* p = g.peds.find(uid)) gEventManager().event(p->handles.whenOutOfAmmo);
             if (pedMelee) f.burst = 0;
             fired = true;
         }

@@ -178,6 +178,14 @@ void Ped::WhenDamaged(const CallBack& callback) const {   // cEntity::WhenDamage
     p->handles.whenDamaged.add(cb);
 }
 
+void Ped::WhenEntersVehicle(const CallBack& callback) const {   // cPed::WhenEntersVehicle
+    if (Pedestrians::Ped* p = AsPed()) p->handles.whenEntersVehicle.add(callback);
+}
+
+void Ped::WhenOutOfAmmo(const CallBack& callback) const {   // cPed::WhenOutOfAmmo
+    if (Pedestrians::Ped* p = AsPed()) p->handles.whenOutOfAmmo.add(callback);
+}
+
 Entity Ped::GetLastDamageBy() const {   // cEntity::LastDamagedBy: a weak pointer, empty once the damager is gone
     const Pedestrians::Ped* p = AsPed();
     if (!p || p->handles.damagedBy.kind == Target::None) return {};
@@ -371,10 +379,20 @@ bool Ped::SetFlee(const SimpleMover& from, uint32_t flags) const {
     return true;
 }
 
-// Not ported: Ped::SetKill on the player or a vehicle (Pedestrians::setKill takes a ped as the target, and says which flags)
+// Not ported: Ped::SetKill and Ped::SetKillStrafe on a vehicle (cKill's target is a ped or the player; takesKill has the flags)
 bool Ped::SetKill(const SimpleMover& target, uint32_t flags) const {
     Pedestrians::Ped* p = AsPed();
-    if (!p || !target.IsPed() || !game_->peds.setKill(*p, target.uid(), flags)) return false;
+    if (!p) return false;
+    if (target.IsPlayer() ? !game_->peds.setKillPlayer(*p, flags)
+                          : !target.IsPed() || !game_->peds.setKill(*p, target.uid(), flags)) return false;
+    p->script.reactiveAttack = false;
+    return true;
+}
+
+bool Ped::SetKillStrafe(const SimpleMover& target, const int32_t point[3], uint32_t flags) const {
+    Pedestrians::Ped* p = AsPed();
+    if (!p || !(target.IsPlayer() || target.IsPed())) return false;
+    if (!game_->peds.setKillStrafe(*p, target.IsPlayer() ? Pedestrians::kPlayerTarget : target.uid(), point, flags)) return false;
     p->script.reactiveAttack = false;
     return true;
 }
@@ -384,6 +402,14 @@ bool Ped::SetIdle(uint32_t, bool stop) const {
     if (!p) return false;
     game_->peds.setIdle(*p, stop);
     return true;
+}
+
+bool Ped::SetEnterVehicle(uint32_t vehicle, int seat, bool run, bool a, bool mayJack, bool overPlayer) const {
+    Pedestrians::Ped* p = AsPed();
+    if (!p) return false;
+    for (::Vehicle& car : game_->cars)
+        if (car.uid == vehicle) return game_->peds.setEnterVehicle(*game_, *p, car, seat, run, a, mayJack, overPlayer);
+    return false;
 }
 
 bool Ped::SetExitVehicle(bool delay, bool, bool closeDoor) const {

@@ -237,8 +237,9 @@ void damagePed(Game& g, const Victim& v, const DamageInfo& info) {
     if (src.present && !sameEntity && ped && !info.flag2A && type != 5 && isFriendOf(g, *ped, src)) return;
 
     // cEntity::Damage: the damager (+0x88; itself: left as it was), the type (+0x75) and the WhenDamaged callbacks.
-    // Not ported: +0x70 bit 6 and +0x64 bit 5 (Entity::GetDamagedInLastFrame), which nothing in the port reads
+    // The hit counts as fire on the ped for two frames (+0x70 bit 6, +0x64 bits 4 and 5; Pedestrians::update counts).
     if (ped) {
+        if (!sameEntity) ped->handles.damagedFrames = 2;
         if (!sameEntity)
             ped->handles.damagedBy = src.player ? Pedestrians::Target{Pedestrians::Target::OfPlayer, 0}
                                      : src.ped ? Pedestrians::Target{Pedestrians::Target::OfPed, src.pedPtr->uid}
@@ -415,6 +416,7 @@ void damageCar(Game& g, Vehicle& car, const DamageInfo& info) {
     // cVehicle::HandlePlayerCrime, then cEntity::Damage's LastDamagedBy
     if (ownerIsPlayer) g.copCarCrime(car, type, (int)info.damage, sourceCar);
     else car.lastDamagedBy = sourceCar;
+    car.lastDamageType = (uint8_t)type;
     gEventManager().event(car.damagedCallbacks);   // cEntity::Damage: the listener's +8
     if ((type == 1 || type == 2) && src.player) g.stats.incBulletsThatHit();
     uint32_t amount = type == 4 ? 0 : info.damage;

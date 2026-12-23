@@ -26,6 +26,7 @@
 #include <vector>
 #include "ctw_types.h"
 #include "events.h"
+#include "physical.h"
 
 class Collision;
 struct Model;
@@ -45,7 +46,7 @@ struct VehicleInfo {   // one record of resource 1994
 bool LoadVehicleInfos(std::vector<VehicleInfo>& out);   // needs Assets_Open
 bool LoadVehiclePalettes(std::vector<uint8_t>& out);    // gGameDir[5] (cVehicleInfoManager::Init's +0x18)
 
-class Vehicle {
+class Vehicle : public Physical {
 public:
     struct Controls {   // sVirtYoke +0x38, +0x3C, +0x60, +0x8B (the burnout button)
         int32_t throttle = 0, steer = 0; bool handbrake = false, burnout = false;
@@ -57,7 +58,7 @@ public:
 
     void init(const VehicleInfo& info, int infoId, const int32_t pos[3], int16_t heading, int palette);
     void act(const Controls& c, bool playerDriving, Collision* col);   // cVehicle::Process / cWheeledVehicle::Act
-    void integrate(Collision* col);                                      // cPhysicalIntegrator::Process (this car)
+    // integrate(Collision*) - cPhysicalIntegrator::Process for this car - is Physical's
     // frame: gGameFrameCounter, time: gTimeCycle's clock (+0x1DBC, 20.12 hours) for the head lights
     void processAlways(uint32_t frame, uint32_t time, bool remote = false); // remote doors follow snapshots rather than autonomous animations
     void render(const Model* model) const;
@@ -75,14 +76,14 @@ public:
     void localToWorld(const int32_t local[3], int32_t out[3]) const;   // TransformCoords with the entity matrix
     int numSeats() const { return numSeats_; }
     bool hasSiren() const { return infoFlags8e_ & 1; }   // info +0x8E bit 0
+    bool hasRearDoors() const { return infoFlags8e_ >> 11 & 1; }   // cVehicle::HasRearDoors: info +0x8E bit 11
     bool openTop() const { return infoFlags8e_ >> 2 & 1; }   // cVehicle::IsOpenTop: info +0x8E bit 2
     int sinkingStyle() const { return (infoFlags8e_ >> 13) & 7; }   // eSinkingVehicleStyle: info +0x8E bits 13-15
     bool siren = false;                                  // +0x98A: the siren is sounding
     bool pursuing = false;                              // +0x948 bit 27: a police vehicle pursuing the player
 
     // damage (cVehicle::DoOnCollisionWorking / Damage / SetHealth / Process / SetDead)
-    int health() const { return health_; }
-    int32_t mass() const { return mass_; }        // cPhysical::GetMass (+0x1A8)        // +0x99D: 255 = new; smoke below 190, burning below 31
+    int health() const { return health_; }        // +0x99D: 255 = new; smoke below 190, burning below 31 (mass() is Physical's)
     bool dead() const { return dead_; }
     int burnoutState() const { return burnout_; }   // cWheeledVehicle +0xB63
     // cVehicle::KnockOffDriver, requested by cBike::OnCollision or cVehicle::CheckForDriverFallingOut and carried out
@@ -169,6 +170,7 @@ public:
     }
     void renderLights(const struct WorldCamera& cam, uint32_t frame, Collision* col) const;                       // the car is being removed: let its smoke fade out                        // set on the frame it blew up (the game ejects / kills occupants)
     int seatUser[4] = {-1, -1, -1, -1};
+    uint32_t seatBooked[4] = {0, 0, 0, 0};   // cSeats: the ped on his way to the seat (Pedestrians::seatHolder)
     bool generated = false;   // cVehicle::SetIsGeneratedCar
     // hotwiring (cVehicle +0x944): the class (bits 12-13, eHotWireClass, from the info +0x8E bits 3-4 or
     // Vehicle::SetHotWireMode), parked by a car generator (bit 11) and the immobiliser fired (bit 10)
@@ -184,6 +186,7 @@ public:
     void whenAlarmTriggers(const CallBack& cb) { alarmCallbacks.add(cb); }   // cVehicle::WhenAlarmTriggers
     // The rest of the listener's lists that the port raises, and what the scripts' handles set (script/vehicle.h).
     CallBackList damagedCallbacks;      // +0x08: every hit the vehicle accepts
+    uint8_t lastDamageType = 0;         // cEntity +0x75: the kind of the last one
     CallBackList deadCallbacks;         // Entity::WhenDead: setDead
     CallBackList inWaterCallbacks;      // +0x20: setInWater, going in
     CallBackList outOfWaterCallbacks;   // +0x24: ... and coming out
@@ -277,19 +280,12 @@ public:
     static bool (*signalTakeDown)(Vehicle& car, bool force, void* context);
     static void* signalTakeDownContext;
 
-    // entity matrix (cEntity +0x3C): rows right, forward, up (Q12), position +0x50
-    int16_t right[3], fwd[3], up[3];
-    int32_t pos[3];
-    int32_t vel[3] = {0, 0, 0}, angVel[3] = {0, 0, 0};   // +0xB8 (units/s), +0xEC
+    // the entity matrix (right/fwd/up, pos), vel/angVel and the collision box half size (hx/hy/hz) are Physical's
     int infoId = 0, palette = 26;
     uint16_t shrapnelColour = 0xFFFF;   // +0x9AA: 0xFFFF = the palette's (cVehicle::cVehicle)
-    int32_t hx = 0, hy = 0, hz = 0;   // collision box half size (+0xC4)
 
     int16_t heading() const;
-    int32_t speed() const;
-    void velocityAtWorldPos(const int32_t p[3], int32_t out[3]) const { velocityAt(p, out); }
-    int gear() const { return gear_; }
-    bool physicsActive() const { return physics_; }
+    int gear() const { return gear_; }           // speed(), velocityAtWorldPos() and physicsActive() are Physical's
     bool isBike() const { return bike_; }        // cBike (class 0x2E, vehicle type 1)
     bool bikeLeaning() const;                    // cBike::IsLeaning: stopped with a foot down
     bool bikeReversing() const { return gear_ == -1; }   // cBike::IsReversing
@@ -307,17 +303,10 @@ private:
         bool front, burst = false, skid, spinning, onGround = false, slide;
         bool rimSparks = false;   // +0x54: a burst tyre on the ground above 10 units a second scrapes its rim
     };
-    struct Rec { int32_t p[3]; int32_t n[3]; int32_t t; int32_t depth; int surface; };   // sCollisionRecord
-
-    // cPhysical
-    void recalcKinematics();
-    void integrateStep(int32_t dt);
-    void applyWorldForce(const int32_t p[3], const int32_t f[3], int type);
-    void worldCG(int32_t out[3]) const;
-    void velocityAt(const int32_t p[3], int32_t out[3]) const;
-    void placeUpright(const int32_t p[3], int16_t heading);
+    // cPhysical and the static-world cPhysicalIntegrator passes (integrateStep, worldCG, velocityAt, placeUpright,
+    // setToPhysics, collisionSpheres, setToSimple, velocityBelow, spheres, bboxVerts, syncFromIntegrator, impactTerm,
+    // integrate, fullCollision/simpleCollision, fullSprings/simpleSprings, calcImpactEnv, springImpact) are Physical's.
 public:
-    void setToPhysics(bool on);
     void deadStop();                                  // cWheeledVehicle::DeadStop
     void setPosition(const int32_t p[3], bool upright);   // Entity::SetPosition on a vehicle
     void moveTo(const int32_t p[3]);                  // cVehicle::SetPos: as it stands, its motion kept
@@ -333,21 +322,21 @@ public:
     void blowDoorsOff(int which);                     // cVehicle::BlowDoorsOff(0, 4.0, which)
     // cWheeledVehicle::IsScriptAIUsable: not in water, taken down or on its roof, and above 0x1E health
     bool usableByAI(Collision* col) const { return !inWater && !takenDown && !isOnRoof(col) && health_ > 0x1E; }
-    void collisionSpheres(int32_t (*out)[4], int& n) const { spheres(out, n); }   // cPhysical::CalcSpheres
 private:
-    void setToSimple(bool on);
-    bool velocityBelow(int32_t tol) const;
-    void spheres(int32_t (*out)[4], int& n) const;
-    void bboxVerts(int32_t out[8][3]) const;
-    void syncFromIntegrator();
     void followAttached(const Vehicle& to);
-    uint32_t attachedTo_ = 0;                         // the other's uid (cEntity +0x6C and the link)
     int32_t attachOffset_[3] = {0, 0, 0};
     int16_t attachHeading_ = 0;                       // how far the other pointed to its left of it when they were linked
     void rebase(bool fromMatrix);   // the integrator's state from the entity matrix (or the position alone)
     void setHandling(const VehicleInfo& info);
     bool collisionHurts(const Vehicle* other) const;   // cEntity::CanBeHit for type 8
-    int32_t impactTerm(const int32_t n[3], const int32_t r[3]) const;
+    // The wheeled-vehicle steps Physical's integrator reaches into:
+    void recalcKinematics() override;                   // + the auto-level spin
+    void applyWorldForce(const int32_t p[3], const int32_t f[3], int type) override;   // + simple-physics flattening
+    void preIntegrate() override { ++frameCounter_; }   // the tyre ground-skip frame counter
+    void onWallImpact() override;                       // cWheeledVehicle::LoseTraction on a wall
+    void matchDrivenWheels() override;                  // cWheeledVehicle::OnCollisionPost
+    void reportStaticCollision(const int32_t f[3], const int32_t p[3], const int32_t n[3]) override;
+    void onIntegratorFrozen() override { b64_ |= 0x80; }   // IntegratorFrozen (+0xB64 bit 7)
     // cWheeledVehicle
     void updateSteering();
     void updateEngine();
@@ -361,36 +350,15 @@ private:
     void calcForces();
     void handleSettling(Collision* col);
     void updatePhysics(Collision* col, const Controls& y);
-    // cPhysicalIntegrator
-    void fullCollision(Collision* col, bool meshNear);
-    void simpleCollision(Collision* col);
-    void fullSprings(Collision* col);
-    void simpleSprings(Collision* col);
-    void calcImpactEnv(const Rec& r, bool friction);
-    void springImpact(const Rec& r);
+    // cPhysicalIntegrator::PhysicalToPhysicalProcess (car against car); the static-world passes are Physical's
     static bool resolvePair(Vehicle& a, Vehicle& b);
     static bool calcImpactCar(Vehicle& a, Vehicle& b, const Rec& r, bool first);
 
-    // physical state
-    int32_t cgLocal_[3] = {0, 0, 0};        // +0x11C
-    int32_t collOffset_[3] = {0, 0, 0};     // +0x190 (box centre, local)
-    int32_t sphereFirst_[3] = {0, 0, 0}, sphereStep_[3] = {0, 0, 0};   // +0x19C, +0x128
-    int sphereCount_ = 2;                    // +0x1D8
-    int32_t sphereR_ = 0x800;                // +0x1B0
-    int32_t mass_ = 0x1000, invMass_ = 0x1000;       // +0x1A8, +0x1AC
-    int32_t invInertia_[3] = {0, 0, 0};      // +0x134 (local diagonal)
-    float q_[4] = {0, 0, 0, 1};              // +0x140 (x, y, z, w)
-    float rot_[3][3];                         // +0x150 rows = local axes in world
-    int32_t cgWorld_[3] = {0, 0, 0};         // +0x164
-    float invIWorld_[3][3];                   // +0x170
-    int32_t force_[3] = {0, 0, 0}, torque_[3] = {0, 0, 0};   // +0x104, +0x110
-    bool physics_ = false;                    // +0x1DA
-    bool simple_ = false;                     // +0x956
+    // physical state (cgLocal_, collOffset_, the spheres, mass_/invMass_/invInertia_, q_/rot_/cgWorld_/invIWorld_,
+    // force_/torque_/accel_, physics_/simple_, collided_/collidedPrev_, meshNear_, playerDriving_) is Physical's;
+    // what stays here is cVehicle's rocking on its side
     int16_t sideRock_ = 0;                    // +0xB52: the rocking of a car on its side (+-0x1E a steer, 0x47 pushes)
     int16_t sideFrames_ = 0;                  // +0xB54: frames on its side (11: a takedown)
-    bool collided_ = false, collidedPrev_ = false;   // +0x1DF, +0x1E0
-    bool meshNear_ = false;                   // +0x1DE
-    bool playerDriving_ = false;              // +0x1E7
     // cBike
     bool bike_ = false;
     int32_t bikeLean_ = 0;                    // +0xB6C: lean into the turn (radians, Q12)
@@ -426,8 +394,8 @@ private:
     int8_t gear_ = 1;
     uint8_t numGears_ = 3, shiftDelay_ = 0;
     int32_t gripBase_ = 0;                    // +0xB28
-    // body sway (cWheeledVehicle::UpdateSuspension / UpdateModelMatrix); angles in radians (Q12)
-    int32_t accel_[3] = {0, 0, 0};            // +0xF8: the last force x inverse mass (RecalcKinematics)
+    // body sway (cWheeledVehicle::UpdateSuspension / UpdateModelMatrix); angles in radians (Q12). accel_ (+0xF8,
+    // the last force x inverse mass from RecalcKinematics) is Physical's.
     int32_t swayRoll_ = 0, swayPitch_ = 0, swayRollV_ = 0, swayPitchV_ = 0;   // +0xAC8, +0xACC, +0xAD0, +0xAD4
     int32_t wobble_ = 0, tilt_ = 0, wobbleV_ = 0, tiltV_ = 0;                 // +0xAD8, +0xADC, +0xAE0, +0xAE4
     int32_t swayK_[6] = {0, 0, 0, 0, 0, 0};  // +0xB00..+0xB14 (info +0x74..+0x88): stiffness, damping, lean

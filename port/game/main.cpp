@@ -95,6 +95,7 @@ int main(int argc, char** argv) {
     int swapGroup = -1, swapState = 0;   // --swap G:S: a building swap group's state (WorldImpl::SetSwapState)
     float teleportX = 0, teleportY = 0;
     const char* missionName = nullptr;   // --mission NAME: start this mission (kena01) at the start
+    std::string sceneName;               // --scene NAME: at this scene of it (Mission::testScene)
     const char* sequenceName = nullptr;   // --seq NAME: play this cutscene sequence (CSS_*.seq) at the start
     const char* giveWeapons = nullptr;
     int fireFrom = -1, throwFrom = -1, throwTo = -1;
@@ -116,8 +117,8 @@ int main(int argc, char** argv) {
         else if (strcmp(option, "--data") && strcmp(option, "--mods") && strcmp(option, "--shot") &&
                  strcmp(option, "--frames") && strcmp(option, "--keys") && strcmp(option, "--export-textures") && strcmp(option, "--loading-shot") && strcmp(option, "--movie-shot") && strcmp(option, "--ui") && strcmp(option, "--state") &&
                  strcmp(option, "--enter") && strcmp(option, "--handbrake") && strcmp(option, "--burnout") && strcmp(option, "--hour") &&
-                 strcmp(option, "--weather") && strcmp(option, "--weapon") && strcmp(option, "--fire") && strcmp(option, "--throw") && strcmp(option, "--wanted") && strcmp(option, "--die") && strcmp(option, "--money") && strcmp(option, "--seq") && strcmp(option, "--mission") && strcmp(option, "--teleport") && strcmp(option, "--swap") &&
-                 strcmp(option, "--shot-every") && strcmp(option, "--capture") && strcmp(option, "--capture-from") &&
+                 strcmp(option, "--weather") && strcmp(option, "--weapon") && strcmp(option, "--fire") && strcmp(option, "--throw") && strcmp(option, "--wanted") && strcmp(option, "--die") && strcmp(option, "--money") && strcmp(option, "--seq") && strcmp(option, "--mission") && strcmp(option, "--scene") && strcmp(option, "--teleport") && strcmp(option, "--swap") &&
+                 strcmp(option, "--shot-every") && strcmp(option, "--capture") && strcmp(option, "--capture-from") && strcmp(option, "--boat-yoke") &&
                  strcmp(option, "--render-distance")) {
             fprintf(stderr, "Unknown option: %s\n", option);
             return 4;
@@ -163,6 +164,11 @@ int main(int argc, char** argv) {
             extraCars.push_back({(float)atof(argv[i + 1]), (float)atof(argv[i + 2]), (float)atof(argv[i + 3])});
         if (!strcmp(argv[i], "--veh") && i + 4 < argc)   // testing: an extra vehicle of this info id (id x y heading-degrees)
             extraCars.push_back({(float)atof(argv[i + 2]), (float)atof(argv[i + 3]), (float)atof(argv[i + 4]), atoi(argv[i + 1])});
+        if (!strcmp(argv[i], "--boat-yoke")) {   // testing: every boat's throttle and steer over frames A:B (A:B:T:S)
+            Game::BoatYokeSpan s;
+            if (sscanf(argv[i + 1], "%d:%d:%d:%d", &s.from, &s.to, &s.throttle, &s.steer) == 4)
+                TheGame().scriptedBoatYoke.push_back(s);
+        }
         if (!strcmp(argv[i], "--hour")) hour = (float)atof(argv[i + 1]);   // testing: start at this time of day
         if (!strcmp(argv[i], "--weather")) forceWeather = atoi(argv[i + 1]);   // testing: ForceWeather(0..7)
         if (!strcmp(argv[i], "--wanted")) forceWanted = atoi(argv[i + 1]);     // testing: SetLevel(0..6)
@@ -170,6 +176,7 @@ int main(int argc, char** argv) {
         if (!strcmp(argv[i], "--money")) startMoney = atoi(argv[i + 1]);
         if (!strcmp(argv[i], "--seq")) sequenceName = argv[i + 1];
         if (!strcmp(argv[i], "--mission")) missionName = argv[i + 1];
+        if (!strcmp(argv[i], "--scene")) sceneName = argv[i + 1];   // testing, with --mission: kena10 ling, kena11 boss
         if (!strcmp(argv[i], "--swap")) sscanf(argv[i + 1], "%d:%d", &swapGroup, &swapState);
         if (!strcmp(argv[i], "--teleport"))   // shot mode: put the player (or his car) at X Y on frame F
             sscanf(argv[i + 1], "%d:%f:%f", &teleportFrame, &teleportX, &teleportY);
@@ -245,7 +252,7 @@ int main(int argc, char** argv) {
         return count ? 0 : 2;
     }
     Game& game = TheGame();
-    game.startupScreens = !shot;   // automated runs do not wait for the five-second legal splash
+    game.startupScreens = !shot && !missionName;   // automated runs do not wait for the five-second legal splash
     if (!game.init(data, mods)) {
         game.shutdown();
         if (game.quitRequested) { Host_Shutdown(); return 0; }
@@ -277,9 +284,14 @@ int main(int argc, char** argv) {
     if (sequenceName) game.startSequence(sequenceName);
     if (missionName) {   // (it reports a missing file itself)
         game.actStructure.initialise(game, false);
-        game.startMission(missionName);
+        game.startupScreens = !shot;   // (missions play their movies)
+        if (!game.startMission(missionName, sceneName) && !shot) {
+            game.shutdown();
+            Host_Shutdown();
+            return 4;
+        }
     }
-    else if (newGame) game.newGameOrLoad();
+    else if (newGame || !shot) game.newGameOrLoad();
     if (swapGroup >= 0) game.world.swaps().setState(swapGroup, swapState);
     for (const char* p = giveWeapons; p && *p;) {
         const int type = atoi(p);
@@ -290,7 +302,11 @@ int main(int argc, char** argv) {
     }
     for (const XC& c : extraCars) {
         int32_t at[3] = {(int32_t)(c.x * 4096), (int32_t)(c.y * 4096), 0};
-        game.spawnCar(c.id, at, (int16_t)(c.h * 65536 / 360));
+        if (c.id >= 0 && c.id < (int)game.vehicleInfos.size() &&
+            (game.vehicleInfos[c.id].type() & 0xFFFE) == 2)   // a boat info: float it on the water
+            game.spawnBoat(c.id, at, (int16_t)(c.h * 65536 / 360));
+        else
+            game.spawnCar(c.id, at, (int16_t)(c.h * 65536 / 360));
     }
     if (shot && playMovie) {
         if (missionName) game.startupScreens = true;   // (Game::startupScreens: missions play their movies)
@@ -381,6 +397,10 @@ int main(int argc, char** argv) {
                     if ((int)k != game.playerCar && game.cars[k].physicsActive())
                         printf("      car%zu %.2f %.2f %.2f speed %.2f head %d\n", k, game.cars[k].pos[0] / 4096.f, game.cars[k].pos[1] / 4096.f,
                                game.cars[k].pos[2] / 4096.f, game.cars[k].speed() / 4096.f, game.cars[k].heading());
+            } else if (trace && game.playerBoat >= 0) {
+                const Boat& b = game.boats[game.playerBoat];
+                printf("f%3d boat %.2f %.2f %.2f speed %.2f head %d water %d exit %d\n", f, b.pos[0] / 4096.f, b.pos[1] / 4096.f,
+                       b.pos[2] / 4096.f, b.speed() / 4096.f, b.heading(), b.inWater, game.task.exitState);
             } else if (trace) {
                 float p[3];
                 game.player.posf(p);

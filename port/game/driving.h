@@ -97,7 +97,8 @@ public:
 
 // cDirectVehicleControl: a script's order that works the vehicle's controls itself for a while (Vehicle::SetStop(false)
 // on thread 0, Vehicle::SetTempAction on thread 2, above whatever the vehicle was doing). It keeps where the vehicle
-// was (+0x18) and its heading (+0x28) when told. Ported: the actions kena01, kena03, kena10, jaoa01 and the garages give.
+// was (+0x18) and its heading (+0x28) when told. Ported: the actions kena01, kena03, kena10, KEN_A11, jaoa01 and the
+// garages give.
 class DirectVehicleControl {
 public:
     enum Action {
