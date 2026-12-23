@@ -9,6 +9,7 @@
 #undef private
 #include "os/wad.h"
 #include "script/cutscenebookend.h"
+#include "script/prop.h"
 #include "script/world.h"
 #include "sequence.h"
 #include "weapons.h"
@@ -305,7 +306,16 @@ static void theWater(Game& g, ScriptCallbackOwner& owner) {
     frames(g, 60);
 }
 
-// The second mission, from its start to the tutorial, and its second weapon scene
+struct PropTestAccess {
+    static void dummy(PropLibrary& lib) {   // the prop 112, of the kinds 8 and 9
+        lib.defs_.resize(113);
+        PropLibrary::Kind kind{};
+        kind.health = 100; kind.bulletDamage = kind.meleeDamage = true;
+        lib.kinds_.assign(10, kind);
+    }
+};
+
+// The second mission, from its way into the dojo to the tutorial, and its second weapon scene
 static void theSecondMission(Game& g, const std::filesystem::path& dir) {
     // (callbacks: 0 and 1 early, the end after the scene's walks)
     const std::vector<uint8_t> files[2] = {sequenceFile({{5, 0}, {20, 1}, {250, 3}}, 260), sequenceFile({{5, 0}, {6, 1}, {150, 2}}, 340)};
@@ -325,7 +335,12 @@ static void theSecondMission(Game& g, const std::filesystem::path& dir) {
     stand(g, 0, 0);
     g.peds.peds.clear();
     g.mission = KenA02_Create();
+    PropTestAccess::dummy(g.props);
     g.mission->start(g);
+    frames(g, 30);
+    const int32_t inside[3] = {0x15D47A, -0x5BFD7, 0};
+    std::copy(inside, inside + 3, g.player.pos);
+    for (int i = 0; i < 6 && !g.sequence; ++i) frame(g);
     check(g.sequence && g.cutscene && g.scriptWalk.on, "the intro plays at once, and the player walks in it");
     const Pedestrians::Ped* ling = nullptr;
     for (const auto& p : g.peds.peds) if (p.type == 6 && p.subtype == 8) ling = &p;
@@ -341,25 +356,21 @@ static void theSecondMission(Game& g, const std::filesystem::path& dir) {
     check(!g.cutscene && g.peds.find(lingUid) && g.peds.find(lingUid)->handles.references == 1, "the intro is over, Ling stays");
     check(g.mission->outcome() == Mission::kRunning, "the mission goes on");
 
-    // the tutorial, by what the mission counts of the player's fighting, to the second scene
-    auto swings = [&](int count, int stage) {
-        for (int i = 0; i < count; ++i) {
-            g.player.weaponType = 0; g.player.weaponState = 1; g.player.meleeStage = (uint8_t)stage;
-            frame(g);
-            g.player.weaponState = 0; g.player.meleeStage = 0;
-            frame(g);
+    // the tutorial, by what hits the dummy, to the second scene
+    auto hits = [&](int count, int type, script::PlayerHit how) {
+        for (; count > 0; --count) {
+            DamageProp(g, *g.script.props.back(), DamageInfo::from(DamageInfo::LocalPlayer, 0, 20, type), how);
+            frames(g, 2);
         }
-        frames(g, 2);
     };
-    swings(8, 0);
-    swings(6, 2);
-    for (int i = 0; i < 5; ++i) { g.player.startFlyKick(); frame(g); g.player.flyKickFrames_ = 0; frame(g); }
-    frames(g, 4);
+    hits(8, 0, script::kPunch); frames(g, 195);
+    hits(6, 0, script::kRoundhouse); frames(g, 195);
+    hits(5, 0, script::kKick); frames(g, 260);
+    g.giveWeapon(5, -1, false); frames(g, 65);   // (as if from the floor)
+    for (const auto& p : g.pickups.list()) const_cast<Pickups::Pickup&>(p).state = 1;
+    frames(g, 50); g.playerWeapons.cur = 2; frames(g, 120);
     std::copy(place, place + 3, g.player.pos);
-    g.player.weaponType = 5;   // (the pistol in hand, then the eight shots)
-    frames(g, 5);
-    for (int i = 0; i < 9; ++i) { g.player.weaponType = 5; g.player.weaponState = 1; frame(g); g.player.weaponState = 0; frame(g); }
-    frames(g, 2);
+    hits(8, 1, script::kPunch); frames(g, 3);
     uint32_t huang = 0;
     for (const auto& p : g.peds.peds) if (p.type == 6 && p.subtype == 6) huang = p.uid;
     check(huang && g.cutscene && !g.sequence, "the outro waits for Huang to come out");

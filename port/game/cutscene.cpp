@@ -4,6 +4,7 @@
 // The game's side of cutscenes: cSequenceManager::Update, CameraImpl's sequence camera and the comic overlay.
 #include "game.h"
 #include "hud.h"
+#include "script/prop.h"
 #include "os/gamefs.h"
 #include "os/os.h"
 #include <cstring>
@@ -376,6 +377,7 @@ void Game::removeScriptProp(int id) {
 }
 
 void Game::renderScriptProps() {
+    script::RenderProps(*this);
     for (const ScriptProp& p : scriptProps) {
         const Model* m = props.model(p.prop);
         if (!m) continue;

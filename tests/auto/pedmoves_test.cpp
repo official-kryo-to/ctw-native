@@ -165,7 +165,7 @@ void goes() {
     for (; i < 400 && std::hypot(s.p().body.pos[0] - to[0], s.p().body.pos[1] - to[1]) > 1.3 * 4096; ++i) s.frames(1);
     check(i < 400, "and he gets there");
     s.frames(10);
-    check(s.p().script.cur.kind == Order::None, "where it ends");
+    check(s.p().script.cur.kind == Order::Idle, "where it ends, and he stands about");
 }
 
 void told() {

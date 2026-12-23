@@ -1,544 +1,738 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
+// kena02::cKEN_A02, "Pursuit Farce": in Kenny's dojo Ling teaches the player to punch, kick and shoot a dummy; she leads
+// him to a pistol in a dumpster and to the restaurant, where she is shot. He goes after the men who did it, over the
+// ground and on the roof, before they have beaten the restaurant's owner to death. Its people are in
+// script/kena02_people.h, its cutscenes in script/kena02_scenes.h.
 //
-// kena02::cKEN_A02, the second mission ("Pursuit Farce"): Kenny's dojo melee tutorial. The teacher trains the
-// player, in order, to punch, roundhouse and fly-kick a training dummy, then to switch weapons and shoot the
-// dummy, before the mission opens into a combat segment (a pistol collected from a dumpster, ground/roof thugs
-// and cover, back to the restaurant). Ground truth from the Android ARM64 libGame.so: cKEN_A02::Init 0x00ab8a60
-// (InitMissionText "KEN_A02"), SetUpMission 0x00abe05c, the dummy cDummy::MakeDummy 0x00abe354 at (342.81,
-// -94.93) heading 100 as DynamicProp model 0x70, and the tutorial thresholds (each double-corroborated):
-// CountPunches 0x00ac58f4 >= 8, CountRoundhouse 0x00ac5e0c >= 6, CountFlyKicks 0x00ac631c >= 5, shoot the dummy
-// >= 8 (PlayerShotDummy 0x00ac8140, GetLastDamageType()==1). Help/objective .gxt keys: objective 0x548; punch
-// 0x52f, roundhouse 0x531, fly-kick 0x532 (DisplayMissionHelpKey). The reward cash is not in cKEN_A02 - it is
-// applied by cActStructure::DoRewardForMission from the act-structure table keyed by the mission id.
-//
-// WHAT THIS PORT DOES (reachable + testable): the full mission arc. The dojo tutorial - punch(8), roundhouse(6),
-// fly-kick(5), switch to the pistol (weapon type 5), then 8 bullet hits on the dummy - under the forced dojo
-// camera, with the dummy reacting (wobble) and the instructor present; then the combat segment - search the
-// dumpster for a pistol (the dumpster-diving minigame), go to the restaurant, clear two ground thugs, then reach
-// the owner on the roof (player z > 9) - and the pass ($50 reward, save slot 38, mission id 0x3B2).
-//
-// APPROXIMATIONS / gaps (documented, not faked):
-//   - The thugs are real, killable mission peds; the ranged-armed ones engage the player (cKill on the player),
-//     while the melee thug only stands and is cleared (the port does not port melee cKill-on-player).
-//   - The dummy's shot/hit tests approximate the prop (no collidable entity): a pistol-shot edge within ~12 units
-//     counts a hit; a melee swing + proximity drives the reactions (the real tests read damage type on the dummy).
-//   - The three cutscenes (CSS_KEN_A02_WeaponIntro / Flirt / WeaponOutro .seq) play through the sequence system,
-//     which carries their camera and dialogue. In the two weapon scenes the people play their parts (weaponIntro and
-//     weaponOutro below); in Flirt they do not, and Ling is a plain puppet there. If a .seq asset is absent the scene is
-//     skipped.
-//   - cGroundThug's cover/lookout FSM is not actuated; the thugs engage from their spawn positions.
-#include "mission.h"
-#include "script/ped.h"
+// Not ported: HUDImpl::SetPrimaryObjective (no brief), cContextHelp::SuppressContextHelp (no other hints to hold back)
+// Not ported: cIPhonePad::ActivateControllerInstructions (no picture of the controller)
+// Not ported: cTripSkip (Restore), cKEN_A02::FadeOutForTripSkip and cKEN_A02::TripSkipTriggered (no skip on a second try)
+// Not ported: ScriptPlayer::SetHotWiringSurpressed (the port has no such state)
+// Not ported: WorldImpl::SetEmergencyServicesActive and WorldImpl::SetAmbientAccidentEnabled (nor these)
+#include "actstructure.h"
 #include "game.h"
-#include "meleeactions.h"
-#include "dummy.h"
-#include "sequence.h"
-#include "script/world.h"
-#include <cstdint>
-#include <cmath>
+#include "mission.h"
+#include "script/covermanager.h"
+#include "script/kena02_people.h"
+#include "script/kena02_scenes.h"
 #include <algorithm>
+#include <memory>
 
-// The engine `fastsin` convention (BAM in, Q12 sine out), identical to the port's other call sites, injected into
-// cDummy::UpdateWobbler. fastsin(a) = sin(a * 2*PI/65536) * 4096 (truncated). (Confirmed: libGame.so fastsin is
-// sinf-based, not a table; the dummy feeds it angle = (phase * 0x3243) >> 12.)
-static int32_t dojoFastSin(int32_t a) { return (int32_t)(std::sin((float)a * 9.587378e-05f) * 4096.f); }
-
+namespace kena02 {
 namespace {
-constexpr int32_t fx(float v) { return (int32_t)(v * 4096.f); }
-constexpr int deg(int d) { return d * 0xB6; }   // SimpleMover::SetHeading takes degrees
-enum {   // our ScriptProp / blip ids (distinct), not game values
-    kDummyProp = 1,
-    kRestaurantBlip = 3,
-    kOwnerBlip = 4,
-    kThug0Blip = 5,
-    kThug1Blip = 6,
-    kRoofThugBlip = 7,
-};
 
-// cDummy::MakeDummy (SetUpMission): the training dummy, DynamicProp model 0x70, at (342.81, -94.93), heading 100.
-const int32_t kDummy[3] = {fx(342.81f), fx(-94.93f), 0};
-constexpr int kDummyHeading = 100;
+constexpr int kPistol = 5, kPistolSlot = 2, kPistolPickup = 7;
+constexpr int32_t kDojo[3] = {0x15E03D, -0x6043D, 0}, kDojoHalf[3] = {0xA2CD, -0xB39A, 0};
+constexpr int32_t kDummyAt[3] = {0x156CF5, -0x5EEE1, 0}, kDojoBlip[3] = {0x15D47A, -0x5BFD7, 0};
+constexpr int32_t kMark[3] = {0x15B6E1, -0x6675C, 0}, kPistolAt[3] = {0x15B999, -0x631C2, 0};
+constexpr int32_t kDumpster[3] = {0x188A66, -0x56B5C, 0}, kRestaurant[3] = {0x1D1199, -0x38DC2, 0};
+constexpr int32_t kLookout[3] = {0x1DA947, -0x6923D, 0}, kOwner[3] = {0x1D69C2, -0x42AE1, 0xC000};
 
-// The dojo staging, from the binary (observations):
-//   cTeacher::MakeTeacher 0x00ac47c4: the instructor ped (CreatePed ePedType 6, ePedSubType 8, SetMale(0),
-//   SetTargetable(0), SetIdle(3)) at (330.88, -102.33) heading 80.
-//   SetupScene 0x00ac6d94: the player is sent to a mark by the dummy, (347.62, -93.88), then turned to face the
-//   instructor (MakePlayerFaceLing 0x00ac6f20: TurnTo the same ped).
-const int32_t kTeacher[3] = {fx(330.88f), fx(-102.33f), 0};
-constexpr int kTeacherHeading = 80;
-// The weapon scenes' places (cWeaponIntro, cWeaponOutro): where the bookend has each stand, the doors, and where the
-// sequence's callbacks send them
-const int32_t kIntroPlayer[3] = {1421639, -395960, 0}, kIntroLing[3] = {1416110, -407224, 0};
-const int32_t kIntroDoor[3] = {1392558, -425779, 0};
-const int32_t kIntroArea[3] = {1430302, -418692, 0}, kIntroAreaHalf[3] = {37007, -21217, 0};
-const int32_t kIntroLingWalk[3] = {1423073, -419676, 0};
-const int32_t kHuang[3] = {1437286, -345579, 0}, kOutroHuang[3] = {1448345, -372736, 0};
-const int32_t kOutroDoor[3] = {1435443, -348282, 0};
-const int32_t kOutroPlayerWalk[3] = {1444659, -389898, 0}, kOutroLingWalk[3] = {1437696, -365568, 0};
-const int32_t kPlayerMark[3] = {fx(347.62f), fx(-93.88f), 0};
-
-// The post-tutorial combat segment (observations, static .rodata coords from the mission's spawners).
-const int32_t kDumpster[3]   = {fx(392.65f), fx(-86.71f), 0};     // MakeDumpster: a type-7 pistol pickup, 34 ammo
-const int32_t kRestaurant[3] = {fx(465.10f), fx(-56.86f), 0};     // CollectedDumpsterGun blip -> GetToRestaurant (<4u)
-// SpotLookout: two cGroundThug. {spawn, lookout, cover}; heading 180; thug1 armed, thug2 melee.
-const int32_t kThug1Spawn[3]  = {fx(454.17f), fx(-83.70f), 0}, kThug1Look[3] = {fx(447.95f), fx(-86.72f), 0},
-              kThug1Cover[3]  = {fx(453.57f), fx(-86.27f), 0};
-const int32_t kThug2Spawn[3]  = {fx(458.40f), fx(-85.77f), 0}, kThug2Look[3] = {fx(462.93f), fx(-86.77f), 0},
-              kThug2Cover[3]  = {fx(458.40f), fx(-86.78f), 0};
-constexpr int kThugHeading = 180;
-// MakeRoofPeds: the restaurant owner (big blip, the goal) + one roof gunman on the roof (z = 12.0).
-const int32_t kOwner[3]     = {fx(470.61f), fx(-66.68f), fx(12.0f)};   // GetToOwner vicinity 7.0, then player z > 9
-const int32_t kRoofThug[3]  = {fx(470.47f), fx(-70.31f), fx(12.0f)};
-// cKEN_A02::FadeOutForMidtro spawns Ling (CreatePed type 6 subtype 8, SetMale(false) = female) at (470.0, -83.75).
-const int32_t kLing[3]      = {fx(470.0f), fx(-83.75f), 0};
-
-// The mission's in-engine cutscene sequences (.seq assets; they carry the camera and the dialogue/subtitles).
-constexpr const char* kSeqWeaponIntro = "CSS_KEN_A02_WeaponIntro.seq";   // cWeaponIntro::Begin
-constexpr const char* kSeqFlirt       = "CSS_KEN_A02_Flirt.seq";         // cFlirt::Begin (gxt 0x540 dialogue block)
-constexpr const char* kSeqWeaponOutro = "CSS_KEN_A02_WeaponOutro.seq";   // cWeaponOutro::Begin
-
-// cKEN_A02 .gxt string keys (E_KEN_A02.gxt via loadText; ids >= 0x52F are the mission's own strings).
-enum {
-    kObjIntro       = 0x548,   // DisplayObjective in SetUpMission
-    kHelpPunch      = 0x52f,   // DisplayMissionHelpKey, punch step
-    kHelpRoundhouse = 0x531,   // roundhouse step
-    kHelpFlyKick    = 0x532,   // fly-kick step
-    kHelpSwitch     = 0x534,   // weapon-switch step (ShowWeaponSwitchHelp)
-    kHelpShoot      = 0x536,   // shoot-the-dummy step
-    kObjDumpster    = 0x551,   // DumpsterCutOver objective
-    kObjRestaurant  = 0x545,   // CollectedDumpsterGun -> get to the restaurant
-    kObjThugs       = 0x556,   // GetToGroundCoverArea pass -> owner/roof phase
-};
-
-// Tutorial thresholds (observations, each corroborated by two sites in the binary).
-constexpr int kPunchTarget = 8;        // PlayerHasPunched cmp #8 / PunchesCanBePassed > 7
-constexpr int kRoundhouseTarget = 6;   // PlayerDoneRoundhouse cmp #6 / RoundhouseCanBePassed > 5
-constexpr int kFlyKickTarget = 5;      // PlayerDoneFlyingKick cmp #5 / FlyKicksCanBePassed cmp #5
-constexpr int kShootTarget = 8;        // PlayerShotDummy cmp #7 -> >7 passes (8 bullet hits)
-constexpr int kPistolType = 5;         // eWeaponType 5 (pistol), given via CollectPistol; slot 2
-
-class KenA02 : public Mission {
+class PickupHandle {   // Pickup: a script's hold on one
 public:
-    void start(Game& game) override {
-        g_ = &game;
-        loadText(game.dataDir, "KEN_A02");   // cKEN_A02::Init: InitMissionText("KEN_A02")
-        setUpMission();
+    ~PickupHandle() { release(); }
+    void create(Game& g, const int32_t at[3], int amount, int lifetime) {   // WorldImpl::CreatePickup
+        release();
+        g_ = &g;
+        ref_ = script::World(g).CreatePickup(kPistolPickup, at, amount, lifetime);
+        if (Pickups::Pickup* p = get()) ++p->hidden;
     }
-    ~KenA02() override { if (g_) cleanup(); }   // dev-menu "Stop the mission" resets us without a pass
-
-    // cMission +0x18 mission id (0x3B2 / 946 for KEN_A02; it follows kena01's 0x3B1 in cActStructure's add order).
-    int id() const override { return 0x3B2; }
-
+    Pickups::Pickup* get() const { return g_ ? g_->pickups.find(ref_.uid) : nullptr; }
+    script::EntityRef ref() const { return ref_; }
+    bool collected() const { const auto* p = get(); return !p || (p->state != 0 && p->state != 3); }
+    bool opened() const {   // a dumpster with its lid up
+        const auto* p = get();
+        if (!p) return false;
+        for (const auto& d : g_->pickups.dumpsterProps()) if (d.key == p->prop && d.prop.prop == 0x50) return true;
+        return p->state == 3;
+    }
+    void release() {
+        if (Pickups::Pickup* p = get()) { if (p->hidden) --p->hidden; p->scriptOwned = false; }
+        ref_ = {};
+    }
 private:
     Game* g_ = nullptr;
-    MeleeActionTracker melee_;   // the player combat-action detector cKEN_A02 reads (CountPunches/Roundhouse/FlyKicks)
-    int base_ = 0;               // the counter baseline captured when the current step starts
-    script::Ped teacher_;        // the instructor (cTeacher +0x258)
-    script::Ped huang_;          // cWeaponOutro +0x480
-    std::shared_ptr<Sequence> scene_;   // the weapon scene that is loaded or playing
-    ScriptProcess sceneScript_;  // cWeaponIntro's and cWeaponOutro's own process: what they wait for ends with the scene
-    DoorHandler sceneDoor_;      // cWeaponOutro +0x328
-    kena02::TrainingDummy dummy_{dojoFastSin};   // cDummy: the training dummy's wobble spring + hit reactions
-    int shotsAtDummy_ = 0;       // bullet-shots that hit the dummy (shoot-dummy step)
-    bool shotPrev_ = false;      // rising-edge latch for a pistol shot
-    bool countShots_ = false;    // only count dummy shots during the shoot-dummy step
-    script::Ped thug_[2];         // the two ground thugs
-    script::Ped roofThug_;        // the roof gunman
-    uint32_t owner_ = 0;          // the restaurant owner
-    bool meleeCharging_ = false;          // the melee thug has acquired the player and is charging
-    uint32_t lastCharge_ = 0;             // frame of the last charge re-path
-    uint32_t lastHit_ = 0;                // frame of the melee thug's last contact blow
-    uint32_t dumpsterUid_ = 0;            // the pistol-in-a-dumpster pickup (the dumpster search gives it)
-    uint32_t ling_ = 0;                   // the Ling puppet (the flirt cutscene)
-
-    // cContextHelp::DisplayMissionHelpKey(id, true, frames, true): ids below 0x52F are E_MAIN.gxt's, the rest ours.
-    void missionHelp(int id, unsigned frames) {
-        g_->contextHelp.displayMissionHelpKey(*g_, id < 0x52F ? g_->mainText(id) : text(id), true, frames, true);
-    }
-
-    void endSeq() { script::EndCutscene(*g_, 0, true); g_->seqCamera.active = false; }
-
-    // Play an in-engine cutscene sequence (its camera and dialogue/subtitles come from the .seq asset), then run
-    // `next`. If the .seq file is absent the scene is skipped straight through (mirrors kena01's cutscene play).
-    void playSeq(const char* name, std::function<void()> next) {
-        g_->cutscene = g_->scriptCutscene = true;   // StartCutscene: no HUD, no player control
-        Sequence* s = g_->startSequence(name);
-        if (!s) { endSeq(); wait(1, std::move(next)); return; }
-        s->setCallback(Sequence::kEnded, [this, next] { endSeq(); wait(1, next); });
-        s->setCallback(Sequence::kSkipped, [this, next] { endSeq(); wait(1, next); });
-    }
-
-    // From cWeaponIntro::Begin and cWeaponIntro::IntroSetup: the player and Ling go to their places, she out of a door,
-    // while the sequence plays from the start, its callbacks telling them where to look and go. Its end is the scene's
-    // (cWeaponIntro::IntroEndFinished), whether they have arrived or not.
-    // Not ported: SetCamWrappers and PlaySequence's text, both for the PDA's top screen.
-    void weaponIntro() {
-        script::StartCutscene(*g_, true, 0);
-        scene_ = g_->loadSequence(kSeqWeaponIntro);
-        if (!scene_) { endSeq(); wait(1, [this] { startPunch(); }); return; }
-        const script::SimpleMover player = script::SimpleMover::OfPlayer(*g_);
-        scene_->setCallback(0, sceneScript_.callback([this, player] {   // cWeaponIntro::TurnLing
-            teacher_.ClearAllOrders();
-            teacher_.TurnTo(player);
-        }));
-        scene_->setCallback(1, sceneScript_.callback([this] {   // cWeaponIntro::WalkLing
-            teacher_.ClearAllOrders();
-            teacher_.SetGoTo(kIntroLingWalk, 0);
-        }));
-        scene_->setCallback(2, sceneScript_.callback([this, player] { teacher_.TurnTo(player); }));   // cWeaponIntro::TurnLingEnding
-        scene_->setCallback(3, sceneScript_.callback([this] { g_->player.setHeading((int16_t)deg(270)); }));   // cWeaponIntro::TurnPlayer
-        const auto over = [this] { weaponIntroEnd(); };   // cWeaponIntro::SequenceEnd
-        scene_->setCallback(Sequence::kEnded, sceneScript_.callback(over));
-        scene_->setCallback(Sequence::kSkipped, sceneScript_.callback(over));
-        teacher_.SetPosition(kTeacher, true);
-        teacher_.SetHeading(kTeacherHeading);
-        script::CutsceneBookend& bookend = g_->cutsceneBookend;
-        bookend.Reset(*g_, scene_);
-        bookend.AddEntity(player, kIntroPlayer, 0xE6);
-        bookend.AddArea(kIntroArea, kIntroAreaHalf);
-        bookend.SetDoor(bookend.AddEntity(teacher_, kIntroLing, 0x1E), kIntroDoor, 90, true);
-        // (cWeaponIntro::CarryOnStart is its callback; the state changes before it could come, and takes it away)
-        bookend.Start(CallBack{}, 0x12C, true, -1, false, false, true);
-        g_->playSequence(scene_);   // cWeaponIntro::IntroFinished
-    }
-
-    void weaponIntroEnd() {
-        sceneScript_.stop();
-        g_->cutsceneBookend.Release();
-        endSeq();
-        teacher_.SetWalking(false);
-        wait(1, [this] { startPunch(); });
-    }
-
-    // From cWeaponOutro::Begin and cWeaponOutro::IntroSetup: Huang comes out of his door to his place, and only then
-    // the sequence plays. In it he turns, the player runs to him, Ling walks up, and Huang goes in again.
-    // Not ported: SetupOutro's restoring of the camera (its cForceCam is not here, see setUpMission).
-    // Not ported: SetSceneMusicAndStart(0x1D) (the port has no scene music).
-    void weaponOutro() {
-        script::StartCutscene(*g_, true, 0);
-        scene_ = g_->loadSequence(kSeqWeaponOutro);
-        if (!scene_) { endSeq(); wait(1, [this] { startDumpster(); }); return; }
-        scene_->setCallback(0, sceneScript_.callback([this] {   // cWeaponOutro::StartHuangWalking
-            huang_.TurnTo(kOutroPlayerWalk);
-            g_->scriptWalk.on = true;
-            std::copy(kOutroPlayerWalk, kOutroPlayerWalk + 3, g_->scriptWalk.target);
-            g_->scriptWalk.walking = false;
-            script::WhenEntersVicinityOf(*g_, script::EntityRef::player(), kOutroPlayerWalk, 0x2000, sceneScript_.call([this] {
-                g_->scriptWalk.on = false;   // cWeaponOutro::PlayerTurnTo
-                g_->player.setHeading((int16_t)deg(10));
-            }));
-        }));
-        scene_->setCallback(1, sceneScript_.callback([this] {   // cWeaponOutro::StartLingWalking
-            teacher_.SetWalking(true);
-            teacher_.SetGoTo(kOutroLingWalk, 0);
-            script::WhenEntersVicinityOf(*g_, teacher_, kOutroLingWalk, 0x2000, sceneScript_.call([this] {
-                teacher_.ClearAllOrders();   // cWeaponOutro::LingTurnTo
-                teacher_.SetHeading(0x82);
-            }));
-        }));
-        scene_->setCallback(2, sceneScript_.callback([this] {   // cWeaponOutro::KennyLeave
-            sceneDoor_.start(*g_, huang_, kOutroDoor, 180, DoorHandler::kEnter, nullptr, false);
-        }));
-        const auto over = [this] { weaponOutroEnd(); };   // cWeaponOutro::SequenceEnd
-        scene_->setCallback(Sequence::kEnded, sceneScript_.callback(over));
-        scene_->setCallback(Sequence::kSkipped, sceneScript_.callback(over));
-        script::GetCamera(*g_).FadeIn(0xF, false, true);
-        huang_ = script::Ped::Of(*g_, g_->peds.createMissionPed(*g_, 6, kHuang, 6));
-        huang_.SetPosition(kHuang, true);
-        huang_.SetHeading(0xBE);
-        if (Pedestrians::Ped* p = huang_.AsPed()) p->body.collisionProof = true;   // Entity::Set(1)
-        huang_.SetMale(true);
-        script::CutsceneBookend& bookend = g_->cutsceneBookend;
-        bookend.Reset(*g_, scene_);
-        bookend.SetDoor(bookend.AddEntity(huang_, kOutroHuang, 0xDC), kOutroDoor, 180, true);
-        bookend.Start(sceneScript_.call([this] { g_->playSequence(scene_); }),   // cWeaponOutro::CarryOnStart, cWeaponOutro::IntroFinished
-                      0x12C, true, -1, false, false, false);
-    }
-
-    void weaponOutroEnd() {   // cWeaponOutro::End, cWeaponOutro::IntroEndSetup, cWeaponOutro::IntroEndFinished
-        sceneScript_.stop();
-        sceneDoor_.release(*g_);
-        g_->cutsceneBookend.Release();
-        huang_.Delete(false);
-        g_->hudText.deleteCurrentHelp();
-        endSeq();
-        wait(1, [this] { startDumpster(); });
-    }
-
-    // Feed the tracker the player's live combat state each frame - the port's equivalent of the WhenPunchObject /
-    // WhenKickObject / WhenRoundhouseObject callbacks cKEN_A02 subscribes to. The port now generates the real
-    // special-move anim ids (0x197 roundhouse, 0x19d fly-kick), so the tracker classifies all three moves.
-    void onFrame(Game& game) override {
-        CombatFrame f;
-        f.weaponType = game.player.weaponType;
-        f.weaponState = game.player.weaponState;
-        f.weaponFlags = game.player.weaponFlags;
-        f.moveLevel = game.player.level();
-        f.meleeAnimId = game.player.flyingKick()      ? MeleeActionTracker::kAnimFlyKick
-                        : game.player.meleeStage == 2 ? MeleeActionTracker::kAnimRoundhouse
-                                                      : MeleeActionTracker::kAnimUnknown;
-        melee_.observe(f);
-        updateDummy(game);
-        updateThugs(game);
-        sceneDoor_.tick(game);
-    }
-
-    // The melee thug (thug2) has no cKill-on-player path, so it charges the player once he enters its field of
-    // vision (within ~20 units and in front of its facing), re-pathing every 15 frames to track the moving player.
-    void updateThugs(Game& game) {
-        Pedestrians::Ped* p = thug_[1].AsPed();
-        if (!p || p->body.dead) return;
-        const int32_t dx = game.player.pos[0] - p->body.pos[0], dy = game.player.pos[1] - p->body.pos[1];
-        const int64_t d2 = (int64_t)dx * dx + (int64_t)dy * dy;
-        if (!meleeCharging_) {
-            if (d2 > (int64_t)0x14000 * 0x14000) return;   // out of sight (> 20 units)
-            const int16_t h = p->body.heading();
-            if ((int64_t)dojoFastSin(h) * dx + (int64_t)dojoFastSin(h + 0x4000) * dy <= 0) return;   // behind it
-            meleeCharging_ = true;
-        }
-        if (game.frame - lastCharge_ >= 15) { game.peds.setGoTo(*p, game.player.pos); lastCharge_ = game.frame; }
-        // At contact it strikes the player. The port has no melee cKill-on-player path, so the blow is applied
-        // directly (throttled), which is how the melee thug actually damages the player here.
-        if (d2 <= (int64_t)0x1C00 * 0x1C00 && game.frame - lastHit_ >= 20 && !game.player.dead) {
-            game.player.takeDamage(10);
-            lastHit_ = game.frame;
-        }
-    }
-
-    // cDummy: when a melee swing connects near the dummy, play the matching reaction (the real test is a reach+1u
-    // sphere around the player; the move type is the sprite-anim id, already classified by the tracker). The wobble
-    // spring then decays each frame and tilts the dummy prop (Entity::SetRotation's X euler = the offset in degrees).
-    void updateDummy(Game& game) {
-        const int32_t dx = kDummy[0] - game.player.pos[0], dy = kDummy[1] - game.player.pos[1];
-        const int64_t d2 = (int64_t)dx * dx + (int64_t)dy * dy;
-        const int64_t reach = 0x3000;   // ~fists reach + 1.0 unit (HitStuffHelper's radius; approximated)
-        if (melee_.meleeHit() && d2 <= reach * reach) {
-            if (melee_.roundhoused()) dummy_.onRoundhouse(dx, dy);   // anim 0x197 -> RoundHoused
-            else if (melee_.flyKicked()) dummy_.onKick(dx, dy);      // anim 0x19d -> Kicked
-            else dummy_.onPunch(dx, dy);                              // default -> Punched
-        }
-        if (countShots_) {   // shoot-dummy step: the real test is bullet damage (type 1) on the dummy; the port's
-            // dummy is a prop, so this counts a pistol-shot edge fired within ~12 units of it (approximation).
-            const bool firing = game.player.weaponType == kPistolType && game.player.weaponState == 1;
-            if (firing && !shotPrev_ && d2 <= (int64_t)0xC000 * 0xC000) ++shotsAtDummy_;
-            shotPrev_ = firing;
-        }
-        dummy_.updateWobbler();
-        if (Game::ScriptProp* sp = game.scriptProp(kDummyProp)) {
-            const int32_t tiltDeg = dummy_.wobbleOffset() >> 12;   // scalar Q12 wobble -> whole degrees of tilt
-            sp->pitch = (int16_t)(tiltDeg * 0xB6);                 // degrees -> 16-bit angle (SetRotation's *182)
-        }
-    }
-
-
-    void setUpMission() {   // SetUpMission 0x00abe05c + SetupScene 0x00ac6d94: stage the dojo, then begin.
-        // The training dummy (DynamicProp 0x70) and its blip.
-        g_->scriptProps.push_back({kDummyProp, 0x70, {kDummy[0], kDummy[1], kDummy[2]},
-                                   (uint16_t)deg(kDummyHeading), 0});
-        g_->addBlip(kDummy, 0x40C040FFu, kDummyProp, 1);   // HUDImpl::AddBlip (a world marker on the dummy)
-
-        // From cTeacher::MakeTeacher. She plays her part in the weapon scenes and stands by in between.
-        // Not ported: her Ped::SetIdle(3, 0) (an ePedIdle's animation), and the rest of cTeacher, which watches the
-        // player, answers an attack and later leads the way to the dumpster.
-        teacher_ = script::Ped::Of(*g_, g_->peds.createMissionPed(*g_, 6, kTeacher, 8));
-        teacher_.SetPosition(kTeacher, true);
-        teacher_.SetHeading(kTeacherHeading);
-        teacher_.SetMale(false);
-        teacher_.SetTargetable(false);
-        teacher_.CarriesMoney(0);
-        teacher_.SetDropWeapons(false);
-        teacher_.SetPlayerDamageStatus(1);
-
-        // SetupScene: put the player on his mark by the dummy and turn him to face the instructor (only on foot).
-        if (g_->playerCar < 0 && !g_->player.dead) {
-            g_->player.pos[0] = kPlayerMark[0];
-            g_->player.pos[1] = kPlayerMark[1];
-            g_->player.pos[2] = kPlayerMark[2];
-            g_->player.placeOnGround(&g_->collision);
-            const float dx = (float)(kTeacher[0] - kPlayerMark[0]), dy = (float)(kTeacher[1] - kPlayerMark[1]);
-            g_->player.setHeading((int16_t)(std::atan2(dx, dy) * 10430.378f));   // Math::Get2DAngleFromTo convention
-        }
-        // The dojo is shown by the intro cutscene (CSS_KEN_A02_WeaponIntro.seq) and the tutorial then plays with the
-        // normal follow camera. Not ported: cKEN_A02::SetForceCam 0x00ac4a84 (the dojo's forced-camera volume) -- the
-        // port's sequence camera leaves it pinned/stuck for the whole tutorial, so the camera is left at its default.
-        weaponIntro();   // DoWeaponIntro: the teacher intro, then the tutorial
-    }
-
-    void startPunch() {   // SetUpPunching 0x00ac5554 -> CountPunches: WhenPunchObject, pass at >= 8.
-        base_ = melee_.countPunches();
-        missionHelp(kHelpPunch, 0x1C2);
-        g_->flashButton(TouchPad::kWeapon, 7);
-        when([this] { return melee_.countPunches() - base_ >= kPunchTarget; }, [this] { startRoundhouse(); });
-    }
-
-    void startRoundhouse() {   // CountRoundhouse 0x00ac5e0c -> PlayerDoneRoundhouse, pass at >= 6.
-        base_ = melee_.countRoundhouse();
-        missionHelp(kHelpRoundhouse, 0x1C2);
-        g_->flashButton(TouchPad::kWeapon, 7);
-        when([this] { return melee_.countRoundhouse() - base_ >= kRoundhouseTarget; }, [this] { startFlyKick(); });
-    }
-
-    void startFlyKick() {   // CountFlyKicks 0x00ac631c -> PlayerDoneFlyingKick, pass at >= 5.
-        base_ = melee_.countFlyKicks();
-        missionHelp(kHelpFlyKick, 0x1C2);
-        g_->flashButton(TouchPad::kBrake, 7);
-        when([this] { return melee_.countFlyKicks() - base_ >= kFlyKickTarget; },
-             [this] { doFlirt(); });   // StartPistolCutscene / cFlirt: the pistol + flirt scene, then the weapon phase
-    }
-
-    void startWeaponSwitch() {   // ShowWeaponSwitchHelp 0x00ac77ac + WaitUntilPlayerSwitchedWeapons 0x00ac7920.
-        // The real game gives the pistol by collecting MakePistol's pickup (CollectPistol: GiveWeapon 5, slot 2);
-        // the port gives it directly, then teaches switching. Pass when the pistol is the current weapon (slot 2).
-        g_->giveWeapon(kPistolType, 40, false);   // a modest clip for the shooting drill (not a huge stockpile)
-        missionHelp(kHelpSwitch, 0x1C2);
-        g_->flashButton(TouchPad::kPause, 7);
-        when([this] { return g_->player.weaponType == kPistolType; }, [this] { startShootDummy(); });
-    }
-
-    void startShootDummy() {   // CountShots 0x00ac7fb8 / PlayerShotDummy 0x00ac8140: 8 bullet hits on the dummy.
-        shotsAtDummy_ = 0;
-        countShots_ = true;
-        missionHelp(kHelpShoot, 0x1C2);
-        g_->flashButton(TouchPad::kWeapon, 7);
-        when([this] { return shotsAtDummy_ >= kShootTarget; },
-             [this] { countShots_ = false; weaponOutro(); });   // DoWeaponOutro
-    }
-
-    void doFlirt() {   // StartPistolCutscene / cFlirt (CSS_KEN_A02_Flirt.seq): Ling + the pistol, then the weapon phase.
-        ling_ = g_->peds.spawnPuppet(*g_, kLing, 0, 1, 4, 4);   // Ling (female), standing at her spot
-        if (Pedestrians::Ped* p = g_->peds.find(ling_)) {
-            p->puppet.target[0] = kLing[0]; p->puppet.target[1] = kLing[1]; p->puppet.target[2] = kLing[2];
-        }
-        playSeq(kSeqFlirt, [this] { startWeaponSwitch(); });
-    }
-
-    // ---- the combat segment: dumpster pistol -> restaurant -> ground thugs -> roof/owner ----
-
-    bool nearPt(const int32_t p[3], float units) const {
-        const float dx = (g_->player.pos[0] - p[0]) / 4096.f, dy = (g_->player.pos[1] - p[1]) / 4096.f;
-        return dx * dx + dy * dy <= units * units;
-    }
-
-    // The ped cGroundThug::MakeGroundThug and cRoofThug::MakeRoofThug make: only the player hurts him, at 0xB4 percent,
-    // he carries no money, and an armed one has a pistol and shoots 0xE39 wide at most. Both make him no target of the
-    // player's aim until the fight (MakeGroundThugsTargetable, HasBeenAttacked): the port's thugs fight from the start.
-    // A roof thug's fire chance is 0x64. The armed one engages the player (cKill on kPlayerTarget); the melee one is
-    // walked at him by updateThugs. Dead (WhenDead: ThugDied), his marker goes and the body is let go.
-    // Not ported: Entity::Set(0) (the ped's script collision flags), and the roof thug's Ped::SetConstraintArea
-    void spawnThug(script::Ped& thug, const int32_t pos[3], bool armed, int blipId) {
-        thug = script::CreatePed(*g_, 8);
-        thug.SetMale(true);
-        thug.SetPosition(pos, true);
-        thug.SetHeading(kThugHeading);
-        thug.SetPlayerDamageStatus(1);
-        thug.SetDamageTakenMultiplier(0xB4);
-        thug.CarriesMoney(0);
-        if (armed) {
-            thug.RemoveAllWeapons();
-            thug.GiveWeapon(kPistolType, -1, false);
-            thug.SetAccuracy(0xE39);
-            if (blipId == kRoofThugBlip) thug.SetFireChance(0x64);
-            if (Pedestrians::Ped* p = thug.AsPed()) g_->peds.attackPlayer(*p);
-        }
-        thug.SetTargetable(true);
-        g_->addBlip(pos, 0xFF4040FFu, blipId, 4);
-        thug.WhenDead(call([this, &thug, blipId] {
-            g_->removeBlip(blipId);
-            thug.Release();
-        }));
-    }
-
-    static bool thugDead(const script::Ped& thug) { return !thug.IsAlive(); }
-
-    void startDumpster() {   // MakeDumpster: a type-7 pistol pickup set as a searchable dumpster at (392.65,-86.71).
-        g_->seqCamera.active = false;   // release the dojo camera into the open world
-        g_->fovOverride = 0.f;
-        // ReleaseDojo 0x00ac90cc removes the slot-2 tutorial pistol (RemoveWeaponInSlot(player, 2)) before MakeDumpster,
-        // so the player reaches the dumpster UNARMED. Without this the dumpster's pistol is rejected ("you already have
-        // this weapon") in cDumpsterWeaponStashApp::GivePickupToPlayer, so the search never collects and the step hangs.
-        g_->playerWeapons.removeSlot(2);
-        // The map already places the mission dumpster here (a type-7 pistol pickup flagged as a dumpster, loaded by
-        // Pickups::loadPlacement). Adding our own made a SECOND dumpster at the same spot (the "two dumpsters" bug);
-        // instead we unlock dumpsters and search the existing one -- dumpsterTaken() locks onto it once its map cell
-        // streams in as the player approaches. Dumpster-diving is normally locked (dumpstersLocked defaults true), so
-        // the map dumpster here was never searched before, and it is always present.
-        g_->pickups.dumpstersLocked = false;   // WorldImpl::LockAllPickupDumpsters(false): make the map dumpster searchable
-        dumpsterUid_ = 0;
-        g_->addBlip(kDumpster, 0x40C040FFu, kRestaurantBlip, 1);   // a world marker at the dumpster
-        g_->showObjective(text(kObjDumpster), 0x20000);   // 0x551
-        when([this] { return dumpsterTaken(); }, [this] { afterDumpster(); });
-    }
-
-    bool dumpsterTaken() {   // lock onto the map's dumpster near (392,-86), then detect its search collecting the gun
-        if (dumpsterUid_ == 0) {   // the map dumpster streams in as the player nears the spot; find it once
-            for (const Pickups::Pickup& q : g_->pickups.list()) {
-                if (!q.dumpster) continue;
-                const float dx = (q.pos[0] - kDumpster[0]) / 4096.f, dy = (q.pos[1] - kDumpster[1]) / 4096.f;
-                if (dx * dx + dy * dy < 3.0f * 3.0f) { dumpsterUid_ = q.uid; break; }
-            }
-            return false;   // not loaded yet, or just locked on this frame: not taken
-        }
-        const Pickups::Pickup* pk = g_->pickups.find(dumpsterUid_);
-        return !pk || pk->hidden > 0 || pk->state != 0;   // collected -> hidden++ / state leaves 0 (search done)
-    }
-
-    void afterDumpster() {   // CollectedDumpsterGun: head to the restaurant.
-        dumpsterUid_ = 0;                           // stop tracking; the search already gave the dumpster gun (34 ammo)
-        g_->removeBlip(kRestaurantBlip);
-        g_->addBlip(kRestaurant, 0x40C040FFu, kRestaurantBlip, 1);
-        g_->showObjective(text(kObjRestaurant), 0x20000);   // 0x545
-        when([this] { return nearPt(kRestaurant, 4.0f); }, [this] { startThugs(); });   // GetToRestaurant < 4.0u
-    }
-
-    void startThugs() {   // SpotLookout: two cGroundThug (armed + melee), present as puppets facing the player.
-        g_->removeBlip(kRestaurantBlip);
-        spawnThug(thug_[0], kThug1Spawn, true, kThug0Blip);    // armed
-        spawnThug(thug_[1], kThug2Spawn, false, kThug1Blip);   // melee
-        g_->showObjective(text(kObjThugs), 0x20000);   // 0x556
-        when([this] { return thugDead(thug_[0]) && thugDead(thug_[1]); }, [this] { startRoof(); });   // AllGroundThugsDead
-    }
-
-    void startRoof() {   // MakeRoofPeds: the restaurant owner (big blip = the goal) + one roof gunman (z = 12).
-        g_->removeBlip(kThug0Blip);
-        g_->removeBlip(kThug1Blip);
-        spawnThug(roofThug_, kRoofThug, true, kRoofThugBlip);
-        owner_ = g_->peds.spawnPuppet(*g_, kOwner, (int16_t)deg(kThugHeading), 1, 6, 6);
-        if (Pedestrians::Ped* p = g_->peds.find(owner_)) {
-            p->puppet.target[0] = kOwner[0]; p->puppet.target[1] = kOwner[1]; p->puppet.target[2] = kOwner[2];
-        }
-        g_->addBlip(kOwner, 0xFFE000FFu, kOwnerBlip, 1);   // GiveBigBlip: a world marker on the owner (the goal)
-        g_->showObjective(text(kObjThugs), 0x20000);
-        // GetToOwner: clear the last (roof) gunman, then reach the owner (the yellow blip). The original also
-        // gates on the player being up on the roof (z > 9.0); the port drops that, since reaching the owner on
-        // foot is enough and roof access is not guaranteed in the port's streamed map.
-        when([this] { return thugDead(roofThug_) && nearPt(kOwner, 7.0f); }, [this] { passed(); });
-    }
-
-    void cleanup() {   // every spawned ped, blip and prop goes; the forced camera is released
-        g_->removeBlip(kDummyProp);
-        g_->removeScriptProp(kDummyProp);
-        sceneScript_.stop();
-        sceneDoor_.release(*g_);
-        g_->cutsceneBookend.Stop();
-        teacher_.Delete(false);
-        huang_.Delete(false);
-        for (script::Ped& t : thug_) t.Delete(false);
-        roofThug_.Delete(false);
-        if (owner_) { g_->peds.removePuppet(*g_, owner_); owner_ = 0; }
-        if (ling_) { g_->peds.removePuppet(*g_, ling_); ling_ = 0; }
-        for (int id : {kRestaurantBlip, kOwnerBlip, kThug0Blip, kThug1Blip, kRoofThugBlip}) g_->removeBlip(id);
-        g_->seqCamera.active = false;
-        g_->fovOverride = 0.f;
-    }
-
-    void passed() {   // cKEN_A02::Passed 0x00ac4510 -> WorldImpl::MissionFinished(true), then the act reward.
-        cleanup();
-        g_->contextHelp.clearHelp(*g_);
-        missionPassed(*g_);
-    }
+    script::EntityRef ref_;
 };
-}  // namespace
 
-std::unique_ptr<Mission> KenA02_Create() { return std::make_unique<KenA02>(); }
+class KenA02 : public Mission, private Actor {
+public:
+    ~KenA02() override;
+    int id() const override { return 0x3B2; }
+    void start(Game& game) override;
+    using Mission::tick;
+protected:
+    void onFrame(Game& game) override;
+private:
+    using State = void (KenA02::*)();
+    using Actor::player;
+    using Actor::wait;
+    void to(State state) { setState([this, state] { (this->*state)(); }); }   // SetState
+    CallBack goes(State state) { return process().call([this, state] { to(state); }); }
+    void setDefaultCallbacks() override;
+    script::HUDImpl hud() const { return script::HUD(*g_); }
+    bool inDojo() const { return dojo_.Contains(*g_, player()); }
+    bool onRoof() const { int32_t me[3]; playerPos(me); return me[2] > 0x9000; }
+    int slot() const { return g_->playerWeapons.cur; }
+    int ammo() const { const Weapon* w = g_->playerWeapons.inSlot(kPistolSlot); return w ? w->ammoCount() : 0; }
+    void pistol(int rounds) { g_->playerWeapons.removeSlot(kPistolSlot); g_->giveWeapon(kPistol, rounds, false); }
+    void keepWeapon(bool on) { g_->playerWeapons.noSwitchPrimary = g_->playerWeapons.noSwitchSecondary = on; }   // LockWeaponChangingOnPickup
+    void controls(bool on) { g_->cutscene = g_->scriptCutscene = !on; }   // ScriptPlayer::EnableControls
+    void help(int id, State next, int button = -1);
+    bool timeUp();
+    void count(script::PlayerHit how, int enough, State next, State again, State left);
+    void leftDojo(State back, bool closes);
+    void comeBack(State then) { script::WhenEntersVicinityOf(*g_, player(), kMark, 0xA000, goes(then)); }
+    void isBack(State goBack, State then, bool blip) {   // the Player back ... states
+        if (!inDojo()) { to(goBack); return; }
+        stop();
+        teacher_.deleteBlip();
+        if (blip) dummy_.giveBlip();
+        dummy_.open();
+        to(then);
+    }
+    void afterHelp(State then);
+
+    void setUpMission(); void doWeaponIntro(); void setUpCombatTutorial(); void setUpPunching();
+    void waitUsingFists(); void backUsingFists(); void countPunches(); void countRoundhouse(); void countFlyKicks();
+    void flyKicksDone(); void backFlyKicking(); void startPistolCutscene(); void setUpScene(); void setUpPistolCollecting();
+    void collectPistol(); void showWeaponSwitchHelp(); void waitSwitchedWeapons();
+    void showShootingHelp(); void countShots(); void shotDummy();
+    void faceTeacher() { int32_t at[3]; if (teacher_.ped().GetPosition(at)) flirt_.turnPlayerTo(at); }
+    void makePistol() { pistol_.create(*g_, kPistolAt, -1, 0); }
+    void backSwitching() {   // cKEN_A02::PlayerBackWeaponSwitching
+        if (inDojo() || !teacher_.attacked()) isBack(&KenA02::backToSwitching, &KenA02::showWeaponSwitchHelp, false);
+    }
+    void getToOwner() { script::WhenEntersVicinityOf(*g_, player(), kOwner, 0x7000, goes(&KenA02::gotToOwner)); }   // cKEN_A02::GetToOwner
+    void waitToFail() { stop(); wait(40, [this] { missionFail(); }); }          // cKEN_A02::WaitBeforeFail
+    void missionFail() { teacher_.remove(); to(&KenA02::failed); }              // cKEN_A02::SetStateMissionFailed
+    void passed() { resetWorldDefaults(); missionPassed(*g_); }                 // cKEN_A02::Passed
+    void showUnarmedHelp() { limit_ = frame() + 60; help(1333, &KenA02::waitUsingFists, TouchPad::kPause); }
+    void getBackToFists() { comeBack(&KenA02::backUsingFists); }
+    void showPunchingHelp() { help(1327, &KenA02::countPunches, TouchPad::kWeapon); }
+    void leftPunching() { leftDojo(&KenA02::goBackToPunching, false); }
+    void goBackToPunching() { comeBack(&KenA02::backPunching); }
+    void backPunching() { isBack(&KenA02::goBackToPunching, &KenA02::showPunchingHelp, true); }
+    void beforeRoundhouse() { afterHelp(&KenA02::showRoundhouseHelp); }
+    void showRoundhouseHelp() { help(1329, &KenA02::countRoundhouse, TouchPad::kWeapon); }
+    void leftRoundhouse() { leftDojo(&KenA02::goBackToRoundhouse, false); }
+    void goBackToRoundhouse() { comeBack(&KenA02::backRoundhousing); }
+    void backRoundhousing() { isBack(&KenA02::goBackToRoundhouse, &KenA02::showRoundhouseHelp, true); }
+    void beforeFlyKick() { afterHelp(&KenA02::showFlyKickHelp); }
+    void showFlyKickHelp() { help(1330, &KenA02::countFlyKicks, TouchPad::kBrake); }
+    void leftFlyKicks() { leftDojo(&KenA02::goBackToFlyKicks, false); }
+    void goBackToFlyKicks() { comeBack(&KenA02::backFlyKicking); }
+    void waitPistolCutscene() { wait(60, [this] { to(&KenA02::startPistolCutscene); }); }
+    void backToSwitching() { comeBack(&KenA02::backSwitching); }
+    void leftShooting() { leftDojo(&KenA02::goBackToShooting, true); }
+    void goBackToShooting() { comeBack(&KenA02::backShooting); }
+    void backShooting() { isBack(&KenA02::goBackToShooting, &KenA02::showShootingHelp, true); }
+    void doWeaponOutro(); void releaseDojo(); void makeDumpster(); void closeToDumpster(); void dumpsterCutOver();
+    void collectDumpsterGun(); void dumpsterOpened(); void collectedDumpsterGun(); void getToRestaurant();
+    void gotToRestaurant(); void spotLookout(); void inGroundTrigger(); void getToGroundCover(); void getToRoofTrigger();
+    void killRoofThugs(); void finishOffAll(); void allDead(); void gotToOwner(); void ownerRunningOff();
+    void teacherHurtDuring(); void teacherHurtAfter(); void ownerDead();
+    void resetWorldDefaults(); void failed();
+    bool groundThugsDead() const { return !thugs_[0].blipped() && !thugs_[1].blipped() && !lookout_.ped().IsValid(); }
+    static uint32_t frame() { return gEventManager().frameCounter; }
+
+    script::Area ground_, groundCover_, roof_, dojo_, wantedLow_, streets_, back_, cars_, pickups_;   // +0xF8, +0x108, +0x118, +0x138, +0x148, +0x158, +0x188, +0x168, +0xE8
+    bool waited_ = false, ownerPhase_ = false, ownerDead_ = false;   // +0x618, +0x61B, +0x61C
+    bool teacherHurt_ = false, prompted_ = false, wantedIsLow_ = false;   // +0x61E, +0x61F, +0x620
+    bool walkedToMark_ = false, canPass_ = false, told_ = false;     // +0x621, +0x622, bHelpDisplayed
+    int count_ = 0;                          // +0x5FCC
+    uint32_t limit_ = 0;                     // +0x5FD4
+    // +0x198 and +0x318, +0x498, +0x18D0, +0x1B30, +0x1DC8, +0x1EB0, +0x1FF0, +0x2118, +0x2200
+    GroundThug thugs_[2]; RoofThug roofThug_; Dummy dummy_; Teacher teacher_; DumpHelp dumpHelp_; LookOut lookout_;
+    Owner owner_; PromptTimer promptTimer_; ForceCam camera_;
+    // +0x628, +0x2350, +0xAA0, +0x26C0, +0xE40, +0x1190, +0x1528
+    Intro intro_; WeaponIntro weaponIntro_; Flirt flirt_; WeaponOutro weaponOutro_; DumpsterScene dumpsterScene_;
+    LingShot lingShot_; Outro outro_;
+    script::CoverManager groundCovers_, roofCovers_;   // +0x2B78, +0x4590
+    PickupHandle dumpster_, pistol_;         // +0x5FA8, +0x5FB8
+    script::Marker dumpsterBlip_, restaurantBlip_, dojoBlip_, pistolBlip_;   // +0x5FD8, +0x5FF0, +0x6008, +0x6020
+    script::Ped ling_;                       // +0x6048
+    script::VehicleType ambulance_;          // +0x6064
+};
+
+KenA02::~KenA02() {
+    if (!g_) return;
+    camera_.end(*g_);
+    intro_.cancel(*g_); weaponIntro_.cancel(*g_); flirt_.cancel(*g_); weaponOutro_.cancel(*g_);
+    dumpsterScene_.cancel(*g_); lingShot_.cancel(*g_); outro_.cancel(*g_);
+}
+
+void KenA02::start(Game& game) {   // cKEN_A02::Init, cKEN_A02::ShowIntro
+    g_ = &game;
+    loadText(game.dataDir, "KEN_A02");
+    clearHud(game);
+    const auto area = [&](script::Area& a, int32_t x, int32_t y, int32_t w, int32_t h) {
+        const int32_t centre[3] = {x, y, 0}, half[3] = {w, h, 0};
+        a.SetToRectangularArea(game, centre, half);
+    };
+    area(ground_, 0x1C3DC2, -0x68EE1, 0x7148, 0x530A);
+    area(roof_, 0x1C7DEB, -0x4671E, 0x41EB, 0x988F);
+    area(groundCover_, 0x1C5B47, -0x551D6, 0xD6F6, 0x4D5C);
+    dojo_.SetToRectangularArea(game, kDojo, kDojoHalf);
+    area(wantedLow_, 0x1C1FD6, -0x59D70, 0x1DE8F, 0x1DFAE);
+    area(streets_, 0x1C135C, -0x65F85, 0x30CA4, 0x3A4CC);
+    game.wanted.setMaxLevel(0);
+    script::World(game).SetAmbientCopPercentageMultiplier(0);
+    ambulance_.Load(game, 8);
+    wait(1, [this] {
+        stop();
+        intro_.done = [this] { to(&KenA02::setUpMission); };
+        intro_.begin(*g_);
+    });
+}
+
+void KenA02::onFrame(Game& game) {
+    Actor::tick(game);
+    intro_.tick(game); weaponIntro_.tick(game); flirt_.tick(game); weaponOutro_.tick(game);
+    dumpsterScene_.tick(game); lingShot_.tick(game); outro_.tick(game);
+    dummy_.tick(game); teacher_.tick(game); dumpHelp_.tick(game); promptTimer_.tick(game);
+    groundCovers_.tick(game); roofCovers_.tick(game);
+    lookout_.tick(game); thugs_[0].tick(game); thugs_[1].tick(game); roofThug_.tick(game); owner_.tick(game);
+    camera_.tick(game);
+}
+
+void KenA02::setDefaultCallbacks() {   // cKEN_A02::SetDefaultCallbacks
+    if (!g_->player.dead) listen([this] { return g_->player.dead; }, [this] { to(&KenA02::failed); });
+    listen([this] { return g_->arrested(); }, [this] { to(&KenA02::failed); });
+    if (ownerPhase_) script::WhenLeavesVicinityOf(*g_, player(), kOwner, 0x3C000, process().call([this] { ownerDead(); }));
+    teacher_.onFled = process().callback([this] { teacherHurtDuring(); });
+    teacher_.onAttackedAfter = teacher_.onDead = process().callback([this] { teacherHurtAfter(); });
+    if (owner_.ped().IsAlive()) owner_.ped().WhenDead(process().call([this] { ownerDead(); }));
+    if (wantedIsLow_)
+        script::WhenLeaves(*g_, player(), wantedLow_, process().call([this] {   // cKEN_A02::SetWantedLevelNormal
+            script::ScriptPlayer{*g_}.SetWantedMultiplier(100);
+            wantedIsLow_ = false;
+        }));
+    else
+        script::WhenEnters(*g_, player(), wantedLow_, process().call([this] {   // cKEN_A02::SetWantedLevelLow
+            script::ScriptPlayer{*g_}.SetWantedMultiplier(15);
+            wantedIsLow_ = true;
+        }));
+}
+
+// ---- the dojo
+
+void KenA02::setUpMission() {   // cKEN_A02::SetUpMission, cKEN_A02::GetToDojo
+    waited_ = ownerPhase_ = ownerDead_ = teacherHurt_ = prompted_ = wantedIsLow_ = walkedToMark_ = canPass_ = false;
+    dojo_.ClearEntities(true, true, true);
+    hud().DisplayObjective(1352);
+    dummy_.make(*g_, kDummyAt, 100);
+    dummy_.initialProofs();
+    dojoBlip_ = hud().AddBlip(kDojoBlip, script::kMarker3D, script::kLongRange);
+    setState([this] {
+        script::WhenEntersVicinityOf(*g_, player(), kDojoBlip, 0x4000, process().call([this] {   // cKEN_A02::PlayerAtDojo
+            dojoBlip_.Delete();
+            to(&KenA02::doWeaponIntro);
+        }));
+    });
+}
+
+void KenA02::doWeaponIntro() {   // cKEN_A02::DoWeaponIntro, cKEN_A02::SetForceCam
+    teacher_.make(*g_);
+    weaponIntro_.setCamera = [this] { camera_.set(*g_, kDojo, kDojoHalf, kDummyAt, 0x5000); };
+    weaponIntro_.done = [this] { to(&KenA02::setUpCombatTutorial); };
+    weaponIntro_.begin(*g_, teacher_.ped());
+}
+
+void KenA02::setUpCombatTutorial() {   // cKEN_A02::SetUpCombatTutorial
+    static constexpr int32_t kBack[3] = {0x137D84, -0x68E51, 0}, kBackHalf[3] = {0xCCB8, -0x38C66, 0};
+    back_.SetToRectangularArea(*g_, kBack, kBackHalf);
+    back_.ClearEntities(false, true);
+    back_.SetPedNodesOff(true); back_.SetRoadNodesOff(true);
+    dojo_.ClearEntities(true, false);
+    teacher_.monitorPosition();
+    dummy_.open();
+    to(slot() == 0 ? &KenA02::setUpPunching : &KenA02::showUnarmedHelp);
+}
+
+void KenA02::help(int id, State next, int button) {   // the Show...Help states
+    clearHud(*g_);
+    missionHelp(*g_, id, 0);
+    if (button >= 0) g_->flashButton(button, 7);   // cIPhonePad::FlashButton
+    waited_ = canPass_ = false;
+    to(next);
+}
+
+bool KenA02::timeUp() {   // a help stays for a while before what it asks for is looked at
+    if (waited_) return true;
+    if (frame() > limit_) waited_ = true;
+    return false;
+}
+
+void KenA02::leftDojo(State back, bool closes) {   // the Player left ... callbacks
+    if (teacher_.attacked()) return;
+    stop();
+    clearHud(*g_);
+    hud().DisplayObjective(1374);
+    dummy_.deleteBlip();
+    if (closes) dummy_.close();
+    teacher_.blip();
+    to(back);
+}
+
+void KenA02::afterHelp(State then) {   // cKEN_A02::WaitBeforeRoundhouseText, cKEN_A02::WaitBeforeFlyKickHelp
+    clearHud(*g_);
+    count_ = 0;
+    wait(30, [this, then] { to(then); });
+}
+
+void KenA02::count(script::PlayerHit how, int enough, State next, State again, State left) {
+    script::WhenPlayerHitsObject(*g_, how, process().call([this, enough, next] {
+        if (dummy_.hitByPlayer() && ++count_ >= enough && canPass_) to(next);
+    }));
+    if (inDojo()) script::WhenLeaves(*g_, player(), dojo_, process().call([this, left] { (this->*left)(); }));
+    if (!canPass_) wait(150, [this, enough, next, again] {
+        canPass_ = true;
+        to(count_ >= enough ? next : again);
+    });
+}
+
+void KenA02::waitUsingFists() {   // cKEN_A02::WaitUntilPlayerUsingFists
+    if (teacher_.attacked()) return;
+    if (!inDojo()) { leftDojo(&KenA02::getBackToFists, false); return; }
+    if (!timeUp() || slot() != 0) { wait(10, [this] { waitUsingFists(); }); return; }
+    stop();
+    clearHud(*g_);
+    wait(30, [this] { to(&KenA02::setUpPunching); });
+}
+
+void KenA02::backUsingFists() {   // cKEN_A02::PlayerBackUsingFists
+    if (!inDojo()) { to(&KenA02::getBackToFists); return; }
+    if (slot() == 0) { to(&KenA02::setUpPunching); return; }
+    stop();
+    teacher_.deleteBlip();
+    to(&KenA02::showUnarmedHelp);
+}
+
+void KenA02::setUpPunching() {   // cKEN_A02::SetUpPunching
+    count_ = 0;
+    dummy_.giveBlip();
+    dummy_.open();
+    to(&KenA02::showPunchingHelp);
+}
+
+void KenA02::countPunches() {   // cKEN_A02::CountPunches, PlayerHasPunched and PunchesCanBePassed
+    if (!teacher_.attacked()) count(script::kPunch, 8, &KenA02::beforeRoundhouse, &KenA02::countPunches, &KenA02::leftPunching);
+}
+
+void KenA02::countRoundhouse() {   // cKEN_A02::CountRoundhouse, PlayerDoneRoundhouse and RoundhouseCanBePassed
+    count(script::kRoundhouse, 6, &KenA02::beforeFlyKick, &KenA02::countRoundhouse, &KenA02::leftRoundhouse);
+}
+
+void KenA02::countFlyKicks() {   // cKEN_A02::CountFlyKicks, PlayerDoneFlyingKick and FlyKicksCanBePassed
+    if (!teacher_.attacked()) script::WhenPlayerHitsObject(*g_, script::kKick, process().call([this] {
+        if (dummy_.hitByPlayer() && ++count_ >= 5 && canPass_ && !teacher_.attacked()) {
+            teacher_.ped().SetPlayAnim(0x112, 0xF6, false);
+            flyKicksDone();
+        }
+    }));
+    if (!canPass_) wait(150, [this] {
+        canPass_ = true;
+        if (count_ >= 5 && !teacher_.attacked()) flyKicksDone();
+        else to(&KenA02::countFlyKicks);
+    });
+    script::WhenLeaves(*g_, player(), dojo_, process().call([this] { leftFlyKicks(); }));
+}
+
+void KenA02::flyKicksDone() {
+    clearHud(*g_);
+    dummy_.deleteBlip();
+    dummy_.close();
+    to(&KenA02::waitPistolCutscene);
+}
+
+void KenA02::backFlyKicking() {   // cKEN_A02::PlayerBackFlykicking
+    if (inDojo() && count_ >= 5 && canPass_) {
+        clearHud(*g_);
+        teacher_.deleteBlip();
+        to(&KenA02::waitPistolCutscene);
+    } else isBack(&KenA02::goBackToFlyKicks, &KenA02::showFlyKickHelp, true);
+}
+
+void KenA02::startPistolCutscene() {   // cKEN_A02::StartPistolCutscene
+    if (!inDojo()) { to(&KenA02::leftFlyKicks); return; }
+    if (teacher_.attacked()) return;
+    dummy_.deleteBlip();
+    dummy_.close();
+    camera_.setZoom(false);
+    controls(false);
+    flirt_.setup = [this] { setUpScene(); };
+    flirt_.faceLing = [this] {   // cKEN_A02::MakePlayerFaceLing
+        if (walkedToMark_) faceTeacher();
+    };
+    flirt_.makePistol = [this] { makePistol(); };
+    flirt_.done = [this] { to(&KenA02::setUpPistolCollecting); };
+    flirt_.begin(*g_);
+}
+
+void KenA02::setUpScene() {   // cKEN_A02::SetupScene (the dummy's Entity::Set(1) and Set(0) after it: nothing runs into it meanwhile)
+    static constexpr int32_t kTo[3] = {0x15B9EB, -0x5DE14, 0};
+    if (playerDistance(kPistolAt) >= 0x3000) { faceTeacher(); return; }
+    walkedToMark_ = true;
+    if (g_->player.dead) return;
+    g_->scriptWalk.on = true;
+    std::copy(kTo, kTo + 3, g_->scriptWalk.target);
+    g_->scriptWalk.walking = false;
+}
+
+void KenA02::setUpPistolCollecting() {   // cKEN_A02::SetUpPistolCollecting, cKEN_A02::ShowCollectPistolHelp
+    if (!pistol_.get()) makePistol();
+    if (pistol_.get()) pistolBlip_ = hud().AddBlip(pistol_.ref(), script::kRadarOnly, script::kLongRange);
+    keepWeapon(true);
+    controls(true);
+    dummy_.open();
+    setState([this] {
+        missionHelp(*g_, 1331, 0);
+        waited_ = canPass_ = false;
+        limit_ = frame() + 60;
+        to(&KenA02::collectPistol);
+    });
+}
+
+void KenA02::collectPistol() {   // cKEN_A02::CollectPistol
+    if (teacher_.attacked()) return;
+    if (!waited_) {
+        if (pistol_.collected()) pistolBlip_.Delete();
+        timeUp();
+    } else if (pistol_.collected()) {
+        stop();
+        clearHud(*g_);
+        keepWeapon(true);
+        pistolBlip_.Delete();
+        if (ammo() != -1) pistol(-1);
+        setState([this] { wait(30, [this] { to(&KenA02::showWeaponSwitchHelp); }); });   // cKEN_A02::WaitShowWeaponSwitchHelp
+        return;
+    } else if (ammo() == 999) pistol(998);   // (or he could not take it)
+    wait(10, [this] { collectPistol(); });
+}
+
+void KenA02::showWeaponSwitchHelp() {   // cKEN_A02::ShowWeaponSwitchHelp
+    if (teacher_.attacked()) { clearHud(*g_); return; }
+    limit_ = frame() + 60;
+    if (slot() != 0) help(1332, &KenA02::waitSwitchedWeapons);
+    else help(1328, &KenA02::waitSwitchedWeapons, TouchPad::kPause);
+}
+
+void KenA02::waitSwitchedWeapons() {   // cKEN_A02::WaitUntilPlayerSwitchedWeapons
+    if (!inDojo()) { leftDojo(&KenA02::backToSwitching, true); return; }
+    if (!timeUp() || slot() != kPistolSlot) { wait(10, [this] { waitSwitchedWeapons(); }); return; }
+    stop();
+    clearHud(*g_);
+    count_ = 0;
+    keepWeapon(false);
+    wait(30, [this] { to(&KenA02::showShootingHelp); });
+}
+
+void KenA02::showShootingHelp() {   // cKEN_A02::ShowShootingHelp
+    dummy_.giveBlip();
+    dummy_.open();
+    dummy_.shotsOnly();
+    help(1334, &KenA02::countShots, TouchPad::kWeapon);
+}
+
+void KenA02::countShots() {   // cKEN_A02::CountShots
+    if (dummy_.prop().IsValid()) dummy_.prop().WhenDamaged(process().call([this] { shotDummy(); }));
+    if (inDojo()) script::WhenLeaves(*g_, player(), dojo_, process().call([this] { leftShooting(); }));
+}
+
+void KenA02::shotDummy() {   // cKEN_A02::PlayerShotDummy
+    if (dummy_.prop().GetLastDamageType() != 1) { dummy_.restoreHealth(); return; }
+    g_->stats.incBulletsThatHit();
+    if (++count_ == 7) dummy_.breakable();
+    if (count_ <= 7) return;
+    stop();
+    dummy_.cleanup();
+    clearHud(*g_);
+    to(&KenA02::doWeaponOutro);
+}
+
+void KenA02::doWeaponOutro() {   // cKEN_A02::DoWeaponOutro, cKEN_A02::SetupOutro
+    teacher_.rest();
+    weaponOutro_.setup = [this] { camera_.end(*g_); };
+    weaponOutro_.done = [this] { to(&KenA02::releaseDojo); };
+    weaponOutro_.begin(*g_, teacher_.ped());
+}
+
+// ---- the dumpster
+
+void KenA02::releaseDojo() {   // cKEN_A02::ReleaseDojo (the ped's Entity::SetVisible(true): nothing has hidden her)
+    static constexpr int32_t kOutside[3] = {0x1690F5, -0x58733, 0}, kNorth[3] = {0x209DD7, -0x33170, 0}, kNorthHalf[3] = {-0x2C985, -0x1ABD7, 0};
+    back_.Delete();   // (its nodes come back with it)
+    dummy_.cleanup();
+    camera_.end(*g_);
+    script::World(*g_).SetPedDensity(100);
+    g_->playerWeapons.removeSlot(kPistolSlot);
+    cars_.SetToCircularArea(*g_, kOutside, 0x6000); cars_.ClearEntities(true, false);
+    pickups_.SetToCircularArea(*g_, kDumpster, 0xA000); pickups_.ClearEntities(false, false, true);
+    streets_.ClearEntities(true, false); streets_.SetRoadNodesOff(true);
+    script::Area north;
+    north.SetToRectangularArea(*g_, kNorth, kNorthHalf); north.ClearEntities(true, false);
+    hud().DisplayObjective(1360);
+    controls(true);
+    teacher_.lead();
+    wait(30, [this] {   // cKEN_A02::SetStateMakeDumpster
+        g_->pickups.dumpstersLocked = false;
+        to(&KenA02::makeDumpster);
+    });
+}
+
+void KenA02::makeDumpster() {   // cKEN_A02::MakeDumpster, cKEN_A02::GetToDumpster
+    dumpster_.create(*g_, kDumpster, 34, -1);
+    if (Pickups::Pickup* p = dumpster_.get()) g_->pickups.setAsDumpster(*g_, *p, 0);
+    script::World(*g_).SetAmbientCopPercentageMultiplier(100);
+    g_->wanted.setMaxLevel(7);
+    setState([this] {
+        script::WhenEntersVicinityOf(*g_, player(), dumpster_.ref(), 0xC000, process().call([this] { closeToDumpster(); }));
+    });
+}
+
+void KenA02::closeToDumpster() {   // cKEN_A02::CloseToDumpster
+    stop();
+    clearHud(*g_);
+    teacher_.deleteBlip();
+    dumpsterScene_.walkIn = [this] { teacher_.walkToDumpster(); };
+    dumpsterScene_.done = [this] { to(&KenA02::dumpsterCutOver); };
+    dumpsterScene_.begin(*g_);
+}
+
+void KenA02::dumpsterCutOver() {   // cKEN_A02::DumpsterCutOver
+    hud().DisplayObjective(1361);
+    dumpsterBlip_ = hud().AddBlip(dumpster_.ref(), script::kRadarOnly, script::kLongRange);
+    to(&KenA02::collectDumpsterGun);
+}
+
+void KenA02::collectDumpsterGun() {   // cKEN_A02::CollectDumpsterGun
+    if (!dumpster_.get()) return;
+    listen([this, was = false]() mutable {
+        const bool now = dumpster_.opened(), edge = now && !was;
+        was = now;
+        return edge;
+    }, [this] { dumpsterOpened(); });
+}
+
+void KenA02::dumpsterOpened() {   // cKEN_A02::DumpsterOpened
+    dumpsterBlip_.Delete();
+    listen([this] { return dumpster_.collected(); }, [this] { to(&KenA02::collectedDumpsterGun); });
+    script::WhenLeavesVicinityOf(*g_, player(), kDumpster, 0x5000, goes(&KenA02::dumpsterCutOver));
+}
+
+void KenA02::collectedDumpsterGun() {   // cKEN_A02::CollectedDumpsterGun
+    dumpHelp_.start(*g_);
+    restaurantBlip_ = hud().AddBlip(kRestaurant, script::kMarker3D, script::kLongRange);
+    teacher_.goToRestaurant();
+    told_ = false;
+    to(&KenA02::getToRestaurant);
+}
+
+void KenA02::getToRestaurant() {   // cKEN_A02::GetToRestaurant
+    if (!told_ && !g_->dumpsterApp.active()) {
+        hud().DisplayObjective(1389);
+        told_ = true;
+    }
+    if (script::ScriptPlayer{*g_}.GetVehicle() || playerDistance(kRestaurant) >= 0x4000) {
+        wait(10, [this] { getToRestaurant(); });
+        return;
+    }
+    to(&KenA02::gotToRestaurant);
+}
+
+void KenA02::gotToRestaurant() {   // cKEN_A02::GotToRestaurant, cKEN_A02::FadeOutForMidtro
+    static constexpr int32_t kAt[3] = {0x1D6000, -0x53C00, 0};
+    stop();
+    clearHud(*g_);
+    dumpHelp_.end();
+    restaurantBlip_.Delete();
+    setState([this] {
+        ling_ = script::Ped::Of(*g_, g_->peds.createMissionPed(*g_, 6, kAt, 8));
+        ling_.SetMale(false);
+        ling_.SetPosition(kAt, true);
+        teacher_.deleteBlip();
+        lingShot_.removeOtherLing = [this] {   // cKEN_A02::DeleteLing
+            static constexpr int32_t kPlace[3] = {0x1D591E, -0x3807A, 0};
+            teacher_.remove();
+            ling_.SetPosition(kPlace, true); ling_.SetHeading(235);
+        };
+        lingShot_.done = [this] { to(&KenA02::spotLookout); };
+        lingShot_.begin(*g_, ling_);
+    });
+}
+
+// ---- the thugs
+
+void KenA02::spotLookout() {   // cKEN_A02::SetStateSpotLookout, GiveGroundThugsSmallBlips, SpotLookout and LookoutSpotted
+    static constexpr int32_t kAt[2][3] = {{1860280, -342835, 0}, {0x1CA666, -0x55C51, 0}};
+    static constexpr int32_t kLook[2][3] = {{1834803, -355205, 0}, {0x1CEEE1, -0x56C51, 0}};
+    static constexpr int32_t kCover[2][3] = {{0x1C591E, -0x56451, 0}, {0x1CA666, -0x56C7A, 0}};
+    hud().DisplayObjective(1363);
+    lookout_.remake(*g_);
+    for (int i = 0; i < 2; ++i) thugs_[i].make(*g_, kAt[i], 180, kLook[i], kCover[i], i == 0);
+    for (GroundThug& thug : thugs_) if (thug.ped().IsAlive()) thug.giveSmallBlip();
+    script::World(*g_).ForceWeather(4, false);
+    setState([this] {
+        script::WhenEntersVicinityOf(*g_, player(), kLookout, 0x23000, process().call([this] {
+            missionHelp(*g_, 1337, 240);
+            setState([this] {   // cKEN_A02::GetToGroundTriggerArea
+                script::WhenEnters(*g_, player(), ground_, process().call([this] { inGroundTrigger(); }));
+            });
+        }));
+    });
+}
+
+void KenA02::inGroundTrigger() {   // with cKEN_A02::ExpandGroundThugsBlips and cKEN_A02::MakeGroundThugsTargetable
+    static constexpr int32_t kNode[3] = {1857822, -353361, 0}, kOpen[3] = {1834803, -355205, 0};
+    stop();
+    for (GroundThug& thug : thugs_) if (thug.ped().IsValid() && thug.smallBlip()) thug.giveBigBlip();
+    for (GroundThug& thug : thugs_) if (thug.ped().IsValid()) thug.ped().SetTargetable(true);
+    groundCovers_.AddNode(kNode, kOpen, 180, script::kPopOutOpen, 0x5000, 0x19000);
+    if (thugs_[0].ped().IsValid()) groundCovers_.AddPed(*g_, thugs_[0].ped(), script::kPresetAttack, true);
+    groundCovers_.SetTarget(playerMover());
+    groundCovers_.start(*g_);
+    if (thugs_[1].ped().IsValid()) thugs_[1].toLookout();
+    to(&KenA02::getToGroundCover);
+}
+
+void KenA02::getToGroundCover() {   // cKEN_A02::GetToGroundCoverArea, cKEN_A02::MakeRoofPeds
+    static constexpr int32_t kAt[3] = {1927045, -287989, 0xC000}, kAttack[3] = {1905745, -282091, 0xC000}, kCover[3] = {0x1D1E3D, -0x4A999, 0xC000};
+    if (!groundCover_.Contains(*g_, player()) && !groundThugsDead()) {
+        wait(10, [this] { getToGroundCover(); });
+        return;
+    }
+    stop();
+    hud().DisplayObjective(1366);
+    owner_.make(*g_);
+    owner_.giveBigBlip();
+    roofThug_.make(*g_, kAt, 12, kAttack, kCover, owner_.ped());
+    roofCovers_.AddNode(kCover, kAttack, 270, script::kPopOutOpen, 0x5000, 0x19000);
+    roofCovers_.AddPed(*g_, roofThug_.ped(), script::kPresetAttack, true);
+    if (roofThug_.ped().IsAlive()) roofThug_.giveSmallBlip();
+    owner_.getKickedIn();
+    promptTimer_.start(*g_);
+    to(&KenA02::getToRoofTrigger);
+}
+
+void KenA02::getToRoofTrigger() {
+    if ((onRoof() && roof_.Contains(*g_, player())) || roofThug_.attacked()) {
+        roofThug_.hasBeenAttacked();
+        roofCovers_.SetTarget(playerMover());
+        roofCovers_.start(*g_);
+        owner_.giveSmallBlip();
+        owner_.saved();
+        ownerPhase_ = true;
+        to(&KenA02::killRoofThugs);
+        return;
+    }
+    if (!prompted_ && onRoof() && roofThug_.ped().IsOnScreen()) {   // cKEN_A02::CheckAttackPrompt
+        hud().DisplayObjective(1369);
+        prompted_ = true;
+    }
+    wait(10, [this] { getToRoofTrigger(); });
+}
+
+void KenA02::killRoofThugs() {   // cKEN_A02::KillRoofThugs, cKEN_A02::CheckRoofPedsFallen
+    int32_t at[3];
+    if (roofThug_.blipped()) {
+        if (roofThug_.ped().GetPosition(at) && at[2] < 0x2000) roofThug_.fallen();
+        wait(30, [this] { killRoofThugs(); });
+    } else if (groundThugsDead()) {
+        promptTimer_.end();
+        allDead();
+    } else {
+        hud().DisplayObjective(1370);
+        ownerPhase_ = true;
+        to(&KenA02::finishOffAll);
+    }
+}
+
+void KenA02::finishOffAll() {   // cKEN_A02::FinishOffAllThugs
+    if (groundThugsDead()) allDead();
+    else wait(30, [this] { finishOffAll(); });
+}
+
+void KenA02::allDead() {   // to the owner, when he is not there yet
+    if (onRoof() && playerDistance(kOwner) < 0x7000) { to(&KenA02::gotToOwner); return; }
+    hud().DisplayObjective(1371);
+    owner_.giveBigBlip();
+    to(&KenA02::getToOwner);
+}
+
+void KenA02::gotToOwner() {   // cKEN_A02::GotToOwner
+    if (!onRoof()) { to(&KenA02::getToOwner); return; }
+    script::World(*g_).SetCarDensity(0);
+    script::World(*g_).SetPedDensity(0);
+    owner_.deleteBlip();
+    to(&KenA02::ownerRunningOff);
+}
+
+void KenA02::ownerRunningOff() {   // cKEN_A02::OwnerRunningOff
+    hud().DeleteQueue();
+    owner_.leaveRoof();
+    outro_.setup = [this] { owner_.remove(); };   // cKEN_A02::SetupRooftopOutro
+    outro_.deleteLing = [this] { ling_.Delete(false); };   // cKEN_A02::DeleteDeadLing
+    outro_.done = [this] {   // cKEN_A02::SetStateMissionPassed, cKEN_A02::WaitBeforePassing
+        setState([this] { wait(60, [this] { stop(); to(&KenA02::passed); }); });
+    };
+    outro_.begin(*g_, ambulance_);
+}
+
+// ---- how it ends
+
+void KenA02::teacherHurtDuring() {   // cKEN_A02::TeacherDamagedDuring
+    static constexpr int32_t kOut[3] = {0x151800, -0x68214, 0};
+    stop();
+    clearHud(*g_);
+    teacherHurt_ = true;
+    dummy_.cleanup();
+    pistolBlip_.Delete();
+    wait(60, [this] { missionFail(); });
+    script::WhenEntersVicinityOf(*g_, teacher_.ped(), kOut, 0x3000, process().call([this] { missionFail(); }));
+}
+
+void KenA02::teacherHurtAfter() {   // cKEN_A02::TeacherDamagedAfter
+    stop();
+    teacherHurt_ = true;
+    dummy_.cleanup();
+    to(&KenA02::waitToFail);
+}
+
+void KenA02::ownerDead() {   // cKEN_A02::OwnerDead, cKEN_A02::CleanUpAfterOwnerDead
+    ownerDead_ = true;
+    lookout_.attackRelease();
+    for (GroundThug& thug : thugs_) if (thug.ped().IsValid()) thug.attackRelease();
+    if (roofThug_.ped().IsValid()) roofThug_.attackRelease();
+    if (owner_.ped().IsValid()) owner_.release();
+    restaurantBlip_.Delete();
+    to(&KenA02::waitToFail);
+}
+
+void KenA02::resetWorldDefaults() {   // cKEN_A02::ResetWorldDefaults
+    script::World(*g_).ReleaseWeather();
+    g_->playerWeapons.noSwitchPrimary = !(g_->saveGame.codeSection()[0xF] >> 6 & 1);   // Ped::RestoreAutoWeaponChangeFromSaveGame
+    g_->playerWeapons.noSwitchSecondary = false;
+    streets_.SetRoadNodesOff(false);
+    back_.SetRoadNodesOff(false); back_.SetPedNodesOff(false);
+}
+
+void KenA02::failed() {   // cKEN_A02::Failed
+    camera_.end(*g_);
+    resetWorldDefaults();
+    teacher_.deleteBlip();
+    if (teacher_.ped().IsValid() && !teacher_.ped().IsAlive()) teacher_.remove();
+    clearHud(*g_);
+    const Weapon* gun = g_->playerWeapons.inSlot(kPistolSlot);
+    if (gun && gun->type == kPistol && gun->ammoCount() == -1) pistol(17);   // (the one that never runs out stays in the dojo)
+    const int reason = ownerDead_ ? 1372 : teacherHurt_ ? 1377 : 0;
+    if (reason) missionFailed(*g_, text(reason), ActStructure::kMessage3);
+    else missionFailed(*g_);
+}
+
+}   // namespace
+}   // namespace kena02
+
+std::unique_ptr<Mission> KenA02_Create() { return std::make_unique<kena02::KenA02>(); }

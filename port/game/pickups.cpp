@@ -208,6 +208,14 @@ const Pickups::Pickup* Pickups::find(uint32_t uid) const {
     return const_cast<Pickups*>(this)->find(uid);
 }
 
+void Pickups::clear(const std::function<bool(const int32_t pos[3])>& inside) {
+    pickups_.erase(std::remove_if(pickups_.begin(), pickups_.end(), [&](const Pickup& p) {
+        const bool gone = !p.scriptOwned && !p.hidden && inside(p.pos);
+        if (gone) destroyed(p);
+        return gone;
+    }), pickups_.end());
+}
+
 // The old prop (its +0x4F4 = 0x1F and +0x4E8 bit 9 cleared, then Destroy(false, false) through vtable +0x48) goes and
 // CreateDynamicProp(model, the pickup's +0x74 player) takes its place: +0x6E | 0x100, a script pickup's +0x4F4 0x1F and
 // +0x4E8 | 0x200, then SetMatrix (vtable +0x88) to the old one's matrix (+0x3C..+0x5B): its position and heading.
@@ -663,7 +671,9 @@ void Pickups::update(Game& g) {
                                       return gone;
                                   }), pickups_.end());
     for (size_t i = props_.size(); i-- > 0;)   // the sector's dumpsters with it
-        if (!now.count(props_[i].cell)) destroyProp(props_[i].key);
+        if (!now.count(props_[i].cell) &&
+            std::none_of(pickups_.begin(), pickups_.end(), [&](const Pickup& p) { return p.scriptOwned && p.prop == props_[i].key; }))
+            destroyProp(props_[i].key);
     for (int k : now)
         if (!cells_.count(k)) loadCell(g, k / 100, k % 100);
     cells_ = std::move(now);

@@ -45,6 +45,7 @@
 // phone's "touch to swap" box, which the port does not have, so it stays where it is.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include "ctw_types.h"
 #include "world/collision.h"
 #include <set>
@@ -130,6 +131,7 @@ public:
     static int typeFromWeapon(int weapon);           // AddDroppedWeapon's switch (-1: none)
     const std::vector<Pickup>& list() const { return pickups_; }
     Pickup* find(uint32_t uid);                      // a weak pointer's pickup (nullptr: gone)
+    void clear(const std::function<bool(const int32_t pos[3])>& inside);   // Area::ClearEntities' third flag: the ones no script holds
     const Pickup* find(uint32_t uid) const;
     static void setAsDumpsterCollected(Pickup& p, uint8_t player) { p.collector = player; p.collectNow = true; }   // cBasePickup::SetAsDumpsterCollected
     void setState(Pickup& p, uint8_t state);         // cBasePickup::SetState

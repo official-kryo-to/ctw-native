@@ -5,9 +5,8 @@
 // TRAINING DUMMY (kena02::cDummy) -- the dojo training dummy from the kena02 mission: a prop that wobbles when the
 // player strikes or shoots it and spits out shrapnel. This component ports the SELF-CONTAINED part of cDummy: the
 // Q20.12 wobble spring (StartWobble / UpdateWobbler) and the four reaction entry points (Punched / Kicked /
-// RoundHoused / Shot), each applying the real reaction amplitude read from libGame.so. cDummy has no in-game caller
-// yet (a future kena02.cpp mission would spawn it), so this is exercised by tests/dummy_test.cpp and reports the
-// engine/mission HOOKS it still needs (see the block comment in dummy.cpp). Addresses are libGame.so (Android
+// RoundHoused / Shot), each applying the real reaction amplitude read from libGame.so. kena02::Dummy
+// (script/kena02_people.h) is its caller: the prop, its callbacks and the shrapnel are there. Addresses are libGame.so (Android
 // 4.4.243 ARM64) file offsets; everything below is an OBSERVATION from the disassembly unless marked ASSUMPTION.
 //
 // Fixed point: raw int32_t in cFixed<20,12> (Q20.12), 0x1000 == 1.0, matching port/game/fixedmath.h and the rest

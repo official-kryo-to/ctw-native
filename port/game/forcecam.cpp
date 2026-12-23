@@ -8,7 +8,7 @@
 // per-frame capture of the camera offset and the eased FOV. The engine couplings (the polymorphic Area objects
 // reached through Location::Contains' vtable call, the Entity::WhenEnters/WhenLeaves registration, the
 // cScriptProcessBase coroutine that re-runs ForceCamera each frame, and the CameraImpl / ScriptPlayer calls that
-// actually move the camera) are reported as hooks, not reproduced here - there is no in-game caller yet.
+// actually move the camera) are the caller's: kena02::ForceCam, script/kena02_people.cpp.
 #include "forcecam.h"
 
 #include <cstdint>

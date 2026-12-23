@@ -180,17 +180,23 @@ void run(const std::filesystem::path& dir) {
     check(game.playerWeapons.current()->type == 5 && WeaponHud_WheelOpen(), "an arrow key takes the next weapon in the open wheel");
     WeaponHud_Key(game, SDL_SCANCODE_RETURN);
     check(!WeaponHud_WheelOpen() && !game.uiPaused, "Enter closes the wheel");
-    // a controller alone: Back held keeps the wheel open, the stick takes a slot, let go it closes
+    // and in the modern layout: Back let go opens the wheel, the stick takes a slot, Back let go again closes it
     {
         HostPad pad;
         pad.connected = true;
         Host_TestDevice(InputDevice::Gamepad);
-        const auto frame = [&] { Host_TestPad(&pad); game.menuPad.tick(game); };
+        const auto frame = [&] {
+            Host_TestPad(&pad); game.menuPad.tick(game);
+            if (WeaponHud_WheelOpen()) draw(); else game.padWheelButton();
+        };
+        Host_TestMouse(0, 0, 0, 0);
         pad.back = pad.lb = true; frame();
         check(!WeaponHud_WheelOpen(), "not while L is held");
         pad.back = pad.lb = false; frame();
         pad.back = true; frame();
-        check(WeaponHud_WheelOpen() && game.uiPaused, "Back opens the wheel");
+        check(!WeaponHud_WheelOpen(), "nor while Back is held");
+        pad.back = false; frame();
+        check(WeaponHud_WheelOpen() && game.uiPaused, "Back let go opens the wheel");
         pad.ly = 0.6f; frame();
         check(game.playerWeapons.current()->type == 5, "a small push chooses nothing");
         pad.ly = 1; frame();
@@ -199,8 +205,8 @@ void run(const std::filesystem::path& dir) {
         check(game.playerWeapons.current()->type == 0, "an empty slot is not taken");
         pad.lx = 1; frame();
         check(game.playerWeapons.current()->type == 5, "right is the third");
-        pad.lx = 0; pad.back = false; frame();
-        check(!WeaponHud_WheelOpen() && !game.uiPaused, "Back let go closes it");
+        pad.lx = 0; pad.back = true; frame(); pad.back = false; frame();
+        check(!WeaponHud_WheelOpen() && !game.uiPaused, "and Back let go again closes it");
         pad.right = true; frame(); pad.right = false; frame();
         check(game.playerWeapons.current()->type == 0, "the D-pad let go to the right: the next weapon he has, round to the first");
         pad.left = true; frame(); pad.left = false; frame();

@@ -26,7 +26,7 @@ class Game;
 
 class PlayerTargeting {
 public:
-    struct Ref {   // a weak pointer by uid: 1 ped, 2 vehicle
+    struct Ref {   // a weak pointer by uid: 1 ped, 2 vehicle, 3 a script's prop
         int kind = 0;
         uint32_t uid = 0;
         explicit operator bool() const { return kind != 0; }
