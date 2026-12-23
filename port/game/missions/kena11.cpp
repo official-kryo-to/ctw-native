@@ -173,7 +173,6 @@ void KEN_A11::gotoHouse() {
 }
 
 // GOTOHOUSE_Hint: leave the car, then how to walk softly
-// Not ported: FlashButton (the button the help names does not blink)
 void KEN_A11::hint() {
     if (g_->playerCar >= 0) {
         if (hintFrame_ < 0) return;
@@ -183,6 +182,7 @@ void KEN_A11::hint() {
     }
     if (!hintArea_.Contains(*g_, player()) || hintFrame_ >= (int)g_->frame) return;
     g_->hudText.displayHelp(g_->mainText(0x158), 0xD2, false, false);
+    g_->flashButton(TouchPad::kAccelerate, 7);
     hintFrame_ = (int)g_->frame + 0x12C;
 }
 

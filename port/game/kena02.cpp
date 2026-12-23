@@ -369,18 +369,21 @@ private:
     void startPunch() {   // SetUpPunching 0x00ac5554 -> CountPunches: WhenPunchObject, pass at >= 8.
         base_ = melee_.countPunches();
         missionHelp(kHelpPunch, 0x1C2);
+        g_->flashButton(TouchPad::kWeapon, 7);
         when([this] { return melee_.countPunches() - base_ >= kPunchTarget; }, [this] { startRoundhouse(); });
     }
 
     void startRoundhouse() {   // CountRoundhouse 0x00ac5e0c -> PlayerDoneRoundhouse, pass at >= 6.
         base_ = melee_.countRoundhouse();
         missionHelp(kHelpRoundhouse, 0x1C2);
+        g_->flashButton(TouchPad::kWeapon, 7);
         when([this] { return melee_.countRoundhouse() - base_ >= kRoundhouseTarget; }, [this] { startFlyKick(); });
     }
 
     void startFlyKick() {   // CountFlyKicks 0x00ac631c -> PlayerDoneFlyingKick, pass at >= 5.
         base_ = melee_.countFlyKicks();
         missionHelp(kHelpFlyKick, 0x1C2);
+        g_->flashButton(TouchPad::kBrake, 7);
         when([this] { return melee_.countFlyKicks() - base_ >= kFlyKickTarget; },
              [this] { doFlirt(); });   // StartPistolCutscene / cFlirt: the pistol + flirt scene, then the weapon phase
     }
@@ -390,6 +393,7 @@ private:
         // the port gives it directly, then teaches switching. Pass when the pistol is the current weapon (slot 2).
         g_->giveWeapon(kPistolType, 40, false);   // a modest clip for the shooting drill (not a huge stockpile)
         missionHelp(kHelpSwitch, 0x1C2);
+        g_->flashButton(TouchPad::kPause, 7);
         when([this] { return g_->player.weaponType == kPistolType; }, [this] { startShootDummy(); });
     }
 
@@ -397,6 +401,7 @@ private:
         shotsAtDummy_ = 0;
         countShots_ = true;
         missionHelp(kHelpShoot, 0x1C2);
+        g_->flashButton(TouchPad::kWeapon, 7);
         when([this] { return shotsAtDummy_ >= kShootTarget; },
              [this] { countShots_ = false; weaponOutro(); });   // DoWeaponOutro
     }

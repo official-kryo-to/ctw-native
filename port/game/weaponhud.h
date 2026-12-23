@@ -30,6 +30,7 @@ bool WeaponHud_Key(Game& g, int scancode);              // Tab / Esc; true if us
 bool WeaponHud_WheelOpen();
 void WeaponHud_PadSelect(Game& g, float x, float y);     // the open wheel: the left stick (y down)
 void WeaponHud_PadCycle(Game& g, int step);              // the closed one: the D-pad to a side
+int WeaponHud_SmallIcon(int type);                     // its sprite of SS_AlwaysLoaded, -1: none (the touch buttons)
 void WeaponHud_SetWheel(Game& g, bool open);
 // The big SS_Weapons icon of a weapon type, centred in the box (pixels; the mod API's draw_weapon_icon).
 bool WeaponHud_DrawIcon(int type, float x, float y, float w, float h, float alpha);

@@ -56,6 +56,7 @@
 #include "dumpsterapp.h"
 #include "enginesabotage.h"
 #include "guitouch.h"
+#include "touchpad.h"
 #include "devmenu.h"
 #include "hotwiring.h"
 #include "safecrackingview.h"
@@ -296,6 +297,7 @@ public:
     bool boatExitClear(const Boat& b, int op, const int32_t seat[3], const int32_t exit[3], bool boatRule);
     int boatExitOp(const Boat& b);                // cExitCar::GetExitOffset's plan: the first valid exit op
     void startEnter(int target = -1);
+    int vehicleToEnter(int target = -1, int* boat = nullptr) const;   // FindSuitableVehicles: the nearest he can get in, or -1 (`boat`: a boat is nearer)
     void carDoorTarget(int32_t out[3]);   // next approach waypoint, then the actual door
     bool doorClear(const Vehicle& c, int seat);   // the world part of cVehicle::IsDoorValid
     void finishEnter(Vehicle& c);                 // cNewGetInVehicle::RunPostEnterSeat for the player
@@ -421,6 +423,10 @@ public:
     void hotwireOver(uint32_t uid, int cls, bool success, bool quit);   // cPlayerInVehicleHotwire::OnFinished for the car uid
     void updateTouch();                  // UpdateTouch, for the mouse and the fingers
     bool minigameKey(int k);             // PC extra: a key while a minigame runs
+    TouchPad touchPad;                   // gIPhonePad: the on-screen buttons and stick, with fingers of their own
+    void flashButton(int button, int times) { if (touchControlsShown()) touchPad.flashButton(button, times); }
+    // the throw a finger is aiming: its direction in the world (20.12) and power, 0..128
+    bool touchThrow(int32_t dir[2], int32_t& power) const;
     bool touchPointerDown = false;       // (the pointer's button as UpdateTouch saw it last frame)
     bool pdaTouchPrev_ = false;          // the PDA shell's own mouse-as-touch pressed-edge latch (handleTouch)
     // cGenericPlayerMiniGameTask for the sinking car: the app with the game's sound, fade and splash; drowned, the
@@ -662,8 +668,9 @@ private:
     float coreAimX_ = 0.f, coreAimY_ = 0.f, coreAimKick_ = 0.f;
     int coreAimPrevAmmo_ = -2, coreAimPrevType_ = -1;
     bool corePadAimActive_ = false;
-    bool touchFireHeld_ = false, touchSprintHeld_ = false, touchEnterPending_ = false, touchPdaPending_ = false;
-    float touchMoveX_ = 0.f, touchMoveY_ = 0.f;
+    bool touchControlsLive() const;   // the pad takes fingers: it shows, and nothing is over the game
+    void turnToCamera(int32_t dir[2]) const;   // a direction on the screen (x right, y up), in the world (20.12)
+    void touchActions();              // the pad's buttons that open something
     void updateCoreAim(int16_t inputYaw);
     void renderCoreAimAndTouch(int W, int H);
     friend struct GameTestAccess;
