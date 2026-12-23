@@ -3,6 +3,7 @@
 // See LICENSE in the repository root.
 #define SDL_MAIN_HANDLED
 #include "game.h"
+#include "script/ped.h"
 #include "sound.h"
 #include <SDL.h>
 #include <algorithm>
@@ -369,8 +370,8 @@ int main() {
         check(game.peds.giveWeapon(enemy, 8, 999, true) && enemy.script.weapons->current()->type == 8,
               "the mission ped is armed with its own Uzi");
         game.peds.setFireChance(enemy, 100);
-        check(!game.peds.setKillPlayer(enemy, 0) && !game.peds.setKillPlayer(enemy, 0x00400000),
-              "a kill-player order outside the ported cKill flavour is refused, like setKill");
+        check(!game.peds.setKillPlayer(enemy, 0x04000000) && !game.peds.setKill(enemy, enemyUid, 0x04000000),
+              "a kill-player order with a flag cKill's port leaves out is refused, like setKill");
         Pedestrians::Ped unarmed; unarmed.uid = enemyUid + 50;
         check(!game.peds.setKillPlayer(unarmed, 0x10C00000),
               "a ped with no weapon manager cannot take the order");
@@ -395,6 +396,40 @@ int main() {
         PedsTestAccess::script(game, enemy);
         check(enemy.script.cur.kind == Pedestrians::Ped::Script::Order::None && !enemy.script.fire.yoke.held,
               "a dead player ends the order and the fire is let go (cPlayer::IsArrestedOrDead)");
+        game.peds.peds.clear();
+    }
+    {   // Ped::SetKillStrafe: to a point first, firing at the player all the way; there he waits for another order
+        scene(game); game.player.pos[0] = 0; game.player.pos[1] = 8 * 4096; game.player.pos[2] = 0;
+        game.player.dead = false; game.player.health = 127; game.peds.peds.clear(); game.peds.peds.reserve(2);
+        const int32_t at[3] = {0, 0, 0}, side[3] = {6 * 4096, 0, 0};
+        const uint32_t uid = game.peds.createMissionPed(game, 1, at);
+        auto& enemy = *game.peds.find(uid);
+        std::copy(at, at + 3, enemy.body.pos); enemy.body.health = 127;
+        game.peds.giveWeapon(enemy, 8, 999, true);
+        game.peds.setFireChance(enemy, 100);
+        check(!game.peds.setKillStrafe(enemy, Pedestrians::kPlayerTarget, side, 0x04000000) &&
+              game.peds.setKillStrafe(enemy, Pedestrians::kPlayerTarget, side, 0), "the order is taken");
+        PedsTestAccess::script(game, enemy);
+        check(enemy.script.cur.flags == 0xC0041Bu && enemy.script.kill.state == 5, "with the flags its constructor adds");
+        for (int i = 0; i < 12; ++i) PedsTestAccess::script(game, enemy);
+        check(std::abs((int16_t)(enemy.body.heading() - 0x4000)) < 0x800, "he makes for the point, across the way to the player");
+        check(game.player.health < 127 && enemy.body.fireDir[1] > 4000, "and fires at the player as he goes");
+        std::copy(side, side + 3, enemy.body.pos);
+        PedsTestAccess::script(game, enemy);
+        check(enemy.script.kill.state == 5 && enemy.script.kill.sub == Pedestrians::Ped::Script::KillTask::NoSub,
+              "at the point his goto is done");
+        for (int i = 0; i < 3; ++i) PedsTestAccess::script(game, enemy);
+        check(enemy.script.cur.kind == Pedestrians::Ped::Script::Order::Kill && !enemy.script.fire.yoke.held,
+              "and he holds his fire until another order comes");
+        // cPed::FirePrimary: the last shot raises the out of ammo list, on which a script gives him more
+        int told = 0;
+        const auto hears = std::make_shared<int>();
+        gEventManager().process();
+        script::Ped::Of(game, uid).WhenOutOfAmmo(CallBack{hears, [&] { ++told; }});
+        enemy.script.weapons->current()->ammo = 2; enemy.script.weapons->current()->clip = 1;
+        game.peds.setKillPlayer(enemy, 0x10C00000);
+        for (int i = 0; i < 40; ++i) { PedsTestAccess::script(game, enemy); ++gEventManager().frameCounter; gEventManager().process(); }
+        check(!enemy.script.weapons->current()->ammoCount() && told > 0, "his last round fired, the script hears of it");
         game.peds.peds.clear();
     }
     SoundTestAccess::prepare(); std::filesystem::remove_all(dir); SDL_Quit();
