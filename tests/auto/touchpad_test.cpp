@@ -5,6 +5,7 @@
 // synthetic data and a made-up layout of the buttons.
 #define SDL_MAIN_HANDLED
 #include "game.h"
+#include "lookups.h"
 #include "os/os.h"
 #include <SDL.h>
 #include <cmath>
@@ -59,6 +60,17 @@ struct World {
         s16(0x28, 2 << 12); s16(0x2A, 4 << 12); s16(0x2C, 1 << 12); s16(0x38, 0x800);
         s32(0x50, 1 << 12);
         s32(0x10C, 4);
+        // made-up handling: rear wheels driven, axles 1.25 either side of the middle, four gears
+        s16(0x32, 0x400); s16(0x34, 0); s16(0x36, 0x800); s16(0x3A, 0x1400); s16(0x3C, -0x1400);
+        for (int at : {0x40, 0x42, 0x44, 0x46, 0x48}) s16(at, 0x1000);
+        s32(0x54, 4 << 12); s32(0x58, 0x1000); s32(0x5C, 0x1000);
+        s32(0x60, 40 << 12); s32(0x64, 90 << 12);
+        s32(0x6C, 0x1000); s32(0x70, 6000 << 12);
+        v.raw[0x4C] = 4; s16(0x4E, 120);
+        GameplayTables& gears = const_cast<GameplayTables&>(TheGameplayTables());
+        for (int i = 0; i < 6; ++i) gears.topRatio[i] = 0x1000;
+        const int ratios[8] = {-3, 0, 3, 2, 1, 1, 1, 1};
+        for (int i = 0; i < 8; ++i) gears.gearRatio[i] = (int64_t)ratios[i] * (1LL << 32);
         for (int seat = 0; seat < 4; ++seat) {   // the doors a unit and a half out, the seats half a unit
             const int side = seat & 1 ? 1 : -1, back = seat < 2 ? 1 : -1;
             v.raw[0x94 + seat] = (uint8_t)(seat + 1);
@@ -185,6 +197,7 @@ int main() {
         w.press(6, TouchPad::kAccelerate);
         w.ticks(30);
         check(w.out().accelerate && g.cars[0].speed() > 0x1000, "the accelerator drives off");
+        if (g.cars[0].speed() <= 0x1000) std::fprintf(stderr, "speed %d, engine %d, accelerator %d\n", g.cars[0].speed(), (int)g.cars[0].engineOn, (int)w.out().accelerate);
         w.down(7, 0, 600);
         w.ticks(1);
         w.move(7, 80, 600);
