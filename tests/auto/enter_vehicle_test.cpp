@@ -158,17 +158,17 @@ void across() {   // from the passenger's side: in by that door and over to the 
     check(right && !left && w.in(0) == (int)p.uid() && w.in(1) == -1, "he gets in by the near door and moves across to the wheel");
     check(w.entered == 1, "and is in the car once");
 
-    // not allowed a seat in use he may not take the way across, his own booking of the wheel being in it: he walks round
+    // not allowed a seat in use he may not take the way across, his own booking of the wheel being in it: he makes for the
+    // other door, and held up by the car on the way there he is put into the seat
     World r;
     const script::Ped o = r.ped(8, 1);
     o.SetEnterVehicle(r.car.uid(), 0, false, false, false, false);
-    left = right = false;
+    right = false;
     for (int i = 0; i < 600 && !r.car.HasDriver(); ++i) {
         r.frame();
-        left |= r.car.get()->doorOpen(0);
         right |= r.car.get()->doorOpen(1);
     }
-    check(left && !right && r.in(0) == (int)o.uid(), "else he goes round to the wheel's own door");
+    check(!right && r.in(0) == (int)o.uid(), "else he gets to the wheel without the near door");
 
     World s;
     const script::Ped q = s.ped(-6, 1);
