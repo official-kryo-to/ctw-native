@@ -636,9 +636,9 @@ void BriefPdaApp::onInput(const pda::Touch& t) {   // a tap is a click, a slide 
     if (!slid_) click(itemAt(x, downY_));
 }
 
-// Not ported: the page's animated background and the slide of its overlay (cScreenSaver::Activate and
-// cScreenSaver::DeactivateOverlay: the port's PDA has no screen saver), its first-visit help 0x376 (the PDA tutorial is
-// not in the port), Gui::cPauseBriefApp::Brief_OnSwipeBack (the PDA's own back control and key leave the page)
+// Not ported: cScreenSaver::Activate and cScreenSaver::DeactivateOverlay (the PDA's animated background: it has none)
+// Not ported: Gui::cPauseBriefApp::Brief_OnSwipeBack (the PDA's own back control and key leave the page)
+// Not ported: the page's first-visit help 0x376 (the PDA's tutorial is not in the port)
 // Not ported: SS_Brief.bin's open and closed branch and its bullet (the game's files that the port is set up from have no
 // picture for that sheet: a plus, a minus and a square stand there); the text colour 0x145 of the title and the branches,
 // a dark green for the original's light background, is a light one on the port's dark page
