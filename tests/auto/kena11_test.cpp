@@ -402,9 +402,12 @@ void bossDrivesOff() {   // with a car in the alley he gets in and is off in it
     g.directControls.clear();
     r.frames(0x30);
     check(!g.directControls.count(uid), "but with the car so far gone he stops for a fight instead");
-    r.kill(men[1]);
+    script::Vehicle(g, his()).Explode();
+    check(his().dead(), "the car can be blown up");
+    g.peds.releaseOccupants(g, his(), true);   // (as Game does with a car that has just died)
+    r.frames(1, true);
     r.frames(40);
-    check(r.outcome() == Mission::kPassed, "killed in it, he passes the mission as on foot");
+    check(r.outcome() == Mission::kPassed, "and he in it: the mission is passed as on foot");
 }
 
 void bossTakesCar() {   // lost on the way to it, the mission is failed
