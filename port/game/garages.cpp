@@ -167,6 +167,14 @@ void Garages::insideArea(int i, int32_t centre[3], int32_t half[3]) const {
     std::copy(garages_[i].inside.half,garages_[i].inside.half+3,half);
 }
 
+// cAudioManager::PlayGarageOpenClose: from the door; a garage with no door in the world is silent
+void Garages::playOpenClose(int i, bool open) const {
+    const Garage& g = garages_[i];
+    if (!g.bound) return;
+    const int32_t at[3] = {g.door.x,g.door.y,g.shownZ};
+    TheSound().objectEvent(0x47000000u+(uint32_t)i,at,open ? 0x59 : 0x5A,0x7F,0x5DC);
+}
+
 void Garages::draw(Game& game, int i) const {
     const Garage& g = garages_[i];
     const Model* model = game.props.model(g.door.prop);

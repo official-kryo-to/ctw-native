@@ -85,6 +85,7 @@ void Physical::velocityAt(const int32_t p[3], int32_t o[3]) const {   // cPhysic
 }
 
 void Physical::setToPhysics(bool on) {   // cPhysical::SetToPhysics
+    if (attachedTo_) return;
     if (on && !physics_) {
         physics_ = true;
         for (int k = 0; k < 3; ++k) cgWorld_[k] = pos[k] + mulq(cgLocal_[0], right[k]) + mulq(cgLocal_[1], fwd[k]) + mulq(cgLocal_[2], up[k]);

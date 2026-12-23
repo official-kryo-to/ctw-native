@@ -81,6 +81,21 @@ bool Vehicle::Delete(bool letGo) {
     return true;
 }
 
+// From Entity::Attach, Entity::IsAttached, Entity::Detach
+void Vehicle::Attach(const Vehicle& to, const int32_t offset[3]) const {
+    auto* c = get();
+    const auto* other = to.get();
+    if (c && other) c->attach(*other, offset);
+}
+bool Vehicle::IsAttached() const { const auto* c = get(); return c && c->attached(); }
+void Vehicle::Detach() const {
+    auto* c = get();
+    if (!c) return;
+    const ::Vehicle* from = nullptr;
+    for (const ::Vehicle& o : g_->cars) if (o.uid == c->attachedTo()) from = &o;
+    c->detach(from);
+}
+
 void Vehicle::GetPosition(int32_t out[3]) const {
     const auto* c = get();
     for (int k = 0; k < 3; ++k) out[k] = c ? c->pos[k] : 0;

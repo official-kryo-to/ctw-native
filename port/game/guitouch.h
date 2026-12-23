@@ -73,6 +73,7 @@ struct TouchScreen {
     // UpdateTouch for one pointer: its LIB_PointerGetButton state (2 pressed, 3 held, 0 released, 1 up)
     void pointer(uintptr_t handle, int state, int x, int y);
 
+    void debounce();                              // cTouchScreen::Debounce: the touches that are on are used up
     bool dragEnded() const;                       // cTouchScreen::DragEnded
     bool isBeingDragged() const;                  // cTouchScreen::IsBeingDragged
     bool doubleClicked() const { return released && clicks == 2; }   // cTouchScreen::DoubleClicked
@@ -87,6 +88,7 @@ struct TouchScreen {
 // TransformTouches: a window pixel to the running app's space for its ortho mode (cPdaApp +0x128 and +0x129 as one
 // 16-bit value; -1 with no app running: the HUD's 1024 x 768 widened to the screen's aspect). False for the modes whose
 // branches are not ported:
-// Not ported: TransformTouches' ortho modes 0x20, 0x40, 0x80, 0x100 and 0x400 (no app on the window layer runs in them)
+// Not ported: TransformTouches' ortho modes 0x40, 0x80, 0x100 and 0x400 (no app on the window layer runs in them)
 // Not ported: the centred PDA's scale (cPda +0x17D8, cGlInterface::GetDevicePDAScale: the port draws the PDA full screen)
+float PdaExtraWidth(int W, int H);   // cPdaApp +0x12C, pixels: 200 on a screen wider than 1.8 to 1
 bool TransformTouch(int ortho, int W, int H, int& x, int& y);

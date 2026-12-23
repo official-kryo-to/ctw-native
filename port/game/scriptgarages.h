@@ -36,12 +36,18 @@ public:
     void setHandler(int id, int handler) { records_[id].handler = handler; }
     bool setMissionLock(const int32_t pos[3], bool locked);
     void lockAllMission();
+    // From GarageManager::SetGaragesFree, for the Pay 'n' Sprays he comes near to from now on (a GarageHandler takes the
+    // flag, +0x180, as it is given its garage), and whether the one he is at costs nothing.
+    // Not ported: its second flag, the free bombs (the port has no bomb shop)
+    void setFree(bool respray) { freeRespray_ = respray; }
+    bool resprayFree(int id) const { return records_[id].free; }
     void updateMission(const int32_t player[3], const std::function<void(int)>& enters, const std::function<void(int)>& leaves);
 
 private:
     struct Record {
         int physical = -1, type = 0, handler = -1;
         bool locked = false;
+        bool free = false;     // (its GarageHandler's +0x180)
         int32_t centre[3]{};
     };
     struct Position {
@@ -62,6 +68,7 @@ private:
     int count_ = 0;
     uint8_t total_ = 0, active_ = 0;
     uint16_t cursor_ = 0;
+    bool freeRespray_ = false;   // GarageManager +0xE9C
     bool ready_ = false;
     friend struct ScriptGarageTestAccess;
 };

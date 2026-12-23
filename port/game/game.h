@@ -54,6 +54,7 @@
 #include "comicscreen.h"
 #include "sinkingcar.h"
 #include "dumpsterapp.h"
+#include "enginesabotage.h"
 #include "guitouch.h"
 #include "devmenu.h"
 #include "hotwiring.h"
@@ -110,7 +111,8 @@ public:
     bool openSafehouseApp();                 // the save page, from a safehouse; false without the PDA art
     void closePda();
     bool pdaAppUp() const {   // an app other than the HUD's is on the PDA (a minigame's too)
-        return pdaOpen_ || mapScreen.isOpen() || hotwiring.active() || sinkingCar.active() || dumpsterApp.active();
+        return pdaOpen_ || mapScreen.isOpen() || hotwiring.active() || sinkingCar.active() || dumpsterApp.active() ||
+               engineSabotage.active();
     }
     bool pdaKey(int scancode);               // drive the current app / close while the PDA is open
     void cyclePdaApp();                      // Tab: cycle Stats -> Map -> Contacts
@@ -432,6 +434,11 @@ public:
     void initDumpsters();                                 // the manager's and the GUI's hooks (init)
     void startDumpster(bool randomStuff, int16_t heading);
     void processDumpsterApp();
+    // sabotaging an engine (enginesabotage.h): ScriptPlayer::SetEngineSabotageStart, the app each frame, and its end
+    EngineSabotageApp engineSabotage;
+    void startEngineSabotage(const CallBack& complete);
+    void processEngineSabotage();
+    void closeMiniGamesAndLoadHud();
     // the running PDA app on the window layer: its container (cPda's input goes to it) and ortho mode (cPdaApp +0x128)
     Gui::ContainerWnd* pdaWindow();
     int pdaOrtho() const;

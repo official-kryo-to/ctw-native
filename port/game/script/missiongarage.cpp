@@ -12,7 +12,6 @@ namespace script {
 // GarageHandler for a mission garage.
 // Not ported: the handler of the other types (GarageHandler::SetupForSafeHouseGarage's stored cars, and the bomb and spray
 // shops' states): the port's safehouse garages and Pay 'n' Sprays do not go through a handler.
-// (+0x17D only keeps the door's sound from starting twice: the port's comes from Garages::process while the door moves.)
 struct MissionGarages::Handler {
     Handler(Game& game, int garage) : g(game), door(garage) {
         int32_t half[3];
@@ -33,12 +32,21 @@ struct MissionGarages::Handler {
     Vehicle vehicle;           // +0x130: the one car the script takes
     bool cutscene = false;     // +0x17E
     bool open = false;         // +0x17F
+    bool soundPlayed = false;  // +0x17D: the door has had its sound, opening or closing, since this was last cleared
 
     ::Vehicle* car() const { return g.playerCar >= 0 ? &g.cars[g.playerCar] : nullptr; }
     static void run(const CallBack& cb) { const CallBack f = cb; if (f.valid()) f.fn(); }
     void setState(void (Handler::*state)()) { process.stop(); (this->*state)(); }
     void wait(int frames, void (Handler::*state)()) { process.wait(frames, [this, state] { (this->*state)(); }); }
     CallBack call(void (Handler::*state)()) { return process.call([this, state] { (this->*state)(); }); }
+
+    // GarageHandler::PlayerOpenSFX, then Garage::Open or Garage::Close
+    void moveDoor(bool up) {
+        if (!soundPlayed) g.garages.playOpenClose(door, up);
+        soundPlayed = true;
+        if (up) g.garages.open(door);
+        else g.garages.close(door);
+    }
 
     // GarageHandler::GetInsidePosOfGarage and GetFrontPosToRunTo: five units on from the inside, five back from the front
     void along(const int32_t from[3], int32_t units, int32_t out[3]) const {
@@ -81,6 +89,7 @@ struct MissionGarages::Handler {
     void setupInitialStuff() {
         process.stop();
         garageCam(false);
+        soundPlayed = false;
         setupClosedGarage();
     }
 
@@ -95,7 +104,10 @@ struct MissionGarages::Handler {
             const Garages::State s = g.garages.state(door);
             if (s == Garages::kShut || s == Garages::kClosing) g.garages.open(door);
         }
-        if (g.garages.state(door) != Garages::kShut) g.garages.close(door);
+        if (g.garages.state(door) != Garages::kShut) {
+            moveDoor(false);
+            soundPlayed = false;
+        }
         setState(&Handler::inFrontOfGarage);
     }
 
@@ -121,7 +133,7 @@ struct MissionGarages::Handler {
         g.exitCarDisabled = true;
         c->autoLevel = true;
         if (g.garages.state(door) != Garages::kOpen) {
-            g.garages.open(door);
+            moveDoor(true);
             wait(5, &Handler::openDoor);
             return;
         }
@@ -183,12 +195,13 @@ struct MissionGarages::Handler {
     void closeDoor() {
         process.stop();
         if (g.garages.state(door) == Garages::kShut) { setState(&Handler::missionDoorClosed); return; }
-        g.garages.close(door);
+        moveDoor(false);
         wait(5, &Handler::closeDoor);
     }
 
     // GarageHandler::Mission_DoorClosed, with ClearInsideArea
     void missionDoorClosed() {
+        soundPlayed = false;
         Area area;
         area.SetToCircularArea(g, inside_, 0x6000);
         area.ClearEntities(true, true);
@@ -218,6 +231,7 @@ struct MissionGarages::Handler {
     void driveCarOut() {
         process.stop();
         garageCam(false);
+        g.scriptWalk.on = false;   // (cPlayer::ApplyDefaultOrders, with his controls: the walk out gives way)
         g.exitCarDisabled = false;
         if (::Vehicle* c = car()) {
             c->autoLevel = false;

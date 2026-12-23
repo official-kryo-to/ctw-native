@@ -72,6 +72,12 @@ vehicle/resource/control/OJ ownership does not provide those operations; locks
 stop before that branch. The physical door renderer is never used as a fake
 storage handler.
 
+The mission garages (type 3) have their live handler in `script/missiongarage.*`,
+which does the above for them. `GarageManager::SetGaragesFree` stores +E9C/+E9D;
+GarageEntersArea copies them to the handler (+180/+181), so they count from the
+next time the player comes near. Native: the respray flag, for the type 2 garages.
+Not ported: +181, the free bombs (no bomb shop).
+
 ## Safehouse callers
 
 Initialization applies each nonzero garage's final lock state in definition

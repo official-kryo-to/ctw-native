@@ -309,12 +309,23 @@ private:
 public:
     void deadStop();                                  // cWheeledVehicle::DeadStop
     void setPosition(const int32_t p[3], bool upright);   // Entity::SetPosition on a vehicle
+    void moveTo(const int32_t p[3]);                  // cVehicle::SetPos: as it stands, its motion kept
+    // cAttachedManager's link of a vehicle to one that carries or tows it, with eAttachSettings 1: it is at `offset` in the
+    // other's space, level, and turns with it by at most 4000 a frame. It has no physics and nothing runs into it.
+    void attach(const Vehicle& to, const int32_t offset[3]);
+    void detach(const Vehicle* from);                 // it goes on at the other's speed, under physics
+    bool attached() const { return attachedTo_ != 0; }
+    uint32_t attachedTo() const { return attachedTo_; }
+    static void moveAttached(std::vector<Vehicle>& cars);   // cAttachedManager::Process, once they have all moved
     void setHeading(int16_t h);                       // cPhysical::SetHeading
     void setVelocity(const int32_t v[3]);             // SimpleMover::SetVelocity on a vehicle
     void blowDoorsOff(int which);                     // cVehicle::BlowDoorsOff(0, 4.0, which)
     // cWheeledVehicle::IsScriptAIUsable: not in water, taken down or on its roof, and above 0x1E health
     bool usableByAI(Collision* col) const { return !inWater && !takenDown && !isOnRoof(col) && health_ > 0x1E; }
 private:
+    void followAttached(const Vehicle& to);
+    int32_t attachOffset_[3] = {0, 0, 0};
+    int16_t attachHeading_ = 0;                       // how far the other pointed to its left of it when they were linked
     void rebase(bool fromMatrix);   // the integrator's state from the entity matrix (or the position alone)
     void setHandling(const VehicleInfo& info);
     bool collisionHurts(const Vehicle* other) const;   // cEntity::CanBeHit for type 8

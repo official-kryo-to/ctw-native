@@ -126,19 +126,23 @@ void ScriptGarages::lockAllMission() {
     for (int i=0;i<count_;++i) if (records_[i].type==3) { records_[i].locked = true; remove(i); }
 }
 
-// cPositionList::Update, for the mission garages: within 0x47FF4 on both axes of the player. (The original first sorts out
+// cPositionList::Update, for the mission garages and the Pay 'n' Sprays (type 2): within 0x47FF4 on both axes of the player. (The original first sorts out
 // those near his square of the map, which only saves it the others.)
 void ScriptGarages::updateMission(const int32_t p[3],const std::function<void(int)>& enters,const std::function<void(int)>& leaves) {
     constexpr uint32_t r = 0x47FF4;
     for (int i=0;i<active_;++i) {
         Position& at = positions_[i];
-        if (records_[at.id].type!=3) continue;
+        Record& garage = records_[at.id];
+        if (garage.type!=3 && garage.type!=2) continue;
         const uint32_t dx = (uint32_t)at.x-((uint32_t)p[0]-r), dy = (uint32_t)at.y-((uint32_t)p[1]-r);
         if (dx>2*r || dy>2*r) {
-            if (at.flag) { leaves(at.id); at.flag = 0; }
+            if (at.flag && garage.type==3) leaves(at.id);
+            if (at.flag) garage.free = false;
+            at.flag = 0;
         } else if (at.flag!=1) {
             at.flag = 1;
-            enters(at.id);
+            if (garage.type==3) enters(at.id);
+            else garage.free = freeRespray_;
         }
     }
 }

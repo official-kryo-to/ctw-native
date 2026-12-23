@@ -287,6 +287,7 @@ void WorldImpl::SetAllMissionGaragesLocked() const { g.missionGarages.lockAll(g)
 bool WorldImpl::SetMissionGarageCallBack(const int32_t by[3], const CallBack& done, const Vehicle& vehicle, const CallBack& closing) const {
     return g.missionGarages.setCallBack(g, by, done, vehicle, closing);
 }
+void WorldImpl::SetGaragesFree(bool respray, bool) const { g.scriptGarages.setFree(respray); }   // (see ScriptGarages::setFree)
 // GarageManager::CreateMarkerForMissionGarage: a chevron three and a half units out from the door
 Marker WorldImpl::CreateMarkerForMissionGarage(const int32_t by[3]) const {
     const int garage = g.scriptGarages.closestPhysical(by, 3);
@@ -378,6 +379,7 @@ void ScriptPlayer::WhenNoCrimePeriodSucceeded(const CallBack& cb) const {
     g.playerListener.noCrimeSucceeded.add(first);
 }
 void ScriptPlayer::WhenRadarGoesBlue(const CallBack& cb) const { g.playerListener.radarBlue.add(cb); }
+void ScriptPlayer::SetEngineSabotageStart(const CallBack& done) const { g.startEngineSabotage(done); }
 void ScriptPlayer::WhenCollectsPoliceBribe(const CallBack& cb) const { g.playerListener.policeBribe.add(cb); }
 
 // ---- the cutscene ----

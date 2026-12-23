@@ -63,6 +63,9 @@ public:
     bool Delete(bool letGo);                // letGo: as Release; else out of the world with its last handle
     void GetPosition(int32_t out[3]) const;
     bool SetPosition(const int32_t pos[3], bool safe = false, bool upright = false) const;   // `pos` as it is given
+    void Attach(const Vehicle& to, const int32_t offset[3]) const;   // Entity::Attach(to, offset, 1): towed by it, turning with it
+    bool IsAttached() const;
+    void Detach() const;
     void SetProofs(bool bullets, bool runOver, bool blasts, bool fire, bool drowning, bool b100, bool melee, bool taser,
                    bool b8000) const;
     void SetPlayerDamageStatus(int status) const;   // 0 anyone hurts it, 1 the player alone, 2 anyone but the player

@@ -69,6 +69,7 @@ protected:
     virtual void reportStaticCollision(const int32_t f[3], const int32_t p[3], const int32_t n[3]) {}
     virtual void onIntegratorFrozen() {}      // IntegratorFrozen (+0xB64 bit 7)
 
+    uint32_t attachedTo_ = 0;                // the uid of what it is attached to (cEntity +0x6C and the link)
     // physical state (offsets are cPhysical's)
     int32_t cgLocal_[3] = {0, 0, 0};        // +0x11C
     int32_t collOffset_[3] = {0, 0, 0};     // +0x190 (box centre, local)

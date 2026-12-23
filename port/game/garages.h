@@ -39,6 +39,7 @@ public:
     void insidePosition(int i, int32_t out[3]) const;
     void frontArea(int i, int32_t centre[3], int32_t half[3]) const;    // cGarage +0x18
     void insideArea(int i, int32_t centre[3], int32_t half[3]) const;   // cGarage +0x20
+    void playOpenClose(int i, bool open) const;   // Garage::PlayOpenSfx, Garage::PlayCloseSfx
     void draw(Game& game, int i) const;
 
 private:

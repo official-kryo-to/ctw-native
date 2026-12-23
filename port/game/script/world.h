@@ -123,6 +123,7 @@ struct WorldImpl {
     // For the garage while he is near it (false: he is not): `closing` once he is inside, `done` once `vehicle`, the only
     // one it then takes, stands in it and the door is shut (or held open by SetGarageOpenForCutscene)
     bool SetMissionGarageCallBack(const int32_t by[3], const CallBack& done, const Vehicle& vehicle, const CallBack& closing) const;
+    void SetGaragesFree(bool respray, bool bomb) const;
     Marker CreateMarkerForMissionGarage(const int32_t by[3]) const;        // empty: there is none
     EntityRef CreatePickup(int type, const int32_t pos[3], int amount, int lifetime = -1) const;   // kNone: none made
     bool DisplayMissionHelp(int item) const;   // eHelpItems
@@ -145,6 +146,7 @@ struct ScriptPlayer {
     void WhenNoCrimePeriodSucceeded(const CallBack& cb) const;   // ahead of the two above
     void WhenRadarGoesBlue(const CallBack& cb) const;
     void WhenCollectsPoliceBribe(const CallBack& cb) const;
+    void SetEngineSabotageStart(const CallBack& done) const;   // the minigame (enginesabotage.h), in his vehicle
     void SetDisableExitCar(bool on) const;         // he cannot get out of his vehicle
 };
 
