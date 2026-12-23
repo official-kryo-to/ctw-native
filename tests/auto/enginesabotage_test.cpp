@@ -186,7 +186,7 @@ static void by_keys() {
     check(r.app.part() == 2, "right: the right one");
     way(SDL_SCANCODE_W);
     check(r.app.part() == 0, "W: the upper one");
-    for (int i = 0; i < 15 && r.calls == 0; ++i) space();
+    for (int i = 0; i < 16 && r.calls == 0; ++i) space();   // as many as with the controller
     check(r.calls == 1 && !r.app.active(), "and Space alone sabotages the engine");
 }
 
