@@ -75,7 +75,7 @@ void FollowPedCam::update(const int32_t t[3], int16_t pedHeading, const int32_t 
             for (int i = 0; i < 3; ++i) target_[i] = t[i];
         }
     }
-    // Not ported: Update's player follow-enable byte, yoke/aim overrides, mode-one behind turns, FOV/roll
+    // Not ported: Update's player follow-enable byte, the yoke's aim overrides, mode-one behind turns, FOV/roll
     // relaxation, original normalized-vector pitch tests and pending base-camera tweens; generic manager
     // camera selection/control interfaces remain absent.
     if (!CameraFollowState::enabled() && !behind_) return;
@@ -105,6 +105,7 @@ void FollowPedCam::update(const int32_t t[3], int16_t pedHeading, const int32_t 
 
     if (behind_ && !inCutscene &&
         (target_[0] != t[0] || target_[1] != t[1] || target_[2] != t[2])) behind_ = 0;
+    if (yokeBehind_ > behind_) behind_ = yokeBehind_;
     if (CameraFollowState::enabled()) for (int i = 0; i < 3; ++i) target_[i] = t[i];
 
     // ProcessFacingWander: turn (the player's third of the step), then the position spring

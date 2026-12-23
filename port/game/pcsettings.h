@@ -31,7 +31,7 @@ struct PcSettings {
     int keyHorn = 11;                 // SDL_SCANCODE_H
 
     // Controller & Touch
-    int controllerLayout = 0;         // 0 = Modern (Xbox/PS), 1 = PSP Classic (Xbox/PS)
+    int controllerLayout = 0;         // 0 = Modern (Xbox/PS), 1 = PSP Classic (Xbox/PS), 2 = Original
     int stickDeadzonePct = 24;        // 10..40 (%)
     bool touchEnabled = true;         // SDL finger touch input
     bool touchControlsOverlay = false;

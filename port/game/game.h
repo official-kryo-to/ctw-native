@@ -5,6 +5,7 @@
 // cGame::Process, and renders every display frame.
 #pragma once
 #include "carcam.h"
+#include "controlwrapper.h"
 #include "cargens.h"
 #include "followcam.h"
 #include "gamehud.h"
@@ -207,6 +208,12 @@ public:
     Projectiles projectiles;                 // grenades, molotovs, flashbangs, mines and rockets (projectiles.cpp)
     int weaponCycle = 0;                     // input: -1 previous / +1 next weapon this frame
     bool flyKickPressed = false;             // input: special-melee (fly-kick) pressed this frame
+    // padplay.cpp: a controller's presses while playing, and the weapon wheel's from it
+    void padPlay(int16_t inputYaw);
+    void padWheelButton();
+    void padWheelStick();
+    int playKey(int k) const;
+    bool padOwnsKey(int k) const;
     // mods (PC aiming): fire at this world point instead of along the facing; the upper body turns to it
     struct AimOverride { bool on = false; int32_t target[3] = {0, 0, 0}; } aimOverride;
     bool screenToWorld(float x, float y, int width, int height, float out[3]) const;   // the drawn camera's ray
@@ -518,6 +525,12 @@ public:
     bool scriptedThrow = false;          // testing: hold the throw (secondary weapon) button
     std::string dataDir, modsDir;
     bool sprintHeld_ = false;
+    GamepadButtons padButtons_;          // the original's cPad words, its throw and its lock (controlwrapper.h)
+    GamepadThrow padThrow_;
+    GamepadLock padLock_;
+    int32_t padThrowDir_[2] = {0, 0};
+    uint8_t padBehind_ = 0;              // the yoke's +0xC6: 2 asks for the camera behind the player
+    bool padStops_ = false, padWheelHeld_ = false, padMapHeld_ = false;
     bool burnoutHeld_ = false;           // the PC's burnout button (accelerate + brake) was down last frame
     int scriptedDrive = 0;               // testing: 1 = hold throttle, -1 = hold brake/reverse
     int scriptedSteer = 0;               // testing: -1 left, 1 right

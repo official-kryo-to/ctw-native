@@ -163,7 +163,7 @@ void candidates(const Game& g, int network, std::vector<Candidate>& out) {   // 
 uint32_t playerVehicleUid(const Game& g) { return g.playerCar >= 0 ? g.cars[g.playerCar].uid : 0; }
 }   // namespace
 
-void PlayerTargeting::reset() { target = targeted = {}; strafing = turning = false; locked = false; }
+void PlayerTargeting::reset() { lockOn = false; target = targeted = {}; strafing = turning = false; locked = false; }
 
 bool PlayerTargeting::targetInfo(const Game& g, int32_t pos[3], int& health) const {
     Ent e;
@@ -179,11 +179,12 @@ bool PlayerTargeting::handleAiming(Game& g, bool fireHeld) {
     for (int k = 0; k < 3; ++k) { cone.pos[k] = pl.pos[k]; cone.dir[k] = pl.fwd[k]; }
     const int curSlot = g.playerWeapons.cur;
     const int weapon = g.playerWeapons.current() ? g.playerWeapons.current()->type : 0;
-    const bool noAuto = !enabled || weapon == 17;
-    // cPlayerOnFoot::HandleStrafe (touch controls, no lock-on button): holding fire with a sensor target locks it
+    const bool noAuto = !enabled || (weapon == 17 && !lockOn);   // (the lock button locks on with the RPG too)
+    // cPlayerOnFoot::HandleStrafe (the touch controls' half): holding fire with a sensor target locks it
     // (state 0 -> 1: SetTargetedEntity), the lock follows the sensor's target while fire stays down, and letting go,
     // or the target going away, releases it (SetTargetedEntity(nullptr)).
-    if (!fireHeld || noAuto || !target) targeted = {};
+    // The lock button (GamepadLock) does the same without firing.
+    if (!(fireHeld || lockOn) || noAuto || !target) targeted = {};
     else targeted = target;
     Ent lock;
     strafing = targeted && resolve(g, targeted, lock) && lock.active;

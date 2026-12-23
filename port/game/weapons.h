@@ -44,6 +44,7 @@
 
 class Game;
 class Player;
+struct GamepadThrow;
 
 class Weapon {   // cWeapon
 public:
@@ -197,7 +198,9 @@ private:
 // @0x0071c274: cControlWrapper::Pressed(0x12)). With a melee weapon out and a sensor-cone target in front it
 // triggers the fly-kick. It defaults false: the on-foot input layer (game.cpp) does not yet carry this button,
 // so the fly-kick is only reachable once that press is plumbed through here (see weapons.cpp).
-void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld = false, bool specialMeleePressed = false);
+// padThrow: the original's way to throw on a gamepad (controlwrapper.h), along padDir (x, y in the world, 20.12)
+void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld = false, bool specialMeleePressed = false,
+                         const GamepadThrow* padThrow = nullptr, const int32_t* padDir = nullptr);
 // On-foot NPC fists, nightstick, pistol, Uzi and AK47; the caller supplies its task's aim
 // and fire request. Weapon state/ammunition belong to that NPC, independently.
 void Weapons_NpcFrame(Game& g, Player& shooter, Weapon& weapon, bool fireHeld, uint32_t uid);

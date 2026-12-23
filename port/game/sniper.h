@@ -35,6 +35,7 @@ struct SniperScope {
     void enter(const Game& g);   // ordinary scope entry adapter
     // Ordinary scope movement: the stick (x right, y up, -1..1) moves the aim point.
     void update(Game& g, float stickX, float stickY);
+    void move(Game& g, int stickAngle, int32_t speed);   // the walk angle (0 up, clockwise) and the stick's length (20.12)
     void toWorldCamera(const Game& g, WorldCamera& cam) const;
     void renderScope(int width, int height) const;   // scope geometry adapter
 };

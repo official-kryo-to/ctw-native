@@ -97,6 +97,10 @@ std::string utf16ToUtf8(const std::u16string& s) {
     return out;
 }
 
+const char* padLayoutLabel(int layout) {
+    return layout == 1 ? "PSP Classic (Xbox/PS)" : layout == 2 ? "Original" : "Modern (Xbox/PS)";
+}
+
 enum SettingId {
     S_Tab = 100,
     S_Fullscreen = 1, S_Vsync, S_DrawDist, S_WeaponIcon, S_Theme, S_RotRadar, S_GpsMarkers,
@@ -154,7 +158,7 @@ std::vector<SettingsPdaApp::RowDesc> SettingsPdaApp::buildRows() const {
         rows.push_back({"Horn Key", keyVal(S_KeyHorn, pc.keyHorn), RowKind::Keybind, S_KeyHorn});
         rows.push_back({"Reset Default Keys", "Reset", RowKind::Action, S_ResetKeys});
     } else if (tab_ == 2) {
-        rows.push_back({"Controller Layout", pc.controllerLayout == 1 ? "PSP Classic (Xbox/PS)" : "Modern (Xbox/PS)", RowKind::Choice, S_PadLayout});
+        rows.push_back({"Controller Layout", padLayoutLabel(pc.controllerLayout), RowKind::Choice, S_PadLayout});
         rows.push_back({"Stick Deadzone", std::to_string(pc.stickDeadzonePct) + "%", RowKind::Slider, S_StickDeadzone});
         rows.push_back({"Touch Screen Input", pc.touchEnabled ? "ON" : "OFF", RowKind::Toggle, S_TouchEnabled});
         rows.push_back({"Touch Controls", pc.touchControlsOverlay ? "ALWAYS" : "AUTO", RowKind::Toggle, S_TouchOverlay});
@@ -225,10 +229,12 @@ void SettingsPdaApp::adjustRow(int rowId, int dir, bool activate) {
         }
         break;
     case S_PadLayout:
-        pc.controllerLayout = pc.controllerLayout == 0 ? 1 : 0;
+        pc.controllerLayout = ((pc.controllerLayout + (dir != 0 ? dir : 1)) % 3 + 3) % 3;
         Host_SetControllerLayout(pc.controllerLayout);
         notice_ = pc.controllerLayout == 1
                       ? "PSP Classic: A Sprint/Gas, B Fire, X Throw/Brake."
+                  : pc.controllerLayout == 2
+                      ? "Original: A Run/Gas, B Attack, X Brake, LB + stick Throw, LT Camera."
                       : "Modern: A Sprint/Handbrake, RT Fire/Gas, LT Throw/Brake.";
         break;
     case S_StickDeadzone:

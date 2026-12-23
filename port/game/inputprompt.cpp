@@ -5,21 +5,41 @@
 
 namespace {
 enum Button { South, East, West, North, LeftShoulder, RightShoulder, LeftTrigger, RightTrigger, Back, Start, RightClick,
-              LeftStick, RightStick, DPad, ShoulderAndUp };
+              LeftStick, RightStick, DPad, ShoulderAndUp, DPadUp, DPadDown, DPadLeft, DPadRight, DPadSides,
+              ShoulderStickAttack };
 
 // by place on the pad, as SDL has them: South is Xbox's A, PlayStation's Cross and Nintendo's B
 const char* buttonName(Button b, PadBrand brand) {
-    static const char* const kNames[3][15] = {
-        {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "RS", "left stick", "right stick", "D-pad", "LB + D-pad up"},
+    static const char* const kNames[3][21] = {
+        {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "RS", "left stick", "right stick", "D-pad", "LB + D-pad up",
+         "D-pad up", "D-pad down", "D-pad left", "D-pad right", "D-pad left or right", "LB + left stick + B"},
         {"Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Share", "Options", "R3", "left stick", "right stick",
-         "D-pad", "L1 + D-pad up"},
-        {"B", "A", "Y", "X", "L", "R", "ZL", "ZR", "-", "+", "right stick click", "left stick", "right stick", "D-pad", "L + D-pad up"},
+         "D-pad", "L1 + D-pad up", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "D-pad left or right",
+         "L1 + left stick + Circle"},
+        {"B", "A", "Y", "X", "L", "R", "ZL", "ZR", "-", "+", "right stick click", "left stick", "right stick", "D-pad", "L + D-pad up",
+         "D-pad up", "D-pad down", "D-pad left", "D-pad right", "D-pad left or right", "L + left stick + A"},
     };
     return kNames[(int)brand][b];
 }
 
-// as padKey (os_sdl.cpp) and padinput.h have them
-Button padButton(InputAction action, bool classic) {
+// as padKey (os_sdl.cpp), padinput.h and padplay.cpp have them
+Button padButton(InputAction action, int layout) {
+    if (layout == 2) switch (action) {   // the original's, as Gui::cControllerConfigApp's pages name them
+        case InputAction::Aim: return RightShoulder;   // (it locks on)
+        case InputAction::Fire: return East;
+        case InputAction::Throw: return ShoulderStickAttack;
+        case InputAction::PreviousWeapon: return DPadLeft;
+        case InputAction::NextWeapon: return DPadRight;
+        case InputAction::ScopeZoom: return LeftShoulder;
+        case InputAction::Accelerate: return South;
+        case InputAction::Brake: return West;
+        case InputAction::Handbrake: return RightShoulder;
+        case InputAction::Horn: return DPadDown;
+        case InputAction::Radio: return DPadSides;
+        case InputAction::Map: return Start;   // (the PDA has it)
+        default: break;
+    }
+    const bool classic = layout == 1;
     switch (action) {
     case InputAction::Move: case InputAction::Steer: return LeftStick;
     case InputAction::Aim: return RightStick;
@@ -29,7 +49,8 @@ Button padButton(InputAction action, bool classic) {
     case InputAction::EnterExit: return North;
     case InputAction::PreviousWeapon: return LeftShoulder;
     case InputAction::NextWeapon: return RightShoulder;
-    case InputAction::WeaponWheel: case InputAction::Radio: case InputAction::Map: return Back;
+    case InputAction::WeaponWheel: case InputAction::Radio: return classic ? DPadDown : Back;
+    case InputAction::Map: return classic ? Back : DPadDown;
     case InputAction::ScopeZoom: return RightClick;
     case InputAction::Accelerate: return classic ? South : RightTrigger;
     case InputAction::Brake: return classic ? West : LeftTrigger;
@@ -99,7 +120,7 @@ const char* touchName(InputAction action) {
 
 std::string InputPrompt(InputAction action, const PcSettings& settings, const InputNames& names) {
     if (names.device == InputDevice::Touch) return touchName(action);
-    if (names.device == InputDevice::Gamepad) return buttonName(padButton(action, names.layout == 1), names.brand);
+    if (names.device == InputDevice::Gamepad) return buttonName(padButton(action, names.layout), names.brand);
     return keyboardName(action, settings);
 }
 

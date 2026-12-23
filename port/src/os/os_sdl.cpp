@@ -250,6 +250,11 @@ static void padRead() {
         auto stick = [](float& x, float& y, SDL_GameControllerAxis ax, SDL_GameControllerAxis ay) {
             x = padStick(SDL_GameControllerGetAxis(g_pad, ax));
             y = -padStick(SDL_GameControllerGetAxis(g_pad, ay));
+            // the original takes the axes as they are and has its own 0.15
+            if (g_controllerLayout == 2 && ax == SDL_CONTROLLER_AXIS_LEFTX) {
+                if (std::fabs(x) <= 0.15f && std::fabs(y) <= 0.15f) x = y = 0;
+                return;
+            }
             const float m = std::sqrt(x * x + y * y), dead = std::clamp(g_stickDeadzone, 0.05f, 0.50f);
             if (m <= dead) { x = y = 0; return; }
             const float k = std::min(1.f, (m - dead) / (1.f - dead)) / m;
@@ -259,6 +264,7 @@ static void padRead() {
         stick(p.rx, p.ry, SDL_CONTROLLER_AXIS_RIGHTX, SDL_CONTROLLER_AXIS_RIGHTY);
         auto trigger = [](SDL_GameControllerAxis a) {
             const float t = SDL_GameControllerGetAxis(g_pad, a) / 32767.f;
+            if (g_controllerLayout == 2) return t < 0.1f ? 0.f : t;
             return t < 0.1f ? 0.f : std::min(1.f, (t - 0.1f) / 0.9f);
         };
         p.lt = trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT);
@@ -277,6 +283,9 @@ static void padRead() {
     g_padState = p;
 }
 static int padKey(int button) {   // the keyboard key a controller button stands for
+    // (the original's layout: A confirms as in PSP Classic, and the right stick has no button)
+    if (g_controllerLayout == 2 && button == SDL_CONTROLLER_BUTTON_A) return SDL_SCANCODE_KP_ENTER;
+    if (g_controllerLayout == 2 && button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) return 0;
     if (g_controllerLayout == 1) {   // PSP Classic (Cross/A = sprint/gas/menu confirm, Circle/B = back/fire, Square/X = throw/brake)
         switch (button) {
         case SDL_CONTROLLER_BUTTON_A: return SDL_SCANCODE_KP_ENTER;   // menu/PDA confirm without triggering enter-car
@@ -365,7 +374,8 @@ void Host_SetVSync(bool vsync) {
     g_vsync = vsync;
     if (g_gl) SDL_GL_SetSwapInterval(vsync ? 1 : 0);
 }
-void Host_SetControllerLayout(int layout) { g_controllerLayout = layout == 1 ? 1 : 0; }
+void Host_SetControllerLayout(int layout) { g_controllerLayout = layout == 1 || layout == 2 ? layout : 0; }
+int Host_PadKey(int button) { return padKey(button); }
 int Host_GetControllerLayout() { return g_controllerLayout; }
 void Host_SetStickDeadzone(float deadzone) { g_stickDeadzone = std::clamp(deadzone, 0.05f, 0.50f); }
 float Host_GetStickDeadzone() { return g_stickDeadzone; }

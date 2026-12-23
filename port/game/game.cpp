@@ -1803,6 +1803,7 @@ void Game::tick() {
     // input -> the player's yoke (cPlayerOnFoot::HandleStrafe: wanted heading = camera yaw + stick angle)
     float mx = 0, my = 0;
     bool sprint = false, walk = false;
+    int padWalkAngle = -1;   // the original's own angle, when its layout gave the direction
     if (gameKeyboard()) {
         const Uint8* ks = SDL_GetKeyboardState(nullptr);
         if (ks[SDL_SCANCODE_W] || ks[SDL_SCANCODE_UP]) my += 1;
@@ -1812,7 +1813,7 @@ void Game::tick() {
         sprint = ks[pcSettings.keySprint] || ks[SDL_SCANCODE_RSHIFT] || touchSprintHeld_;
         walk = ks[SDL_SCANCODE_LCTRL] || ks[SDL_SCANCODE_RCTRL];
         if (touchMoveX_ != 0.f || touchMoveY_ != 0.f) { mx += touchMoveX_; my += touchMoveY_; }
-        PadInput_OnFoot(Host_Pad(), mx, my, walk, sprint, pcSettings.controllerLayout);
+        PadInput_OnFoot(Host_Pad(), mx, my, walk, sprint, pcSettings.controllerLayout, &padWalkAngle);
     }
     if (touchEnterPending_) { enterPressed = true; touchEnterPending_ = false; }
     if (scriptedInput) {
@@ -1829,9 +1830,11 @@ void Game::tick() {
         if (task.op == CarTask::GotoDoor) task.op = CarTask::None;   // pressing again while walking there cancels
         else enterOrExit();
     }
-    bool stickHeld = mx != 0 || my != 0;
     const int16_t inputYaw = controlYaw.on ? controlYaw.yaw : (int16_t)camera.yaw;
-    int16_t stickHeading = stickHeld ? (int16_t)(inputYaw + padAngle(mx, my)) : 0;
+    padPlay(inputYaw);
+    if (padStops_ && padWalkAngle != -1) mx = my = 0;
+    bool stickHeld = mx != 0 || my != 0;
+    int16_t stickHeading = stickHeld ? (int16_t)(inputYaw + (padWalkAngle != -1 ? padWalkAngle : padAngle(mx, my))) : 0;
     if (scriptWalk.on && playerCar < 0) {   // a mission walks the player to a point (Ped::SetGoTo)
         const float dx = (float)(scriptWalk.target[0] - player.pos[0]), dy = (float)(scriptWalk.target[1] - player.pos[1]);
         if (dx * dx + dy * dy < 0x800 * 0x800) scriptWalk.on = false;
@@ -1845,7 +1848,8 @@ void Game::tick() {
             bool brake = ks[SDL_SCANCODE_S] || ks[SDL_SCANCODE_DOWN];
             if (gas != brake) dc.throttle = gas ? 0x1000 : -0x1000;
             const HostPad& pad = Host_Pad();
-            if (pad.connected && ((pcSettings.controllerLayout == 1 && pad.a && pad.x) || (pad.rt > 0.5f && pad.lt > 0.5f)))
+            if (pad.connected && pcSettings.controllerLayout != kPadOriginal &&
+                ((pcSettings.controllerLayout == 1 && pad.a && pad.x) || (pad.rt > 0.5f && pad.lt > 0.5f)))
                 gas = brake = true;
             // the burnout button (cIPhonePad: gBurnoutButton) is accelerate and brake held together: pressed below
             // 2 units a second, it stays down while both are held; the brake stays applied meanwhile
@@ -1859,7 +1863,8 @@ void Game::tick() {
             dc.handbrake = ks[SDL_SCANCODE_SPACE] != 0;
             TheSound().horn = ks[pcSettings.keyHorn] || ks[SDL_SCANCODE_LALT];
             PadInput_Driving(Host_Pad(), dc, TheSound().horn, pcSettings.controllerLayout);
-            if (dc.burnout) dc.throttle = -0x1000;
+            // (the original's with a gamepad leaves the throttle at 0: cPlayer::FillInDrivingYoke with both held)
+            if (dc.burnout && (burnoutHeld_ || pcSettings.controllerLayout != kPadOriginal)) dc.throttle = -0x1000;
         }
         if (scriptedInput) {
             dc.throttle = scriptedDrive * 0x1000; dc.steer = scriptedSteer * 0x1000;
@@ -1958,7 +1963,7 @@ void Game::tick() {
                 const uint8_t* ks = SDL_GetKeyboardState(nullptr);
                 const uint32_t mouse = SDL_GetMouseState(nullptr, nullptr);
                 fire = ks[SDL_SCANCODE_SPACE] || ((mouse & SDL_BUTTON(SDL_BUTTON_LEFT)) && !Plugins_MouseOnUi(0));
-                PadInput_Weapons(Host_Pad(), fire, throwing);
+                PadInput_Weapons(Host_Pad(), fire, throwing, pcSettings.controllerLayout, 6);
             } else if (scriptedInput) {
                 fire = scriptedFire;
             }
@@ -1984,7 +1989,7 @@ void Game::tick() {
         Vehicle& me = cars[playerCar];
         if (player.hidden) { player.pos[0] = me.pos[0]; player.pos[1] = me.pos[1]; player.pos[2] = me.pos[2]; }
         if (minigameCam.active()) { int32_t at[3]; playerFollowPoint(at); minigameCam.update(at, &collision); }
-        else carCam.update(me, &collision);
+        else { carCam.setYokeBehind(padBehind_); carCam.update(me, &collision); }
         updateView();
         updateSectors();
         updatePopulation();
@@ -2008,7 +2013,10 @@ void Game::tick() {
         if (sniping && !scope.active) scope.enter(*this);
         else if (!sniping) scope.active = false;
         if (scope.active) {   // the stick moves the aim point, not the player
-            scope.update(*this, mx, my);
+            const GamepadAxes axes(Host_Pad());   // (the original: his angle in eight directions, the stick's own length)
+            if (padWalkAngle != -1)
+                scope.move(*this, padWalkAngle, padStops_ ? 0 : (int32_t)std::sqrt((double)((int64_t)axes.x * axes.x + (int64_t)axes.y * axes.y)));
+            else scope.update(*this, mx, my);
             stickHeld = false;
         }
     }
@@ -2065,7 +2073,8 @@ void Game::tick() {
         if (cutscene || dumpsterApp.active()) fire = throwing = false;   // (the left button is the touch)
         if (player.inWater && playerCar < 0) fire = throwing = false;   // cPlayer::HandleAiming: not while swimming
         playerFiring = fire && !busy;
-        Weapons_PlayerFrame(*this, fire && !busy, weaponCycle, throwing && !busy, flyKickPressed && !busy);
+        Weapons_PlayerFrame(*this, fire && !busy, weaponCycle, throwing && !busy, flyKickPressed && !busy,
+                             busy || player.inWater ? nullptr : &padThrow_, padThrowDir_);
         weaponCycle = 0;
         flyKickPressed = false;
     }
@@ -2145,10 +2154,10 @@ void Game::tick() {
         const Vehicle& c = cars[playerCar];
         std::copy(c.pos, c.pos + 3, player.pos);
         if (minigameCam.active()) { int32_t at[3]; playerFollowPoint(at); minigameCam.update(at, &collision); }
-        else carCam.update(c, &collision); // entry switched the active camera during tickTask
+        else { carCam.setYokeBehind(padBehind_); carCam.update(c, &collision); } // entry switched the active camera during tickTask
     } else if (minigameCam.active()) {   // the minigame camera is the active one (cCamera::SwitchToCam)
         int32_t at[3]; playerFollowPoint(at); minigameCam.update(at, &collision);
-    } else camera.update(player.pos, player.heading(), player.vel, &collision, cutscene);
+    } else { camera.setYokeBehind(padBehind_); camera.update(player.pos, player.heading(), player.vel, &collision, cutscene); }
     updateView();
     updateSectors();
     updatePopulation();
@@ -2503,7 +2512,7 @@ void Game::run() {
         running = Host_PumpEvents();
         while (int k = Host_PopKey()) {
             if (key(k)) continue;
-            if (k == pcSettings.keyEnterCar || k == SDL_SCANCODE_RETURN) enterPressed = true;
+            if (playKey(k) == pcSettings.keyEnterCar || k == SDL_SCANCODE_RETURN) enterPressed = true;
         }
         if (touchPdaPending_) { touchPdaPending_ = false; key(pcSettings.keyPda); }
         // the full-screen map / PDA lists zoom or scroll with the wheel
@@ -2822,13 +2831,14 @@ bool Game::key(int k) {
     if (devMenu.open()) return devMenu.key(*this, k);   // the menu has the keyboard
     if (mapScreen.isOpen()) return mapKey(k);           // the full-screen map has the keyboard while open
     if (pdaOpen_) return pdaKey(k);                     // the PDA has the keyboard while open
-    if (WeaponHud_WheelOpen() && WeaponHud_Key(*this, k)) return true;   // (an open wheel closes on Escape)
+    if (WeaponHud_WheelOpen() && (padOwnsKey(k) || WeaponHud_Key(*this, playKey(k)))) return true;   // (an open wheel closes on Escape)
     // the mods first: a focused text field (chat, a search box) takes the key, and while a mod has the keyboard
     // nothing reaches the game (no cutscene skip, no weapon wheel, no Enter getting into a car)
     if (Plugins_Key(k)) return true;   // (an open mod menu closes on Esc here)
     // (a camera or tool that has only the player's controls leaves Escape to the pause screen)
     if (!Plugins_GameInput() && (Plugins_KeyboardTaken() || k != SDL_SCANCODE_ESCAPE)) return true;
     const bool havePdaArt = pda.iconsLoaded() || pda.themeLoaded() || pda.bodyLoaded();
+    k = playKey(k);
     if (k == pcSettings.keyMap) {
         if (havePdaArt) openPda(pda::kAppMap);
         else openMap();
@@ -2855,6 +2865,7 @@ bool Game::key(int k) {
         else setPause(true);
         return true;
     }
+    if (!radio.appOpen() && padOwnsKey(k)) return true;
     if (radio.key(k, *this)) return true;
     if (WeaponHud_Key(*this, k)) return true;
     // PC: the phone game cycles weapons by tapping the HUD weapon icon (sVirtYoke +0x67 / +0x68)
@@ -3130,7 +3141,8 @@ void Game::updateCoreAim(int16_t inputYaw) {
     // Controller twin-stick right-stick aim on foot when mouse aim is not active
     const HostPad& pad = Host_Pad();
     // (on already from the pad's own last tick, or it would go off and on every other tick)
-    if (allowOnFoot && (corePadAimActive_ || !aimOverride.on) && pad.connected && (pad.rx != 0.f || pad.ry != 0.f)) {
+    if (pcSettings.controllerLayout != kPadOriginal &&
+        allowOnFoot && (corePadAimActive_ || !aimOverride.on) && pad.connected && (pad.rx != 0.f || pad.ry != 0.f)) {
         const int16_t yaw = (int16_t)(inputYaw + padAngle(pad.rx, pad.ry));
         const float rad = (float)yaw * (3.14159265f / 32768.f);
         aimOverride.target[0] = player.pos[0] + (int32_t)std::lround(std::sin(rad) * 8.f * 4096.f);
