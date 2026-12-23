@@ -4,12 +4,12 @@
 //
 // kena02::cDummy -- the dojo TRAINING DUMMY. Ported here: the Q20.12 wobble spring and the four reaction entry
 // points, with the real reaction amplitudes read from libGame.so (Android 4.4.243, ARM64). cDummy is a
-// mission-local prop with no in-game caller yet, so this component is standalone and exercised by
+// mission-local prop; this component is standalone, called by kena02::Dummy, and exercised by
 // tests/dummy_test.cpp. Addresses are libGame.so file offsets.
 //
 // ============================================================================================================
 // WHAT IS PORTED (self-contained logic, verified against the binary)
-//   cDummy::StartWobble   @0x00abbad0 : amplitude = abs(mag); direction = Normalise2(dummyPos - playerPos);
+//   cDummy::StartWobble   @0x00abbad0 : amplitude = abs(mag); direction = Normalise2(playerPos - dummyPos);
 //                                       phase reset to 0. (Position reads + quadrant orientation are hooks.)
 //   cDummy::UpdateWobbler @0x00abb9a8 : offset = (amplitude * fastsin((phase*0x3243)>>12)) >> 12;
 //                                       amplitude -= 0x2000 (2.0), clamped >= 0; phase advances by 0x53c with a
@@ -17,27 +17,7 @@
 //   cDummy::Punched/Kicked/RoundHoused/Shot @0x00abb668/0x00abb894/0x00abb77c/0x00abb594 : the reaction
 //                                       amplitudes +10.0 / +60.0 / -30.0 / +5.0 and the shrapnel counts 1/3/2/2.
 //
-// HOOKS the mission/engine must provide (DESCRIBED, not implemented here -- cDummy is not reachable in-game yet):
-//   1. HIT ATTRIBUTION -> onX(). The binary does not poll; the engine's damage system drives the reactions:
-//      - Punched/Kicked/RoundHoused each test  Entity::GetLastDamageBy()==<player entity> (0xabb690/0xabb6a4) AND
-//        Entity::GetDamagedInLastFrame() (0xabb6b8) on the dummy's prop entity (this+0x1f8). The port's melee
-//        classifier (port/game/meleeactions.h) already turns a fists swing into punch/kick/roundhouse; a
-//        kena02.cpp would map that + "the struck ped is the dummy" to onPunch/onKick/onRoundhouse.
-//      - Shot tests  Entity::GetLastDamageType()==1  (bullet; 0xabb5b8/0xabb5bc). In the port a bullet hit is
-//        sDamageInfo type 1 (g.peds.bulletHit(..., 1), per meleeactions.h); the mission maps that to onShot.
-//      The oriented XY delta (dummyPos - playerPos) passed to onX() comes from the two entities' positions
-//      (Entity::GetPosition, 0xabbb08/0xabbb18) and GetWhichQuadrantPointIsIn (0xabbba8), which sign-flips the
-//      normalised direction per quadrant -- an engine routine not ported here.
-//   2. TICK. UpdateWobbler reschedules itself every frame via cScriptProcessBase::Call + TimerImpl::Wait(1,...)
-//      (0xabba5c/0xabba70); each reaction waits 2 (0xabb708). The port's mission/script loop must call
-//      updateWobbler() once per frame while wobbling() and feed the result into the prop entity's rotation.
-//   3. fastsin. The engine sine lookup (PLT 0xd32310) -- injected, see dummy.h.
-//   4. SHRAPNEL  (cDummy::MakeShrapnel @0x00abbc70): DynamicProp::SetHealth(this+0x1f8, 0x7f) then
-//      FXImpl::CreateShrapnel(pos this+0x228, vel, fxType 0x21, count n) with RandomFloat velocities in Q12
-//      ranges x:[1.5,2.5] (0x1800..0x2800 @+0x230), y/z:[-0.8,0.8] (-0xccc..0xccc @+0x24c/+0x250),
-//      extra:[0.1,0.3] (0x199..0x4cc @+0x254). Pure engine FX/prop calls -- BLOCKED (no portable logic).
-//   5. BLIP  (cDummy::GiveBlip @0x00ac5710): HUDImpl::AddBlip(entity, repr 4, range 1) + Marker::SetZOffs(2.5,
-//      0x2800). Pure HUD -- BLOCKED.
+// The rest of cDummy is its caller, kena02::Dummy (script/kena02_people.cpp).
 // ============================================================================================================
 
 #include "dummy.h"
@@ -51,7 +31,7 @@ namespace kena02 {
 void TrainingDummy::startWobble(int32_t magQ12, int32_t dirX, int32_t dirY) {
     // 0xabbb70: the magnitude's sign is discarded (cneg -> abs).
     amplitude_ = std::abs(magQ12);
-    // 0xabbb50: Normalise(dir) on the XY delta. Caller supplies (dummyPos - playerPos), already quadrant-oriented.
+    // 0xabbb50: Normalise(dir) on the XY delta. Caller supplies (playerPos - dummyPos), already quadrant-oriented.
     int32_t v[2] = {dirX, dirY};
     Normalise2(v);
     dirX_ = v[0];
