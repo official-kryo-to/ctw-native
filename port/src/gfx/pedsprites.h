@@ -60,4 +60,5 @@ private:
     int finishFrame(int anim, int frame) const;
     const uint8_t* animData(int anim) const;
     std::vector<uint8_t> anims_, palettes_;
+    friend struct PedSpritesTestAccess;
 };

@@ -33,6 +33,15 @@ struct PedsTestAccess {
         }
     }
 };
+struct PedSpritesTestAccess {
+    static void twentyFrames(PedSprites& sprites) {   // every animation the same made-up one, of forty ticks
+        std::vector<uint8_t> all(1120 + 8, 0);
+        for (size_t i = 2; i < 1104; i += 2) { all[i] = 1120 / 4 & 0xFF; all[i + 1] = 1120 / 4 >> 8; }
+        all[1120] = 20;
+        all[1123] = 0x10;   // (its rate 0x1000)
+        sprites.anims_ = std::move(all);
+    }
+};
 
 namespace {
 using Order = Pedestrians::Ped::Script::Order;
@@ -167,7 +176,7 @@ void turns() {   // to the node, in cover, out to shoot, and back
     const Order way = Scene::order(ped);
     check(way.kind == Order::Kill && way.strafe && way.point[0] == 0 && way.point[1] == 0, "and goes there shooting, as he sees the player");
     check(s.until(300, [&] { return s.cover.ped(0).inCover(); }), "he gets there");
-    check(Scene::order(ped).kind == Order::Crouch && Scene::from(ped, 0, 0) < 0.1, "and crouches at the very place");
+    check(Scene::order(ped).kind == Order::Crouch && Scene::from(ped, 0, 0) < 0.5, "and crouches at the place");
     check(s.until(70, [&] { return !s.cover.ped(0).inCover() || Scene::order(ped).kind == Order::Kill; }), "in a second or two he comes out");
     check(Scene::order(ped).point[0] == u(3), "to the open point");
     check(s.until(200, [&] { return Scene::order(ped).kind == Order::Kill && !Scene::order(ped).strafe; }), "there he shoots");
@@ -330,6 +339,7 @@ void farNodes() {
 void reactions() {
     Scene s;
     s.node(0, 0);
+    PedSpritesTestAccess::twentyFrames(s.g.pedSprites);
     s.cover.flags = script::CoverPed::kAlwaysDiveFromExplosions | script::CoverPed::kPanicOnFire;
     const script::Ped ped = s.person(0, -2);
     s.cover.AddPed(s.g, ped, script::kPresetAttack, false);

@@ -130,6 +130,10 @@ struct Run {
         for (uint32_t uid : people(8)) if (g.peds.find(uid)->body.pos[1] < 450 * 4096) out.push_back(uid);
         return out;
     }
+    Vehicle* gangCar() {   // with the size of a car, for them to get round
+        for (Vehicle& c : g.cars) if (c.infoId == 0) { c.hx = 3686; c.hy = 9011; return &c; }
+        return nullptr;
+    }
     bool fights(uint32_t uid) {   // after the player wherever he goes, not from a node (cCoverPed's attack)
         const Order& o = order(uid);
         return o.kind == Order::Kill && !o.strafe && !(o.flags & 0xC00000u);
@@ -313,7 +317,7 @@ void gangFight() {
     r.put(92, 395);   // before the car, neither too near for its cover nor too far for a shot
     check(r.markers() == 3 && r.says(0x537), "one of them hurt, they are, and the player is to kill them all");
     const auto gang = r.gang();
-    if (gang.size() != 2) { check(false, "there are two of them"); return; }
+    if (gang.size() != 2 || !r.gangCar()) { check(false, "there are two of them and a car"); return; }
     bool hides[2] = {}, shoots[2] = {};
     for (int i = 0; i < 600; ++i) {
         r.frames(1, true);
@@ -340,6 +344,7 @@ void gangLosesCar() {   // shot up, it is no cover
     r.toChase();
     const auto gang = r.gang();
     if (gang.size() != 2) { check(false, "there are two of them"); return; }
+    Vehicle* car = r.gangCar();
     r.hurt(gang[0], 5);
     r.frames(3);
     r.put(92, 395);
@@ -347,8 +352,6 @@ void gangLosesCar() {   // shot up, it is no cover
     int i = 0;
     for (; i < 600 && !(hiding(gang[0]) && hiding(gang[1])); ++i) { r.frames(1, true); r.g.player.dead = false; r.g.player.health = 100; }
     check(i < 600, "both are behind the car");
-    Vehicle* car = nullptr;
-    for (Vehicle& c : r.g.cars) if (!car && c.infoId == 0) car = &c;
     if (!car) { check(false, "the gang's car stands there"); return; }
     const auto hit = [&](int health) {
         car->setHealth((unsigned)health, true);

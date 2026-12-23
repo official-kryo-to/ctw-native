@@ -36,6 +36,15 @@ struct PedsTestAccess {
         g.localArea.rebuiltEntities_ = false;
     }
 };
+struct PedSpritesTestAccess {
+    static void twentyFrames(PedSprites& sprites) {   // every animation the same made-up one, of forty ticks
+        std::vector<uint8_t> all(1120 + 8, 0);
+        for (size_t i = 2; i < 1104; i += 2) { all[i] = 1120 / 4 & 0xFF; all[i + 1] = 1120 / 4 >> 8; }
+        all[1120] = 20;
+        all[1123] = 0x10;   // (its rate 0x1000)
+        sprites.anims_ = std::move(all);
+    }
+};
 struct ProjectilesTestAccess {
     static void grenade(Projectiles& all, int lifetime) {   // held up in the air, far away
         Projectiles::Projectile p;
@@ -116,6 +125,7 @@ void crouches() {
 
 void dives() {
     Scene s;
+    PedSpritesTestAccess::twentyFrames(s.g.pedSprites);
     s.frames(2);
     int up = 0;
     s.ped.WhenStanding(s.counts(up));
@@ -176,28 +186,29 @@ void told() {
     s.frames(1);
     check(fire == 1, "and it is told");
 
-    Scene t;   // a car at 20 units a second, from behind him and then past him
+    Scene t;   // a car before him at 20 units a second, towards him and then away
     for (bool past : {false, true}) {
         t.g.cars.clear();
         VehicleInfo info{};
-        const int32_t at[3] = {0, (past ? 10 : -10) * 4096, 0};
+        const int32_t at[3] = {0, 10 * 4096, 0};
         t.g.cars.emplace_back();
         Vehicle& v = t.g.cars.back();
         v.init(info, 0, at, 0, 0);
         std::copy(at, at + 3, v.pos);
         v.uid = 70;
         v.hx = 4096; v.hy = 8192; v.hz = 4096;
-        const int16_t fwd[3] = {0, 4096, 0}, right[3] = {4096, 0, 0}, up[3] = {0, 0, 4096};
+        const int16_t way = past ? 4096 : -4096;
+        const int16_t fwd[3] = {0, way, 0}, right[3] = {way, 0, 0}, up[3] = {0, 0, 4096};
         std::copy(fwd, fwd + 3, v.fwd);
         std::copy(right, right + 3, v.right);
         std::copy(up, up + 3, v.up);
         v.vel[0] = v.vel[2] = 0;
-        v.vel[1] = 20 * 4096;
+        v.vel[1] = 20 * way;
         car = 0;
         t.ped.WhenCollisionImminent(t.counts(car));
         PedsTestAccess::look(t.g);
         t.frames(2);
-        check(past ? !car : car > 0, past ? "a car that is past him is not" : "a car about to run him over is told");
+        check(past ? !car : car > 0, past ? "a car that drives away is not" : "a car about to run him over is told");
     }
 }
 
