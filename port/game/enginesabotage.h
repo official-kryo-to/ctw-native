@@ -40,7 +40,7 @@ public:
     enum State { kChoose = 0, kPickPart = 1, kHammering = 2, kStabbing = 3, kCutting = 4, kFishing = 6, kDone = 7 };   // +0x434
     struct Sprite : Gui::Sprite {
         Set set = kEngine;
-        int16_t rotation = 0;           // cSprite::SetRotation
+        int16_t rotation = 0;           // cSprite::SetSpriteRotation
         int inset[4] = {0, 0, 0, 0};    // +0x50: added to the four texture coordinates, 2048ths
     };
 

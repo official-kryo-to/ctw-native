@@ -51,10 +51,10 @@ struct Run {
             ++calls;
             if (closes) g.closeMiniGamesAndLoadHud();
         }));
-        Host_TestPad(&pad);
     }
     ~Run() { Host_TestPad(nullptr); }
     void step(int state, int x, int y) {
+        Host_TestPad(&pad);
         g.touchScreen.pointer(1, state, x, y);
         ++g.touchScreen.frontendFrame;
         g.touchScreen.update();

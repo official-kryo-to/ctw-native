@@ -473,6 +473,8 @@ void EngineSabotageApp::DragSprite::moveTo(int nx, int ny) {   // cInteractiveSp
     sprite->setPos(nx, ny);
 }
 
+// (cEngineSabotageApp has handlers of its own beside these: for a state nothing sets, and to move a sprite that is hidden
+// until it is placed anew)
 void EngineSabotageApp::DragSprite::onDragStart(const Gui::OnDragParams& p) {
     if (dragging) return;
     Gui::Wnd::onDragStart(p);

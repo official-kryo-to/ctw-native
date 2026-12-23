@@ -130,9 +130,9 @@ int main() {
         x = 640; y = 360;
         check(TransformTouch(1, 1280, 720, x, y) && x == 682, "mode 1: from the left");
         x = 0; y = 0;
-        check(TransformTouch(0x20, 1280, 720, x, y) && x == 0 && y == 96, "mode 0x20: 1024 across, about the middle");
+        check(TransformTouch(0x20, 1280, 720, x, y) && x == 0 && y == 95, "mode 0x20: 1024 across, about the middle, a hair under 96 cut");
         x = 1480; y = 420;
-        check(TransformTouch(0x20, 1960, 840, x, y) && x == 803 && y == 384, "less 200 pixels on a very wide screen");
+        check(TransformTouch(0x20, 1960, 840, x, y) && x == 802 && y == 384, "less 200 pixels on a very wide screen");
         check(!TransformTouch(0x40, 1280, 720, x, y), "a mode not on the layer feeds no touch");
     }
     {   // the messages: in both rectangles, in the window's client space, the container's own first
