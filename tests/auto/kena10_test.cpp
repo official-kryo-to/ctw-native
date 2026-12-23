@@ -500,6 +500,8 @@ static void tripSkip(int way) {
 
     Host_TestDevice(way == 0 ? InputDevice::Gamepad : way == 1 ? InputDevice::KeyboardMouse : InputDevice::Touch);
     p.mission.reset();
+    check(g.playerCar < 0, "he is out of the wreck");
+    g.cars.clear();   // (the wreck is of the same model: kennys() would find it at Ling's)
     launch();
     check(p.until([&] { return !g.scriptCutscene; }) && p.kennys(), "the second try begins as the first");
     if (way != 1) p.enter();   // (with the keyboard he is still on foot)
@@ -528,6 +530,7 @@ static void tripSkip(int way) {
     }
     check(!g.tripSkip.displaying() && !g.tripSkip.available(), "taken, the offer is over");
     const uint32_t clock = g.world.timeCycle().time();
+    check(p.kennys() && p.kennys()->pos[0] != kThere[0], "the car is still where the mission began");
     check(until([&] { return p.kennys() && p.kennys()->pos[0] == kThere[0] && p.kennys()->pos[1] == kThere[1]; }, 40),
           "the car is at Ling's");
     check(g.playerCar >= 0 && &g.cars[(size_t)g.playerCar] == p.kennys() && g.screenFade.level() == 16 * 4096,
