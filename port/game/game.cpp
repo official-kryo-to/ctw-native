@@ -1940,6 +1940,7 @@ void Game::tick() {
                 if (!multiplayerWorld.client()) c.checkForDriverFallingOut();
             }
         }
+        Vehicle::moveAttached(cars);
         if (!multiplayerWorld.client()) traffic.afterPhysics(*this);
         projectiles.process(*this);
         processKnockOffs();
@@ -2126,6 +2127,7 @@ void Game::tick() {
             if (!multiplayerWorld.client()) c.checkForDriverFallingOut();
         }
     }
+    Vehicle::moveAttached(cars);
     if (!multiplayerWorld.client()) traffic.afterPhysics(*this);
     projectiles.process(*this);
     processKnockOffs();

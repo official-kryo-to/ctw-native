@@ -2,14 +2,10 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 // JAO_A01 (jaoa01::cJAO_A01), the first mission of the contact 0x3A5: a car is followed to where its driver leaves it,
-// stolen, and taken to the contact's garage before a deadline.
-//
-// The port has the mission up to the sabotage. It cannot be passed yet: the garage takes the car in, he sits in
-// it where the minigame would come up, and the deadline puts him outside and fails it.
-// Not ported: ScriptPlayer::SetEngineSabotageStart (the PDA's minigame, app 0x56), and all that its end starts:
-// cJAO_A01::MiniGameCompleted up to cJAO_A01::DoOutro, cJAO_A01::Passed and the class cOutro (they also need
-// cCutsceneBookend, Entity::Attach and Vehicle::SetTempAction's other actions, none of them in the port)
+// stolen, taken to the contact's garage before a deadline, sabotaged there (enginesabotage.h) and brought back, with the
+// wheel jerking in his hands, to where it stood.
 #include "game.h"
+#include "script/cutscenebookend.h"
 #include "script/ped.h"
 #include "script/playerresprays.h"
 #include "script/pursuit.h"
@@ -23,6 +19,7 @@ constexpr int32_t kGarage[3] = {348692, 594329, 0};        // in the mission gar
 constexpr int32_t kGarageDoor[3] = {347873, 591380, 0};
 constexpr int32_t kGarageFront[3] = {347668, 573890, 0};
 constexpr int32_t kOutside[3] = {347873, 570900, 0};       // in front of it, when the time is up
+constexpr int32_t kBack[3] = {302243, -3696476, 0};        // where the car is to be brought back to
 constexpr int kPoints = 0x26;
 
 void run(const CallBack& cb) {   // the target's OnEvent, at once (the callback may replace the one it is)
@@ -44,17 +41,22 @@ int32_t distance(Game& g, const int32_t to[3]) {   // three dimensions, cut to a
 
 bool black(Game& g) { return script::GetCamera(g).IsScreenFaded(true, false); }
 
-// From jaoa01::cMissionTargetVehicle: the car, the man who drives it, and its blip.
-// Not ported: the rest of cMissionTargetVehicle (cMissionTargetVehicle::CheckDamage, cMissionTargetVehicle::DoStuff and
-// cMissionTargetVehicle::MessWithControls: the sabotaged car's drive back, after the garage)
+void setBehindPlayer(Game& g) {   // CameraImpl::SetBehindPlayer(0) (in a car, its own camera comes round behind it)
+    g.seqCamera.active = false;
+    g.camera.reset(g.player.pos, g.player.heading());
+}
+
+// jaoa01::cMissionTargetVehicle: the car, the man who drives it, and its blip
 class TargetCar : public script::Process {
 public:
     script::Vehicle car;              // +0xE8
     script::Ped ped;                  // +0x170
     CallBack reachedEnd, lost, spotted;   // +0x140, +0x150, +0x160
+    CallBack tooDamaged;                  // +0x118
 
     void tick() { if (g_) poll(); }
     bool alive() const { return car.IsValid() && car.IsAlive(); }
+    bool usable() const { return alive() && car.IsSensibleForAIToUse(); }
 
     void createCar(Game& g, const script::VehicleType& type) {   // cMissionTargetVehicle::CreateCar
         g_ = &g;
@@ -87,12 +89,15 @@ public:
             setState([this] { followRoute(); });
         });
     }
-    void cleanup() {   // From cMissionTargetVehicle::Cleanup(false), the only way the mission calls it before the garage
+    void rest() { stop(); }                                               // cScriptProcessBase::Stop, from the mission
+    void messWithControls() { setState([this] { controlsMessedWith(); }); }
+    void cleanup(bool gone) {   // cMissionTargetVehicle::Cleanup: gone, he and the car are taken out of the world
         if (!g_) return;
         stop();
         deleteBlip();
-        ped.Release();
+        if (gone) { if (ped.IsValid()) ped.Delete(false); } else ped.Release();
         if (!car.IsValid()) return;
+        if (gone) { car.Delete(false); return; }
         if (!hasPlayer()) car.SetWandering(0x21, 0x1000);
         car.SetHotWireMode(0);
         car.Release();
@@ -250,6 +255,40 @@ private:
         else setState([this] { pedFollowRoute(); });
     }
 
+    // cMissionTargetVehicle::MessWithControls: three or four seconds, and the sabotaged car pulls to a side
+    void controlsMessedWith() {
+        if (!usable()) return;
+        car.WhenDamaged(process().call([this] { checkDamage(); }));
+        if (hasPlayer()) wait(script::RandomInt(0x5A, 0x78), [this] { doStuff(); });
+        else wait(0x1E, [this] { messWithControls(); });   // cMissionTargetVehicle::StartMessingWithControls
+    }
+    void doStuff() {   // cMissionTargetVehicle::DoStuff
+        if (!usable()) return;
+        if (car.GetSpeed() > 4 << 12) {
+            const int side = script::RandomInt(1, 4), frames = script::RandomInt(0xD, 0x10);
+            // Vehicle::SetTempAction, on whoever drives it: the player too
+            if (::Vehicle* c = car.get(); c && c->seatUser[0] != -1)
+                g_->setTempAction(*c, side > 2 ? DirectVehicleControl::HandbrakeRight : DirectVehicleControl::HandbrakeLeft,
+                                  (uint32_t)frames);
+        }
+        messWithControls();
+    }
+    void checkDamage() {   // cMissionTargetVehicle::CheckDamage
+        if (!usable()) return;
+        const int health = car.GetHealth();
+        if (health < 0x8D) {
+            stop();
+            run(tooDamaged);
+            return;
+        }
+        if (!warned_ && health <= 0xDB) {
+            script::HUD(*g_).DisplayObjective(0x543, 0xD2, false);
+            warned_ = true;
+        }
+        messWithControls();
+    }
+
+    bool warned_ = false;          // +0x110
     script::Marker blip_;          // +0xF8
     script::Area area_;            // +0x128
     int index_ = 0;                // +0x138
@@ -283,8 +322,7 @@ private:
         }
         if (alive) {
             g_->player.setHeading(0);
-            g_->seqCamera.active = false;         // CameraImpl::SetBehindPlayer(0)
-            g_->camera.reset(g_->player.pos, g_->player.heading());
+            setBehindPlayer(*g_);
         }
         script::GetCamera(*g_).FadeIn(0xF, process().call([this] { playSequence(); }), false, true);
     }
@@ -308,11 +346,193 @@ private:
     DoorHandler door_;   // +0x340
 };
 
+// jaoa01::cOutro: he runs off while a truck comes for the car, hooks it up behind the fade and drives away with it
+class Outro : public script::Process {
+public:
+    std::function<void()> cleanUp, done;   // +0x390, +0x3A0
+
+    // cOutro::Start: the vehicle type of the car (+0x350) and of the truck (+0x348)
+    void start(Game& g, const script::VehicleType& target, const script::VehicleType& truck) {
+        g_ = &g;
+        targetType_ = target;
+        truckType_ = truck;
+        running_ = true;
+        setState([this] { begin(); });
+    }
+    void tick() {
+        if (!running_) return;
+        // (he is told to walk while still in a car: iAITask::ClearedVehicle has him get out first)
+        if (walks_ && g_->playerCar >= 0 && g_->task.op == Game::CarTask::None) g_->startExit();
+        poll();
+    }
+    void drop() {   // the mission ends in the middle of it: nothing more comes of it
+        if (!running_) return;
+        running_ = walks_ = false;
+        stop();
+        events_.stop();
+        g_->cutsceneBookend.Stop();
+        g_->scriptWalk.on = false;
+        letGo();                               // (its handles go with it)
+    }
+
+private:
+    // cOutro::Begin
+    // Not ported: SetCamWrappers and PlaySequence's text 0x533, both for the PDA's top screen
+    void begin() {
+        script::StartCutscene(*g_, true, 0);
+        scene_ = g_->loadSequence("CSS_JAO_A01_Outro.seq");
+        if (!scene_) { wait(1, [this] { setState([this] { end(); }); }); return; }   // (no such file: straight on)
+        scene_->setCallback(0, events_.callback([this] { startTruck(); }));
+        scene_->setCallback(1, events_.callback([this] { fadeForAttach(); }));
+        const auto over = [this] { setState([this] { end(); }); };   // cOutro::SequenceEnd
+        scene_->setCallback(Sequence::kEnded, events_.callback(over));
+        scene_->setCallback(Sequence::kSkipped, events_.callback(over));
+        scene_->setCallback(Sequence::kSkippedWithB, events_.callback([this] { skippedEnd(); }));
+        readyToPlaySequence();
+    }
+    void readyToPlaySequence() {   // cOutro::ReadyToPlaySequence
+        static constexpr int32_t kRoad[3] = {361758, -3654840, 0}, kRoadHalf[3] = {233799, 8540, 0};
+        static constexpr int32_t kLot[3] = {345784, -3642921, 0}, kLotHalf[3] = {16589, 67440, 0};
+        density(0);
+        script::CutsceneBookend& bookend = g_->cutsceneBookend;
+        bookend.Reset(*g_, scene_);
+        bookend.AddArea(kRoad, kRoadHalf);
+        bookend.AddArea(kLot, kLotHalf);
+        bookend.Start(process().call([this] { playSequenceNow(); }), 0x12C, true, -1, false, false, true);
+    }
+    void playSequenceNow() {   // From cOutro::PlaySequenceNow
+        g_->playSequence(scene_);
+        if (!g_->cutsceneBookend.failed()) script::GetCamera(*g_).FadeIn(0xF, false, true);
+        g_->scriptWalk.on = walks_ = true;
+        g_->scriptWalk.walking = false;
+        std::copy(kPlayer, kPlayer + 3, g_->scriptWalk.target);
+    }
+    bool truckAlive() const { return truck_.IsValid() && truck_.IsAlive(); }
+    void driveTo(const int32_t to[3]) { truck_.SetGoTo(to, false, false, 0x21, 0x28000, 0x1000); }
+    void driveTo(const int32_t to[3], void (Outro::*there)()) {
+        driveTo(to);
+        area_.SetToCircularArea(*g_, to, 0x2000);
+        script::WhenEnters(*g_, script::EntityRef::vehicle(truck_.uid()), area_, process().call([this, there] { (this->*there)(); }));
+    }
+    void startTruck() {   // cOutro::StartTruck
+        static constexpr int32_t kFrom[3] = {160890, -3655393, 0}, kTo[3] = {290447, -3655802, 0};
+        truck_ = script::CreateVehicle(*g_, truckType_, 1, 0);
+        truck_.SetPosition(kFrom, false, false);
+        truck_.SetHeading(0x5A);
+        driver_ = script::Ped::Of(*g_, script::CreatePedInVehicle(*g_, 1, truck_, 0));
+        truck_.SetSpeed(0xF);
+        driveTo(kTo, &Outro::continueTruck);
+    }
+    void continueTruck() {   // cOutro::ContinueTruck
+        stop();
+        if (truckAlive()) driveTo(kCar, &Outro::stopTruck);
+    }
+    void stopTruck() {   // cOutro::StopTruck
+        stop();
+        if (truckAlive()) truck_.SetStop(false);
+    }
+    void fadeForAttach() {   // cOutro::FadeForAttach
+        if (black(*g_)) setupAttach();
+        else script::GetCamera(*g_).FadeToBlack(0xF, process().call([this] { setupAttach(); }), true, true);
+    }
+    void setupAttach() {   // cOutro::SetupAttach
+        stop();
+        cleanUp();
+        placePlayer();
+        if (truckAlive()) {
+            static constexpr int32_t kBehind[3] = {0, -12288, 0x1800};
+            truck_.SetPosition(kCar, false, false);
+            truck_.SetHeading(0x6E);
+            towed_ = script::CreateVehicle(*g_, targetType_, 1, 0);
+            towed_.SetHeading(truck_.GetHeading());
+            towed_.Attach(truck_, kBehind);
+        }
+        wait(0xF, [this] { fadeBackIn(); });
+    }
+    void placePlayer() {   // Ped::SetPosition(.., true) and Ped::SetHeading on him, on foot
+        if (g_->playerCar >= 0) return;
+        std::copy(kPlayer, kPlayer + 3, g_->player.pos);
+        std::fill(g_->player.vel, g_->player.vel + 3, 0);
+        g_->player.placeOnGround(&g_->collision);
+        g_->player.setHeading((int16_t)(0xB4 * 0xB6));
+    }
+    void fadeBackIn() {   // cOutro::FadeBackIn
+        if (black(*g_)) script::GetCamera(*g_).FadeIn(0xF, process().call([this] { truckLeave(); }), true, true);
+        else truckLeave();
+    }
+    void truckLeave() {   // cOutro::TruckLeave
+        static constexpr int32_t kOut[3] = {405831, -3655311, 0};
+        stop();
+        if (truckAlive()) driveTo(kOut, &Outro::endTruckRoute);
+    }
+    void endTruckRoute() {   // cOutro::EndTruckRoute
+        static constexpr int32_t kAway[3] = {573440, -3655680, 0};
+        stop();
+        if (truckAlive()) driveTo(kAway);
+    }
+    void end() {   // cOutro::End
+        stop();
+        cleanup();
+        script::EndCutscene(*g_, 0, false);
+        finish();
+    }
+    // Not ported: cScriptSequenceBase::SetWaitTimeAfterSequence, 0x46 here (the port's sequence stops without a wait)
+    void skippedEnd() {   // From cOutro::SkippedEnd
+        stop();
+        g_->globalFader.init(*g_, process().callback([this] { skippedSetup(); }), process().callback([this] { skippedFinish(); }),
+                             true, false, 0xF);
+    }
+    void skippedSetup() {   // cOutro::SkippedSetup
+        g_->scriptWalk.on = walks_ = false;   // Ped::ClearAllOrders
+        script::ScriptPlayer{*g_}.WarpToPosition(kPlayer);
+        g_->player.setHeading((int16_t)(0xB4 * 0xB6));
+        cleanup();
+    }
+    void skippedFinish() {   // cOutro::SkippedFinish
+        stop();
+        script::EndCutscene(*g_, 0, true);
+        setBehindPlayer(*g_);
+        finish();
+    }
+    void finish() {
+        running_ = walks_ = false;
+        done();
+    }
+    void cleanup() {   // cOutro::Cleanup
+        cleanUp();
+        letGo();
+        density(0x64);
+    }
+    void letGo() {
+        if (towed_.IsValid()) {
+            if (towed_.IsAttached()) towed_.Detach();
+            towed_.Delete(false);
+        }
+        if (driver_.IsValid()) driver_.Delete(false);
+        if (truck_.IsValid()) truck_.Delete(false);
+    }
+    void density(int percent) {
+        script::World(*g_).SetPedDensity(percent);
+        script::World(*g_).SetCarDensity(percent);
+    }
+
+    static constexpr int32_t kPlayer[3] = {348651, -3589734, 0};   // where he runs to
+    static constexpr int32_t kCar[3] = {322887, -3680952, 0};      // and the truck comes to
+    script::VehicleType truckType_, targetType_;   // +0x348, +0x350
+    script::Ped driver_;                           // +0x338
+    script::Vehicle truck_, towed_;                // +0x358, +0x368
+    script::Area area_;                            // +0x378
+    std::shared_ptr<Sequence> scene_;              // +0x388
+    ScriptProcess events_;                         // +0x48, the sequence's callbacks: Stop leaves them
+    bool running_ = false, walks_ = false;
+};
+
 // jaoa01::cJAO_A01
 class Script : public script::Process {
 public:
-    enum Reason { kNone, kCarDead, kCarLost, kSpotted, kOutOfTime };   // +0xEF4 (5, too damaged, comes after the garage)
+    enum Reason { kNone, kCarDead, kCarLost, kSpotted, kOutOfTime, kTooDamaged };   // +0xEF4
     std::function<void(int text, int message)> fail;                   // WorldImpl::MissionFinished(false, ..)
+    std::function<void()> pass;                                        // WorldImpl::MissionFinished(true, ..)
 
     // From cJAO_A01::Init
     void init(Game& g) {
@@ -322,6 +542,8 @@ public:
         parkedType_.Load(g, 0x53);
         script::World(g).SetGaragesFree(true, false);
         intro_.done = [this] { setState([this] { introCutsceneDone(); }); };
+        outro_.cleanUp = [this] { car_.cleanup(true); };   // cJAO_A01::OutroCleanUp
+        outro_.done = [this] { wait(0x3C, [this] { setState([this] { passed(); }); }); };   // cJAO_A01::EndOutro, cJAO_A01::SetStateToPassed
         wait(1, [this] { setState([this] { intro_.begin(*g_); }); });   // WhenResourcesLoaded -> ResourcesLoaded
     }
     void tick() {
@@ -333,6 +555,7 @@ public:
         clock_.tick();
         poll();
         intro_.tick(*g_);
+        outro_.tick();
         car_.tick();
     }
 
@@ -356,7 +579,8 @@ protected:
 private:
     script::HUDImpl hud() const { return script::HUD(*g_); }
     script::EntityRef carRef() const { return script::EntityRef::vehicle(car_.car.uid()); }
-    bool carUsable() const { return car_.alive() && car_.car.IsSensibleForAIToUse(); }
+    bool carUsable() const { return car_.usable(); }
+    ::Vehicle* playersVehicle() const { return g_->playerCar >= 0 ? &g_->cars[(size_t)g_->playerCar] : nullptr; }
     CallBack whenSpotted() { return process().call([this] { failFor(kSpotted); }); }
     CallBack whenLost() { return process().call([this] { failFor(kCarLost); }); }
 
@@ -503,11 +727,117 @@ private:
         garageMarker_.Delete();
     }
     void carParkedInGarage() { setState([this] { playSabotageMiniGame(); }); }   // cJAO_A01::CarParkedInGarage
-    // From cJAO_A01::PlaySabotageMiniGame: up to the minigame, which would be running from here on
-    void playSabotageMiniGame() {
+    void playSabotageMiniGame() {   // cJAO_A01::PlaySabotageMiniGame (its +0xEC8, back in cJAO_A01::CarReversedOut, is never read)
         script::ScriptPlayer{*g_}.SetWantedLevel(0, false, true, true);
         if (car_.alive()) car_.car.SetHealth(0xFF);
-        sabotaging_ = true;
+        script::ScriptPlayer{*g_}.SetEngineSabotageStart(process().call([this] {   // cJAO_A01::SetStateToMiniGameCompleted
+            setState([this] { miniGameCompleted(); });
+        }));
+    }
+    // cJAO_A01::MiniGameCompleted: the car is turned to the door and driven out, forwards or backwards. If it is not outside
+    // in two seconds it is put there
+    void miniGameCompleted() {
+        static constexpr int32_t kInside[3] = {347873, 611860, 0};
+        static constexpr int32_t kDrive[3] = {351190, 559574, 0}, kDriveHalf[3] = {28917, 21278, 0};
+        if (g_->engineSabotage.active()) g_->closeMiniGamesAndLoadHud();
+        script::World(*g_).SetGarageOpenForCutscene(kGarage, true);
+        ::Vehicle* c = playersVehicle();
+        if (!c) return;
+        c->setPosition(kInside, false);
+        script::Vehicle his(*g_, *c);
+        const int heading = his.GetHeading();
+        const bool forwards = heading > 0x5A && heading <= 0x10D;
+        his.SetHeading(forwards ? 0xB4 : 0);
+        g_->setTempAction(*c, forwards ? DirectVehicleControl::Forward : DirectVehicleControl::Reverse, 0xA);
+        near_.SetToRectangularArea(*g_, kDrive, kDriveHalf);   // (+0xEE0)
+        script::WhenEnters(*g_, script::EntityRef::vehicle(c->uid), near_, process().call([this] { carReversedOut(); }));
+        his.Release();
+        wait(0x3C, [this] { fadeOutToRespot(); });
+    }
+    void fadeOutToRespot() {   // cJAO_A01::FadeOutToRespot
+        stop();
+        if (::Vehicle* c = playersVehicle()) g_->setStop(*c, false);
+        script::StartCutscene(*g_, false, 0);
+        if (black(*g_)) respotOutsideGarage();
+        else script::GetCamera(*g_).FadeToBlack(0xF, process().call([this] { respotOutsideGarage(); }), true, true);
+    }
+    void respotOutsideGarage() {   // cJAO_A01::RespotOutsideGarage
+        respotted_ = true;
+        if (!playersVehicle() && carUsable()) script::ScriptPlayer{*g_}.WarpIntoVehicle(car_.car.uid(), 0);
+        if (::Vehicle* c = playersVehicle()) {   // Ped::SetPosition, Ped::SetHeading: his vehicle's
+            c->moveTo(kOutside);
+            c->setHeading(0);
+        } else {
+            std::copy(kOutside, kOutside + 3, g_->player.pos);
+            g_->player.placeOnGround(&g_->collision);
+            g_->player.setHeading(0);
+        }
+        script::World(*g_).SetGarageOpenForCutscene(kGarage, false);
+        script::World(*g_).SetMissionGarageLocked(kGarage, true);
+        wait(0xA, [this] { fadeInAfterRespot(); });
+    }
+    void fadeInAfterRespot() {   // cJAO_A01::FadeInAfterRespot
+        script::EndCutscene(*g_, 0, true);
+        setBehindPlayer(*g_);
+        if (black(*g_)) script::GetCamera(*g_).FadeIn(0xF, process().call([this] { carReversedOut(); }), true, true);
+        else carReversedOut();
+    }
+    void carReversedOut() {   // cJAO_A01::CarReversedOut
+        if (!respotted_) {
+            script::World(*g_).SetGarageOpenForCutscene(kGarage, false);
+            script::World(*g_).SetMissionGarageLocked(kGarage, true);
+            if (::Vehicle* c = playersVehicle()) g_->setStop(*c, false);
+            script::EndCutscene(*g_, 1, true);
+        }
+        setState([this] { takeCarBack(); });
+    }
+
+    // the car is brought back, before the deadline still
+    void takeCarBack() {   // cJAO_A01::TakeCarBack
+        if (!carUsable()) return;
+        if (!backBlip_.IsValid()) {   // cJAO_A01::CreateReturnCarBlip
+            backBlip_ = hud().AddBlip(kBack, script::kMarker3D, script::kLongRange);
+            hud().ChangeBlipStyle(backBlip_, 7, 0, 0x1000, false);
+            hud().PlotGPSRoute(kBack, false, 0x54A);
+        }
+        hud().DisplayObjective(0x53F, 0xD2);
+        listen([this] { return exited_; }, [this] { setState([this] { getBackIntoCar(); }); });   // cJAO_A01::PlayerExitedVehicleAgain
+        near_.SetToCircularArea(*g_, kBack, 0x5000);
+        script::WhenEnters(*g_, carRef(), near_, process().call([this] {   // cJAO_A01::SetStateToDoOutro
+            clockRuns_ = false;
+            setState([this] { doOutro(); });
+        }));
+        car_.messWithControls();
+        car_.tooDamaged = process().call([this] { failFor(kTooDamaged); });
+    }
+    void deleteBackBlip() {
+        if (!backBlip_.IsValid()) return;
+        backBlip_.Delete();
+        hud().ClearScriptedGPSRoute(true);
+    }
+    void getBackIntoCar() {   // cJAO_A01::GetBackIntoCar
+        deleteBackBlip();
+        car_.rest();
+        if (!carUsable()) { setState([] {}); return; }
+        car_.createBlueBlip();
+        hud().DisplayObjective(0x53E, 0xD2);
+        listen([this] { return entered_; }, [this] {   // cJAO_A01::EnteredBackIntoCar
+            if (!car_.hasPlayer()) { setState([this] { getBackIntoCar(); }); return; }
+            car_.deleteBlip();
+            if (carUsable() && car_.car.GetHealth() > 0x8C) setState([this] { takeCarBack(); });
+            else failFor(kTooDamaged);
+        });
+    }
+    void doOutro() {   // cJAO_A01::DoOutro
+        car_.rest();
+        deleteBackBlip();
+        clock_.Cleanup();
+        if (::Vehicle* c = playersVehicle()) g_->setStop(*c, false);
+        outro_.start(*g_, target_, truck_);
+    }
+    void passed() {   // cJAO_A01::Passed
+        cleanup();
+        if (!g_->deathArrestExecuted()) pass();
     }
 
     void carHasBeenResprayed() {   // cJAO_A01::CarHasBeenResprayed: the hours it takes are more than he has
@@ -515,13 +845,12 @@ private:
         clock_.Cleanup();
         wait(0x87, [this] { outOfTime(); });
     }
-    // From cJAO_A01::OutOfTime. (sabotaging_ is its PDAImpl::IsAppTypeRunning(0x56).)
-    // Not ported: PDAImpl::CloseMiniGamesAndLoadHud (there is no app to close)
-    void outOfTime() {
+    void outOfTime() {   // cJAO_A01::OutOfTime
         if (g_->deathArrestExecuted() || reason_ != kNone) return;
         stop();
-        if (!sabotaging_) { failFor(kOutOfTime); return; }
+        if (!g_->engineSabotage.active()) { failFor(kOutOfTime); return; }
         reason_ = kOutOfTime;
+        g_->closeMiniGamesAndLoadHud();
         script::StartCutscene(*g_, false, 0);
         if (black(*g_)) outOfTimeRespotOutsideGarage();
         else script::GetCamera(*g_).FadeToBlack(0xF, process().call([this] { outOfTimeRespotOutsideGarage(); }), true, true);
@@ -533,11 +862,11 @@ private:
     }
     void outOfTimeFadeInAfterRespot() {   // cJAO_A01::OutOfTimeFadeInAfterRespot
         script::EndCutscene(*g_, 0, true);
-        g_->camera.reset(g_->player.pos, g_->player.heading());   // CameraImpl::SetBehindPlayer(0)
+        setBehindPlayer(*g_);
         if (!black(*g_)) { failed(); return; }
         script::GetCamera(*g_).FadeIn(0xF, process().call([this] { failed(); }), true, true);
     }
-    // cJAO_A01::CarDead, cJAO_A01::CarLost, cJAO_A01::CarSpotted
+    // cJAO_A01::CarDead, cJAO_A01::CarLost, cJAO_A01::CarSpotted, cJAO_A01::CarTooDamaged
     void failFor(Reason why) {
         if (g_->deathArrestExecuted() || reason_ != kNone) return;
         reason_ = why;
@@ -547,7 +876,7 @@ private:
         if (failing_) return;
         failing_ = true;
         setState([this] {
-            static constexpr int kText[] = {0, 0x545, 0x546, 0x548, 0x549};
+            static constexpr int kText[] = {0, 0x545, 0x546, 0x548, 0x549, 0x547};
             g_->emails.remove(4, 0x534, 0x533);
             cleanup();
             fail(kText[reason_], reason_ == kNone ? ActStructure::kPlain : ActStructure::kMessage3);
@@ -555,6 +884,7 @@ private:
     }
     void cleanup() {   // From cJAO_A01::Cleanup
         stop();
+        outro_.drop();
         g_->onHotwire = nullptr;   // (the hotwire listeners go with Stop)
         hud().DeleteQueue();
         g_->hudText.deleteCurrentObjective();
@@ -564,25 +894,27 @@ private:
             g_->widescreen.set(false);
         }
         clock_.Cleanup();
-        car_.cleanup();
+        car_.cleanup(false);
         deleteFrontBlip();
+        deleteBackBlip();
         garageMarker_.Delete();
         parked_.Release();
         script::World(*g_).SetGaragesFree(false, false);
     }
 
     script::VehicleType target_, truck_, parkedType_;   // +0xE8, +0xF0, +0xF8
-    script::Marker frontBlip_, garageMarker_;          // +0x100, +0x130
+    script::Marker frontBlip_, backBlip_, garageMarker_;   // +0x100, +0x118, +0x130
     script::Area near_, front_, parkedArea_;            // +0x150, +0x160, +0xD78
     script::Vehicle parked_;                            // +0xD88
     script::PlayerResprays resprays_;
     script::ScriptClock clock_;                         // +0xD98
     Intro intro_;                                       // +0x550
     TargetCar car_;                                     // +0x170
+    Outro outro_;
     bool clockRuns_ = false, hotwired_ = false;         // +0x148, +0x149
     int reason_ = kNone;                                // +0xEF4
     bool failing_ = false;
-    bool sabotaging_ = false;                           // the minigame would be running
+    bool respotted_ = false;                            // +0xEF0: he was put outside the garage
     uint32_t wasIn_ = 0;                                // the car he was in, for Ped::WhenEntersVehicle and the other
     bool entered_ = false, exited_ = false;
 };
@@ -595,6 +927,7 @@ public:
         script_.fail = [this, &game](int text, int message) {
             missionFailed(game, text ? this->text(text) : std::u16string(), message);
         };
+        script_.pass = [this, &game] { missionPassed(game); };
         script_.init(game);
     }
 protected:

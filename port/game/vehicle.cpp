@@ -355,6 +355,59 @@ void Vehicle::setPosition(const int32_t p[3], bool upright) {
     deadStop();
 }
 
+void Vehicle::moveTo(const int32_t p[3]) {
+    std::copy(p, p + 3, pos);
+    rebase(false);
+}
+
+// Entity::Attach: cPhysical::AttachToWithOwner (the physics go), then cAttachedManager::AddLink with the angle between the two
+void Vehicle::attach(const Vehicle& to, const int32_t offset[3]) {
+    if (!attachedTo_) setToPhysics(false);
+    attachedTo_ = to.uid;
+    std::copy(offset, offset + 3, attachOffset_);
+    const int64_t across = (int64_t)fwd[0] * to.fwd[1] - (int64_t)fwd[1] * to.fwd[0];
+    const int64_t along = (int64_t)fwd[0] * to.fwd[0] + (int64_t)fwd[1] * to.fwd[1];
+    attachHeading_ = atan2q((int32_t)(across >> 12), (int32_t)(along >> 12));   // maths::GetAngleBetweenLines
+}
+
+void Vehicle::detach(const Vehicle* from) {   // cPhysical::Detach
+    if (from) std::copy(from->vel, from->vel + 3, vel);
+    attachedTo_ = 0;
+    setToPhysics(true);
+}
+
+void Vehicle::moveAttached(std::vector<Vehicle>& cars) {
+    for (Vehicle& c : cars) {
+        if (!c.attachedTo_) continue;
+        const auto to = std::find_if(cars.begin(), cars.end(), [&](const Vehicle& o) { return o.uid == c.attachedTo_; });
+        if (to == cars.end()) c.attachedTo_ = 0;   // cEntity::AttachLinkRemoved
+        else c.followAttached(*to);
+    }
+}
+
+// From cSimpleMover::ProcessAttached and cEntity::ProcessAttachedAlways, for eAttachSettings 1. (Timeslicing would allow the
+// turn of several frames at once: the port steps every vehicle every frame.)
+// Not ported: in cEntity::ProcessAttachedAlways, the other eAttachSettings (0 keeps the heading, 2 takes the other's whole
+// matrix, 3 its position alone; no script of the port asks for them) and what is attached to a boat (it rocks with the
+// boat's model)
+void Vehicle::followAttached(const Vehicle& to) {
+    std::copy(to.vel, to.vel + 3, vel);
+    const int own = atan2q(-fwd[0], fwd[1]), other = atan2q(-to.fwd[0], to.fwd[1]);
+    const int turn = std::clamp((int)(int16_t)(own + (attachHeading_ - other)), -0xFA0, 0xFA0);
+    const int16_t h = (int16_t)(turn - own);
+    fwd[0] = (int16_t)fastsin(h); fwd[1] = (int16_t)fastsin(h + 0x4000); fwd[2] = 0;   // cEntity::SetForward
+    right[0] = fwd[1]; right[1] = (int16_t)-fwd[0]; right[2] = 0;
+    up[0] = up[1] = 0; up[2] = 0x1000;
+    int32_t at[3];
+    for (int k = 0; k < 3; ++k) {   // MatrixMultiply's last row
+        const int64_t sum = (int64_t)attachOffset_[0] * to.right[k] + (int64_t)attachOffset_[1] * to.fwd[k] +
+                            (int64_t)attachOffset_[2] * to.up[k];
+        at[k] = (int32_t)((sum + ((int64_t)to.pos[k] << 12)) >> 12);
+    }
+    std::copy(at, at + 3, pos);
+    rebase(true);
+}
+
 // cEntity::SetHeading: a level nose is turned flat (the up row stays); a pitched one keeps its pitch (SetForward, then
 // CMatrix43::OrthoNormalise, which straightens the columns x and y and rebuilds z). The motion is kept.
 void Vehicle::setHeading(int16_t h) {
@@ -459,6 +512,7 @@ void Vehicle::velocityAt(const int32_t p[3], int32_t o[3]) const {   // cPhysica
 }
 
 void Vehicle::setToPhysics(bool on) {   // cPhysical::SetToPhysics
+    if (attachedTo_) return;
     if (on && !physics_) {
         physics_ = true;
         for (int k = 0; k < 3; ++k) cgWorld_[k] = pos[k] + mulq(cgLocal_[0], right[k]) + mulq(cgLocal_[1], fwd[k]) + mulq(cgLocal_[2], up[k]);
@@ -1590,7 +1644,7 @@ void Vehicle::collideCars(std::vector<Vehicle>& cars, int playerCar, uint32_t fr
         int32_t ca[3];
         a.collisionCentre(ca);
         for (size_t j = 0; j < cars.size(); ++j) {
-            if (j == i || done[j]) continue;
+            if (j == i || done[j] || cars[j].attachedTo_) continue;   // (cEntity::IsCollidable: not while it is attached)
             Vehicle& b = cars[j];
             int32_t cb[3];
             b.collisionCentre(cb);

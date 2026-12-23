@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
-// JAO_A01 up to the garage, on synthetic vehicles without a map: the car made and followed along its route, its driver
-// gone, the theft, the way to the garage, the garage taking the car in, the deadline and each way to fail. The test moves
-// the cars itself.
+// JAO_A01 on synthetic vehicles without a map: the car made and followed along its route, its driver gone, the theft, the
+// way to the garage, the garage taking the car in, the engine sabotaged, the car brought back, the truck that takes it
+// away, the deadline and each way to fail. The test moves the cars itself.
 #define SDL_MAIN_HANDLED
 #include "game.h"
 #include "script/vehicle.h"
+#include "os/wad.h"
 #include <SDL.h>
 #include <cstdio>
 #include <cstring>
@@ -42,7 +43,9 @@ struct Run {
     std::unique_ptr<Mission> mission;
     uint32_t car = 0;
 
-    Run() {
+    explicit Run(const std::string& data = {}) {
+        g.scriptedInput = true;
+        if (!data.empty()) g.dataDir = data;
         g.vehicleInfos.resize(0x54);
         std::memset(g.vehicleInfos.data(), 0, g.vehicleInfos.size() * sizeof(VehicleInfo));
         for (VehicleInfo& v : g.vehicleInfos) {
@@ -62,9 +65,15 @@ struct Run {
         while (n-- > 0) {
             ++g.frame;
             ++gEventManager().frameCounter;
+            g.updateSequence();
+            g.globalFader.tick();
             gEventManager().process();
             if (mission->finished()) return;
             mission->tick(g);
+            g.processEngineSabotage();
+            g.cutsceneBookend.tick();
+            if (g.task.op != Game::CarTask::None) g.pullPlayerOutOfCar();   // (the time it takes him left out)
+            Vehicle::moveAttached(g.cars);
             g.missionGarages.update(g);
             g.garages.process();
             g.script.process(g);
@@ -86,7 +95,10 @@ struct Run {
     }
     void sit(uint32_t uid) {
         g.playerCar = -1;
-        for (size_t i = 0; i < g.cars.size(); ++i) if (g.cars[i].uid == uid) g.playerCar = (int)i;
+        for (size_t i = 0; i < g.cars.size(); ++i) {
+            if (g.cars[i].seatUser[0] == -2) g.cars[i].seatUser[0] = -1;
+            if (g.cars[i].uid == uid) { g.playerCar = (int)i; g.cars[i].seatUser[0] = -2; }
+        }
         frames(3);
     }
     Pedestrians::Ped* driver() { return g.peds.peds.empty() ? nullptr : &g.peds.peds[0]; }
@@ -222,9 +234,8 @@ static void theft() {
     check(r.target() && !r.target()->keep && r.target()->hotwireClass == 0 && r.g.playerCar >= 0, "he keeps the car");
 }
 
-// The contact's garage, among synthetic ones, takes the car in; the time runs out where the sabotage would be
-static void the_garage() {
-    Run r;
+// The contact's garage, among synthetic ones, takes the car in, and the minigame is up
+static bool park(Run& r) {
     const int32_t points[3][3] = {{-900 * U, 0, 0}, {347873, 591380, 0}, {900 * U, 0, 0}};
     std::vector<uint8_t> doors(48), table(456);
     std::memcpy(table.data(), "CTWGAR01", 8);
@@ -253,7 +264,7 @@ static void the_garage() {
     std::filesystem::remove_all(dir);
     r.toTheEnd();
     r.sit(r.car);
-    if (!r.target() || !r.g.onHotwire) { check(false, "he is in the car"); return; }
+    if (!r.target() || !r.g.onHotwire) { check(false, "he is in the car"); return false; }
     r.g.onHotwire(true);
     r.frames(2);
     const auto drive = [&](int32_t x, int32_t y) { r.move(x, y); r.player(x, y); };
@@ -277,16 +288,210 @@ static void the_garage() {
     int32_t in[3];
     r.g.garages.insidePosition(1, in);
     check(r.target()->pos[0] == in[0] && r.target()->pos[1] == in[1] && r.g.playerCar >= 0, "he sits in it on its spot");
+    check(r.g.engineSabotage.active(), "with the engine in front of him");
+    return true;
+}
 
+static void out_of_time() {
+    Run r;
+    if (!park(r)) return;
     r.g.world.timeCycle().setTime(10 * U + 0x500);
     r.frames(35);
     r.g.world.timeCycle().setTime(13 * U);
     r.frames(31);
-    check(!r.failed() && r.g.cutscene, "the time up, he is first taken out");
+    check(!r.failed() && r.g.cutscene && !r.g.engineSabotage.active(), "the time up, the engine goes and he is first taken out");
     r.frames(50);
     check(r.failed() && r.g.playerCar < 0 && r.g.player.pos[0] == 347873 && r.g.player.pos[1] == 570900,
           "and has failed, on foot in front of the garage");
     check(!r.g.cutscene && !r.g.screenFade.fullyFaded() && !r.g.secondaryFade.fullyFaded(), "in the light");
+}
+
+// He is through with the engine: the car leaves the garage, by itself or put outside
+static bool sabotage(Run& r, bool byItself) {
+    if (!park(r)) return false;
+    r.g.engineSabotage.callTaskComplete();
+    r.frames(2);
+    check(!r.g.engineSabotage.active() && r.g.directControls.count(r.car) == 1, "the engine sabotaged, the car drives out");
+    check(r.target()->pos[0] == 347873 && r.target()->pos[1] == 611860, "from the middle of the garage");
+    if (byItself) r.move(351190, 559574);
+    else {
+        r.frames(62);
+        check(r.g.cutscene && r.target()->pos[1] == 611860, "in two seconds it has not come out");
+        r.frames(20);
+        check(r.target()->pos[0] == 347873 && r.target()->pos[1] == 570900 && r.target()->heading() == 0, "so it is put outside");
+        r.frames(30);
+    }
+    r.frames(4);
+    check(!r.g.cutscene && !r.g.screenFade.fullyFaded() && !r.failed() && r.g.playerCar >= 0, "he is outside in the car");
+    return true;
+}
+constexpr int32_t kBack[2] = {302243, -3696476};
+static const RadarBlip* atBack(Run& r) {
+    for (const RadarBlip& b : r.g.blips) if (!b.onEntity && b.pos[0] == kBack[0] && b.pos[1] == kBack[1]) return &b;
+    return nullptr;
+}
+
+static void the_drive_back() {
+    Run r;
+    if (!sabotage(r, false)) return;
+    check(atBack(r) && atBack(r)->marker == 1, "the way back is marked");
+    r.g.directControls.clear();
+    r.frames(125);
+    check(!r.g.directControls.count(r.car), "a car that stands is left alone");
+    for (int k = 0; k < 2; ++k) r.target()->vel[k] = r.target()->fwd[k] * 5;
+    int waited = 0;
+    while (waited < 125 && !r.g.directControls.count(r.car)) { r.frames(1); ++waited; }
+    const auto pull = r.g.directControls.find(r.car);
+    check(pull != r.g.directControls.end() && (pull->second.action() == DirectVehicleControl::HandbrakeLeft ||
+                                               pull->second.action() == DirectVehicleControl::HandbrakeRight),
+          "one that moves pulls to a side");
+    r.sit(0);
+    check(!atBack(r) && r.onCar() && r.onCar()->palette == 9, "out of it, back to the car");
+    r.sit(r.car);
+    check(atBack(r) && !r.onCar(), "and in again, back to the way");
+    script::Vehicle(r.g, *r.target()).SetHealth(0xDB);
+    gEventManager().event(r.target()->damagedCallbacks);
+    r.frames(2);
+    check(!r.failed(), "some damage is allowed");
+    script::Vehicle(r.g, *r.target()).SetHealth(0x8D);
+    gEventManager().event(r.target()->damagedCallbacks);
+    r.frames(2);
+    check(!r.failed(), "down to 141");
+    script::Vehicle(r.g, *r.target()).SetHealth(0x8C);
+    gEventManager().event(r.target()->damagedCallbacks);
+    r.frames(2);
+    check(r.failed() && !atBack(r), "but no more");
+}
+
+static void too_late_or_too_damaged() {
+    {
+        Run r;
+        if (!sabotage(r, true)) return;
+        r.sit(0);
+        script::Vehicle(r.g, *r.target()).SetHealth(0x8C);
+        r.sit(r.car);
+        check(r.failed(), "nor may it be damaged while he is out of it");
+    }
+    Run r;
+    if (!sabotage(r, true)) return;
+    r.g.world.timeCycle().setTime(13 * U);
+    r.frames(62);
+    check(r.failed() && r.g.playerCar >= 0 && !atBack(r), "the deadline holds on the way back");
+}
+
+// A data folder with the outro alone: a minute's cameras, the truck's cue, the hook's and, to skip it, where it goes to
+static std::string outroData() {
+    std::vector<uint8_t> d;
+    auto put = [&](auto v) { const size_t at = d.size(); d.resize(at + sizeof v); std::memcpy(d.data() + at, &v, sizeof v); };
+    for (int32_t v : {1, 2, 2, 0, 0, 0, 1, 0}) put(v);
+    const char name[16] = "TEST";
+    for (char c : name) put(c);
+    for (int i = 0; i < 2; ++i) {
+        put((int32_t)(i ? 160 : 0));
+        put((int32_t)345784); put((int32_t)-3642921); put((int32_t)(20 * U));
+        put((int32_t)1); put((int32_t)0); put((int32_t)0);
+        put((uint16_t)0x1000); put((uint16_t)0x2000);
+    }
+    for (auto [frame, id] : {std::pair<int, int>{5, 0}, {40, 1}}) { put((int32_t)frame); put((int32_t)id); }
+    const uint8_t keys[2][4] = {{0, 1, 0, 0}, {0, 2, 0, 0}};
+    put((int32_t)2);
+    for (int i = 0; i < 2; ++i) { put((int32_t)(i ? 159 : 0)); for (uint8_t b : keys[i]) put(b); }
+    const auto dir = std::filesystem::temp_directory_path() / "ctw_jaoa01_outro";
+    std::filesystem::create_directories(dir);
+    const uint32_t entry[3] = {Wad::hashName("CSS_JAO_A01_Outro.seq"), 0, (uint32_t)d.size()};
+    std::ofstream(dir / "rom.toc", std::ios::binary).write((const char*)entry, sizeof entry);
+    std::ofstream(dir / "rom.wad", std::ios::binary).write((const char*)d.data(), (std::streamsize)d.size());
+    return dir.string();
+}
+static Vehicle* ofType(Run& r, int type) {
+    for (Vehicle& v : r.g.cars) if (v.infoId == type) return &v;
+    return nullptr;
+}
+static bool backToTheOutro(Run& r) {
+    if (!sabotage(r, true)) return false;
+    r.move(kBack[0], kBack[1]);
+    r.player(kBack[0], kBack[1]);
+    r.frames(3);
+    check(r.g.cutscene && !atBack(r) && r.g.population.car == 0, "back where it stood, the last scene is on");
+    for (int n = 0; n < 200 && !r.g.sequence; ++n) r.frames(1);
+    check(r.g.sequence != nullptr, "its sequence plays");
+    return r.g.sequence != nullptr;
+}
+
+static void passed(const std::string& data) {
+    Run r(data);
+    if (!backToTheOutro(r)) return;
+    r.frames(3);
+    check(r.g.playerCar < 0 && r.g.scriptWalk.on && !r.g.scriptWalk.walking && r.g.scriptWalk.target[1] == -3589734,
+          "he leaves the car and runs");
+    r.frames(5);
+    Vehicle* truck = ofType(r, 0x1A);
+    if (!truck) { check(false, "a truck comes"); return; }
+    check(truck->seatUser[0] > 0 && r.g.carGoTos.count(truck->uid) == 1 && truck->scriptSpeed == 15, "a truck comes, driven");
+    truck->pos[0] = 290447; truck->pos[1] = -3655802;
+    r.frames(3);
+    check(r.g.carGoTos.count(ofType(r, 0x1A)->uid) == 1, "by way of the corner");
+    r.frames(50);
+    truck = ofType(r, 0x1A);
+    Vehicle* towed = ofType(r, 0x1C);
+    check(!r.target() && towed && towed->uid != r.car, "in the dark the car is changed for another");
+    if (!truck || !towed) return;
+    check(towed->attachedTo() == truck->uid && truck->pos[0] == 322887 && truck->pos[1] == -3680952, "which hangs on the truck");
+    check(r.g.player.pos[0] == 348651 && r.g.player.pos[1] == -3589734, "he stands and looks");
+    int32_t at[3];
+    const int32_t behind[3] = {0, -3 * U, 0x1800};
+    truck->pos[0] += 5 * U;
+    truck->setHeading((int16_t)(truck->heading() + 0x800));
+    truck->vel[0] = 7 * U;
+    r.frames(1);
+    truck->localToWorld(behind, at);
+    check(std::abs(towed->pos[0] - at[0]) < 4 && std::abs(towed->pos[1] - at[1]) < 4 && std::abs(towed->pos[2] - at[2]) < 4,
+          "three units behind wherever it goes");
+    // (it was turned to the truck's heading in whole degrees, so it hangs up to one off)
+    check(std::abs((int16_t)(towed->heading() - truck->heading())) < 0x100 && towed->vel[0] == 7 * U, "turning with it");
+    truck->setHeading((int16_t)(truck->heading() + 0x2000));
+    r.frames(1);
+    const int off = std::abs((int16_t)(towed->heading() - truck->heading()));
+    check(off > 0x2000 - 4000 - 0x20 && off < 0x2000 - 4000 + 0x100, "but by no more than 4000 a frame");
+    towed->setToPhysics(true);
+    std::vector<Vehicle>& cars = r.g.cars;
+    const int32_t before = truck->vel[0];
+    truck->setToPhysics(true);
+    Vehicle::collideCars(cars, -1, 0);
+    Vehicle::collideCars(cars, -1, 1);
+    check(truck->vel[0] == before, "the two do not collide");
+    r.frames(20);
+    check(!r.g.screenFade.fullyFaded() && r.g.carGoTos.count(truck->uid) == 1, "in the light the truck drives off");
+    check(r.mission->outcome() == Mission::kRunning, "the scene goes on");
+    r.frames(85);
+    check(!r.g.cutscene && !ofType(r, 0x1A) && !ofType(r, 0x1C) && r.g.peds.peds.empty() && r.g.population.car == 100,
+          "at its end the truck, its driver and the car are gone");
+    r.frames(62);
+    check(r.mission->outcome() == Mission::kPassed && r.g.stats.missionsPassed() == 1, "and the mission is passed");
+}
+
+static void passed_by_a_skip(const std::string& data) {
+    Run r(data);
+    if (!backToTheOutro(r)) return;
+    r.frames(8);
+    check(ofType(r, 0x1A) != nullptr, "the truck is on its way");
+    r.g.key(SDL_SCANCODE_ESCAPE);
+    r.frames(2);
+    check(!r.g.sequence && ofType(r, 0x1A), "skipped, the screen first goes dark");
+    r.frames(60);
+    check(!ofType(r, 0x1A) && !ofType(r, 0x1C) && r.g.player.pos[0] == 348651 && r.g.player.pos[1] == -3589734 && !r.g.cutscene,
+          "then he stands there with nobody else");
+    r.frames(62);
+    check(r.mission->outcome() == Mission::kPassed, "and has passed");
+}
+
+static void dead_in_the_outro(const std::string& data) {
+    Run r(data);
+    if (!backToTheOutro(r)) return;
+    r.frames(8);
+    r.g.player.dead = true;
+    r.frames(3);
+    check(r.failed() && !ofType(r, 0x1A) && !r.g.scriptWalk.on, "his death there still fails it, and the truck goes");
 }
 
 static void the_other_way() {
@@ -312,7 +517,15 @@ int main(int, char**) {
     chase();
     chase_failures();
     theft();
-    the_garage();
+    out_of_time();
+    the_drive_back();
+    too_late_or_too_damaged();
+    const std::string data = outroData();
+    passed(data);
+    passed_by_a_skip(data);
+    dead_in_the_outro(data);
+    std::filesystem::remove_all(data);
+    { Run r; if (sabotage(r, true)) { r.move(kBack[0], kBack[1]); r.frames(70); check(r.mission->outcome() == Mission::kPassed, "without the scene's file it is passed too"); } }
     the_other_way();
     if (!failures) std::puts("jaoa01: ok");
     return failures ? 1 : 0;
