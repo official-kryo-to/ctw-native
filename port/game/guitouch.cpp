@@ -163,6 +163,8 @@ void TouchScreen::dragVector(int32_t out[2]) const {   // cTouchScreen::DragVect
     out[1] = (int32_t)((uint32_t)(dragStart[1] - dragEnd[1]) << 12);
 }
 
+void TouchScreen::debounce() { for (Touch& t : touches) t.active = false; }   // cTouchScreen::Debounce
+
 static uint32_t length(const int32_t v[2]) {   // FSQRT of the unsigned 64-bit square, FCVTZU
     const int64_t l2 = (int64_t)v[0] * v[0] + (int64_t)v[1] * v[1];
     return (uint32_t)std::sqrt((double)(uint64_t)l2);
@@ -192,6 +194,8 @@ void TouchScreen::dragDirection(int32_t out[2]) const {   // cTouchScreen::DragD
     if (length(out) >= 0x1000) Normalise2(out);
 }
 
+float PdaExtraWidth(int W, int H) { return H > 0 && (float)W / (float)H > 1.8f ? 200.f : 0.f; }   // IsVeryWideScreen
+
 bool TransformTouch(int ortho, int W, int H, int& x, int& y) {
     const uint32_t h = (uint32_t)H > 1 ? (uint32_t)H : 1u;
     if (ortho >= 0) {
@@ -214,7 +218,13 @@ bool TransformTouch(int ortho, int W, int H, int& x, int& y) {
             y = (int)(((uint32_t)y * 3 << 8) / h);
             return true;
         }
-        if (ortho & (0x20 | 0x40 | 0x80 | 0x100 | 0x400)) return false;
+        if (ortho & 0x20) {   // mode 0x20: 1024 across (less 200 pixels on a very wide screen, cPdaApp +0x12C), centred
+            const float k = 1024.f / ((float)W - PdaExtraWidth(W, H));
+            x = (int)std::fmaf((float)x - (float)W * 0.5f, k, 512.f);
+            y = (int)std::fmaf((float)y - (float)H * 0.5f, k, 384.f);
+            return true;
+        }
+        if (ortho & (0x40 | 0x80 | 0x100 | 0x400)) return false;
         if (ortho & 0x200) return true;   // +0x129 bit 1: as the OS has it
     }
     // the HUD's: 768 high, the extra width split about the middle
