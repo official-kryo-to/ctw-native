@@ -67,6 +67,7 @@ public:
     void SetCarGensOff(bool off);
     void SetPedNodesOff(bool off);
     void ClearEntities(bool vehicles, bool peds);
+    bool IsAreaOccupied() const;   // by a vehicle no script holds: a sphere, a cuboid or a rectangle (a circle never is)
 private:
     AreaPrimitive* area() const;
 };

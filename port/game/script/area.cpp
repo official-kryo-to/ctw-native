@@ -4,6 +4,7 @@
 #include "script/area.h"
 #include "game.h"
 #include <algorithm>
+#include <cmath>
 
 namespace script {
 
@@ -185,6 +186,68 @@ void Area::ClearEntities(bool vehicles, bool peds) {
             for (int& user : c.seatUser) if (user == (int)p.uid) user = -1;
         list.erase(list.begin() + (long)i);
     }
+}
+
+namespace {
+// The answer of CCollision::BoxIntersectBox for a box along the world's axes: a separating axis among the first box's
+// three, the second's three and their nine products. `box`: the second's axes, Q12, half sizes `b` along them.
+// Not ported: the contact it also gives (normal and point), which its caller here drops.
+bool boxesMeet(const int32_t centre[3], const int32_t a[3], const int32_t at[3], const int16_t* const box[3], const int32_t b[3]) {
+    int64_t t[3], r[3][3];
+    for (int k = 0; k < 3; ++k) t[k] = sub(centre[k], at[k]);
+    for (int i = 0; i < 3; ++i) for (int k = 0; k < 3; ++k) r[i][k] = box[i][k];
+    const auto size = [](int64_t v) { return v < 0 ? -v : v; };
+    for (int k = 0; k < 3; ++k) {
+        int64_t reach = (int64_t)a[k] * 4096;
+        for (int i = 0; i < 3; ++i) reach += b[i] * size(r[i][k]);
+        if (reach < size(t[k]) * 4096) return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        int64_t reach = (int64_t)b[i] * 4096, along = 0;
+        for (int k = 0; k < 3; ++k) { reach += a[k] * size(r[i][k]); along += t[k] * r[i][k]; }
+        if (reach < size(along)) return false;
+    }
+    for (int k = 0; k < 3; ++k) {
+        const int k1 = (k + 1) % 3, k2 = (k + 2) % 3;
+        for (int i = 0; i < 3; ++i) {
+            const int i1 = (i + 1) % 3, i2 = (i + 2) % 3;
+            const int64_t reach = a[k1] * size(r[i][k2]) + a[k2] * size(r[i][k1]) + b[i1] * size(r[i2][k]) + b[i2] * size(r[i1][k]);
+            if (reach < size(t[k2] * r[i][k1] - t[k1] * r[i][k2])) return false;
+        }
+    }
+    return true;
+}
+}
+
+// From Area::IsAreaOccupied, as called with (false, true, false, .., false): cWorld::IsPositionSafe for a sphere or a
+// cuboid (within the larger half size: sAreaPrimitive::GetXYRadius), cWorld::IsPositionSafeRectangle for a rectangle, each
+// over the sectors' vehicles. One that a script holds does not count.
+// Not ported: the peds, the props and the world's collision that the other flags ask for (no caller here does).
+// Not ported: the props of the fourth flag (cCutsceneBookend::Start's fifth argument, which one mission outside the port gives).
+bool Area::IsAreaOccupied() const {
+    const AreaPrimitive* a = area();
+    if (!a || a->shape == AreaPrimitive::kCircle) return false;
+    const bool flat = a->shape == AreaPrimitive::kRectangle;
+    // the rectangle is a box at height 0: its half sizes halved for the search's radius and doubled for the box
+    const int32_t half[2] = {a->half[0] >> 1, a->half[1] >> 1};
+    const int32_t centre[3] = {a->pos[0], a->pos[1], flat ? 0 : a->pos[2]};
+    const int32_t box[3] = {half[0] * 2, half[1] * 2, 0x32000 * 2};
+    const int32_t radius = !flat ? a->shape == AreaPrimitive::kSphere ? a->half[0] : std::max(a->half[0], a->half[1])
+        : (int32_t)(uint32_t)std::sqrt((double)((int64_t)half[0] * half[0] + (int64_t)half[1] * half[1] + 0x9C4000000ll));
+    for (const ::Vehicle& c : a->g->cars) {
+        if (c.keep || c.scriptRefs) continue;
+        int64_t apart = 0;
+        for (int k = 0; k < 3; ++k) { const int64_t d = sub(centre[k], c.pos[k]); apart += d * d; }
+        const int64_t reach = add32(radius, c.boundRadius());   // sCheckPositionSafeSphere::Test
+        if (apart >= reach * reach) continue;
+        if (!flat) return true;
+        int32_t at[3];
+        c.collisionCentre(at);   // cPhysical::GetWorldCollisionPos
+        const int16_t* const axes[3] = {c.right, c.fwd, c.up};
+        const int32_t size[3] = {c.hx, c.hy, c.hz};
+        if (boxesMeet(centre, box, at, axes, size)) return true;   // sCheckPositionSafeBox::Test
+    }
+    return false;
 }
 
 bool AreaCallback::holds(const int32_t pos[3]) const {

@@ -351,7 +351,7 @@ void Sequence::play(bool loop) {
         if (slots_[kFadeOutCheck])
             for (const CallbackKey& k : callbacks_)
                 if (k.id == kFadeOutCheck) {
-                    if (cameraCount_) --cameraCount_;
+                    if (cameraCount_) endCamera_ = --cameraCount_;
                     lastFrame_ = k.frame + 1;
                     break;
                 }
@@ -427,6 +427,26 @@ void Sequence::processCamera() {
         if (at + 1 != n) ++cameraIndex_;
     }
     ++cameraFrame_;
+}
+
+void Sequence::setFirstCamera(SequenceCamera& camera, int frames) const {
+    if (cameras_.empty()) return;
+    const CameraKey& k = cameras_[0];
+    const uint16_t turn = (uint16_t)(camera.yaw - (uint16_t)k.yaw);
+    camera.place(k.pos, (uint16_t)(0xC000 - k.pitch), (uint16_t)k.yaw, frames, !frames ? 1 : turn < 0xFF4D ? 2 : 0);
+}
+
+void Sequence::snapToEndCamera(int frames) {
+    if (endCamera_ < 0) return;   // (the original writes in front of its cameras)
+    cameras_[endCamera_].frame = frames + cameraFrame_ + 1;
+    cameras_[endCamera_].movement = 1;
+    cameraCount_ = endCamera_ + 1;
+    lastFrame_ = cameras_[endCamera_].frame;
+}
+
+void Sequence::addInGameCamTransition() {
+    if (cameraCount_ >= (int)cameras_.size()) return;   // (the original reads behind its cameras)
+    lastFrame_ = cameras_[cameraCount_++].frame;
 }
 
 void Sequence::processTracks() {
