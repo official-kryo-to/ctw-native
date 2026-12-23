@@ -116,10 +116,10 @@ void MapScreen::clampView() {
 }
 
 void MapScreen::pan(float dxPixels, float dyPixels) {
-    // A screen-pixel drag moves the centre by the opposite amount in map-pixels.
-    float cmx, cmy;
-    RadarMap::worldToMap(centre_, cmx, cmy);
-    mapToWorld(cmx - dxPixels / zoom_, cmy - dyPixels / zoom_, centre_);
+    // A screen-pixel drag moves the centre by the opposite amount in map-pixels. (In the world's units: worldToMap has
+    // whole map-pixels only, and many small steps would drift.)
+    centre_[0] -= (int32_t)std::lround(dxPixels / zoom_ * kWorldPerMapPixel);
+    centre_[1] += (int32_t)std::lround(dyPixels / zoom_ * kWorldPerMapPixel);
     clampView();
 }
 
