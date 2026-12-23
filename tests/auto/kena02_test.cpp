@@ -46,7 +46,7 @@ struct Run {
     Run() {
         PedsTestAccess::records(g.peds); PropTestAccess::dummy(g.props);
         g.vehicleInfos.assign(0x29, {}); g.dataDir = dir;
-        g.mission = KenA02_Create(); g.mission->start(g);
+        g.hudText.brief.setTitle(u"name"); g.mission = KenA02_Create(); g.mission->start(g);
         frames(2);
     }
     void frames(int n) {
@@ -138,7 +138,7 @@ void passes() {
     r.put(0x1DA947, -0x6923D); r.frames(3); r.put(0x1C3DC2, -0x68EE1); r.frames(3);
     check(r.who(8, -1, 1).IsTargetable(), "then they are");
     int32_t aim[3] = {0, 0, 0};
-    for (const auto& p : g.peds.peds) if (p.type == 8 && p.script.cur.kind == Order::GoTo && p.script.cur.point[0] == 1857822) std::copy(p.script.cur.point, p.script.cur.point + 3, aim);
+    for (const auto& p : g.peds.peds) if (p.type == 8 && p.script.pending.point[0] == 1857822) std::copy(p.script.pending.point, p.script.pending.point + 3, aim);   // (nobody is ticked: it waits)
     check(aim[0] == 1857822, "and one makes for his cover");
     r.killAll(8); r.frames(12); check(r.says(1366) && r.who(6).IsValid() && r.who(8).IsValid(), "all dead, one is on the roof beating the owner");
     check((bool)r.who(8).AsPed()->script.constraint, "which he does not leave");
@@ -168,10 +168,11 @@ void skips() {   // the way through the dojo, on a second try
     check(!g.tripSkip.displaying(), "the offer is taken");
     r.frames(25);
     check(g.player.pos[0] == 1916108 && g.player.pos[1] == -236707, "he is outside the restaurant");
-    const Weapon* gun = g.playerWeapons.inSlot(2);
-    check(gun && gun->type == 5 && gun->ammoCount() == 17, "with the dumpster's pistol");
     check(g.script.props.empty(), "and the dummy is gone");
     r.scene();
+    const Weapon* gun = g.playerWeapons.inSlot(2);
+    check(gun && gun->type == 5 && gun->ammoCount() == 17, "with the dumpster's pistol");
+    for (int i = 0; i < 60; ++i) { g.hudText.update(false); r.frames(1); }
     check(r.says(1363) && r.brief(1350), "Ling is shot, and he goes after them");
     r.put(0x1DA947, -0x6923D); r.frames(3); check(r.helps(1337), "the mission goes on from there");
 }
