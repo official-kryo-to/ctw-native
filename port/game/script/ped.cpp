@@ -182,6 +182,10 @@ void Ped::WhenEntersVehicle(const CallBack& callback) const {   // cPed::WhenEnt
     if (Pedestrians::Ped* p = AsPed()) p->handles.whenEntersVehicle.add(callback);
 }
 
+void Ped::WhenOutOfAmmo(const CallBack& callback) const {   // cPed::WhenOutOfAmmo
+    if (Pedestrians::Ped* p = AsPed()) p->handles.whenOutOfAmmo.add(callback);
+}
+
 Entity Ped::GetLastDamageBy() const {   // cEntity::LastDamagedBy: a weak pointer, empty once the damager is gone
     const Pedestrians::Ped* p = AsPed();
     if (!p || p->handles.damagedBy.kind == Target::None) return {};
@@ -375,10 +379,20 @@ bool Ped::SetFlee(const SimpleMover& from, uint32_t flags) const {
     return true;
 }
 
-// Not ported: Ped::SetKill on the player or a vehicle (Pedestrians::setKill takes a ped as the target; takesKill has the flags)
+// Not ported: Ped::SetKill and Ped::SetKillStrafe on a vehicle (cKill's target is a ped or the player; takesKill has the flags)
 bool Ped::SetKill(const SimpleMover& target, uint32_t flags) const {
     Pedestrians::Ped* p = AsPed();
-    if (!p || !target.IsPed() || !game_->peds.setKill(*p, target.uid(), flags)) return false;
+    if (!p) return false;
+    if (target.IsPlayer() ? !game_->peds.setKillPlayer(*p, flags)
+                          : !target.IsPed() || !game_->peds.setKill(*p, target.uid(), flags)) return false;
+    p->script.reactiveAttack = false;
+    return true;
+}
+
+bool Ped::SetKillStrafe(const SimpleMover& target, const int32_t point[3], uint32_t flags) const {
+    Pedestrians::Ped* p = AsPed();
+    if (!p || !(target.IsPlayer() || target.IsPed())) return false;
+    if (!game_->peds.setKillStrafe(*p, target.IsPlayer() ? Pedestrians::kPlayerTarget : target.uid(), point, flags)) return false;
     p->script.reactiveAttack = false;
     return true;
 }
