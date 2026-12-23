@@ -97,6 +97,7 @@ public:
     // Vehicle: damage
     int GetHealth() const;
     void SetHealth(int health) const;
+    int GetLastDamageType() const;                  // Entity's: 8 a collision
     int GetDamageTakenMultiplier() const;           // a percentage
     void SetDamageTakenMultiplier(int percent) const;
     void SetCollisionDamageMultiplier(int which) const;   // CollDamage

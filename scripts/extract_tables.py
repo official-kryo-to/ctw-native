@@ -352,6 +352,11 @@ class GameBinary:
         # cVehicle::cVehicle's shrapnel colours: 54 vehicle ids (bytes) and their 54 RGB555 colours.
         return b'CTWVEH01' + self.read(0x4870ec, 54) + self.read(0x487122, 108)
 
+    def seats(self):
+        # cSeats::mPlansForSeats: the ways into a seat, for each side of the vehicle (the driver's first) and each of the four
+        # seats six plans of four operations (int32).
+        return b'CTWSEAT1' + self.symbol_data('_ZN6cSeats14mPlansForSeatsE', 0x300)
+
     def driving(self):
         # gDrivingProps: 103 vehicles, five {acceleration, deceleration} byte pairs each.
         return (b'CTWDRIV4' + self.symbol_data('gDrivingProps', 1030) +
@@ -437,4 +442,4 @@ def extract_tables(binary):
             'save_tables.bin': game.saves(), 'gps_tables.bin': game.gps(), 'interior_tables.bin': game.interiors(),
             'safehouse_tables.bin': game.safehouses(), 'garage_tables.bin': game.garages(),
             'vehicle_tables.bin': game.vehicles(), 'chainsaw_tables.bin': game.chainsaw(),
-            'dumpster_tables.bin': game.dumpsters()}
+            'dumpster_tables.bin': game.dumpsters(), 'seat_tables.bin': game.seats()}

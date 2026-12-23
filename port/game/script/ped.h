@@ -13,9 +13,9 @@
 //
 // A method called on a handle that is not valid does nothing and returns false, 0 or an empty handle (the original's
 // would read a null entity). Left out, as the port lacks what they need: Ped::AddThreat and RemoveThreat (the AI sensor
-// cone and cAmbientMonitor), Ped::SetEnterVehicle and SetJackVehicle (cNewGetInVehicle), Ped::SetGoTo with an offset,
+// cone and cAmbientMonitor), Ped::SetJackVehicle (cNewGetInVehicle on a seat in use), Ped::SetGoTo with an offset,
 // Ped::SetIdle(ePedIdle, int), Ped::SetPlayAnim, Entity::Attach and Detach on a ped, Entity::Set (the ped's collision
-// flags), and the callbacks other than WhenDead and WhenDamaged. (A handle is also an EntityRef: area.h's WhenEnters and
+// flags), and the callbacks other than WhenDead, WhenDamaged and WhenEntersVehicle. (A handle is also an EntityRef: area.h's WhenEnters and
 // the others of a place or a vicinity, and HUDImpl::AddBlip, take it as it is.)
 #pragma once
 #include "../events.h"
@@ -88,6 +88,7 @@ public:
     void Delete(bool fade = false);
     void WhenDead(const CallBack& callback) const;
     void WhenDamaged(const CallBack& callback) const;
+    void WhenEntersVehicle(const CallBack& callback) const;   // by his own way in, not by a warp
     Entity GetLastDamageBy() const;
     int GetLastDamageType() const;
     void SetTargetable(bool on) const;
@@ -144,6 +145,9 @@ public:
     bool SetFlee(const SimpleMover& from, uint32_t flags) const;
     bool SetKill(const SimpleMover& target, uint32_t flags) const;
     bool SetIdle(uint32_t flags, bool stop) const;
+    // The vehicle's uid; seat -1: the driver's or the nearest that is free, -2: the first free one. mayJack: a seat in use will
+    // do for the plan (the port gets nobody out of it: the order then ends at the door); overPlayer: the player in it too
+    bool SetEnterVehicle(uint32_t vehicle, int seat, bool run, bool a, bool mayJack, bool overPlayer) const;
     bool SetExitVehicle(bool delay, bool a, bool closeDoor) const;
     bool SetDive(const int32_t direction[3], uint32_t flags) const;   // out of a moving vehicle
     bool ClearAllOrders() const;

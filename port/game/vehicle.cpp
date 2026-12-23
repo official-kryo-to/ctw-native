@@ -1903,6 +1903,7 @@ void Vehicle::onCollision(const int32_t F[3], const Vehicle* other, const int32_
     // into hard enough to take damage sets its alarm off (see damage.cpp's damageCar for the other types)
     tryToTriggerAlarm(false);
     if (!collisionHurts(other)) return;   // cVehicle::CanBeHit
+    lastDamageType = 8;
     gEventManager().event(damagedCallbacks);   // cEntity::Damage
     if (other && (int)(dmg >> 12) > 0 && (int)(dmg >> 12) >= hitBy.damage)
         hitBy = {true, other->uid, (int)(dmg >> 12)};
@@ -2326,6 +2327,7 @@ bool Vehicle::processRoof(uint32_t frame, Collision* col, bool authoritative, in
     if (health_ == 0 || dead_ || !isOnRoof(col)) return false;
     if (authoritative && (((frame + uid) & 1u) == 0)) {
         if (collisionHurts(nullptr)) {
+            lastDamageType = 8;
             gEventManager().event(damagedCallbacks);
             const int amount = (int)percentDamage(1);   // +0x9A2
             damageDoors((unsigned)amount);

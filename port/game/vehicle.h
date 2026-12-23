@@ -75,6 +75,7 @@ public:
     void localToWorld(const int32_t local[3], int32_t out[3]) const;   // TransformCoords with the entity matrix
     int numSeats() const { return numSeats_; }
     bool hasSiren() const { return infoFlags8e_ & 1; }   // info +0x8E bit 0
+    bool hasRearDoors() const { return infoFlags8e_ >> 11 & 1; }   // cVehicle::HasRearDoors: info +0x8E bit 11
     bool openTop() const { return infoFlags8e_ >> 2 & 1; }   // cVehicle::IsOpenTop: info +0x8E bit 2
     int sinkingStyle() const { return (infoFlags8e_ >> 13) & 7; }   // eSinkingVehicleStyle: info +0x8E bits 13-15
     bool siren = false;                                  // +0x98A: the siren is sounding
@@ -169,6 +170,7 @@ public:
     }
     void renderLights(const struct WorldCamera& cam, uint32_t frame, Collision* col) const;                       // the car is being removed: let its smoke fade out                        // set on the frame it blew up (the game ejects / kills occupants)
     int seatUser[4] = {-1, -1, -1, -1};
+    uint32_t seatBooked[4] = {0, 0, 0, 0};   // cSeats: the ped on his way to the seat (Pedestrians::seatHolder)
     bool generated = false;   // cVehicle::SetIsGeneratedCar
     // hotwiring (cVehicle +0x944): the class (bits 12-13, eHotWireClass, from the info +0x8E bits 3-4 or
     // Vehicle::SetHotWireMode), parked by a car generator (bit 11) and the immobiliser fired (bit 10)
@@ -184,6 +186,7 @@ public:
     void whenAlarmTriggers(const CallBack& cb) { alarmCallbacks.add(cb); }   // cVehicle::WhenAlarmTriggers
     // The rest of the listener's lists that the port raises, and what the scripts' handles set (script/vehicle.h).
     CallBackList damagedCallbacks;      // +0x08: every hit the vehicle accepts
+    uint8_t lastDamageType = 0;         // cEntity +0x75: the kind of the last one
     CallBackList deadCallbacks;         // Entity::WhenDead: setDead
     CallBackList inWaterCallbacks;      // +0x20: setInWater, going in
     CallBackList outOfWaterCallbacks;   // +0x24: ... and coming out

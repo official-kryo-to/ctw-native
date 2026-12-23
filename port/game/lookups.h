@@ -102,6 +102,15 @@ struct DumpsterTables {
 };
 const DumpsterTables& TheDumpsterTables();
 bool LoadDumpsterTables(const std::string& dataDir);
+// cSeats' plans (seat_tables.bin): the ways into a seat from the driver's side of the vehicle, then from the other;
+// for each seat six plans, each up to four of cVehicle::CheckSeatValidity's operations
+struct SeatTables {
+    int32_t plans[2][4][6][4]{};
+    bool loaded = false;
+    bool load(const std::string& path);
+};
+const SeatTables& TheSeatTables();
+bool LoadSeatTables(const std::string& dataDir);
 bool LoadVehicleTables(const std::string& dataDir);
 bool LoadGameplayTables(const std::string& dataDir);
 

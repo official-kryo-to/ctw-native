@@ -178,6 +178,10 @@ void Ped::WhenDamaged(const CallBack& callback) const {   // cEntity::WhenDamage
     p->handles.whenDamaged.add(cb);
 }
 
+void Ped::WhenEntersVehicle(const CallBack& callback) const {   // cPed::WhenEntersVehicle
+    if (Pedestrians::Ped* p = AsPed()) p->handles.whenEntersVehicle.add(callback);
+}
+
 Entity Ped::GetLastDamageBy() const {   // cEntity::LastDamagedBy: a weak pointer, empty once the damager is gone
     const Pedestrians::Ped* p = AsPed();
     if (!p || p->handles.damagedBy.kind == Target::None) return {};
@@ -384,6 +388,14 @@ bool Ped::SetIdle(uint32_t, bool stop) const {
     if (!p) return false;
     game_->peds.setIdle(*p, stop);
     return true;
+}
+
+bool Ped::SetEnterVehicle(uint32_t vehicle, int seat, bool run, bool a, bool mayJack, bool overPlayer) const {
+    Pedestrians::Ped* p = AsPed();
+    if (!p) return false;
+    for (::Vehicle& car : game_->cars)
+        if (car.uid == vehicle) return game_->peds.setEnterVehicle(*game_, *p, car, seat, run, a, mayJack, overPlayer);
+    return false;
 }
 
 bool Ped::SetExitVehicle(bool delay, bool, bool closeDoor) const {
