@@ -363,10 +363,12 @@ private:
         // The dojo is shown by the intro cutscene (CSS_KEN_A02_WeaponIntro.seq) and the tutorial then plays with the
         // normal follow camera. Not ported: cKEN_A02::SetForceCam 0x00ac4a84 (the dojo's forced-camera volume) -- the
         // port's sequence camera leaves it pinned/stuck for the whole tutorial, so the camera is left at its default.
+        script::HUD(*g_).SetPrimaryObjective(0x542);
         weaponIntro();   // DoWeaponIntro: the teacher intro, then the tutorial
     }
 
     void startPunch() {   // SetUpPunching 0x00ac5554 -> CountPunches: WhenPunchObject, pass at >= 8.
+        script::HUD(*g_).SetPrimaryObjective(0x543);   // (SetUpCombatTutorial)
         base_ = melee_.countPunches();
         missionHelp(kHelpPunch, 0x1C2);
         when([this] { return melee_.countPunches() - base_ >= kPunchTarget; }, [this] { startRoundhouse(); });
@@ -386,6 +388,7 @@ private:
     }
 
     void startWeaponSwitch() {   // ShowWeaponSwitchHelp 0x00ac77ac + WaitUntilPlayerSwitchedWeapons 0x00ac7920.
+        script::HUD(*g_).SetPrimaryObjective(0x547);   // (SetUpPistolCollecting)
         // The real game gives the pistol by collecting MakePistol's pickup (CollectPistol: GiveWeapon 5, slot 2);
         // the port gives it directly, then teaches switching. Pass when the pistol is the current weapon (slot 2).
         g_->giveWeapon(kPistolType, 40, false);   // a modest clip for the shooting drill (not a huge stockpile)
@@ -461,6 +464,7 @@ private:
         // the map dumpster here was never searched before, and it is always present.
         g_->pickups.dumpstersLocked = false;   // WorldImpl::LockAllPickupDumpsters(false): make the map dumpster searchable
         dumpsterUid_ = 0;
+        script::HUD(*g_).SetPrimaryObjective(0x544);   // (ReleaseDojo)
         g_->addBlip(kDumpster, 0x40C040FFu, kRestaurantBlip, 1);   // a world marker at the dumpster
         g_->showObjective(text(kObjDumpster), 0x20000);   // 0x551
         when([this] { return dumpsterTaken(); }, [this] { afterDumpster(); });
@@ -480,6 +484,7 @@ private:
     }
 
     void afterDumpster() {   // CollectedDumpsterGun: head to the restaurant.
+        script::HUD(*g_).SetPrimaryObjective(0x545);
         dumpsterUid_ = 0;                           // stop tracking; the search already gave the dumpster gun (34 ammo)
         g_->removeBlip(kRestaurantBlip);
         g_->addBlip(kRestaurant, 0x40C040FFu, kRestaurantBlip, 1);
@@ -488,6 +493,7 @@ private:
     }
 
     void startThugs() {   // SpotLookout: two cGroundThug (armed + melee), present as puppets facing the player.
+        script::HUD(*g_).SetPrimaryObjective(0x546);
         g_->removeBlip(kRestaurantBlip);
         spawnThug(thug_[0], kThug1Spawn, true, kThug0Blip);    // armed
         spawnThug(thug_[1], kThug2Spawn, false, kThug1Blip);   // melee

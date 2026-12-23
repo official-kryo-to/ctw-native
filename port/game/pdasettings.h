@@ -4,12 +4,15 @@
 // Hosted PDA apps rendered inside Gui::cPda's 1024x768 space:
 //   SettingsPdaApp (Graphics, Keyboard & Mouse + rebinding, Controller & Touch, Audio)
 //   LoadSavePdaApp (Save/Load/Delete 2 slots, New Game, Quit)
-//   BriefPdaApp    (Mission objective / help message history)
+//   BriefPdaApp    (Gui::cPauseBriefApp: the mission brief)
 #pragma once
 #include "pda.h"
+#include <memory>
 #include <string>
+#include <vector>
 
 class Game;
+struct BriefNode;
 
 class SettingsPdaApp : public pda::PdaApp {
 public:
@@ -63,16 +66,43 @@ private:
     std::string status_;
 };
 
+// Gui::cPauseBriefApp: the mission brief (script/brief.h), a branch open at a time.
+//
+//   mouse, touch      a branch opens or closes it; the wheel or a slide scrolls
+//   keyboard, pad     up / down choose a line, Enter (the lower button) opens or closes it
 class BriefPdaApp : public pda::PdaApp {
 public:
+    struct Item {
+        BriefNode* node;
+        std::u16string text;               // as it is shown: broken into lines, a speaker named once
+        int y, height;                     // in the list
+        bool branch, indented, icon;
+    };
     explicit BriefPdaApp(const Game& game, int appId = pda::kAppBrief);
-
+    ~BriefPdaApp() override;
     bool key(int scancode);
-    void scroll(int delta);
+    void scroll(int delta);                // by lines
+    void onProcess() override;
     void onInput(const pda::Touch& t) override;
     void onRender(int w, int h) const override;
 
+    const std::vector<Item>& items() const { return items_; }
+    int scrolled() const { return scroll_; }
+    // cPauseBriefApp::GetCutSceneText: a line "speaker\nwords" without its speaker if `speaker`, the last one's, said it
+    static bool sameSpeaker(std::u16string& text, std::u16string& speaker);
+
 private:
+    void build(bool toEnd);
+    void click(int item);
+    void scrollTo(int offset);
+    int itemAt(float x, float y) const;
     const Game& game_;
-    int scroll_ = 0;
+    std::weak_ptr<const void> life_;       // the game's
+    std::vector<Item> items_;
+    uint32_t revision_ = 0;                // the tree's, as the items were made
+    int height_ = 0, scroll_ = 0;          // of all the items, and what is above the box
+    int cursor_ = -1;                      // PC extra: the line chosen with the keys
+    bool down_ = false, slid_ = false;
+    float downY_ = 0;
+    int downScroll_ = 0;
 };

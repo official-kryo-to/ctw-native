@@ -225,11 +225,11 @@ private:
     }
 
     // cKEN_A12::EndIntro.
-    // Not ported: HUDImpl::SetPrimaryObjective(0x530) (the mission's page in the PDA)
     void endIntro() {
         script::ScriptPlayer{*g_}.SetWantedMultiplier(0x41);
         makeMissionCars();
         blipCars();
+        hud().SetPrimaryObjective(0x530);
         clock_.Init(*g_, 0x6000);
         clock_.AddMessage(0x53C, 0x5000);
         clock_.AddMessage(0x53D, 0x5800);

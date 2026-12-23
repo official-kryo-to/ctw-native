@@ -13,7 +13,6 @@
 //  - Not ported: WorldImpl::FreezeStockMarket (the port's market prices do not move).
 //  - Not ported: PDAImpl::SetFadeDisabledForCutscene, PDAImpl::SetGPSLockStatus (no such PDA states).
 //  - Not ported: PDAImpl::UnlockTradeStatsApp, PDAImpl::ClearAllDealerTips (the port has neither the app nor the tips).
-//  - Not ported: HUDImpl::SetPrimaryObjective (the brief has no entry for it).
 //  - Not ported: cContextHelp::SuppressContextHelp (it only holds back hints the port does not show).
 //  - Not ported: WorldImpl::DealerFound (cAmbDealerHandler: its dealers, their blips and their achievements).
 //  - Not ported: WorldImpl::MoveLastPlayerVehicleIfInArea, and cMidtro2::MoveLastPlayerVehicle, which is only that (the
@@ -491,6 +490,7 @@ private:
         if (toldApartment_) {
             hud().DisplayObjective(0x549);
         } else {
+            hud().SetPrimaryObjective(0x539);
             hud().DisplayObjective(0x53C);
             toldApartment_ = true;
             std::fill(helpShown_, helpShown_ + 6, false);
@@ -630,6 +630,7 @@ private:
         wait(0x96, [this] { setState(&KenA03::showEmail); });
     }
     void showEmail() {   // ShowEmail
+        hud().SetPrimaryObjective(0x53B);
         dealer().create(dealer_);
         if (dealer().alive()) dealer().ped.SetProofs(true, true, true, true, true, true, true, true, false);
         g_->emails.send(0x3F9, 0x5CD, 0x56B, 0, true, true, false);
@@ -674,6 +675,7 @@ private:
     }
     void endMidtro2() {   // EndMidtro2
         dealer().cleanup();
+        hud().SetPrimaryObjective(0x53A);
         if (script::ScriptPlayer{*g_}.GetWantedLevel() <= 1) g_->wanted.scriptSetLevel(2, true, true, true);
         setState(&KenA03::gotoSafehouse);
     }

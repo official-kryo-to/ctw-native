@@ -189,6 +189,9 @@ void HUDImpl::DisplayObjectiveWithParam(unsigned id, std::initializer_list<Objec
     const bool inBorder = g.cutscene && (g.widescreen.dir > 0 || g.widescreen.amount == 1.f);
     g.hudText.displayObjective(out, frames, clear, inBorder, g.cutscene);
 }
+void HUDImpl::SetPrimaryObjective(unsigned id, bool clearObjectives) const {
+    g.hudText.setPrimaryObjective(scriptText(g, id), clearObjectives);
+}
 bool HUDImpl::IsObjectiveBeingDisplayed() const { return g.hudText.isObjectiveBeingDisplayed(); }
 void HUDImpl::DeleteQueue() const { g.hudText.deleteQueue(); }
 void HUDImpl::DeleteCurrentObjective() const { g.hudText.deleteCurrentObjective(); }

@@ -129,7 +129,7 @@ std::u16string gxtFormat(const Game& g, int id, std::initializer_list<GxtArg> ar
 }
 
 void help(Game& g, int id, int h, int v) {   // HUDImpl::DisplayHelp(id, font 0, 999999999, now, clear, false, none, h, v)
-    // Not ported: HUDText::AddHelpToBrief (the brief's cScriptTextTree is not in the port) and the MissionText fallback
+    // Not ported: the MissionText fallback
     const std::u16string text = g.mainText(id);
     if (!text.empty()) g.hudText.displayHelpAligned(text, 999999999u, true, true, nullptr, h, v, kAppType);
 }

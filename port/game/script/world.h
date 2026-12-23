@@ -10,7 +10,7 @@
 //
 // Not ported: WorldImpl::SetAmbientTrucksEnabled, WorldImpl::SetAmbientAccidentEnabled and
 // WorldImpl::SetEnableAmbientCriminal (the port has none of the three ambient systems they switch), Meter (cHudBar's
-// layout, colour tables and drawing are not in the port), cTripSkip (it needs the PDA's trip skip) and
+// layout, colour tables and drawing are not in the port) and
 // cContextHelp::SuppressContextHelp (it only holds back the context hints, which the port does not show).
 #pragma once
 #include "script/area.h"
@@ -74,6 +74,7 @@ struct HUDImpl {
     void DisplayObjective(unsigned id, unsigned frames = 0xD2, bool clear = true) const;
     void DisplayObjectiveWithParam(unsigned id, std::initializer_list<ObjectiveParam> params, unsigned frames = 0xD2,
                                    bool clear = true) const;
+    void SetPrimaryObjective(unsigned id, bool clearObjectives = true) const;   // the brief's, not on screen
     bool IsObjectiveBeingDisplayed() const;
     void DeleteQueue() const;
     void DeleteCurrentObjective() const;

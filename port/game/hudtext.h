@@ -7,6 +7,7 @@
 // (cDynamicHudLayout), which lays them out in the 1024 x 768 HUD space every frame.
 #pragma once
 #include "gfx/gametext.h"
+#include "script/brief.h"
 #include <cstdint>
 #include <functional>
 #include <list>
@@ -349,10 +350,17 @@ public:
     }
     void setTextBoxTouchedRequired(bool on) { touchRequired_ = on; }   // HUDText::SetTextBoxTouchedRequired
     bool isTextBoxBeingTouched() const { return beingTouched_; }       // HUDText::IsTextBoxBeingTouched
-    const std::vector<std::u16string>& briefHistory() const { return briefHistory_; }
+    // PC extra: a help box is up that waits for a touch, which a key can then give it (Game::key)
+    bool boxTakesTouch() {
+        return help_.areTouchesToBeHeeded() && help_.current() && (touchRequired_ || help_.current()->callback);
+    }
+    // HUDText::SetPrimaryObjective: a new branch of the brief, not a text on screen
+    void setPrimaryObjective(const std::u16string& text, bool clearObjectives) {
+        if (clearObjectives) objective_.clearQueue();
+        brief.setPrimaryObjective(text);
+    }
+    MissionBrief brief;                    // m_MissionBriefTree
 private:
-    void recordBrief(const std::u16string& text);
-    std::vector<std::u16string> briefHistory_;
     void addMiscText(std::unique_ptr<ScriptText> text, const std::u16string& value,
                      uint32_t screenWidth, uint32_t heightDivisor);
     void addInfoText(const std::u16string& text, int x, int y, int font, unsigned frames, int wrapWidth, unsigned ortho);

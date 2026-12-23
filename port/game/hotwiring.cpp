@@ -238,7 +238,7 @@ void HotWiring::process(uint32_t frame, float timeOfDay) {
         app_.y = transition_.cur[1];
     }
     // the help text, once: the original's DisplayHelp(text, 0, 0, false, true, false, true, null, 2, 3). Its
-    // justifications are not used by the port's HUD, and its brief entry is not ported (see the header)
+    // justifications are not used by the port's HUD
     if (!helpShown_ && !help_.empty()) {
         if (hud) hud->displayHelp(help_, 0, false, true);
         helpShown_ = true;

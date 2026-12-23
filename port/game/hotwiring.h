@@ -40,7 +40,7 @@
 // which the original computes for cPda but never draws (see processMedium).
 // Not ported yet: the outro (cPdaApp::ProcessMinigameOutro after
 // cHotWiringApp::Shutdown: the slide back, which needs the app to outlive its finish); the intro's 2-frame input delay
-// (Gui::cPda::DelayInput); and HUDText::AddHelpToBrief (the help text's mission brief entry: the port's HUD has no brief).
+// (Gui::cPda::DelayInput).
 #pragma once
 #include "stroke.h"
 #include "gfx/spriteset.h"
