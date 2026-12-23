@@ -368,14 +368,19 @@ void ActStructure::setOnMission(Game& game, bool on) {
 // From cActStructure::LaunchMission, for a mission whose script Game::startMission has made. A mission launched out of
 // its turn (the dev menu, --mission) passes the ones before it, as in the original.
 // (A mission already passed is a replay here: it keeps its status and pays nothing.)
-// Not ported: the rest of cActStructure::LaunchMission (the restarter's Stop, the trip skip and its help, the player
-// made visible, the GPS route switched off, the odd jobs' medals, passing a mission without playing it and the warp to
-// its place, WarpToMissionPos: nothing in the port asks for them)
+// The trip skip learns of the try and its help is triggered; then cMission::Launch has the brief start anew with the
+// mission's name, whose text has the mission's id (not for the second parts, which go on in the first's).
+// Not ported: the rest of cActStructure::LaunchMission (the restarter's Stop, the player made visible, the GPS
+// route switched off, the odd jobs' medals, passing a mission without playing it and the warp to its place,
+// WarpToMissionPos: nothing in the port asks for them)
 void ActStructure::launchMission(Game& game, int id) {
     setOnMission(game, true);
     const int slot = slotOf(id);
     if (slot < 0) return;
     game.saveGame.setLastMissionPlayed(id);
+    game.tripSkip.launchMission(id);
+    game.contextHelp.triggerTripSkipHelp(game);
+    if (id != 0x3CB && id != 0x3DF) game.hudText.brief.setTitle(game.mainText(id));
     replay_ = game.saveGame.isMissionPassed(slot);
     if (replay_) return;
     while (preReqs_[slot].count) passMission(game, preReqs_[slot].next());
@@ -480,7 +485,7 @@ bool ActStructure::switchContactHalos(Game& game, bool on) {
 // ambient criminals, trucks and accidents, the trip taxi, the utility garages (locked by missions 0x3BA
 // and 0x3DC), DisableSafehouses(false), the gates, the death and arrest override dropped with mission 0x3B1 passed,
 // the hotwire lock, SetIgnoredBy, the sinking-car minigame's
-// auto start, the GPS routes, the trip skip, the stock market, dealers, molotovs, toll booths, the building swap of
+// auto start, the GPS routes, the stock market, dealers, molotovs, toll booths, the building swap of
 // group 13, the petrol station's blip after 0x3B4, the Ammu-Nation app
 // before 0x3BF, the GPS lock by missions 0x3B3 and 0x3B1, the PDA tutorial by email 0x537 and mission 0x3BC, the
 // Social Club unlocks: each needs its own system in the port, or its own check against
@@ -492,6 +497,7 @@ void ActStructure::resetWorldDefaults(Game& game) {
     else if (game.saveGame.isMissionPassed(kMission3B5)) maxWantedLevel_ = 5;
     game.wanted.setMaxLevel(maxWantedLevel_);
     game.exitCarDisabled = false;   // SetDisableExitCar(false)
+    game.tripSkip.deactivate(game);
     game.wanted.setMultiplier(0x64);
     const script::WorldImpl world = script::World(game);
     world.SetCopDensity(100);

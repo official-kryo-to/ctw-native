@@ -65,6 +65,7 @@
 #include "markers.h"
 #include "hudtext.h"
 #include "contexthelp.h"
+#include "script/tripskip.h"
 #include "minigamecam.h"
 #include "multiplayerworld.h"
 #include "mission.h"
@@ -366,6 +367,7 @@ public:
     void renderWidescreenBars(int width, int height) const;
     HudText::Hud hudText;                // HUDText: g_ObjectiveText and g_HelpText in g_DynamicHud
     ContextHelp contextHelp;             // gpContextHelp: the help box's owner
+    TripSkip tripSkip;                   // gpTripSkip: the drive a second try may skip
     SaveGame saveGame;                   // cSaveGameMgr / SaveGameImpl
     TradeManager trade{saveGame};        // gTradeManager: the player's and the stash's drugs
     Emails emails{saveGame};             // PDAImpl's emails, Gui::cEmailManager and the new mail icon
@@ -618,6 +620,7 @@ private:
     float coreAimX_ = 0.f, coreAimY_ = 0.f, coreAimKick_ = 0.f;
     int coreAimPrevAmmo_ = -2, coreAimPrevType_ = -1;
     bool corePadAimActive_ = false;
+    bool helpBoxKey_ = false;            // PC extra: the key that touches the help box was pressed
     bool touchFireHeld_ = false, touchSprintHeld_ = false, touchEnterPending_ = false, touchPdaPending_ = false;
     float touchMoveX_ = 0.f, touchMoveY_ = 0.f;
     void updateCoreAim(int16_t inputYaw);

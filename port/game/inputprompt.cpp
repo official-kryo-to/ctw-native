@@ -68,7 +68,7 @@ std::string keyboardName(InputAction action, const PcSettings& s) {
     case InputAction::Back: case InputAction::SkipScene: return "Esc";
     case InputAction::Navigate: return "the arrow keys";
     case InputAction::SkipLine: return "Space";
-    case InputAction::TouchHelpBox: return "left click";
+    case InputAction::TouchHelpBox: return "T";   // (or a click on it)
     }
     return {};
 }

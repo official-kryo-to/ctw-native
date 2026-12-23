@@ -4,9 +4,6 @@
 // kena10::cKEN_A10: Kenny's car to Ling's place, the police that turn up there lost by taking them down, hiding or a
 // respray, and back to the apartment. Its scenes and helpers are script/kena10_scenes.h.
 //
-// Not ported: cTripSkip and with it cKEN_A10::FadeOutForTripSkip and what follows it (the retry that starts at Ling's: the
-// port has no trip skip; the mission starts at its beginning every time).
-// Not ported: HUDImpl::SetPrimaryObjective (0x53B, 0x53C, 0x53D: the brief's line; the port has no mission brief).
 // Not ported: cKEN_A10::CheckGPSTutorialDone with PDAImpl::GetGPSLockStatus, PDAImpl::SetGPSLockStatus,
 // PDAImpl::SetActivePdaTutorial and the rest of the GPS lesson: the port's GPS is never locked, and an unlocked one takes
 // cKEN_A10::StartGPSTutorial straight to cKEN_A10::DriveToLing.
@@ -40,6 +37,7 @@ public:
         static constexpr int kEvent[4] = {0x41, 0x42, 0x52, 0x54};
         for (int i = 0; i < 4; ++i) eventTypes_[i].Load(game, kEvent[i]);
         playerType_.Load(game, 0x5E);
+        game.tripSkip.add(kLing, 180);
         // (vehicle 0x13, which the script loads too, is never made)
         script::World(game).SetAmbientCopPercentageMultiplier(0);
         if (player().GetWantedLevel() >= 1) player().SetWantedLevel(0, false, true, true);
@@ -84,6 +82,7 @@ private:
         }
         listen([this] { return g_->player.dead; }, [this] { go(&KenA10::failed); });     // cKEN_A10::PlayerDeadOrBusted
         listen([this] { return g_->arrested(); }, [this] { go(&KenA10::failed); });
+        if (tripSkip_) g_->tripSkip.setCallback(run(&KenA10::setStateToFadeOutForTripSkip));
         if (!car_.IsValid() || !car_.IsAlive()) return;
         car_.WhenDead(to(&KenA10::waitBeforeCarDestroyed));
         car_.WhenInWater(to(&KenA10::waitBeforeCarDestroyed));
@@ -98,6 +97,32 @@ private:
         if (shown) return;
         if (!hud().IsObjectiveBeingDisplayed() && missionHelp(id, false)) { shown = true; return; }
         wait(0xA, [this, id, &shown] { helpWhenFree(id, shown); });
+    }
+
+    // ---- the trip skip, once its offer is taken: to black, and in Kenny's car at Ling's
+
+    void setStateToFadeOutForTripSkip() {   // cKEN_A10::SetStateToFadeOutForTripSkip
+        tripSkip_ = false;
+        go(&KenA10::fadeOutForTripSkip);
+    }
+
+    void fadeOutForTripSkip() {   // cKEN_A10::FadeOutForTripSkip
+        script::StartCutscene(*g_, false, 0);
+        removeBlip(carBlip_);
+        removeBlip(lingBlip_);
+        const auto camera = script::GetCamera(*g_);
+        if (camera.IsScreenFaded(true, false)) doTripSkip();
+        else camera.FadeToBlack(15, run(&KenA10::doTripSkip), true, true);
+    }
+
+    void doTripSkip() {   // cKEN_A10::DoTripSkip
+        g_->tripSkip.restore(*g_);
+        if (!inCar()) player().WarpIntoVehicle(car_.uid(), 0);
+        if (inCar()) {   // (Ped::SetPosition and Ped::SetHeading: they are his vehicle's)
+            car_.SetPosition(kLing);
+            car_.SetHeading(180);
+        }
+        wait(0x1E, [this] { go(&KenA10::doMidtroCutscene); });
     }
 
     // ---- the blips and the routes to them
@@ -158,6 +183,7 @@ private:
     }
 
     void introCutsceneDone() {   // cKEN_A10::IntroCutsceneDone
+        hud().SetPrimaryObjective(0x53B);
         g_->wanted.setMaxLevel(1);
         player().SetWantedMultiplier(5);
         go(&KenA10::enterCar);
@@ -221,9 +247,12 @@ private:
     }
 
     void midtroCutsceneDone() {   // cKEN_A10::MidtroCutsceneDone
+        g_->tripSkip.setCurrent(0);
         script::World(*g_).SetAmbientCopPercentageMultiplier(0x64);
         hud().DeleteQueue();
+        hud().DeleteCurrentObjective();
         withLing_ = true;
+        hud().SetPrimaryObjective(0x53C);
         go(&KenA10::loseCops);
     }
 
@@ -286,6 +315,7 @@ private:
 
     void shortWaitBeforeProgressing() {   // cKEN_A10::ShortWaitBeforeProgressing
         stage_ = 3;
+        if (!homeward_) hud().SetPrimaryObjective(0x53D);
         homeward_ = true;
         hud().DisplayObjective(0x52F, 0x96);
         whenExits(&KenA10::getBackIntoCar);
@@ -345,6 +375,7 @@ private:
         player().WhenWantedLevelChanges(to(&KenA10::loseCopsAgain));
         if (!homeward_) {
             homeward_ = true;
+            hud().SetPrimaryObjective(0x53D);
             const int32_t centre[3] = {0x139228, 0x2CB48, 0}, half[3] = {0x3EA7A, 0x2D370, 0};
             roads_.SetToRectangularArea(*g_, centre, half);
             roads_.SetRoadNodesOff(true);
@@ -432,6 +463,7 @@ private:
     kena10::FlashingBlueHelp blueHelp_;                      // +0x2760
     kena10::IncidentalEvent event_;                          // +0x2850
     bool eventMade_ = false, steeringHelp_ = false, wantedGiven_ = false, briefHelp_ = false;   // +0x2A10, 11, 12, 14
+    bool tripSkip_ = true;                                   // +0x2A38: its offer may still be taken
     bool homeward_ = false;                                  // +0x2A39
     int reason_ = 0;                                         // +0x2A50: 1 the car is lost, 2 with Ling
     int stage_ = 0;                                          // +0x2A54

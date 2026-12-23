@@ -54,6 +54,7 @@ more than a second. Escape (Start) skips a whole cutscene; Space, Enter or a con
 | --- | --- |
 | Esc / P | Open PDA Menu (GPS Map, Settings, Load/Save, Stats, Contacts, Brief, Music Player, Multiplayer) |
 | M | Open GPS Map directly (click to set waypoint, right-click or C to clear, drag/wheel to pan & zoom) |
+| T | Touch the help box on the screen (search a dumpster, start a trade, skip a trip), as a click on it does |
 | F11 / Alt+Enter | Toggle Fullscreen (also configurable in PDA -> Settings -> Graphics) |
 | F3 | Debug overlay |
 | F4 | Mod menu (Esc closes it) |

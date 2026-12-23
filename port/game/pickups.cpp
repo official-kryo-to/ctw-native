@@ -147,9 +147,9 @@ int Pickups::nearDumpster(const Game& g, const Pickup& p) const {
 // (IsPlayerNearDumpster 2): a script pickup (+0xC9) not hidden (+0x38 clear) goes, +0xC0 = 4 (no fade: it is a
 // dumpster). The player near: nothing while a search runs (gDumpsterManager +0) or the dumpsters are locked
 // (gPickupManager +0x190). With the player (gPlayers[id]) neither arrested nor dead (+0x1108 bit 31), on foot
-// (cPed::Vehicle), the dumpster's prop there (+0x98), no trip skip or replay message and no taxi trip (the port has none
-// of them) and not getting into a car (IsOn<cGetInVehiclePlayer> on thread 0): in control (cPlayer::IsInControl,
-// +0x118B: EnableControls, off in a cutscene here) with the help box touched (HUDText::IsTextBoxBeingTouched), he turns
+// (cPed::Vehicle), the dumpster's prop there (+0x98), no trip skip offered, no replay message and no taxi trip (the port
+// has neither of these two) and not getting into a car (IsOn<cGetInVehiclePlayer> on thread 0): in control
+// (cPlayer::IsInControl, +0x118B: EnableControls, off in a cutscene here) with the help box touched (HUDText::IsTextBoxBeingTouched), he turns
 // to the dumpster (cPed::SetHeading(the prop's cEntity::Heading)), no touch is required any more
 // (SetTextBoxTouchedRequired(false)) and the search starts (cDumpsterManager::LaunchDumpster for him, at the pickup);
 // otherwise the help: the help showing is 0x36E (UnicodeStrcmp with the global text): ResetCurrentHelpTimer; else
@@ -178,7 +178,7 @@ void Pickups::dumpsterFrame(Game& g, Pickup& p) {
     };
     const bool gettingIn = g.task.op == Game::CarTask::GotoDoor || g.task.op == Game::CarTask::OpenDoor ||
                            g.task.op == Game::CarTask::SlideIn;
-    if (g.player.dead || g.arrested() || g.playerCar >= 0 || !p.prop || gettingIn) {
+    if (g.player.dead || g.arrested() || g.playerCar >= 0 || !p.prop || gettingIn || g.tripSkip.displaying()) {
         if (showing()) g.hudText.deleteCurrentHelp();
         return;
     }
