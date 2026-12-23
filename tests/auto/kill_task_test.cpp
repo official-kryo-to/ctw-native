@@ -333,8 +333,13 @@ int main() {
             check(car.health() > 0 && car.health() < 0x28, "the car burns");
         }
         s.g.peds.setKill(s.ped(s.shooter), s.victim, kNotBlocked);
-        for (int i = 0; i < 100; ++i) s.hit();
-        check(!s.ped(s.shooter).script.kill.cover.place, moving ? "a car that moves gives no cover" : "nor does one about to blow up");
+        bool took = false;
+        int frames = 0;
+        for (; frames < 100 && car.health() > 0; ++frames) {   // (its shots may finish the car: a wreck is cover)
+            s.hit();
+            took = took || (car.health() > 0 && s.ped(s.shooter).script.kill.cover.place);
+        }
+        check(frames > 5 && !took, moving ? "a car that moves gives no cover" : "nor does one about to blow up");
         s.where();
     }
     std::filesystem::remove_all(dir);
