@@ -58,7 +58,15 @@ struct World {
         const auto s32 = [&](int at, int32_t value) { std::memcpy(v.raw + at, &value, 4); };
         s16(0x28, 2 << 12); s16(0x2A, 4 << 12); s16(0x2C, 1 << 12); s16(0x38, 0x800);
         s32(0x50, 1 << 12);
-        s32(0x10C, 2);
+        s32(0x10C, 4);
+        for (int seat = 0; seat < 4; ++seat) {   // the doors a unit and a half out, the seats half a unit
+            const int side = seat & 1 ? 1 : -1, back = seat < 2 ? 1 : -1;
+            v.raw[0x94 + seat] = (uint8_t)(seat + 1);
+            s32(0x98 + seat * 8, side * 0x1800);
+            s32(0x9C + seat * 8, back * 0x800);
+            s32(0xDC + seat * 12, side * 0x800);
+            s32(0xE0 + seat * 12, back * 0x800);
+        }
         for (int cx = 11; cx <= 13; ++cx) for (int cy = 9; cy <= 11; ++cy) CollisionTestAccess::floor(g.collision, cx, cy, kBase);
         std::copy(kBase, kBase + 3, g.player.pos);
         g.pcSettings.touchEnabled = true;
@@ -170,6 +178,7 @@ int main() {
     w.up(5);
     for (int i = 0; i < 400 && g.playerCar < 0; ++i) w.ticks(1);
     check(g.playerCar == 0, "he gets in");
+    if (g.playerCar != 0) std::fprintf(stderr, "task %d, %d %d from the car\n", (int)g.task.op, g.player.pos[0] - g.cars[0].pos[0], g.player.pos[1] - g.cars[0].pos[1]);
     if (g.playerCar == 0) {
         for (int i = 0; i < 60; ++i) w.ticks(1);
         check(g.touchPad.mode() == 2 && g.touchPad.button(TouchPad::kWeapon).sprite.id < 0, "the pedals now");
