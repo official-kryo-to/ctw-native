@@ -173,6 +173,7 @@ int main(int argc, char** argv) {
     Host_TestDevice(InputDevice::Gamepad, PadBrand::Xbox);
     auto g = std::make_unique<Game>();
     g->mainText_ = main;
+    g->pickups.dumpstersLocked = false;   // (as KEN_A02 leaves them)
     Pickups::Pickup bin;
     bin.prop = 1;
     std::copy(g->player.pos, g->player.pos + 3, bin.pos);
