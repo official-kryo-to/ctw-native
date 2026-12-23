@@ -65,7 +65,7 @@ int transform(CtwVehicle handle, const float xyz[3], float heading) {
     Vehicle* v = vehicle(handle);
     Game& g = TheGame();
     if (!v || !vectorValid(xyz) || !std::isfinite(heading) ||
-        (g.task.op != Game::CarTask::None && indexOf(handle) == g.task.car)) return 0;
+        g.task.onCar(indexOf(handle))) return 0;
     int32_t pos[3]; fixed(xyz, pos);
     g.traffic.forget(handle);
     v->teleport(pos, angle(heading));
@@ -325,7 +325,7 @@ void GameplayApi_Fill(CtwHostApi& api) {
     api.set_vehicle_pose = [](CtwVehicle handle, const float* xyz, const float* quat, const float* velocity) -> int {
         Game& g = TheGame();
         Vehicle* v = vehicle(handle);
-        if (!v || v->dead() || indexOf(handle) == g.playerCar || (g.task.op != Game::CarTask::None && indexOf(handle) == g.task.car) ||
+        if (!v || v->dead() || indexOf(handle) == g.playerCar || g.task.onCar(indexOf(handle)) ||
             !vectorValid(xyz) || !quat || !vectorValid(velocity, 512.f)) return 0;
         for (int k = 0; k < 4; ++k) if (!std::isfinite(quat[k])) return 0;
         int32_t pos[3], vel[3];
@@ -422,7 +422,7 @@ void GameplayApi_Fill(CtwHostApi& api) {
             std::abs((int64_t)s->bike_pitch) > 65536 || std::abs((int64_t)s->bike_kick) > 65536) return 0;
         for (auto a : s->door_angles) if (a > 65535) return 0;
         if (g.multiplayerWorld.client() && indexOf(h) == g.playerCar && g.playerSeat == 0) return 1;
-        const int door = g.task.op != Game::CarTask::None && g.task.car == indexOf(h) ? g.task.seat : -1;
+        const int door = g.task.onCar(indexOf(h)) ? g.task.seat : -1;
         v->setVisual(*s, g.frame, door); return 1;
     };
     api.get_puppet_position = [](CtwPuppet h, float* xyz) -> int {
@@ -431,6 +431,6 @@ void GameplayApi_Fill(CtwHostApi& api) {
     };
     api.get_player_vehicle_task = [](int* seat) -> CtwVehicle {
         const auto& g = TheGame(); if (seat) *seat = g.task.seat;
-        return g.task.op != Game::CarTask::None && g.task.car >= 0 && g.task.car < (int)g.cars.size() ? g.cars[g.task.car].uid : 0;
+        return g.task.op != Game::CarTask::None && !g.task.boat && g.task.car >= 0 && g.task.car < (int)g.cars.size() ? g.cars[g.task.car].uid : 0;
     };
 }

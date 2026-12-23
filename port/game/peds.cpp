@@ -1378,7 +1378,7 @@ void Pedestrians::setProofs(Ped& p, bool a1, bool a2, bool a3, bool a4, bool a5,
 // Ped::SetKill(target, flags): cKill(cTarget::Set(target), flags | 0x41B, false) for AddOrder(task, 0, true), the pending
 // order.
 // Not ported: an order with the flag 0x4000000 (its gotos stop at a drop, CCollision::GetGround ahead of the ped) is not
-// taken. Nor is the player as the target.
+// taken.
 bool Pedestrians::takesKill(const Ped& p, uint32_t flags) { return p.script.weapons && !(flags & 0x4000000u); }
 
 bool Pedestrians::setKill(Ped& p, uint32_t target, uint32_t flags) {
@@ -1388,6 +1388,35 @@ bool Pedestrians::setKill(Ped& p, uint32_t target, uint32_t flags) {
     o.kind = Ped::Script::Order::Kill;
     o.target = target;
     o.flags = flags;
+    p.script.pending = o;
+    return true;
+}
+
+// Ped::SetKill(cPlayer, flags): cKill(cTarget::Set(player), flags | 0x41B, false), the pending order, as setKill builds it
+// for a ped: the original takes any cEntity and does not treat the player apart. takesKill is setKill's own gate.
+bool Pedestrians::setKillPlayer(Ped& p, uint32_t flags) {
+    flags |= 0x41B;
+    if (!takesKill(p, flags)) return false;
+    Ped::Script::Order o;
+    o.kind = Ped::Script::Order::Kill;
+    o.target = kPlayerTarget;
+    o.flags = flags;
+    p.script.pending = o;
+    return true;
+}
+
+// Ped::SetKillStrafe(target, point, flags): cKill(ped, target, flags | 0x41B, cTarget::Set(point)) as the pending order. The
+// constructor adds 0xC00000 to the flags, starts in state 5 and has its sub-task made: cTargetHarness with a
+// cGotoTargetOnFootStraightLine to the point (scriptOrders sets both up when the order becomes the running one).
+bool Pedestrians::setKillStrafe(Ped& p, uint32_t target, const int32_t point[3], uint32_t flags) {
+    flags |= 0xC0041Bu;
+    if (!takesKill(p, flags) || (target != kPlayerTarget && !find(target))) return false;
+    Ped::Script::Order o;
+    o.kind = Ped::Script::Order::Kill;
+    o.target = target;
+    o.flags = flags;
+    o.strafe = true;
+    std::copy(point, point + 3, o.point);
     p.script.pending = o;
     return true;
 }
@@ -1570,6 +1599,7 @@ void Pedestrians::dereference(Game& g, uint32_t uid) {
     p->handles.whenDead.clear();
     p->handles.whenDamaged.clear();
     p->handles.whenEntersVehicle.clear();
+    p->handles.whenOutOfAmmo.clear();
     if (!p->handles.random) {
         p->script.on = true;
         removeMissionPed(g, uid);
@@ -1749,6 +1779,12 @@ void Pedestrians::scriptOrders(Game& g, Ped& p) {
             s.pending = {};
             s.exit = {};
             s.kill = {};
+            if (s.cur.kind == Ped::Script::Order::Kill && s.cur.strafe) {   // cKill's constructor for a strafe
+                s.kill.state = 5;
+                s.kill.sub = Ped::Script::KillTask::Goto;
+                s.kill.go.flags = s.cur.flags | 0x20C0041Bu;
+                std::copy(s.cur.point, s.cur.point + 3, s.kill.go.at);
+            }
             s.flee = {};
             if (s.cur.kind == Ped::Script::Order::ExitVehicle) {
                 s.exit.on = true;
