@@ -158,7 +158,19 @@ void DevMenu::build(Game& g) {
         timer.value = [this] { return std::string(timerRun_ ? "on" : "off"); };
         timer.change = [this](int) { timerRun_ = !timerRun_; };
         rows_.push_back(std::move(timer));
+        action("Start the engine sabotage (in a car)", [this, &g] {
+            if (g.playerCar < 0) { status_ = "Get into a car first."; return; }
+            open_ = false;
+            script::ScriptPlayer{g}.SetEngineSabotageStart({alive_, [this, &g] {
+                status_ = "Engine sabotaged.";
+                g.closeMiniGamesAndLoadHud();
+                g.widescreen.set(false);
+            }});
+            status_ = "Engine sabotage started.";
+        });
         action("Stop the minigame", [this, &g] {
+            g.closeMiniGamesAndLoadHud();
+            g.widescreen.set(false);
             g.sinkingCar.stop();
             g.hotwiring.stop();
             g.restoreCam();

@@ -9,6 +9,7 @@
 // running but does not read the keyboard, and a click on the menu is not gunfire (it claims its rectangle).
 #pragma once
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 #include "dealer.h"   // the Economy page's drug market (ctw::DrugMarket)
@@ -40,6 +41,7 @@ private:
     std::string sequence_ = "CSS_KEN_A01_SCENE_02.seq";   // the cutscene field
     bool timerRun_ = false;                               // hotwiring with the timer bar
     int carStyle_ = 0;                                    // eSinkingVehicleStyle for the minigame
+    std::shared_ptr<int> alive_ = std::make_shared<int>(0);   // (the proxy of its callbacks)
     std::string status_;                                  // the last action's result
     int lastMouse_[2] = {-1, -1};
     ctw::DrugMarket market_;                              // the Economy page's drug market (seeded once)

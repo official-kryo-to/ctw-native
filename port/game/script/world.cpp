@@ -379,6 +379,7 @@ void ScriptPlayer::WhenNoCrimePeriodSucceeded(const CallBack& cb) const {
     g.playerListener.noCrimeSucceeded.add(first);
 }
 void ScriptPlayer::WhenRadarGoesBlue(const CallBack& cb) const { g.playerListener.radarBlue.add(cb); }
+void ScriptPlayer::SetEngineSabotageStart(const CallBack& done) const { g.startEngineSabotage(done); }
 void ScriptPlayer::WhenCollectsPoliceBribe(const CallBack& cb) const { g.playerListener.policeBribe.add(cb); }
 
 // ---- the cutscene ----

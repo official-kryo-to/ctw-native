@@ -1155,7 +1155,7 @@ void Game::processPlayerInVehicle() {
     }
     if (!me.inWater || !allowSinkingCarAutoStart || sinkingCar.active() || task.op != CarTask::None) return;
     const int style = me.sinkingStyle();
-    const bool otherPdaApp = hotwiring.active() || dumpsterApp.active() || radio.appOpen();
+    const bool otherPdaApp = hotwiring.active() || dumpsterApp.active() || engineSabotage.active() || radio.appOpen();
     if (style == 4 || me.openTop() || otherPdaApp) {
         const int32_t dir[3] = {-me.fwd[0], -me.fwd[1], 0};
         knockOffDriver(me, dir);
@@ -1714,9 +1714,9 @@ void Game::updateHudText() {
         Host_GetMouse(&mx, &my);
         HudText::ScreenToHud(mx, my, (int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight(), touch);
     }
-    const int appBottom = dumpsterApp.active() ? dumpsterApp.hudBottom() : sinkingCar.hudBottom();
+    const int appBottom = dumpsterApp.active() ? dumpsterApp.hudBottom() : engineSabotage.active() ? 40 : sinkingCar.hudBottom();
     hudText.update(false, pressed ? touch : nullptr,
-                   sinkingCar.active() || dumpsterApp.active() ? &appBottom : nullptr,
+                   sinkingCar.active() || dumpsterApp.active() || engineSabotage.active() ? &appBottom : nullptr,
                    PadInput_TouchesHud(Host_Pad(), playerCar >= 0 ? cars[(size_t)playerCar].infoId : -1));
 }
 
@@ -1754,6 +1754,7 @@ void Game::tick() {
     }
     sinkingCar.process(frame);
     processDumpsterApp();
+    processEngineSabotage();
     updateHotwire();
     hotwiring.process(frame, world.timeCycle().time() / 4096.f);
     if (safeCrackOn_) safeCrack.game().process();   // dev-menu visual minigames step their headless logic each frame
@@ -1821,7 +1822,7 @@ void Game::tick() {
     if (arrested_ || arrestGrabbed || cutscene || dumpsterApp.active()) { mx = my = 0; sprint = walk = false; }
     bool enter = enterPressed || std::find(scriptedEnterFrames.begin(), scriptedEnterFrames.end(), (int)frame) != scriptedEnterFrames.end();
     enterPressed = false;
-    if (cutscene || dumpsterApp.active()) enter = false;   // ScriptPlayer::EnableControls(false)
+    if (cutscene || dumpsterApp.active() || engineSabotage.active()) enter = false;   // ScriptPlayer::EnableControls(false)
     if (enter && !player.dead && !arrested_ && !arrestGrabbed && !arrestStopVehicle) {
         if (task.op == CarTask::GotoDoor) task.op = CarTask::None;   // pressing again while walking there cancels
         else enterOrExit();
@@ -1836,7 +1837,7 @@ void Game::tick() {
     }
     if (playerCar >= 0) {   // driving: cPlayer::FillInDrivingYoke (accelerate / brake-reverse / steer / handbrake)
         Vehicle::Controls dc;
-        if (gameKeyboard() && !cutscene) {
+        if (gameKeyboard() && !cutscene && !engineSabotage.active()) {   // (the minigame's task on thread 0 holds him)
             const Uint8* ks = SDL_GetKeyboardState(nullptr);
             bool gas = ks[SDL_SCANCODE_W] || ks[SDL_SCANCODE_UP];
             bool brake = ks[SDL_SCANCODE_S] || ks[SDL_SCANCODE_DOWN];
@@ -2059,7 +2060,7 @@ void Game::tick() {
         touchMoveX_ = touchMoveY_ = 0.f;
         touchFireHeld_ = touchSprintHeld_ = false;
         if (scriptedInput) { fire = scriptedFire; throwing = scriptedThrow; }
-        if (cutscene || dumpsterApp.active()) fire = throwing = false;   // (the left button is the touch)
+        if (cutscene || dumpsterApp.active() || engineSabotage.active()) fire = throwing = false;   // (the left button is the touch)
         if (player.inWater && playerCar < 0) fire = throwing = false;   // cPlayer::HandleAiming: not while swimming
         playerFiring = fire && !busy;
         Weapons_PlayerFrame(*this, fire && !busy, weaponCycle, throwing && !busy, flyKickPressed && !busy);
@@ -2343,6 +2344,7 @@ void Game::render(int W, int H) {
     }
     if (sinkingCar.active()) sinkingCar.render(W, H);   // the minigame's panel over the world
     if (dumpsterApp.active()) dumpsterApp.render(W, H);   // the dumpster search over the world (cPda::Render)
+    if (engineSabotage.active()) engineSabotage.render(W, H);
     if (safeCrackOn_) {   // dev-menu visual safe-cracking: the dial over the world, the mouse is the touch
         safeCrack.render(W, H);
         int mx, my;
@@ -2530,7 +2532,7 @@ void Game::run() {
 
 bool Game::cursorNeeded() const {
     return uiPaused || pauseOpen || devMenu.open() || hotwiring.active() || sinkingCar.active() || dumpsterApp.active()
-           || pdaOpen_ || mapScreen.isOpen();   // the PDA shell + the full-screen map are mouse/touch driven
+           || engineSabotage.active() || pdaOpen_ || mapScreen.isOpen();   // the PDA shell + the full-screen map are mouse/touch driven
 }
 
 bool Game::gameKeyboard() const { return Plugins_GameInput() && !devMenu.open(); }
@@ -2949,13 +2951,57 @@ void Game::processDumpsterApp() {
     if (!dumpsterApp.hasTask || dumpsterApp.unload) dumpsterApp.stop(*this);
 }
 
+// ---- sabotaging an engine (enginesabotage.h) on the PDA ----
+
+// ScriptPlayer::SetEngineSabotageStart: cGenericPlayerMiniGameTask(app 0x56, status 2, the callback, once, 0, 0, 0, 0), his
+// order on thread 0. The task is for a player in a vehicle; for one on foot it goes at once, its callback called as it
+// does (cGenericPlayerMiniGameTask::OnDelete). The app starts here, a frame before the task's first Process would.
+void Game::startEngineSabotage(const CallBack& complete) {
+    if (playerCar < 0) { if (complete.valid()) CallBack(complete).fn(); return; }
+    static const char* const kSet[EngineSabotageApp::kSets] = {
+        "SS_EngineSabotage.bin", "SS_EngineSabotageOutlines.bin", "SS_EngineSabotageTools.bin"};
+    std::vector<SpriteDef> sets[EngineSabotageApp::kSets];
+    GameFs fs;
+    const bool open = fs.open(dataDir);
+    for (int i = 0; i < EngineSabotageApp::kSets; ++i) {
+        std::vector<uint8_t> bin;
+        SpriteSet set;
+        if (open && fs.read(kSet[i], bin) && set.parse(bin)) sets[i] = set.sprites();
+        else fprintf(stderr, "%s missing or invalid: that part of the engine is not drawn\n", kSet[i]);
+    }
+    engineSabotage.start(*this, sets, complete);
+}
+
+// The task no longer valid (he is in no vehicle) calls its callback as it goes; the app goes with it here.
+void Game::processEngineSabotage() {
+    if (!engineSabotage.active()) return;
+    engineSabotage.process(*this, Host_Pad());
+    if (playerCar < 0) {
+        engineSabotage.callTaskComplete();
+        engineSabotage.unload = true;
+    }
+    if (engineSabotage.unload) closeMiniGamesAndLoadHud();
+}
+
+// From PDAImpl::CloseMiniGamesAndLoadHud, for this app: the task is aborted, which loads the HUD's in its place, and calls
+// its callback if that is still to come. Called from the app's own step it takes effect at the end of that.
+// Not ported: PDAImpl::CloseMiniGamesAndLoadHud for the other apps (the scripts of the port start none of them)
+void Game::closeMiniGamesAndLoadHud() {
+    if (!engineSabotage.active()) return;
+    if (engineSabotage.processing()) { engineSabotage.unload = true; return; }
+    engineSabotage.stop(*this);
+    engineSabotage.callTaskComplete();
+}
+
 Gui::ContainerWnd* Game::pdaWindow() {
     if (Gui::ContainerWnd* app = sinkingCar.window()) return app;
     if (Gui::ContainerWnd* app = dumpsterApp.window()) return app;
+    if (Gui::ContainerWnd* app = engineSabotage.window()) return app;
     return hotwiring.window();
 }
 
 int Game::pdaOrtho() const {
+    if (engineSabotage.active()) return 0x20;
     return sinkingCar.active() || dumpsterApp.active() ? 4 : hotwiring.active() ? hotwiring.orthoMode() : -1;
 }
 

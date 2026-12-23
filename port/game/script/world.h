@@ -146,6 +146,7 @@ struct ScriptPlayer {
     void WhenNoCrimePeriodSucceeded(const CallBack& cb) const;   // ahead of the two above
     void WhenRadarGoesBlue(const CallBack& cb) const;
     void WhenCollectsPoliceBribe(const CallBack& cb) const;
+    void SetEngineSabotageStart(const CallBack& done) const;   // the minigame (enginesabotage.h), in his vehicle
     void SetDisableExitCar(bool on) const;         // he cannot get out of his vehicle
 };
 
