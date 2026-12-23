@@ -33,9 +33,9 @@ int16_t anyHeading() { return (int16_t)Rand16Critical(0xFFFF); }
 // hold its place (task flag 0x40000000), leaves the ped there turned to +0x40 (SetFacing's mode 1). Otherwise the
 // ped's way there, round what is in its path (pedAvoidance), and the rates of scriptGoto.
 // Not ported: of cGotoTargetOnFootStraightLine, the detour along a contact's normal after nine frames of touching
-// something (+0x45; cPedCollisionData's +0x31C, which the port's contacts do not keep), the wall jump and the jump (task flags 0x2000000 and 0x1000000), the
-// stop at a drop (0x4000000: setKill refuses such an order), the fire while running of the task flag 0x40000 (yoke
-// +0x62: it needs the target of the ped's own cAISensorCone) and the cPed +0x2F0 object.
+// something (+0x45; cPedCollisionData's +0x31C, which the port's contacts do not keep), the wall jump and the jump (task
+// flags 0x2000000 and 0x1000000), the stop at a drop (0x4000000: setKill refuses such an order), the fire while running
+// of the task flag 0x40000 (yoke +0x62: it needs the target of the ped's own cAISensorCone) and the cPed +0x2F0 object.
 bool Pedestrians::onFootGoto(Game& g, Ped& p, Ped::Script::OnFootGoto& t, const int32_t target[3], const Target& entity,
                              PedYoke& y) {
     const auto& s = p.script;
@@ -108,8 +108,8 @@ void Pedestrians::standAndFire(const Ped& p, const int32_t target[3], PedYoke& y
 // makes of the yoke it leaves (cPed::HandleAiming).
 // In the water the ped puts its weapon away (cWeaponManager::SetUseWeapon(0, false)). A state without a sub-task makes
 // one, which takes the frame:
-//  2 out of the weapon's range (cKill::OutOfRange) it goes to 0.8 of the range from the target (cKill::CreateGoto);
-//    within it, it is 1, or 4 for a ped that may not move or take cover (flag 0x100000); 6 while attached;
+//  2 out of the weapon's range (cKill::OutOfRange) it makes for 0.8 of the range from the target (cKill::CreateGoto);
+//    as soon as it is within the range, it is 1, or 4 for a ped that may not move or take cover (flag 0x100000); 6 while attached;
 //  1 takes cover (coverStep); 3 goes round what stopped its shots, beginning with a detour; 4 stands and fires
 //    (cStandStillAndFire); 6 the same while attached, else 2.
 // With one, the sub-task goes first and then says how to go on (below). Shots that are blocked are state 3, unless the

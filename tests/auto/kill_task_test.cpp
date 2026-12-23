@@ -137,6 +137,10 @@ struct Scene {
         std::fill(car.vel, car.vel + 3, 0);
         return car;
     }
+    void stand(uint32_t uid, double x) {   // before the row
+        ped(uid).body.pos[0] = (int32_t)(x * 4096);
+        ped(uid).body.pos[1] = 14336;
+    }
     double from(uint32_t uid, double x, double y) {
         const int32_t* p = ped(uid).body.pos;
         return std::hypot(p[0] / 4096.0 - x, p[1] / 4096.0 - y);
@@ -226,11 +230,13 @@ int main() {
               "an attacker comes up to a player out of its range and shoots");
         s.where();
     }
+    // A ped looks for a place no more than 3 units away: `stand` puts it near one.
     // (0x400000: on its way to its place a ped already fires, and the car stops that)
     {   // cFindCover, cCoverFireQueue
         Scene s(20, 7);
         s.park();
         PedsTestAccess::look(s.g);
+        s.stand(s.shooter, 3.5);
         s.g.peds.setKill(s.ped(s.shooter), s.victim, kNotBlocked);
         double waiting = 0, out = 0;   // how far along x the ped is as each turn ends
         int there = 0, health = 0, turns = 0, last = 1;
@@ -245,7 +251,7 @@ int main() {
             else if (cover.op == 1 && !out) { waiting = x; hitWaiting = hitWaiting || hit; }
             if (cover.op != last) { ++turns; last = cover.op; }
         }
-        check(there > 600 && s.from(s.shooter, 4.5, 6.2) < 1.3, "a ped takes a place behind a parked car");
+        check(there > 600 && s.from(s.shooter, 4.5, 6.2) < 2, "a ped takes a place behind a parked car");
         check(out > waiting + 0.3 && turns >= 6, "it steps out to the car's corner and goes back, by turns");
         check(hitWaiting && hitFromCorner, "it hurts its target from both");
         check(s.g.cars[0].health() == health, "its shots pass the car it is behind");
@@ -257,22 +263,24 @@ int main() {
         Scene s(20, 7);
         s.park();
         PedsTestAccess::look(s.g);
+        s.stand(s.shooter, 3.5);
         s.g.peds.setKill(s.ped(s.shooter), s.victim, kNoCover | kNotBlocked);
         for (int i = 0; i < 200; ++i) s.frame();
-        check(s.from(s.shooter, 0, 0) == 0 && !s.hurt(), "with the flag 0x100000 a ped stays in the open, and hits the car");
+        check(s.from(s.shooter, 3.5, 3.5) == 0 && !s.hurt(), "with the flag 0x100000 a ped stays in the open, and hits the car");
         s.where();
     }
     {   // cCrouchAndFire: a car no more than a unit high does not hide the target, wherever it is
         Scene s(20);
         s.park(2048);
         PedsTestAccess::look(s.g);
+        s.stand(s.shooter, 3.5);
         s.g.peds.setKill(s.ped(s.shooter), s.victim, kNotBlocked);
         for (int i = 0; i < 120; ++i) s.hit();
         const double x = s.ped(s.shooter).body.pos[0] / 4096.0, y = s.ped(s.shooter).body.pos[1] / 4096.0;
         const int health = s.g.cars[0].health();
         bool hit = false;
         for (int i = 0; i < 200; ++i) hit = s.hit() || hit;
-        check(s.ped(s.shooter).script.kill.cover.state == 2 && std::abs(y - 6) < 1.2 && s.from(s.shooter, x, y) < 0.2,
+        check(s.ped(s.shooter).script.kill.cover.state == 2 && std::abs(y - 6) < 1.3 && s.from(s.shooter, x, y) < 0.2,
               "behind a low car a ped keeps its place");
         check(hit && s.g.cars[0].health() == health, "and hurts its target over it");
         s.where();
@@ -281,7 +289,9 @@ int main() {
         Scene s(20, 7);
         s.park();
         PedsTestAccess::look(s.g);
-        const uint32_t other = s.person(2, 0);
+        s.stand(s.shooter, 3.5);
+        const uint32_t other = s.person(1, 0);
+        s.stand(other, 1.5);
         s.g.peds.giveWeapon(s.ped(other), 5, 900, false);
         for (uint32_t uid : {s.shooter, other}) s.g.peds.setKill(s.ped(uid), s.victim, kNotBlocked);
         for (int i = 0; i < 120; ++i) s.hit();
@@ -298,6 +308,7 @@ int main() {
         Scene s(20, 7);
         s.park();
         PedsTestAccess::look(s.g);
+        s.stand(s.shooter, 3.5);
         s.g.peds.setKill(s.ped(s.shooter), s.victim, kNotBlocked);
         for (int i = 0; i < 120; ++i) s.hit();
         check(s.covered(s.shooter), "the ped is behind the car");
@@ -313,6 +324,7 @@ int main() {
         Vehicle& car = s.park();
         if (moving) car.vel[0] = 4096;
         PedsTestAccess::look(s.g);
+        s.stand(s.shooter, 3.5);
         if (!moving) {
             DamageInfo hit = DamageInfo::from(DamageInfo::NoSource, 0, 20, 1);
             DamageTarget target;

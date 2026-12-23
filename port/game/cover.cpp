@@ -165,8 +165,8 @@ bool Pedestrians::coverGood(const Game& g, const Ped& p, const int32_t target[3]
     return !explosionRisk(*car);
 }
 
-// cFindCover::FindAndBook on cFindCover::FindNearestFreeCoverNode: of the first free places within 12 units, the one
-// most nearly on the way to the target
+// cFindCover::FindAndBook on cFindCover::FindNearestFreeCoverNode: of the first free places within 3 units, the one
+// most nearly on the way to the target (its last argument, which would make that 64, is not set by cKill)
 // Not ported: cPed::OnEnteringCover and cPed::OnLeavingCover (the events of a script's listeners on the ped: the port's
 // peds have no such lists).
 void Pedestrians::findCover(const Game& g, Ped& p, const int32_t target[3]) {
