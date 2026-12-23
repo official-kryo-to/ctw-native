@@ -429,7 +429,7 @@ static void help(Someone& p, Use use) {
     p.leave(use);
 }
 
-static void pointer() {   // cOSWGamepad::EmulateMouse
+static void pointer() {   // the pointer cOSWGamepad moves with the left stick
     on = "pointer";
     check(StickPointer::step(0.f) == 0 && StickPointer::step(1.f) == 29 && StickPointer::step(-1.f) == -29, "a full push: 29 a frame");
     check(StickPointer::step(0.2f) == 2 && StickPointer::step(0.5f) == 11 && StickPointer::step(-0.5f) == -11, "less for less");

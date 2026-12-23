@@ -45,8 +45,8 @@ void MapPdaApp::goTo(bool destination) {
 
 // cMapApp::ProcessMapButtonGamepadPresses: A let go with nothing chosen plots a way to the middle of the screen, X goes
 // to the destination there is and back
-// Not ported: the blip the stick stops at, with its route, its place among the favourites and its taxi
-//   (cMapApp::PlotRouteFromDoubleClick)
+// Not ported: cMapApp::PlotRouteFromDoubleClick (the blip the stick stops at, its route, its place among the favourites
+//   and its taxi: the port's map has no blips to choose)
 void MapPdaApp::setWaypoint() {
     if (!screen_.built()) return;
     int32_t at[3];

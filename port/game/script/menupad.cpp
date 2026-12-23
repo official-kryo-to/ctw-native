@@ -20,7 +20,7 @@ uint16_t PadBits(const HostPad& p) {
                       (p.down ? kPadDown : 0) | (p.left ? kPadLeft : 0) | (p.right ? kPadRight : 0));
 }
 
-// ---- cOSWGamepad::EmulateMouse ----
+// ---- cOSWGamepad's pointer ----
 
 int StickPointer::step(float v) {
     if (v == 0.f) return 0;

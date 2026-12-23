@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
-// The menus' side of the controls (docs/controls-design.md): the controller's pointer (cOSWGamepad::EmulateMouse), the
+// The menus' side of the controls (docs/controls-design.md): the controller's pointer (cOSWGamepad's), the
 // buttons the original's apps read from a pad, and, as PC extras, what keyboard, mouse and touch need on top so that
 // every menu is used from start to end with any one of them.
 #pragma once
@@ -13,14 +13,14 @@
 
 class Game;
 
-// The pad's buttons as cOSWGamepad::UpdateGamepad packs them
+// The pad's buttons as cOSWGamepad packs them
 enum PadBit : uint16_t {
     kPadA = 1, kPadB = 2, kPadBack = 4, kPadStart = 8, kPadRight = 0x10, kPadLeft = 0x20, kPadUp = 0x40, kPadDown = 0x80,
     kPadR = 0x100, kPadL = 0x200, kPadX = 0x400, kPadY = 0x800,
 };
 uint16_t PadBits(const HostPad& pad);
 
-// cOSWGamepad::EmulateMouse: the left stick moves a pointer in the running app's space and A is its finger
+// cOSWGamepad's mouse: the left stick moves a pointer in the running app's space and A is its finger
 class StickPointer {
 public:
     // The apps that have it, by the original's ePdaApp; takesPad: the app reads the pad itself (cPdaApp +0x18C)
