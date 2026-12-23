@@ -950,6 +950,34 @@ uint8_t gBurst = 0;   // cPed +0x364 (+0x363, the burst length, is 1 for every p
 bool pedFires(int type) { return type == 0 || type == 1 || type == 5 || type == 8 || type == 13; }
 }   // namespace
 
+// cWeaponManager::Fire(secondary) -> cBulletBasedWeapon::Fire
+static void fireSecondary(Game& g, Weapon& s, int power) {
+    if (s.state != 0) return;
+    g.player.throwPower = power;
+    if (s.ammoCount() != -1 && s.ammoCount() < 1) {
+        TheSound().playerEvent(99, 35, 1000);
+        s.setState(5, 0);
+    } else {
+        if (s.ammo >= 1) s.ammo = (int16_t)(s.ammo - 1);
+        createBullet(g, s);
+        s.setState(1, 0);
+    }
+}
+
+void Weapons_ThrowSecondary(Game& g, const int32_t dir[2], int power) {
+    WeaponManager& m = g.playerWeapons;
+    Weapon* s = m.secondary >= 8 ? m.inSlot(m.secondary) : nullptr;
+    if (!gOk || !s || !s->ammoCount() || g.playerCar >= 0 || g.player.dead || g.player.attached || g.player.inWater) return;
+    int16_t was[3];
+    std::copy(g.player.fireDir, g.player.fireDir + 3, was);
+    g.player.fireDir[0] = (int16_t)dir[0];
+    g.player.fireDir[1] = (int16_t)dir[1];
+    g.player.fireDir[2] = 0;
+    fireSecondary(g, *s, power);
+    std::copy(was, was + 3, g.player.fireDir);
+    g.player.throwPower = 0;
+}
+
 int Weapons_ThrowPower() { return gThrow.held ? gThrow.power : -1; }
 
 void Weapons_CosmeticShot(Game& g, Player& shooter, int type, uint32_t uid) {
@@ -1088,12 +1116,14 @@ void Weapons_RenderThrowArc(const Game& g) {
     // along the throw, i / 12 x 0.1 x power to each side, at the height of a parabola that starts at power / 2 and
     // loses 334 a step; it stops when the height goes below 0 after the fourth pair. Colour: RGB555
     // (31 - k) | k << 5 with k = (60 x power - 122880) >> 12 above half power, grey 0x4210 while the weapon is busy.
-    if (!gThrow.held || g.playerCar >= 0) return;
+    // By touch the direction and the power are the drag's (cIPhonePad::RenderSecondWeaponPowerArc).
+    int32_t d[2] = {g.player.fireDir[0], g.player.fireDir[1]}, power = gThrow.power;
+    const bool touched = g.touchThrow(d, power);
+    if ((!gThrow.held && !touched) || g.playerCar >= 0) return;
     const WeaponManager& m = g.playerWeapons;
     const Weapon* s = m.secondary >= 8 ? m.inSlot(m.secondary) : nullptr;
     if (!s || s->type == 23) return;   // (the mine is dropped, not thrown)
-    const int32_t power = gThrow.power << 12 >> 7;
-    int32_t d[2] = {g.player.fireDir[0], g.player.fireDir[1]};
+    power = power << 12 >> 7;
     if (!d[0] && !d[1]) return;
     Normalise2(d);
     const bool ready = !s->state || (s->flags & 1);
@@ -1242,17 +1272,7 @@ void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld, bool
                 const double d = std::sqrt((double)(dx * dx + dy * dy));
                 power = (int)std::clamp(d * 128.0 / 0xE000, 0.0, 128.0);
             }
-            if (can && s->state == 0) {   // cWeaponManager::Fire(secondary) -> cBulletBasedWeapon::Fire
-                g.player.throwPower = power;
-                if (s->ammoCount() != -1 && s->ammoCount() < 1) {
-                    TheSound().playerEvent(99, 35, 1000);
-                    s->setState(5, 0);
-                } else {
-                    if (s->ammo >= 1) s->ammo = (int16_t)(s->ammo - 1);
-                    createBullet(g, *s);
-                    s->setState(1, 0);
-                }
-            }
+            if (can) fireSecondary(g, *s, power);
         }
     }
     Weapon& w = *m.current();

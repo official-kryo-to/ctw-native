@@ -198,6 +198,8 @@ private:
 // triggers the fly-kick. It defaults false: the on-foot input layer (game.cpp) does not yet carry this button,
 // so the fly-kick is only reachable once that press is plumbed through here (see weapons.cpp).
 void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld = false, bool specialMeleePressed = false);
+// cPlayer::ThrowSecondary: towards dir (20.12, in the world), power 0..128
+void Weapons_ThrowSecondary(Game& g, const int32_t dir[2], int power);
 // On-foot NPC fists, nightstick, pistol, Uzi and AK47; the caller supplies its task's aim
 // and fire request. Weapon state/ammunition belong to that NPC, independently.
 void Weapons_NpcFrame(Game& g, Player& shooter, Weapon& weapon, bool fireHeld, uint32_t uid);

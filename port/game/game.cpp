@@ -135,6 +135,7 @@ bool Game::init(const std::string& data, const std::string& mods) {
     if (!Weapons_Init(dataDir))
         fprintf(stderr, "weapon_tables.bin missing or invalid: no weapons or blast health damage (run scripts/setup_game.py)\n");
     else if (!WeaponHud_Init(dataDir)) fprintf(stderr, "SS_Weapons / SS_Hud / SS_AlwaysLoaded missing: no weapon HUD\n");
+    if (!touchPad.load(dataDir)) fprintf(stderr, "buttonconfig missing: no on-screen touch controls\n");
     if (!loadingFrame()) return false;
     {   // GlobalText (e_main.gxt)
         GxtFile text;
@@ -722,8 +723,7 @@ static int passengerApproach(const Vehicle& car, const int32_t player[3], int se
     return count;
 }
 
-void Game::startEnter(int target) {   // FindSuitableVehicles (within 10 units) -> the driver's seat
-    if (player.dead || arrested_ || arrestGrabbed) return;
+int Game::vehicleToEnter(int target) const {   // within 10 units
     int best = -1;
     int64_t bestD = 0;
     for (int i = 0; i < (int)cars.size(); ++i) {
@@ -742,6 +742,12 @@ void Game::startEnter(int target) {   // FindSuitableVehicles (within 10 units) 
         int64_t d2 = dx * dx + dy * dy;
         if (d2 < (int64_t)0xA000 * 0xA000 && (best < 0 || d2 < bestD)) { best = i; bestD = d2; }
     }
+    return best;
+}
+
+void Game::startEnter(int target) {   // -> the driver's seat
+    if (player.dead || arrested_ || arrestGrabbed) return;
+    const int best = vehicleToEnter(target);
     if (best < 0) return;
     task = CarTask{};
     task.op = CarTask::GotoDoor;
@@ -1809,12 +1815,22 @@ void Game::tick() {
         if (ks[SDL_SCANCODE_S] || ks[SDL_SCANCODE_DOWN]) my -= 1;
         if (ks[SDL_SCANCODE_D] || ks[SDL_SCANCODE_RIGHT]) mx += 1;
         if (ks[SDL_SCANCODE_A] || ks[SDL_SCANCODE_LEFT]) mx -= 1;
-        sprint = ks[pcSettings.keySprint] || ks[SDL_SCANCODE_RSHIFT] || touchSprintHeld_;
+        sprint = ks[pcSettings.keySprint] || ks[SDL_SCANCODE_RSHIFT];
         walk = ks[SDL_SCANCODE_LCTRL] || ks[SDL_SCANCODE_RCTRL];
-        if (touchMoveX_ != 0.f || touchMoveY_ != 0.f) { mx += touchMoveX_; my += touchMoveY_; }
         PadInput_OnFoot(Host_Pad(), mx, my, walk, sprint, pcSettings.controllerLayout);
     }
-    if (touchEnterPending_) { enterPressed = true; touchEnterPending_ = false; }
+    const TouchPad::Output& touch = touchPad.process(*this, touchControlsLive(), (int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight());
+    // cPlayerOnFoot::HandlePlayerEnterExitVehicle: its button shows while there is a vehicle to get in
+    if (playerCar < 0) touchPad.enableButton(TouchPad::kEnterExit, !player.attached && vehicleToEnter() >= 0);
+    if (touch.direction >= 0 && playerCar < 0) {
+        static const int8_t kX[8] = {0, 1, 1, 1, 0, -1, -1, -1}, kY[8] = {1, 1, 0, -1, -1, -1, 0, 1};
+        mx = kX[touch.direction];
+        my = kY[touch.direction];
+        sprint |= touch.run;
+    }
+    flyKickPressed |= touch.special;
+    enterPressed |= touch.enterExit;
+    touchActions();
     if (scriptedInput) {
         mx = scriptedMove[0]; my = scriptedMove[1];
         sprint = scriptedState == 3;
@@ -1859,6 +1875,11 @@ void Game::tick() {
             dc.handbrake = ks[SDL_SCANCODE_SPACE] != 0;
             TheSound().horn = ks[pcSettings.keyHorn] || ks[SDL_SCANCODE_LALT];
             PadInput_Driving(Host_Pad(), dc, TheSound().horn, pcSettings.controllerLayout);
+            if (touch.accelerate != touch.brake) dc.throttle = touch.accelerate ? 0x1000 : -0x1000;
+            if (touch.left != touch.right) dc.steer = touch.left ? -0x1000 : 0x1000;
+            dc.handbrake |= touch.handbrake;
+            dc.burnout |= touch.burnout;
+            TheSound().horn |= touch.horn;
             if (dc.burnout) dc.throttle = -0x1000;
         }
         if (scriptedInput) {
@@ -1957,7 +1978,9 @@ void Game::tick() {
             if (!cutscene && !scriptedInput) {
                 const uint8_t* ks = SDL_GetKeyboardState(nullptr);
                 const uint32_t mouse = SDL_GetMouseState(nullptr, nullptr);
-                fire = ks[SDL_SCANCODE_SPACE] || ((mouse & SDL_BUTTON(SDL_BUTTON_LEFT)) && !Plugins_MouseOnUi(0));
+                const bool finger = Host_ActiveDevice() == InputDevice::Touch;   // (which moves the mouse too)
+                fire = ks[SDL_SCANCODE_SPACE] || touch.hose ||
+                       ((mouse & SDL_BUTTON(SDL_BUTTON_LEFT)) && !finger && !Plugins_MouseOnUi(0));
                 PadInput_Weapons(Host_Pad(), fire, throwing);
             } else if (scriptedInput) {
                 fire = scriptedFire;
@@ -2008,7 +2031,10 @@ void Game::tick() {
         if (sniping && !scope.active) scope.enter(*this);
         else if (!sniping) scope.active = false;
         if (scope.active) {   // the stick moves the aim point, not the player
-            scope.update(*this, mx, my);
+            const bool drag = touch.scope[0] != 0.f || touch.scope[1] != 0.f;
+            scope.zoomPressed |= touch.zoom;
+            if (drag) scope.update(*this, touch.scope[0], touch.scope[1], HUGE_VALF);
+            else scope.update(*this, mx, my);
             stickHeld = false;
         }
     }
@@ -2048,23 +2074,25 @@ void Game::tick() {
     updateCoreAim(inputYaw);
     {   // fire: Space (or rebound keyFire) or the left mouse button / touch;
         // throw: G (or rebound keyThrow) or the right mouse button (hold for more power)
-        bool fire = touchFireHeld_, throwing = false;
+        bool fire = touch.fire, throwing = false;
         if (gameKeyboard()) {
             const Uint8* ks = SDL_GetKeyboardState(nullptr);
             const Uint32 mouse = SDL_GetMouseState(nullptr, nullptr);
-            const bool touchUiOnly = touchControlsShown();
-            const bool leftHeld = ((mouse & SDL_BUTTON(SDL_BUTTON_LEFT)) != 0 || (Host_TouchActive() && !touchUiOnly)) &&
-                                  !Plugins_MouseOnUi(0);
+            const bool finger = Host_ActiveDevice() == InputDevice::Touch;   // (which moves the mouse too)
+            const bool leftHeld = (mouse & SDL_BUTTON(SDL_BUTTON_LEFT)) && !finger && !Plugins_MouseOnUi(0);
             fire = fire || ks[pcSettings.keyFire] || leftHeld;
             throwing = ks[pcSettings.keyThrow] || ((mouse & SDL_BUTTON(SDL_BUTTON_RIGHT)) && !Plugins_MouseOnUi(2));
             PadInput_Weapons(Host_Pad(), fire, throwing, pcSettings.controllerLayout);
         }
-        touchMoveX_ = touchMoveY_ = 0.f;
-        touchFireHeld_ = touchSprintHeld_ = false;
         if (scriptedInput) { fire = scriptedFire; throwing = scriptedThrow; }
         if (cutscene || dumpsterApp.active()) fire = throwing = false;   // (the left button is the touch)
         if (player.inWater && playerCar < 0) fire = throwing = false;   // cPlayer::HandleAiming: not while swimming
         playerFiring = fire && !busy;
+        if (touch.thrown && !busy) {   // cPlayer::ProcessTouchScreenVirtualCommand: from the screen's up to the camera's
+            int32_t dir[2] = {touch.throwDir[0], touch.throwDir[1]};
+            turnToCamera(dir);
+            Weapons_ThrowSecondary(*this, dir, touch.throwPower);
+        }
         Weapons_PlayerFrame(*this, fire && !busy, weaponCycle, throwing && !busy, flyKickPressed && !busy);
         weaponCycle = 0;
         flyKickPressed = false;
@@ -2505,7 +2533,7 @@ void Game::run() {
             if (key(k)) continue;
             if (k == pcSettings.keyEnterCar || k == SDL_SCANCODE_RETURN) enterPressed = true;
         }
-        if (touchPdaPending_) { touchPdaPending_ = false; key(pcSettings.keyPda); }
+        touchPad.gather(touchControlsLive(), (int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight());
         // the full-screen map / PDA lists zoom or scroll with the wheel
         if (mapScreen.isOpen()) while (int w = Host_PopWheel()) mapScreen.zoomBy(w > 0 ? 1.2f : 1.f / 1.2f);
         else if (pdaOpen_ && pda.targetApp() == (int)pda::kAppMap) {
@@ -2532,6 +2560,48 @@ void Game::run() {
 
 bool Game::touchControlsShown() const {
     return pcSettings.touchEnabled && (pcSettings.touchControlsOverlay || Host_ActiveDevice() == InputDevice::Touch);
+}
+
+bool Game::touchControlsLive() const {
+    return touchControlsShown() && !cursorNeeded() && !cutscene && !player.dead && !arrested_ && !deathScreen.active() &&
+           !radio.appOpen() && !safeCrackOn_ && !drugVanSlash.active() && !WeaponHud_WheelOpen() && gameKeyboard();
+}
+
+void Game::turnToCamera(int32_t dir[2]) const {
+    auto fastsin = [](int a) { return (int)(sinf((float)a * 9.587378e-05f) * 4096.f); };
+    const int angle = camera.yaw + (dir[0] || dir[1] ? padAngle(dir[0], dir[1]) : 0);
+    dir[0] = fastsin(angle);
+    dir[1] = fastsin(angle + 0x4000);
+}
+
+bool Game::touchThrow(int32_t dir[2], int32_t& power) const {
+    int32_t d[2];
+    if (!touchPad.arc(*this, d, power)) return false;
+    turnToCamera(d);
+    std::copy(d, d + 2, dir);
+    return true;
+}
+
+void Game::touchActions() {
+    const TouchPad::Output& touch = touchPad.output();
+    const bool art = pda.iconsLoaded() || pda.themeLoaded() || pda.bodyLoaded();
+    if (touch.home) {   // Gui::cTaskBar: the PDA's desktop
+        TheSound().playHud(0x146, 0x7F);
+        if (art) openPda();
+        else setPause(true);
+    } else if (touch.map) {
+        TheSound().playHud(0x145, 0x7F);
+        if (art) openPda(pda::kAppMap);
+        else openMap();
+    } else if (touch.pausePanel) {
+        // cIPhonePad::CheckForToggleWeaponSelect opens the panel with the weapons, the radio and the siren
+        // (Gui::cHudWeaponSelect): here the port's wheel on foot, the siren, or the radio's app
+        if (playerCar < 0) WeaponHud_SetWheel(*this, true);
+        else if (cars[playerCar].hasSiren()) {
+            cars[playerCar].siren = !cars[playerCar].siren;
+            TheSound().playHud(0x146, 0x7F);
+        } else radio.openApp(true, *this);
+    }
 }
 
 bool Game::cursorNeeded() const {
@@ -3079,7 +3149,7 @@ void Game::updateCoreAim(int16_t inputYaw) {
     const bool allowOnFoot = playerCar < 0 && !player.dead && !player.attached && !uiPaused && !pauseOpen &&
                              !pdaOpen_ && !mapScreen.isOpen() && !cutscene && !scope.active && !devMenu.open() &&
                              Plugins_GameInput();
-    if (pcSettings.mouseAim && allowOnFoot) {
+    if (pcSettings.mouseAim && allowOnFoot && Host_ActiveDevice() != InputDevice::Touch) {
         int mx = 0, my = 0;
         Host_GetMouse(&mx, &my);
         coreAimX_ = (float)mx;
@@ -3161,41 +3231,5 @@ void Game::renderCoreAimAndTouch(int W, int H) {
         Hud_Rect(x - 1.f, y - 1.f, 2.f, 2.f, col);
     }
 
-    if (touchControlsShown() && W > 200 && H > 160) {
-        const float padS = std::clamp((float)H * 0.22f, 110.f, 180.f);
-        const float padX = 28.f, padY = (float)H - padS - 28.f;
-        const float btnW = 86.f, btnH = 52.f;
-        const float fireX = (float)W - btnW - 28.f, fireY = (float)H - btnH - 28.f;
-        const float carX = fireX - btnW - 14.f, carY = fireY;
-        const float pdaX = (float)W - 110.f, pdaY = 24.f;
-        Hud_Rect(padX, padY, padS, padS, 0x10162078u);
-        Hud_Rect(padX + padS * 0.35f, padY + padS * 0.35f, padS * 0.3f, padS * 0.3f, 0xF2C23060u);
-        Hud_Rect(fireX, fireY, btnW, btnH, 0xC0202088u);
-        Hud_Text(fireX + 20.f, fireY + 17.f, 1.0f, 0xFFFFFFFFu, "FIRE");
-        Hud_Rect(carX, carY, btnW, btnH, 0x2060A088u);
-        Hud_Text(carX + 22.f, carY + 17.f, 1.0f, 0xFFFFFFFFu, "CAR");
-        Hud_Rect(pdaX, pdaY, 84.f, 40.f, 0x16202E98u);
-        Hud_Text(pdaX + 20.f, pdaY + 11.f, 1.0f, 0xF2C230FFu, "PDA");
-
-        Plugins_ClaimMouseRect(padX, padY, padS, padS);
-        Plugins_ClaimMouseRect(fireX, fireY, btnW, btnH);
-        Plugins_ClaimMouseRect(carX, carY, btnW, btnH);
-        Plugins_ClaimMouseRect(pdaX, pdaY, 84.f, 40.f);
-
-        int tx = 0, ty = 0;
-        Host_GetMouse(&tx, &ty);
-        const bool down = Host_MouseDown(0) || Host_TouchActive();
-        if (down) {
-            if (tx >= padX && tx <= padX + padS && ty >= padY && ty <= padY + padS) {
-                touchMoveX_ = std::clamp(((float)tx - (padX + padS * 0.5f)) / (padS * 0.4f), -1.f, 1.f);
-                touchMoveY_ = std::clamp(((padY + padS * 0.5f) - (float)ty) / (padS * 0.4f), -1.f, 1.f);
-                touchSprintHeld_ = (touchMoveX_ * touchMoveX_ + touchMoveY_ * touchMoveY_) > 0.72f;
-            }
-            if (tx >= fireX && tx <= fireX + btnW && ty >= fireY && ty <= fireY + btnH) touchFireHeld_ = true;
-            if (tx >= carX && tx <= carX + btnW && ty >= carY && ty <= carY + btnH && (Host_PopClicks() & 1))
-                touchEnterPending_ = true;
-            if (tx >= pdaX && tx <= pdaX + 84.f && ty >= pdaY && ty <= pdaY + 40.f && (Host_PopClicks() & 1))
-                touchPdaPending_ = true;
-        }
-    }
+    if (touchControlsLive()) touchPad.render(*this, W, H);
 }

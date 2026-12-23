@@ -4,8 +4,7 @@
 // kena01::cKEN_A01, the first mission ("Arrival in Liberty"): the prologue on the plane, the landing, the ambush
 // at the port and the intro movie, then Huang on the jetty, a car, Uncle Kenny's restaurant and the apartment.
 //
-// Not ported yet, and passed over here: the on-screen buttons' flashing (cIPhonePad::FlashButton) with the help
-// texts (the port draws no touch-button pad). At the port and the
+// At the port and the
 // pier the people are mission peds under orders (Pedestrians::createMissionPed, setExitVehicle, setGoTo, setKill);
 // Ped::SetDive rolls them out of the moving car; their cars' goto (Vehicle::SetGoTo) is VehicleGoTo.
 #include "mission.h"
@@ -80,7 +79,7 @@ private:
     void inWaterHelpProcess() {
         if (inVehicle() || inWaterCount_ >= 2) { inWaterHelpCleanUp(); return; }
         const bool shown = missionHelp(inWaterCount_ == 0 ? 0x52F : 0x17A, 0xD2);
-        // Not ported: cIPhonePad::FlashButton(0, 7) when the first help is shown (the port draws no touch-button pad)
+        if (shown && inWaterCount_ == 0) g_->flashButton(TouchPad::kStick, 7);
         if (shown) ++inWaterCount_;
         inWaterHelp_.stop();
         inWaterHelp_.wait(shown ? 0xD2 : 0x1E, [this] { inWaterHelpProcess(); });
@@ -103,8 +102,7 @@ private:
     }
     void findCarHelpProcess() {
         if (inVehicle() || findCarCount_ >= 1) { findCarHelp_.stop(); g_->hudText.clearHelp(); return; }
-        // Not ported: cIPhonePad::FlashButton(5, 7) when the help is shown (no touch-button pad in the port)
-        if (missionHelp(0x531, 0)) { ++findCarCount_; return; }
+        if (missionHelp(0x531, 0)) { g_->flashButton(TouchPad::kEnterExit, 7); ++findCarCount_; return; }
         findCarHelp_.stop();
         findCarHelp_.wait(0x1E, [this] { findCarHelpProcess(); });
     }
@@ -133,8 +131,8 @@ private:
             return;
         }
         static const int kIds[4] = {0x533, 0x534, 0x535, 0x14E};
-        // Not ported: cIPhonePad::FlashButton(2, 7) before the first help and (1, 7) before the second, shown or not
-        // (no touch-button pad in the port)
+        if (secondCount_ == 0) g_->flashButton(TouchPad::kAccelerate, 7);   // (before the helps, shown or not)
+        if (secondCount_ == 1) g_->flashButton(TouchPad::kBrake, 7);
         if (missionHelp(kIds[secondCount_], 0xB4)) {
             ++secondCount_;
             secondHelpPause(0xD2);
