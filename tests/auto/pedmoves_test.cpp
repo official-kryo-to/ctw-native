@@ -189,6 +189,7 @@ void told() {
     Scene t;   // a car before him at 20 units a second, towards him and then away
     for (bool past : {false, true}) {
         t.g.cars.clear();
+        t.frames(2);   // (what the last frame queued is told)
         VehicleInfo info{};
         const int32_t at[3] = {0, 10 * 4096, 0};
         t.g.cars.emplace_back();

@@ -53,7 +53,9 @@ VehicleInfo info() {
 void files(const std::filesystem::path& dir) {
     static WeaponTables w{};
     for (int32_t& life : w.traceLife) life = 3;
+    for (auto& weapon : w.info) weapon.scale[0] = weapon.scale[1] = 4096;   // (who holds one can walk)
     w.info[5].maxAmmo = 100; w.info[5].clip = 3; w.info[5].slot = 2;
+    w.info[5].range = 30 * 4096; w.info[5].fireDelay = 6; w.info[5].reloadTime = 8;
     std::ofstream weapons(dir / "weapon_tables.bin", std::ios::binary);
     weapons.write("CTWWPN01", 8);
     weapons.write((const char*)w.info, sizeof w.info);
