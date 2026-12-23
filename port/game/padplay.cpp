@@ -3,7 +3,8 @@
 // See LICENSE in the repository root.
 // What a controller's presses do while playing, layout by layout (padinput.h has what is held). The original's are the
 // layout 2; the other two layouts are a PC extra, and here are the actions they have no key for: the camera behind him
-// (left stick pressed in), Modern's map and PSP Classic's weapon wheel and radio (D-pad down). The D-pad's sides, the
+// (left stick pressed in), Modern's map, PSP Classic's weapon wheel and radio (D-pad down), and the flying kick
+// (Modern's X, PSP Classic's right stick pressed in). The D-pad's sides, the
 // weapons and stations, are MenuPad::playTick's (script/menupad.h) in all of them.
 #include "game.h"
 #include "padinput.h"
@@ -74,6 +75,9 @@ void Game::padPlay(int16_t inputYaw) {
     padWheelButton();
     if (pcSettings.controllerLayout != kPadOriginal) {   // PC extra
         if (pad.lsClick) padBehind_ = 2;
+        const bool kick = pcSettings.controllerLayout == kPadClassic ? pad.rsClick && !scope.active : pad.x;
+        if (kick && !padKickHeld_ && !inVehicle) flyKickPressed = true;
+        padKickHeld_ = kick;
         if (pcSettings.controllerLayout == kPadModern && padMapHeld_ && !wasMapDown) key(pcSettings.keyMap);
         return;
     }

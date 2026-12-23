@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "comicscreen.h"
+#include "devicetext.h"
 #include "hud.h"
 #include "os/os.h"
 #include "gfx/assets.h"
@@ -70,6 +71,7 @@ void ComicScreen::begin(const Sequence& seq, const TimeCycle& tc) {
         GxtFile gxt;
         if (!name.empty() && name != "cut" && gxt.load(dataDir_ + "/e_" + name + ".gxt"))
             for (size_t i = 0; i < gxt.count(); ++i) strings_.push_back(gxt.get(i));
+        DeviceText::Add(name, strings_);
     }
 }
 
@@ -100,7 +102,8 @@ void ComicScreen::removeSubtitle() {
 void ComicScreen::buildText(int string, int style) {
     text_.clear();
     if (string < 0 || (size_t)string >= strings_.size()) return;
-    const std::u16string& s = strings_[string];
+    line_ = DeviceText::Shown(strings_[string]);
+    const std::u16string& s = line_;
     if (style) {
         const char16_t c0 = s.empty() ? 0 : s[0];
         bool tagged = false;
@@ -191,10 +194,16 @@ void ComicScreen::process(Sequence& seq) {
     fade_ = seq.fade;
     // the subtitle sprite
     for (Sequence::TextTrack& t : seq.texts) {
+        // PC extra: another device in use, and the line on screen names its control
+        const bool renamed = !(t.flags & 1) && subtitle_ && t.shown && t.string >= 0 && (size_t)t.string < strings_.size() &&
+                             line_ != DeviceText::Shown(strings_[t.string]);
+        const bool typed = renamed && !subtitle_->printing;
+        if (renamed) t.flags |= 1;
         if (t.flags & 1) {
             HudText::RemoveSprite(subtitle_);
             subtitle_.reset();
             if (t.shown) createSubtitle(t);
+            if (typed) HudText::SkipPrinting(subtitle_, OS_ScreenGetWidth() >= 0x5DD ? 2.f : 1.5f);   // it was all there
             t.flags ^= 1;
         }
         if (t.flags & 4) {

@@ -395,6 +395,17 @@ void prompts() {   // no layout names one button for two things done at once
 }
 }   // namespace
 
+// The flying kick, which KEN_A02 asks for, is on every layout, and once a press
+static void kicks(int layout) {
+    World w(layout);
+    const auto frame = [&] { Host_TestPad(&w.pad); w.g.flyKickPressed = false; w.g.padPlay(0); return w.g.flyKickPressed; };
+    frame();
+    if (layout == kPadOriginal) { w.pad.lb = true; check(!frame(), "the shoulder alone is no kick"); }
+    (layout == kPadModern ? w.pad.x : layout == kPadClassic ? w.pad.rsClick : w.pad.a) = true;
+    check(frame(), "a flying kick");
+    check(!frame(), "one for a press");
+}
+
 int main() {
     SDL_Init(0);
     const auto dir = std::filesystem::temp_directory_path() / "ctw-pad-layouts-synthetic";
@@ -421,6 +432,7 @@ int main() {
         driving(layout);
         enterAndMenus(layout);
         cameras(layout);
+        kicks(layout);
     }
     locksOn();
     prompts();

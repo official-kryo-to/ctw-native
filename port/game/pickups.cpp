@@ -156,8 +156,7 @@ int Pickups::nearDumpster(const Game& g, const Pickup& p) const {
 // DisplayHelp(0x36E, font 0, 10 frames, shown now, the queue cleared; no callback, a cPersistentCallBack of no script)
 // and its box must be touched (SetTextBoxTouchedRequired(true)). Not in front of it: the help 0x36E showing is deleted.
 // (cPlayer::ControlWrapper is called and its result not used.)
-// Not ported: cIPhonePad::ActivateControllerInstructions(1, 5.0) with the help shown (the port has no on-screen
-// controller instructions).
+// With the help shown, cIPhonePad::ActivateControllerInstructions(1, 5.0): the picture of the buttons that touch the box.
 // Not ported: cEventManager::Event of the pickup's script listeners (+0x80) when Collect leaves it in a state other than
 // 0 (no script in the port listens to a pickup).
 void Pickups::dumpsterFrame(Game& g, Pickup& p) {
@@ -195,6 +194,7 @@ void Pickups::dumpsterFrame(Game& g, Pickup& p) {
         return;
     }
     g.hudText.displayHelp(text, 0xA, true, true);
+    g.controllerInstructions.activate(ControllerInstructions::SearchDumpster, 5.f, OS_TimeAccurate());
     g.hudText.setTextBoxTouchedRequired(true);
 }
 

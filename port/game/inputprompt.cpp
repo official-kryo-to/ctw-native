@@ -6,18 +6,18 @@
 namespace {
 enum Button { South, East, West, North, LeftShoulder, RightShoulder, LeftTrigger, RightTrigger, Back, Start, RightClick,
               LeftStick, RightStick, DPad, ShoulderAndUp, DPadUp, DPadDown, DPadLeft, DPadRight, DPadSides,
-              ShoulderStickAttack };
+              ShoulderStickAttack, ShoulderAndRun };
 
 // by place on the pad, as SDL has them: South is Xbox's A, PlayStation's Cross and Nintendo's B
 const char* buttonName(Button b, PadBrand brand) {
-    static const char* const kNames[3][21] = {
+    static const char* const kNames[3][22] = {
         {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "RS", "left stick", "right stick", "D-pad", "LB + D-pad up",
-         "D-pad up", "D-pad down", "D-pad left", "D-pad right", "D-pad left or right", "LB + left stick + B"},
+         "D-pad up", "D-pad down", "D-pad left", "D-pad right", "D-pad left or right", "LB + left stick + B", "LB + A"},
         {"Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Share", "Options", "R3", "left stick", "right stick",
          "D-pad", "L1 + D-pad up", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "D-pad left or right",
-         "L1 + left stick + Circle"},
+         "L1 + left stick + Circle", "L1 + Cross"},
         {"B", "A", "Y", "X", "L", "R", "ZL", "ZR", "-", "+", "right stick click", "left stick", "right stick", "D-pad", "L + D-pad up",
-         "D-pad up", "D-pad down", "D-pad left", "D-pad right", "D-pad left or right", "L + left stick + A"},
+         "D-pad up", "D-pad down", "D-pad left", "D-pad right", "D-pad left or right", "L + left stick + A", "L + B"},
     };
     return kNames[(int)brand][b];
 }
@@ -28,6 +28,7 @@ Button padButton(InputAction action, int layout) {
         case InputAction::Aim: return RightShoulder;   // (it locks on)
         case InputAction::Fire: return East;
         case InputAction::Throw: return ShoulderStickAttack;
+        case InputAction::FlyKick: return ShoulderAndRun;
         case InputAction::PreviousWeapon: return DPadLeft;
         case InputAction::NextWeapon: return DPadRight;
         case InputAction::ScopeZoom: return LeftShoulder;
@@ -46,6 +47,7 @@ Button padButton(InputAction action, int layout) {
     case InputAction::Sprint: case InputAction::Confirm: case InputAction::SkipLine: return South;
     case InputAction::Fire: return classic ? East : RightTrigger;
     case InputAction::Throw: return classic ? West : LeftTrigger;
+    case InputAction::FlyKick: return classic ? RightClick : West;
     case InputAction::EnterExit: return North;
     case InputAction::PreviousWeapon: return LeftShoulder;
     case InputAction::NextWeapon: return RightShoulder;
@@ -73,6 +75,7 @@ std::string keyboardName(InputAction action, const PcSettings& s) {
     case InputAction::Sprint: return key(s.keySprint);
     case InputAction::Fire: return key(s.keyFire);
     case InputAction::Throw: return key(s.keyThrow);
+    case InputAction::FlyKick: return "C";
     case InputAction::EnterExit: return key(s.keyEnterCar);
     case InputAction::PreviousWeapon: return "Q";
     case InputAction::NextWeapon: return "E";
@@ -100,6 +103,7 @@ const char* touchName(InputAction action) {
     case InputAction::Aim: case InputAction::Fire: return "the attack button";
     case InputAction::Sprint: return "the sprint button";
     case InputAction::Throw: return "the throw button";
+    case InputAction::FlyKick: return "the kick button";
     case InputAction::EnterExit: return "the vehicle button";
     case InputAction::PreviousWeapon: case InputAction::NextWeapon: case InputAction::WeaponWheel: return "the weapon icon";
     case InputAction::ScopeZoom: return "the zoom button";

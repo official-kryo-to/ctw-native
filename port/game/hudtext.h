@@ -69,6 +69,8 @@ void UpdatePrinting(float scale);
 void SkipPrinting(const std::shared_ptr<Sprite>& s, float scale);   // SetPriority(p, true): re-listed as newest
 void RemoveSprite(const std::shared_ptr<Sprite>& s);   // RemoveSprite(s, true): it and its shadow
 void RenderSprites(int width, int height);           // cPda::Render's ProcessSprites over the lists
+// cGlInterface::SetAspectCorrectOrthoMatrix(0, 1024, 0, 768, 0, 1), y up
+void AspectCorrectOrtho(int width, int height);
 // a screen point (drawable pixels) in the HUD's aspect-corrected 1024 x 768 space (cTouchScreen's coordinates)
 void ScreenToHud(int sx, int sy, int width, int height, int out[2]);
 // The zone-text mode's projection at zero app offset; the renderer caches it on first use.
@@ -88,7 +90,10 @@ struct HudString {
     unsigned icon = 0x4E;
     bool iconLeft = false;
     std::function<void()> callback;
+    // PC extra: the text as the device in use has it (devicetext.h), what is measured and printed; `text` stays the game's
+    std::u16string shown;
     HudString(const std::u16string& s, int font, unsigned frames, int hjust, int vjust, bool flag, int printWidth);
+    bool refresh(int printWidth);          // the device may have changed: true with other words (measured again)
     std::shared_ptr<Sprite> print(int width, unsigned justification) const;   // cHudString::Print(int, int)
 };
 
@@ -149,11 +154,14 @@ protected:
     virtual void endBoxFadeOff() = 0;
     virtual void repositionBox(HudString& s, int x, int y, int w, int h) = 0;
     virtual unsigned printJustification(int globalJustify, const HudString& s) = 0;
+    virtual void resizeBox() {}            // PC extra: the string on screen has other words, and maybe another height
     std::shared_ptr<Sprite> sprite_;       // +0x68: the printed string
     std::unique_ptr<HudString> current_;   // +0x40
 private:
     void commitToNextText();
     void printCurrent(int globalJustify);
+    void followDevice(int globalJustify);  // PC extra
+    unsigned textRevision_ = 0;            // DeviceText::Revision() the strings are worded for
     std::list<std::unique_ptr<HudString>> queue_;
     int printWidth_;                       // +0x38
     bool collapsing_ = false;              // +0x3C
@@ -204,6 +212,7 @@ protected:
     void endBoxFadeOff() override { showBoxSprites(false); }
     void repositionBox(HudString& s, int x, int y, int w, int h) override;
     unsigned printJustification(int, const HudString&) override { return 0x4000; }
+    void resizeBox() override;
 private:
     static int middleSections(const HudString& s);   // CalculateMiddleSections
     void showBoxSprites(bool on);

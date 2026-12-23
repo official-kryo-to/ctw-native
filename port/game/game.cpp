@@ -143,6 +143,8 @@ bool Game::init(const std::string& data, const std::string& mods) {
         mainText_.clear();
         if (text.load(dataDir + "/e_main.gxt"))
             for (size_t i = 0; i < text.count(); ++i) mainText_.push_back(text.get(i));
+        DeviceText::Add("main", mainText_);
+        Mission::textLoaded = &DeviceText::Add;
     }
     {   // PDA Contacts address/phone strings (e_pda_co.gxt = AppText "PDA_CO"): the per-contact address lines
         GxtFile text;
@@ -156,6 +158,7 @@ bool Game::init(const std::string& data, const std::string& mods) {
         pdaText_.clear();
         if (text.load(dataDir + "/e_pda.gxt"))
             for (size_t i = 0; i < text.count(); ++i) pdaText_.push_back(text.get(i));
+        DeviceText::Add("pda", pdaText_);
     }
     uiText_.load(dataDir);   // e_stats.gxt: the PDA Stats labels (optional; pdaGxt falls back to "#id" if absent)
     pda.loadTheme(dataDir);  // SS_PdaSprites: the PDA app-title banner art (optional; themeLoaded() gates its use)
@@ -2211,6 +2214,7 @@ void Game::tick() {
     safehouses.tick(*this);
     scriptSwaps.tick(*this);
     updateHudText();
+    controllerInstructions.process(OS_TimeAccurate());
     // RefreshSprite's typing: in a cutscene at cutSceneScale (2 on a screen 1501 or more wide), else 1.5
     HudText::UpdatePrinting(cutscene ? (OS_ScreenGetWidth() >= 0x5DD ? 2.f : 1.5f) : 1.5f);
     updateTouch();
@@ -3226,7 +3230,7 @@ void Game::openPda(int initialApp) {
     pda.setFrameSprites(&gameplayHud.alwaysLoaded(), gameplayHud.alwaysLoadedTexture(),
                         gameplayHud.alwaysLoadedWidth(), gameplayHud.alwaysLoadedHeight());
     pda.setScreenMetrics((int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight());   // cPda::RenderPhoneSurround bars
-    pda.setHelpTextProvider([this](uint16_t g) { return pdaText(g); });   // cPdaHelpManager tips: e_pda.gxt[g-0x52f]
+    pda.setHelpTextProvider([this](uint16_t g) { return DeviceText::Shown(pdaText(g)); });   // cPdaHelpManager tips: e_pda.gxt[g-0x52f]
     pdaHelpApp_ = -2;   // force the per-frame tip registration to re-run for whatever app opens first
     pda.appFactory = [this](int id, pda::ResetOption) -> std::unique_ptr<pda::PdaApp> {
         if (id == pda::kAppMap) {

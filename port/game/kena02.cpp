@@ -7,7 +7,6 @@
 // script/kena02_people.h, its cutscenes in script/kena02_scenes.h.
 //
 // Not ported: HUDImpl::SetPrimaryObjective (no brief), cContextHelp::SuppressContextHelp (no other hints to hold back)
-// Not ported: cIPhonePad::ActivateControllerInstructions (no picture of the controller)
 // Not ported: cTripSkip (Restore), cKEN_A02::FadeOutForTripSkip and cKEN_A02::TripSkipTriggered (no skip on a second try)
 // Not ported: ScriptPlayer::SetHotWiringSurpressed (the port has no such state)
 // Not ported: WorldImpl::SetEmergencyServicesActive and WorldImpl::SetAmbientAccidentEnabled (nor these)
@@ -327,6 +326,7 @@ void KenA02::countRoundhouse() {   // cKEN_A02::CountRoundhouse, PlayerDoneRound
 }
 
 void KenA02::countFlyKicks() {   // cKEN_A02::CountFlyKicks, PlayerDoneFlyingKick and FlyKicksCanBePassed
+    g_->controllerInstructions.activate(ControllerInstructions::FlyingKick, 5.f, OS_TimeAccurate());
     if (!teacher_.attacked()) script::WhenPlayerHitsObject(*g_, script::kKick, process().call([this] {
         if (dummy_.hitByPlayer() && ++count_ >= 5 && canPass_ && !teacher_.attacked()) {
             teacher_.ped().SetPlayAnim(0x112, 0xF6, false);

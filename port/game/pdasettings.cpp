@@ -9,6 +9,7 @@
 #include "audio/audio.h"
 #include "gfx/assets.h"
 #include "os/os.h"
+#include "devicetext.h"
 #include <SDL_scancode.h>
 #include <algorithm>
 #include <cstdio>
@@ -555,7 +556,7 @@ void BriefPdaApp::onRender(int /*w*/, int /*h*/) const {
             const float y = 96.f + vis * 80.f;
             Hud_Rect(kPanelX, y, kPanelW, 68.f, 0x101620E0u);
             Hud_Rect(kPanelX, y, 4.f, 68.f, 0xF2C230FFu);
-            std::string line = utf16ToUtf8(hist[(size_t)i]);
+            std::string line = utf16ToUtf8(DeviceText::Shown(hist[(size_t)i]));
             if (line.size() > 68) line.resize(65), line += "...";
             Hud_Text(kPanelX + 20.f, y + 22.f, 1.1f, 0xF4F6FAFFu, line);
         }

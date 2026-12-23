@@ -9,7 +9,7 @@
 #include <string>
 
 enum class InputAction {
-    Move, Aim, Sprint, Fire, Throw, EnterExit, PreviousWeapon, NextWeapon, WeaponWheel, ScopeZoom,
+    Move, Aim, Sprint, Fire, FlyKick, Throw, EnterExit, PreviousWeapon, NextWeapon, WeaponWheel, ScopeZoom,
     Accelerate, Brake, Steer, Handbrake, Horn, Radio,
     Pda, Map, Confirm, Back, Navigate, SkipLine, SkipScene, TouchHelpBox,
 };

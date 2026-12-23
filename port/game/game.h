@@ -19,6 +19,8 @@
 #include "peds.h"
 #include "pausescreen.h"
 #include "pcsettings.h"
+#include "controllerinstructions.h"
+#include "devicetext.h"
 #include "player.h"
 #include "radio.h"
 #include "roads.h"
@@ -409,6 +411,7 @@ public:
         }
     } widescreen;
     void renderWidescreenBars(int width, int height) const;
+    ControllerInstructions controllerInstructions;   // cIPhonePad's, at the bottom of the screen
     HudText::Hud hudText;                // HUDText: g_ObjectiveText and g_HelpText in g_DynamicHud
     ContextHelp contextHelp;             // gpContextHelp: the help box's owner
     SaveGame saveGame;                   // cSaveGameMgr / SaveGameImpl
@@ -543,6 +546,7 @@ public:
     bool pauseOpen = false;
     PauseScreen pauseScreen;
     PcSettings pcSettings;
+    DeviceText::Settings deviceText{pcSettings};   // PC extra: the keys and the layout the help texts name
     bool quitRequested = false;
     bool startupScreens = true;          // init holds the legal splash and the loading app (off for shot tests)
     void setPause(bool open);
@@ -580,7 +584,7 @@ public:
     GamepadLock padLock_;
     int32_t padThrowDir_[2] = {0, 0};
     uint8_t padBehind_ = 0;              // the yoke's +0xC6: 2 asks for the camera behind the player
-    bool padStops_ = false, padWheelHeld_ = false, padMapHeld_ = false;
+    bool padStops_ = false, padWheelHeld_ = false, padMapHeld_ = false, padKickHeld_ = false;
     bool burnoutHeld_ = false;           // the PC's burnout button (accelerate + brake) was down last frame
     int scriptedDrive = 0;               // testing: 1 = hold throttle, -1 = hold brake/reverse
     int scriptedSteer = 0;               // testing: -1 left, 1 right

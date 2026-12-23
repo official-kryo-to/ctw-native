@@ -4,10 +4,11 @@
 // PC extra: a game controller (Host_Pad) on top of the keyboard controls. The keyboard wins where both give a value.
 // Supports Modern Xbox/PS (layout 0), PSP Classic Xbox/PS (layout 1) and the original's own controls (layout 2):
 //   Layout 0 (Modern):
-//     On foot: left stick moves (a light push walks), A sprints, RT fires, LT throws.
+//     On foot: left stick moves (a light push walks), A sprints, RT fires, LT throws, X is the flying kick.
 //     Driving: RT accelerates, LT brakes/reverses, left stick steers, A handbrake, X horn.
 //   Layout 1 (PSP Classic):
-//     On foot: left stick moves (a light push walks), A (Cross) sprints, B (Circle) / RT fires, X (Square) / LT throws.
+//     On foot: left stick moves (a light push walks), A (Cross) sprints, B (Circle) / RT fires, X (Square) / LT throws,
+//       the right stick pressed in is the flying kick.
 //     Driving: A (Cross) / RT accelerates, X (Square) / LT brakes/reverses, RB (R1) handbrake, LB (L1) horn.
 //   Layout 2 (Original): controlwrapper.h.
 //     On foot: left stick moves in eight directions, A / RT run, B attacks, LB with the stick aims a throw and B

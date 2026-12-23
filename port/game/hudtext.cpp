@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "hudtext.h"
+#include "devicetext.h"
 #include "gfx/spriteset.h"
 #include "os/os.h"
 #include <cstddef>
@@ -351,21 +352,31 @@ void RenderSprites(int width, int height) {
     glPopAttrib();
 }
 
+void AspectCorrectOrtho(int width, int height) { ortho(8, width, height); }
+
 // ---- cHudString ----
 
 HudString::HudString(const std::u16string& s, int f, unsigned n, int h, int v, bool flg, int printWidth)
     : text(s), font(f), frames(n), total(n), hjust(h), vjust(v), flag(flg) {
+    refresh(printWidth);
+}
+
+bool HudString::refresh(int printWidth) {
+    std::u16string now = DeviceText::Shown(text);
+    if (now == shown && !shown.empty()) return false;
+    shown = std::move(now);
     GameText::FontManager& m = GameText::Fonts();
     m.textScale = 1.5f;   // SetPhoneTextScale(1.5, 1.5)
-    height = m.ok() ? (int32_t)m.textSize(text.c_str(), printWidth, font, 0, 0xFFFF) >> 16 : 0;
+    height = m.ok() ? (int32_t)m.textSize(shown.c_str(), printWidth, font, 0, 0xFFFF) >> 16 : 0;
     m.textScale = 1.f;    // RestorePhoneTextScale(1.0)
+    return true;
 }
 
 std::shared_ptr<Sprite> HudString::print(int width, unsigned justification) const {
     GameText::FontManager& m = GameText::Fonts();
     m.justification = justification;
     m.textScale = 1.5f;
-    auto s = AddText(text, font, 0, 0, 0x10, (unsigned)width, 0, 0, 0xFFFF);
+    auto s = AddText(shown, font, 0, 0, 0x10, (unsigned)width, 0, 0, 0xFFFF);
     if (s) {
         s->ortho = 8;
         if (s->shadow) s->shadow->ortho = 8;
@@ -419,7 +430,24 @@ void TextWithBox::printCurrent(int globalJustify) {
     sprite_ = current_->print(printWidth_, printJustification(globalJustify, *current_));
 }
 
+// PC extra: another device in use, and the strings name its controls. The one on screen is printed again in a box of its
+// new height; one that has not come yet, or is going, needs no more than its size.
+void TextWithBox::followDevice(int globalJustify) {
+    const unsigned revision = DeviceText::Revision();
+    if (revision == textRevision_) return;
+    textRevision_ = revision;
+    for (auto& s : queue_) s->refresh(printWidth_);
+    if (!current_ || state_ == 5 || state_ == 6 || !current_->refresh(printWidth_)) return;
+    if (state_ != 3 && state_ != 4) return;
+    RemoveSprite(sprite_);
+    printCurrent(globalJustify);
+    if (sprite_) sprite_->show(state_ == 4);
+    height_ = target_ = (float)computeBoxHeight(*current_);
+    resizeBox();
+}
+
 void TextWithBox::updateDimensions(int& w, int& h, int globalJustify, bool paused) {
+    followDevice(globalJustify);
     // the string to show next: the current one unless it has run out, else the queue's head
     auto next = [this]() -> HudString* {
         if (current_ && current_->frames == 1) {
@@ -608,6 +636,12 @@ void HelpText::beginBoxFadeOn(HudString& s) {
     if (icon_) icon_->setImage(AlwaysLoaded((int)s.icon));
     showBoxSprites(true);   // (SetAlphaModifiable(!s.iconLeft) only matters to the HUD's fade)
     if (playHudSfx) playHudSfx(0x1E6, 0x7F);
+}
+
+void HelpText::resizeBox() {
+    showBoxSprites(false);
+    middles_ = middleSections(*current_);
+    showBoxSprites(true);
 }
 
 bool HelpText::boxFadeOn() {
