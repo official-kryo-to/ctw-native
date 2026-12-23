@@ -77,6 +77,7 @@ struct World {
         s32(0x10C, 4);
         for (int seat = 0; seat < 4; ++seat) {   // the doors a unit and a half out, the seats half a unit
             const int side = seat & 1 ? 1 : -1, back = seat < 2 ? 1 : -1;
+            v.raw[0x94 + seat] = (uint8_t)(seat + 1);   // (the model's node for it)
             s32(0x98 + seat * 8, side * 0x1800);
             s32(0x9C + seat * 8, back * 0x800);
             s32(0xDC + seat * 12, side * 0x800);
@@ -103,6 +104,7 @@ struct World {
         ++gEventManager().frameCounter;
         gEventManager().process();
         g.peds.update(g);
+        for (Vehicle& c : g.cars) c.processAlways(g.frame, g.frame);   // (the doors swing)
     }
     // until he sits in it or has no order any more
     int run(const script::Ped& p, int most = 400) {
