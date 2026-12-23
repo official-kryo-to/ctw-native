@@ -11,6 +11,7 @@
 #undef private
 #undef protected
 #include "text/gxt.h"
+#include <SDL_scancode.h>
 #include <cstdio>
 #include <cstring>
 #include <regex>
