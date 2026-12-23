@@ -70,6 +70,7 @@
 #include "mission.h"
 #include "actstructure.h"
 #include "globalfader.h"
+#include "script/cutscenebookend.h"
 #include "world/worldrenderer.h"
 #include <cmath>
 #include <cstdint>
@@ -315,7 +316,7 @@ public:
     void enableExplosionRadiusCheck(bool enable) { explosionRadiusCheck_ = enable; } // native script switch; off at Reset
     struct FreeCamera { bool on = false; WorldCamera cam; } freeCam;   // mods: replaces the game camera
     // cutscenes (cutscene.cpp): the playing sequence (cSequenceManager), its camera and the comic overlay
-    std::unique_ptr<Sequence> sequence;
+    std::shared_ptr<Sequence> sequence;
     SequenceCamera seqCamera;
     ComicScreen comic;
     bool cutscene = false;               // CameraImpl::StartCutscene: no HUD and no player control
@@ -326,6 +327,9 @@ public:
     // before the first tick fire from frame 0 on.
     // cScriptSequenceBase::PlaySequence -> cSequence::Play: bars is CameraImpl::StartCutscene's (1 in every kena01 call)
     Sequence* startSequence(const std::string& name, bool loop = false, bool bars = true);
+    std::shared_ptr<Sequence> loadSequence(const std::string& name);   // the two halves of startSequence
+    Sequence* playSequence(std::shared_ptr<Sequence> seq, bool loop = false, bool bars = true);
+    void setFirstCamera(const Sequence& seq, int frames);   // before it plays: the camera goes to its first key
     void stopSequence();
     void updateSequence();               // cSequenceManager::Update, at the start of each game frame
     void unloadSequence();   // a stopped 2D sequence's app goes (cSequence::UnLoad): the city renders again
@@ -339,6 +343,7 @@ public:
     // (cBaseCam +0x120) the port does not hold.
     bool topScreenCamera(int32_t reference[2], bool& sniper, int16_t& fov) const;
     bool cutsceneKey(int scancode);      // a tap moves on, Escape skips (the hold to skip)
+    script::CutsceneBookend cutsceneBookend;   // gpCutsceneBookend (before `mission`, which lets go of it when it ends)
     // missions (mission.h): the running script, the screen fade, its objective line and radar blips
     std::unique_ptr<Mission> mission;
     bool startMission(const std::string& name);   // false: no such mission
@@ -571,7 +576,7 @@ private:
     bool seqSkipEarly_ = false;               // Escape in a cutscene whose sequence has yet to start
     bool seqPadDown_ = false;                 // BButtonDown: a face button was down last frame
     // sequences that ended, freed at the start of the next frame (their callbacks may still be running)
-    std::vector<std::unique_ptr<Sequence>> retiredSequences_;
+    std::vector<std::shared_ptr<Sequence>> retiredSequences_;
     void retireSequence();
     int deathFrames_ = -1;          // frames since the player died (the death paths set it to 0 with the camera)
     bool deathStarted_ = false;     // updateDeath has seen this death
