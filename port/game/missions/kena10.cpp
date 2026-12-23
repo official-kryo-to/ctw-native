@@ -25,6 +25,11 @@ constexpr int32_t kApartment[3] = {0x13B6B8, 0x1907A, 0};
 
 class KenA10 : public Mission, private Process {
 public:
+    ~KenA10() override {   // (ended from outside while Ling walks up: she stops, and the camera is the game's again)
+        if (!g_) return;
+        g_->cutsceneBookend.Stop();
+        if (!g_->sequence) g_->seqCamera.active = false;
+    }
     int id() const override { return 0x3BA; }
     void start(Game& game) override {   // cKEN_A10::Init
         g_ = &game;
