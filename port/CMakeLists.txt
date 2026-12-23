@@ -126,7 +126,7 @@ target_sources(ctw_gameplay PRIVATE game/explosions.cpp)
 target_sources(ctw_gameplay PRIVATE game/boat.cpp)   # cBoat (Bateaux B): boats appear on the water and float
 target_sources(ctw_gameplay PRIVATE game/boatcam.cpp)   # cFollowBoatCam (Bateaux D): the camera behind the player's boat
 target_sources(ctw_gameplay PRIVATE game/mapscreen.cpp game/maplegend.cpp)
-target_sources(ctw_gameplay PRIVATE game/pda.cpp game/pdastats.cpp game/pdasettings.cpp game/pcsettings.cpp game/inputprompt.cpp)
+target_sources(ctw_gameplay PRIVATE game/pda.cpp game/pdastats.cpp game/pdasettings.cpp game/pcsettings.cpp game/inputprompt.cpp game/padplay.cpp)
 target_sources(ctw_gameplay PRIVATE game/pdamap.cpp game/pdacontacts.cpp)
 target_sources(ctw_gameplay PRIVATE game/uitext.cpp)
 target_sources(ctw_gameplay PRIVATE game/pausescreen.cpp game/driving.cpp game/trafficavoidance.cpp)

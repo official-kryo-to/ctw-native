@@ -37,6 +37,7 @@ void FollowCarCam::setBehind(const Vehicle& car) {
     yaw_ = (uint16_t)-atan2q(pos_[0] - car.pos[0], car.pos[1] - pos_[1]);
     state_ = 0;
     reverseFrames_ = 0;
+    behindFrames_ = 0;
     obstruction_.reset();
     shake_.clear();
 }
@@ -45,13 +46,14 @@ void FollowCarCam::inherit(const int32_t pos[3], uint16_t yaw, uint16_t pitch, u
     // cBaseCam::TweenFrom(..., 1, false): retain the outgoing view, not SetCameraBehindTarget.
     for (int i = 0; i < 3; ++i) { pos_[i] = pos[i]; vel_[i] = 0; }
     yaw_ = yaw; pitch_ = pitch;
-    state_ = 0; reverseFrames_ = 0;
+    state_ = 0; reverseFrames_ = 0; behindFrames_ = 0;
     obstruction_.reset(blockedFrames);
     shake_.clear();
 }
 
 void FollowCarCam::update(const Vehicle& car, Collision* col) {
-    // Not ported: Update's yoke override, temporary behind flag, FOV/roll relaxation, seat/mission metadata,
+    // Not ported: Update's burnout camera (the yoke's +0x8B), the angle its states 1 and 2 turn by (+0x13C),
+    // FOV/roll relaxation, seat/mission metadata,
     // original vector normalization/target-collision predicates, runtime form-factor selection and pending base-camera tween admission
     // (the existing native car camera exposes its ordinary follow path only).
     if (!CameraFollowState::enabled()) return;
@@ -74,18 +76,21 @@ void FollowCarCam::update(const Vehicle& car, Collision* col) {
     int32_t dir[3] = {car.fwd[0], car.fwd[1], car.fwd[2]};
     int32_t off[3] = {mulq(dir[0], -back), mulq(dir[1], -back), mulq(dir[2], -back)};
     int32_t fwdSpeed = (int32_t)(((int64_t)car.vel[0] * car.fwd[0] + (int64_t)car.vel[1] * car.fwd[1]) >> 12);
+    if (yokeBehind_) behindFrames_ = (int8_t)std::min(behindFrames_ + 1, 0x64);
+    const bool behind = behindFrames_ > 0x14;
     if (state_ == 0) {
+        if (!yokeBehind_) behindFrames_ = 0;
         if (fwdSpeed < -0x8000) {
             if (++reverseFrames_ > 30) state_ = 1;
         } else reverseFrames_ = 0;
     } else if (fwdSpeed > 0x8000) state_ = 0;
     if (state_ == 1) { off[0] = -off[0]; off[1] = -off[1]; }   // looking back at the car from the front
     int32_t target[3];
-    if (speed != 0) {
+    if (speed != 0 || behind) {
         target[0] = car.pos[0] + off[0];
         target[1] = car.pos[1] + off[1];
         target[2] = car.pos[2] + height + off[2];
-    } else {   // stopped: stay on the side the camera is on
+    } else {   // stopped: stay on the side the camera is on, until the button has been held for 21 frames
         int32_t d[3] = {pos_[0] - car.pos[0], pos_[1] - car.pos[1], 0};
         double l = std::sqrt((double)d[0] * d[0] + (double)d[1] * d[1]);
         if (l > 0) { d[0] = (int32_t)(d[0] * 4096.0 / l); d[1] = (int32_t)(d[1] * 4096.0 / l); }
@@ -114,7 +119,7 @@ void FollowCarCam::update(const Vehicle& car, Collision* col) {
     }
     pos_[0] = want[0]; pos_[1] = want[1]; pos_[2] = want[2];
     // pitch and yaw
-    int32_t k = speed < 0x6000 ? (int32_t)((((int64_t)(uint32_t)speed << 32) / 0x6000) >> 20) : 0x1000;
+    int32_t k = speed < 0x6000 && !behind ? (int32_t)((((int64_t)(uint32_t)speed << 32) / 0x6000) >> 20) : 0x1000;
     int rate = (int16_t)((uint32_t)(k * 0x3C0) >> 12);
     putIntoRange(pitch_, -0x2B1C, -0x2B1C, rate + 0x40);
     int16_t targetYaw = (int16_t)-atan2q(pos_[0] - car.pos[0], car.pos[1] - pos_[1]);

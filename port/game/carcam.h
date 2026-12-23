@@ -19,6 +19,7 @@ struct WorldCamera;
 class FollowCarCam {
 public:
     void setBehind(const Vehicle& car);   // cFollowCarCam2::SetCameraBehindTarget
+    void setYokeBehind(uint8_t mode) { yokeBehind_ = mode; }   // sVirtYoke +0xC6, for the next update
     void update(const Vehicle& car, Collision* col);
     void toWorldCamera(WorldCamera& out) const;
     void shake(int32_t amplitude, int32_t decay) { shake_.start(amplitude,decay); }
@@ -34,6 +35,8 @@ private:
     uint16_t pitch_ = 0xD4E4, yaw_ = 0;
     int state_ = 0;              // +0x134
     int8_t reverseFrames_ = 0;   // +0x13E
+    uint8_t yokeBehind_ = 0;
+    int8_t behindFrames_ = 0;    // +0x13F: how long the button has asked for the camera behind the car, up to 100
     CameraObstruction obstruction_;
     CameraShake shake_;
 };

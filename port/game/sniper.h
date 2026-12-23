@@ -36,6 +36,7 @@ struct SniperScope {
     // Ordinary scope movement: the stick (x right, y up, -1..1) moves the aim point.
     // `longest`: a stick's length is at most 1; a finger's drag has no limit.
     void update(Game& g, float stickX, float stickY, float longest = 1.f);
+    void move(Game& g, int stickAngle, int32_t speed);   // the walk angle (0 up, clockwise) and the stick's length (20.12)
     void toWorldCamera(const Game& g, WorldCamera& cam) const;
     void renderScope(int width, int height) const;   // scope geometry adapter
 };

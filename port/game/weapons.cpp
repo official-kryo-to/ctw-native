@@ -943,8 +943,13 @@ void updateWeapon(Game& g, Weapon& w, Player* shooter = nullptr, uint32_t uid = 
 // cIPhonePad's secondary (thrown) weapon button in the controller mode (CheckSecondaryPressed, byte_E0E611): while
 // it is held the power (+0x638) grows by the frames it has been held (dword_105C7E4), up to 128; letting go throws
 // (cPlayer::ThrowSecondary -> cPed::FireSecondary -> cWeaponManager::Fire(secondary)).
-struct ThrowButton { bool held = false; int frames = 0, power = 0; };
+struct ThrowButton {
+    bool held = false; int frames = 0, power = 0;
+    bool byPad = false; int32_t dir[2] = {0, 0};   // aimed by the stick (GamepadThrow)
+};
 ThrowButton gThrow;
+// cIPhonePad::Process: these leave the hand with a power of 1 whatever the button gave, and have no arc
+bool throwIsDropped(const Weapon& w) { return w.type == 0x17 || w.type == 0x19 || (w.type == 0x18 && w.ammoCount() != -1); }
 uint8_t gBurst = 0;   // cPed +0x364 (+0x363, the burst length, is 1 for every ped: cPed::Reset)
 // the weapons whose Fire the port has for a ped (not the player) on foot: fists, nightstick, pistol, Uzi and AK47
 bool pedFires(int type) { return type == 0 || type == 1 || type == 5 || type == 8 || type == 13; }
@@ -1127,9 +1132,13 @@ void Weapons_RenderThrowArc(const Game& g) {
     const WeaponManager& m = g.playerWeapons;
     const Weapon* s = m.secondary >= 8 ? m.inSlot(m.secondary) : nullptr;
     if (!s || s->type == 23) return;   // (the mine is dropped, not thrown)
+    if (gThrow.byPad && !touched) {
+        if (throwIsDropped(*s)) return;
+        std::copy(gThrow.dir, gThrow.dir + 2, d);
+    }
     power = power << 12 >> 7;
     if (!d[0] && !d[1]) return;
-    Normalise2(d);
+    if (!gThrow.byPad || touched) Normalise2(d);
     const bool ready = !s->state || (s->flags & 1);
     int k = power <= 2048 ? 0 : (60 * power - 122880) >> 12;
     uint16_t c = (uint16_t)((31 - k) | (32 * k));
@@ -1168,7 +1177,8 @@ void Weapons_RenderThrowArc(const Game& g) {
     glEnable(GL_CULL_FACE);
 }
 
-void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld, bool specialMeleePressed) {
+void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld, bool specialMeleePressed,
+                         const GamepadThrow* padThrow, const int32_t* padDir) {
     WeaponManager& m = g.playerWeapons;
     if (!gOk) return;
     // cPed::HandleWeapons: the weapon cycle buttons (on foot), then sWeaponYoke::SetFire
@@ -1261,7 +1271,19 @@ void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld, bool
     {   // the secondary button: hold to build up the power, release to throw (on foot)
         Weapon* s = m.secondary >= 8 ? m.inSlot(m.secondary) : nullptr;
         const bool can = s && s->ammoCount() && g.playerCar < 0 && !g.player.dead && !g.player.attached;
-        if (throwHeld && can) {
+        if (gThrow.byPad && !padThrow) gThrow = ThrowButton{};   // (the aim ends without a throw)
+        if (padThrow && (gThrow.byPad || !gThrow.held) && (padThrow->armed || padThrow->thrown || gThrow.byPad)) {
+            gThrow.byPad = gThrow.held = padThrow->armed && can;
+            gThrow.power = (int)padThrow->power;
+            if (padDir) std::copy(padDir, padDir + 2, gThrow.dir);
+            if (padThrow->thrown && can && padDir && s->state == 0) {
+                // cPlayer::ThrowSecondary: the fire direction is the stick's for the throw, then what it was
+                int16_t was[3];
+                for (int k = 0; k < 3; ++k) { was[k] = g.player.fireDir[k]; g.player.fireDir[k] = k < 2 ? (int16_t)padDir[k] : 0; }
+                fireSecondary(g, *s, throwIsDropped(*s) ? 1 : (int)(padThrow->power & 0xFF));
+                for (int k = 0; k < 3; ++k) g.player.fireDir[k] = was[k];
+            }
+        } else if (throwHeld && can) {
             if (!gThrow.held) {   // SecondaryWeapon_OnPress: the button click (PlayHudSfx 325) and a power of 0
                 gThrow.held = true; gThrow.frames = 0; gThrow.power = 0;
                 TheSound().playResident(325, 127);

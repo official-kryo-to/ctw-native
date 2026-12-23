@@ -36,6 +36,7 @@ public:
     Ref targeted;        // cPlayer +0x1120 (SetTargetedEntity): the lock, held while fire is held
     bool strafing = false;  // sWeaponYoke +0x71 is 1 (HandleStrafe's state): fire is held on a target
     bool turning = false;   // cPlayer +0x1188
+    bool lockOn = false;    // the lock button holds the target without firing (GamepadLock)
     bool enabled = true;    // cPlayer +0x1184 bit 0x40 (cPlayer::Reset sets it)
     void reset();
     // cPlayer::HandleAiming on foot: updates g.player.fireDir; true while a target is in the fire cone

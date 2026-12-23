@@ -248,6 +248,7 @@ bool WeaponHud_DrawIcon(int type, float x, float y, float w, float h, float alph
 }
 
 void WeaponHud_Render(Game& g, int W, int H) {
+    if (gWheel && Host_ActiveDevice() == InputDevice::Gamepad) { g.padWheelStick(); g.padWheelButton(); }
     if (gWheel && (!gOk || !Weapons_Ok() || g.playerCar >= 0 || g.player.dead)) WeaponHud_SetWheel(g, false);
     if (!gOk || !Weapons_Ok() || W <= 0 || H <= 0) return;
     const Space sp(W, H);

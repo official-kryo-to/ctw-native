@@ -31,6 +31,7 @@ public:
     // Not ported: SetCameraBehindTarget's nonsmooth/custom-heading repositioning and manager admission
     // modes (this native API requests the supported on-foot smooth branch only).
     void requestSmoothBehind() { smoothBehindRequested_ = true; }
+    void setYokeBehind(uint8_t mode) { yokeBehind_ = mode; }   // sVirtYoke +0xC6, for the next update
     void toWorldCamera(WorldCamera& out) const;
     void shake(int32_t amplitude, int32_t decay) { shake_.start(amplitude,decay); }
     void shakeOffset(int32_t out[3]) const { shake_.offset(out); }
@@ -60,6 +61,7 @@ private:
     int32_t pitchVel_ = 0;                              // +0x140
     CameraObstruction obstruction_;
     CameraShake shake_;
+    uint8_t yokeBehind_ = 0;
     uint8_t behind_ = 0;                         // cFollowPedCam +0x149: supported smooth mode two
     bool smoothBehindRequested_ = false;          // cCamera +0xA request two, before the active camera update
 };

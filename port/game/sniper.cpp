@@ -53,17 +53,20 @@ void SniperScope::enter(const Game& g) {   // Ordinary scope: four units ahead, 
 }
 
 void SniperScope::update(Game& g, float stickX, float stickY, float longest) {
+    const float len = std::min(longest, std::sqrt(stickX * stickX + stickY * stickY));
+    move(g, padAngle(stickX, stickY), (int32_t)(len * 4096.f));
+}
+
+void SniperScope::move(Game& g, int stickAngle, int32_t speed) {
     // Not ported: Update's mission-specific movement constraints and complete base-camera state
     // (the native camera supports its ordinary free-roam scope path).
     // cIPhonePad::ProcessSniper: the zoom button toggles; the stick's length is the speed (a full stick 1 unit a frame)
     if (zoomPressed) zoomed = !zoomed;
     zoomPressed = false;
-    const float len = std::min(longest, std::sqrt(stickX * stickX + stickY * stickY));
-    const int32_t speed = (int32_t)(len * 4096.f);
     // Ordinary scope movement and the stored vertical half-angle.
     pos[2] = 0x1E000;
-    if (len > 0.f) {   // the walk angle is relative to the player's heading, which the view is turned to
-        const int a = (int16_t)(padAngle(stickX, stickY) + g.player.heading());
+    if (speed > 0) {   // the walk angle is relative to the player's heading, which the view is turned to
+        const int a = (int16_t)(stickAngle + g.player.heading());
         int32_t dx = (int32_t)(((int64_t)speed * fastsin(a)) >> 12);
         int32_t dy = (int32_t)(((int64_t)speed * fastsin(a + 0x4000)) >> 12);
         if (zoomed) {

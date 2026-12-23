@@ -65,7 +65,8 @@ void Host_SetFullscreen(bool fullscreen);
 void Host_ToggleFullscreen();
 bool Host_IsVSync();
 void Host_SetVSync(bool vsync);
-void Host_SetControllerLayout(int layout);   // 0 = Modern (Xbox/PS), 1 = PSP Classic (Xbox/PS)
+void Host_SetControllerLayout(int layout);   // 0 = Modern (Xbox/PS), 1 = PSP Classic (Xbox/PS), 2 = Original
+int  Host_PadKey(int button);                // the scancode a controller button (SDL_GameControllerButton) stands for, or 0
 int  Host_GetControllerLayout();
 void Host_SetStickDeadzone(float deadzone);  // 0.05..0.50
 float Host_GetStickDeadzone();

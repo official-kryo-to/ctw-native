@@ -92,7 +92,7 @@ bool PcSettings::load() {
         else if (k == "keyPda") keyPda = clampKey(parseInt(v, SDL_SCANCODE_P), SDL_SCANCODE_P);
         else if (k == "keyMap") keyMap = clampKey(parseInt(v, SDL_SCANCODE_M), SDL_SCANCODE_M);
         else if (k == "keyHorn") keyHorn = clampKey(parseInt(v, SDL_SCANCODE_H), SDL_SCANCODE_H);
-        else if (k == "controllerLayout") controllerLayout = std::clamp(parseInt(v, 0), 0, 1);
+        else if (k == "controllerLayout") controllerLayout = std::clamp(parseInt(v, 0), 0, 2);
         else if (k == "stickDeadzonePct") stickDeadzonePct = std::clamp(parseInt(v, 24), 10, 40);
         else if (k == "touchEnabled") touchEnabled = parseInt(v, 1) != 0;
         else if (k == "touchControlsOverlay") touchControlsOverlay = parseInt(v, 0) != 0;
@@ -120,7 +120,7 @@ bool PcSettings::save() const {
         << "keyPda=" << keyPda << "\n"
         << "keyMap=" << keyMap << "\n"
         << "keyHorn=" << keyHorn << "\n"
-        << "controllerLayout=" << std::clamp(controllerLayout, 0, 1) << "\n"
+        << "controllerLayout=" << std::clamp(controllerLayout, 0, 2) << "\n"
         << "stickDeadzonePct=" << std::clamp(stickDeadzonePct, 10, 40) << "\n"
         << "touchEnabled=" << (touchEnabled ? 1 : 0) << "\n"
         << "touchControlsOverlay=" << (touchControlsOverlay ? 1 : 0) << "\n";
