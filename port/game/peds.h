@@ -49,6 +49,7 @@
 // fallback, the roll's facing quadrants, target-blocked/contact detours and combat. Being run over knocks a ped
 // down; central impacts above 25 units/s kill an NPC, while slower damaging hits allow recovery.
 #pragma once
+#include "cover.h"
 #include "events.h"
 #include "limbs.h"
 #include "player.h"
@@ -193,11 +194,33 @@ public:
                 int delayFrames = 0, seat = -1;
                 uint32_t vehicle = 0;
             } exit;
-            // cKill as the order's task: +0x38 its state (2 at first, 4 standing and firing, 6 the same while
-            // attached) and whether cStandStillAndFire is its sub-task
+            // cGotoTargetOnFootStraightLine as a sub-task with its own target: +0x18 its point (`at`, when it is one) and
+            // radius, +0x20 the detour's point, +0x40 the facing it stops with, +0x42 the detour's frames, +0x44 it begins with one
+            struct OnFootGoto {
+                uint32_t flags = 0;
+                int32_t radius = 0, at[3]{}, to[3]{};
+                int16_t facing = 0;
+                uint8_t detour = 0;
+                bool begin = false;
+            };
+            // cKill as the order's task: +0x38 its state (Pedestrians::killStep), +0x3C the frames before it goes round
+            // something again, and its sub-task
             struct KillTask {
+                enum Sub { NoSub, Goto, TakeCover, Stand } sub = NoSub;
                 int state = 2;
-                bool standing = false;
+                uint16_t blockedTimer = 0;
+                OnFootGoto go;
+                struct Cover {   // cFindCover, and its sub-task cCoverFireQueue, cCrouchAndFire or cCrouch
+                    enum Sub { NoSub, Walk, Queue, Crouch, CrouchFire } sub = NoSub;
+                    enum Turn { NoTurn, Go, Stand } turn = NoTurn;   // the queue's own sub-task (Go: cCrouchAndFire's cCrouch)
+                    int state = 0;                       // +0x40: 0 looking, 1 going there, 2 there, 3 none
+                    std::shared_ptr<CoverPlace> place;
+                    OnFootGoto go;
+                    int op = 0;                          // cCoverFireQueue +0x32
+                    bool change = false, standing = true;
+                    int16_t heading = 0;
+                    uint16_t since = 0;                  // cLongFrameSchedule: the frame of the last turn
+                } cover;
             } kill;
             // cFleeOnFoot as the order's task: +0x88 its state (0 none, 1 rejoining the network, 2 node to node, 3 straight
             // away), its sub-task (1 made; for state 1 also cRejoinNetworkOnFoot's own: 2 its goto made, 3 done), +0x60 and
@@ -224,6 +247,7 @@ public:
             uint8_t targetPriority = 2;    // +0x76 (cEntity::cEntity: 2)
             uint8_t damageType = 0;        // +0x75
             Target damagedBy;              // +0x88
+            uint8_t damagedFrames = 0;     // +0x64 bits 4 and 5 (+0x70 bit 6 while it counts): frames left since a hit
             bool deathEvent = false;       // cEntity::TriggerDeathEvent's lists have been queued
             CallBackList whenDead, whenDamaged;   // +0x80: +0xC, +8
             CallBackList whenEntersVehicle;       // ... +0x66
@@ -278,6 +302,7 @@ public:
         } enforcer;
     };
     std::vector<Ped> peds;
+    std::shared_ptr<CoverNodes> cover = std::make_shared<CoverNodes>();   // gAI's cDynamicNodeData
     Limbs limbs;                     // cSegregatedLimb: the arms and legs cPed::CutPedInHalf throws off
     int maxPeds = 0;
     float densityScale = 1.f;        // PC mod API: scales the target population; 1 = the original
@@ -359,6 +384,8 @@ public:
     void setFireChance(Ped& p, unsigned chance);                 // Ped::SetFireChance
     // Entity::SetProofs's nine flags, in its order: bullets, run over, blasts, fire, +0x6E bit 6, bit 8, melee, taser, bit 15
     void setProofs(Ped& p, bool a1, bool a2, bool a3, bool a4, bool a5, bool a6, bool a7, bool a8, bool a9);
+    // Whether the port's cKill can carry out an order with these task flags: the one gate of every Ped::SetKill
+    static bool takesKill(const Ped& p, uint32_t flags);
     // Ped::SetKill(target, flags): a cKill order. False when the order is not taken.
     static constexpr uint32_t kPlayerTarget = 0xFFFFFFFFu;   // cKill targeting the local cPlayer
     bool setKill(Ped& p, uint32_t target, uint32_t flags);
@@ -427,6 +454,16 @@ private:
     bool scriptFlee(Game& g, Ped& p);     // cFleeOnFoot::Process on foot; true: a goto had the frame
     bool killOver(const Game& g, const Ped& p) const;    // cKill::Process's first tests: the target is gone or dead
     bool killStep(Game& g, Ped& p);       // cKill::Process on foot and the ped's aim; true: the fire is held
+    static bool targetBlocked(const Ped& p, uint32_t flags);
+    bool onFootGoto(Game& g, Ped& p, Ped::Script::OnFootGoto& t, const int32_t target[3], const Target& entity,
+                    struct PedYoke& y);   // true: it is there
+    static void standAndFire(const Ped& p, const int32_t target[3], struct PedYoke& y);   // cStandStillAndFire
+    // cKill's cFindCover (cover.cpp); true: it is done
+    bool coverStep(Game& g, Ped& p, const int32_t target[3], struct PedYoke& y);
+    bool coverGood(const Game& g, const Ped& p, const int32_t target[3], int32_t scale, int node, bool previous) const;
+    void findCover(const Game& g, Ped& p, const int32_t target[3]);
+    void coverQueue(Game& g, Ped& p, const int32_t target[3], const CoverNodes::Side& row, struct PedYoke& y);
+    static void crouchStep(Ped& p, const int32_t target[3], bool andFire, struct PedYoke& y);
     // thread 2 with a cDazed: true when it took the frame; begin: the ped's own task has this frame, then the cDazed begins
     bool dazedThread(Game& g, Ped& p, bool& begin);
     bool dazedStep(Game& g, Ped& p, bool stop);   // cDazed::Process; true when it is done

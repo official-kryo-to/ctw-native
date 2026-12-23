@@ -64,16 +64,19 @@ TrafficAvoidance::Entity TrafficAvoidance::resolve(Game& game, Ref ref) {
 
 void TrafficAvoidance::reset() { cars_.clear(); peds_.clear(); targets_.clear(); }
 
-void TrafficAvoidance::add(std::vector<Entry>& entries, size_t capacity, Ref ref, int64_t distance) {
+// True when it went into the list.
+bool TrafficAvoidance::add(std::vector<Entry>& entries, size_t capacity, Ref ref, int64_t distance) {
     // The native constructor quantizes squared world distance before its integer square root.
     Entry value;
     value.ref = ref;
     value.distance = (int64_t)(int32_t)std::sqrt((double)((distance >> 24) << 24)) * 4096;
-    if (entries.size() < capacity) { entries.push_back(value); return; }
+    if (entries.size() < capacity) { entries.push_back(value); return true; }
     size_t farthest = 0;
     for (size_t i = 1; i < entries.size(); ++i)
         if (entries[i].distance > entries[farthest].distance) farthest = i;
-    if (value.distance < entries[farthest].distance) entries[farthest] = value;
+    if (value.distance >= entries[farthest].distance) return false;
+    entries[farthest] = value;
+    return true;
 }
 
 void TrafficAvoidance::resetEntries(Game& game, std::vector<Entry>& entries) {
@@ -90,7 +93,7 @@ void TrafficAvoidance::resetEntries(Game& game, std::vector<Entry>& entries) {
         }
         Entry& entry = entries[i];
         if (!entry.found || !resolve(game, entry.obstacle).valid()) entry.found = false;
-        entry.computed = entry.velocityCached = false;
+        entry.computed = entry.velocityCached = entry.closestFound = false;
     }
 }
 
@@ -103,7 +106,9 @@ void TrafficAvoidance::update(Game& game) {
             if (!entity.valid()) return;
             const int64_t d2 = distanceSquared(entity.pos, game.player.pos);
             if (d2 >= radiusSquared) return;
-            if (ref.kind == Kind::Vehicle) add(cars_, 8, ref, d2);
+            if (ref.kind == Kind::Vehicle) {   // cLocalAreaKnowledge::AddToArray: one that stands still gives cover
+                if (add(cars_, 8, ref, d2) && !entity.vel[0] && !entity.vel[1] && !entity.vel[2]) game.peds.cover->turnOn(*entity.car);
+            }
             else add(peds_, 10, ref, d2);
         };
         for (const Vehicle& car : game.cars) insert({Kind::Vehicle, car.uid});
@@ -116,6 +121,28 @@ void TrafficAvoidance::update(Game& game) {
         if (!resolve(game, {Kind::Vehicle, it->first}).valid()) it = targets_.erase(it);
         else ++it;
     }
+}
+
+// The nearest of the listed vehicles in x and y, for an entity that is itself listed (none for another).
+const Vehicle* TrafficAvoidance::closestVehicle(Game& game, Ref ref) {
+    auto& list = ref.kind == Kind::Vehicle ? cars_ : peds_;
+    const auto entry = std::find_if(list.begin(), list.end(), [&](const Entry& e) { return e.ref == ref; });
+    if (entry == list.end()) return nullptr;
+    if (!entry->closestFound) {
+        entry->closestFound = true;
+        entry->closest = {};
+        const Entity self = resolve(game, ref);
+        int64_t nearest = 0x989680000000;   // 1000 times 100 units squared
+        for (const Entry& other : cars_) {
+            if (!self.valid() || &other == &*entry) continue;
+            const Entity car = resolve(game, other.ref);
+            if (!car.valid()) continue;
+            const int32_t dx = car.pos[0] - self.pos[0], dy = car.pos[1] - self.pos[1];
+            const int64_t d2 = (int64_t)dx * dx + (int64_t)dy * dy;
+            if (d2 < nearest) { nearest = d2; entry->closest = other.ref; }
+        }
+    }
+    return resolve(game, entry->closest).car;
 }
 
 void TrafficAvoidance::setTarget(uint32_t uid, const int32_t target[3]) {
