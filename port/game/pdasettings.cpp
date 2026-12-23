@@ -157,7 +157,7 @@ std::vector<SettingsPdaApp::RowDesc> SettingsPdaApp::buildRows() const {
         rows.push_back({"Controller Layout", pc.controllerLayout == 1 ? "PSP Classic (Xbox/PS)" : "Modern (Xbox/PS)", RowKind::Choice, S_PadLayout});
         rows.push_back({"Stick Deadzone", std::to_string(pc.stickDeadzonePct) + "%", RowKind::Slider, S_StickDeadzone});
         rows.push_back({"Touch Screen Input", pc.touchEnabled ? "ON" : "OFF", RowKind::Toggle, S_TouchEnabled});
-        rows.push_back({"Touch Controls Overlay", pc.touchControlsOverlay ? "ON" : "OFF", RowKind::Toggle, S_TouchOverlay});
+        rows.push_back({"Touch Controls", pc.touchControlsOverlay ? "ALWAYS" : "AUTO", RowKind::Toggle, S_TouchOverlay});
     } else {
         rows.push_back({"SFX Volume", std::to_string(readSfxLevel(game_)) + " / 10", RowKind::Slider, S_SfxVol});
         rows.push_back({"Music Volume", std::to_string(game_.radio.volumeLevel()) + " / 10", RowKind::Slider, S_MusicVol});

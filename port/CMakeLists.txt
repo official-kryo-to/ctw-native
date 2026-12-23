@@ -123,7 +123,7 @@ target_sources(ctw_gameplay PRIVATE game/vehicledebris.cpp game/vehicleskids.cpp
     game/wanted.cpp game/crimes.cpp game/deathscreen.cpp game/actstructure.cpp)
 target_sources(ctw_gameplay PRIVATE game/explosions.cpp)
 target_sources(ctw_gameplay PRIVATE game/mapscreen.cpp game/maplegend.cpp)
-target_sources(ctw_gameplay PRIVATE game/pda.cpp game/pdastats.cpp game/pdasettings.cpp game/pcsettings.cpp)
+target_sources(ctw_gameplay PRIVATE game/pda.cpp game/pdastats.cpp game/pdasettings.cpp game/pcsettings.cpp game/inputprompt.cpp)
 target_sources(ctw_gameplay PRIVATE game/pdamap.cpp game/pdacontacts.cpp)
 target_sources(ctw_gameplay PRIVATE game/uitext.cpp)
 target_sources(ctw_gameplay PRIVATE game/pausescreen.cpp game/driving.cpp game/trafficavoidance.cpp)

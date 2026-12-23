@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Kryo.to
+// See LICENSE in the repository root.
+#include "inputprompt.h"
+
+namespace {
+enum Button { South, East, West, North, LeftShoulder, RightShoulder, LeftTrigger, RightTrigger, Back, Start, RightClick,
+              LeftStick, RightStick, DPad, ShoulderAndUp };
+
+// by place on the pad, as SDL has them: South is Xbox's A, PlayStation's Cross and Nintendo's B
+const char* buttonName(Button b, PadBrand brand) {
+    static const char* const kNames[3][15] = {
+        {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "RS", "left stick", "right stick", "D-pad", "LB + D-pad up"},
+        {"Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Share", "Options", "R3", "left stick", "right stick",
+         "D-pad", "L1 + D-pad up"},
+        {"B", "A", "Y", "X", "L", "R", "ZL", "ZR", "-", "+", "right stick click", "left stick", "right stick", "D-pad", "L + D-pad up"},
+    };
+    return kNames[(int)brand][b];
+}
+
+// as padKey (os_sdl.cpp) and padinput.h have them
+Button padButton(InputAction action, bool classic) {
+    switch (action) {
+    case InputAction::Move: case InputAction::Steer: return LeftStick;
+    case InputAction::Aim: return RightStick;
+    case InputAction::Sprint: case InputAction::Confirm: case InputAction::SkipLine: return South;
+    case InputAction::Fire: return classic ? East : RightTrigger;
+    case InputAction::Throw: return classic ? West : LeftTrigger;
+    case InputAction::EnterExit: return North;
+    case InputAction::PreviousWeapon: return LeftShoulder;
+    case InputAction::NextWeapon: return RightShoulder;
+    case InputAction::WeaponWheel: case InputAction::Radio: case InputAction::Map: return Back;
+    case InputAction::ScopeZoom: return RightClick;
+    case InputAction::Accelerate: return classic ? South : RightTrigger;
+    case InputAction::Brake: return classic ? West : LeftTrigger;
+    case InputAction::Handbrake: return classic ? RightShoulder : South;
+    case InputAction::Horn: return classic ? LeftShoulder : West;
+    case InputAction::Pda: case InputAction::SkipScene: return Start;
+    case InputAction::Back: return East;
+    case InputAction::Navigate: return DPad;
+    case InputAction::TouchHelpBox: return ShoulderAndUp;
+    }
+    return South;
+}
+
+std::string keyboardName(InputAction action, const PcSettings& s) {
+    const auto key = [](int scancode) { return PcSettings::keyName(scancode); };
+    switch (action) {
+    case InputAction::Move: return "W A S D";
+    case InputAction::Steer: return "A and D";
+    case InputAction::Aim: return "the mouse";
+    case InputAction::Sprint: return key(s.keySprint);
+    case InputAction::Fire: return key(s.keyFire);
+    case InputAction::Throw: return key(s.keyThrow);
+    case InputAction::EnterExit: return key(s.keyEnterCar);
+    case InputAction::PreviousWeapon: return "Q";
+    case InputAction::NextWeapon: return "E";
+    case InputAction::WeaponWheel: return key(s.keyWheel);
+    case InputAction::Radio: return "Tab";
+    case InputAction::ScopeZoom: return "Z";
+    case InputAction::Accelerate: return "W";
+    case InputAction::Brake: return "S";
+    case InputAction::Handbrake: return "Space";
+    case InputAction::Horn: return key(s.keyHorn);
+    case InputAction::Pda: return key(s.keyPda);
+    case InputAction::Map: return key(s.keyMap);
+    case InputAction::Confirm: return "Enter";
+    case InputAction::Back: case InputAction::SkipScene: return "Esc";
+    case InputAction::Navigate: return "the arrow keys";
+    case InputAction::SkipLine: return "Space";
+    case InputAction::TouchHelpBox: return "left click";
+    }
+    return {};
+}
+
+const char* touchName(InputAction action) {
+    switch (action) {
+    case InputAction::Move: case InputAction::Steer: return "the virtual stick";
+    case InputAction::Aim: case InputAction::Fire: return "the attack button";
+    case InputAction::Sprint: return "the sprint button";
+    case InputAction::Throw: return "the throw button";
+    case InputAction::EnterExit: return "the vehicle button";
+    case InputAction::PreviousWeapon: case InputAction::NextWeapon: case InputAction::WeaponWheel: return "the weapon icon";
+    case InputAction::ScopeZoom: return "the zoom button";
+    case InputAction::Accelerate: return "the accelerate button";
+    case InputAction::Brake: return "the brake button";
+    case InputAction::Handbrake: return "the handbrake";
+    case InputAction::Horn: return "the horn button";
+    case InputAction::Radio: return "the radio";
+    case InputAction::Pda: return "the PDA button";
+    case InputAction::Map: return "the radar";
+    case InputAction::Navigate: return "a swipe";
+    case InputAction::TouchHelpBox: return "this box";
+    case InputAction::Confirm: case InputAction::Back: case InputAction::SkipLine: case InputAction::SkipScene: return "a tap";
+    }
+    return "";
+}
+}   // namespace
+
+std::string InputPrompt(InputAction action, const PcSettings& settings, const InputNames& names) {
+    if (names.device == InputDevice::Touch) return touchName(action);
+    if (names.device == InputDevice::Gamepad) return buttonName(padButton(action, names.layout == 1), names.brand);
+    return keyboardName(action, settings);
+}
+
+std::string InputPrompt(InputAction action, const PcSettings& settings) {
+    InputNames names;
+    names.layout = settings.controllerLayout;
+    return InputPrompt(action, settings, names);
+}

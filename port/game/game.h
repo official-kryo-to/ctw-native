@@ -481,6 +481,7 @@ public:
     // A panel of the game that is used with the pointer is up: the pause screen, the radio, the weapon wheel, the
     // developer menu, the hotwiring and sinking-car minigames. A mod's mouse look gives the cursor back for it.
     bool cursorNeeded() const;
+    bool touchControlsShown() const;   // by themselves while a finger is what was used last; always, if set so
     // The original HUD pause screen, opened by the PC binding Esc / controller Start.
     bool pauseOpen = false;
     PauseScreen pauseScreen;

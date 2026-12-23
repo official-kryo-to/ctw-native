@@ -5,6 +5,7 @@
 // Semantics were determined by reading the original Android implementation.
 #pragma once
 #include <string>
+#include <vector>
 #include <cstdint>
 
 enum OSFileDataArea { OS_AREA_RESOURCES = 0, OS_AREA_DOCUMENTS = 1 };
@@ -82,7 +83,7 @@ void Host_SetRelativeMouse(bool on);  // request mouse look while focused; resum
 void Host_PopMouseDelta(float* dx, float* dy);   // relative movement since the last call, drawable pixels
 void Host_TestMouse(int x, int y, int clicks, int wheel);   // testing (--shot): fake the mouse for the next frame
 void Host_TestMouseHeld(int buttons);   // testing: buttons held (bit 0 left) until changed; -1 the real mouse again
-// Game controllers (SDL GameController, the first one connected; plugged in or out at any time). Button presses
+// Game controllers (SDL GameController, the one used last of all connected; plugged in or out at any time). Button presses
 // also arrive through Host_PopKey as the keyboard keys they stand for (Y = F, LB / RB = Q / E, Back = Tab, Start =
 // Esc (the pause menu), B = Backspace, X = Space, D-pad = arrows, R3 = Z), so menus and the radio work unchanged; the sticks, triggers and held
 // buttons are read here. Sticks have a radial dead zone and are rescaled to 0..1 beyond it.
@@ -93,6 +94,18 @@ struct HostPad {
     bool a = false, b = false, x = false, y = false, lb = false, rb = false, rsClick = false;
     bool any = false;                       // OS_GamepadAnyButton: any button at all is down
     bool up = false;                        // the D-pad's up, held
+    bool down = false, left = false, right = false, lsClick = false, start = false, back = false;
 };
 const HostPad& Host_Pad();
 void Host_TestPad(const HostPad* pad);   // testing: replace the controller's state (nullptr: the real one again)
+// The device in use, the one touched last (cOSWGamepad's active flag, set by the original's UpdateGamepad and cleared by
+// UpdateTouch and UpdateKeyboard). Prompts, on-screen controls and the cursor follow it; every device always works.
+enum class InputDevice { KeyboardMouse, Gamepad, Touch };
+enum class PadBrand { Xbox, PlayStation, Nintendo };
+InputDevice Host_ActiveDevice();
+PadBrand Host_PadBrand();                // whose names and symbols the controller in use has on its buttons
+void Host_TestDevice(InputDevice device, PadBrand brand = PadBrand::Xbox);   // testing: as if it was just used
+// Every finger on the screen, in drawable pixels, in the order they came down. One that lifted stays for one pump more.
+struct HostTouch { long long id; int x, y; bool pressed, released; };   // pressed: it came down since the last pump
+const std::vector<HostTouch>& Host_Touches();
+void Host_TestTouches(const std::vector<HostTouch>* touches);   // testing: these fingers (nullptr: the real ones again)

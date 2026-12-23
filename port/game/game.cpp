@@ -2052,7 +2052,7 @@ void Game::tick() {
         if (gameKeyboard()) {
             const Uint8* ks = SDL_GetKeyboardState(nullptr);
             const Uint32 mouse = SDL_GetMouseState(nullptr, nullptr);
-            const bool touchUiOnly = pcSettings.touchEnabled && pcSettings.touchControlsOverlay;
+            const bool touchUiOnly = touchControlsShown();
             const bool leftHeld = ((mouse & SDL_BUTTON(SDL_BUTTON_LEFT)) != 0 || (Host_TouchActive() && !touchUiOnly)) &&
                                   !Plugins_MouseOnUi(0);
             fire = fire || ks[pcSettings.keyFire] || leftHeld;
@@ -2528,6 +2528,10 @@ void Game::run() {
         render((int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight());
         OS_ScreenSwapBuffers();
     }
+}
+
+bool Game::touchControlsShown() const {
+    return pcSettings.touchEnabled && (pcSettings.touchControlsOverlay || Host_ActiveDevice() == InputDevice::Touch);
 }
 
 bool Game::cursorNeeded() const {
@@ -3157,7 +3161,7 @@ void Game::renderCoreAimAndTouch(int W, int H) {
         Hud_Rect(x - 1.f, y - 1.f, 2.f, 2.f, col);
     }
 
-    if (pcSettings.touchEnabled && pcSettings.touchControlsOverlay && W > 200 && H > 160) {
+    if (touchControlsShown() && W > 200 && H > 160) {
         const float padS = std::clamp((float)H * 0.22f, 110.f, 180.f);
         const float padX = 28.f, padY = (float)H - padS - 28.f;
         const float btnW = 86.f, btnH = 52.f;
