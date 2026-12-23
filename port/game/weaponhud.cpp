@@ -214,8 +214,8 @@ void WeaponHud_PadCycle(Game& g, int step) {
 }
 
 bool WeaponHud_Key(Game& g, int k) {
-    // (a controller's Back: script/menupad.h opens the wheel while it is held)
-    if (Host_ActiveDevice() == InputDevice::Gamepad && k == SDL_SCANCODE_TAB && g.playerCar < 0) return true;
+    // (a controller's Back: Game::padWheelButton)
+    if (Host_ActiveDevice() == InputDevice::Gamepad && (k == SDL_SCANCODE_TAB || k == g.pcSettings.keyWheel) && g.playerCar < 0) return true;
     if (gWheel && k != g.pcSettings.keyWheel) {   // PC extra: the keyboard goes round the weapons and closes it
         WeaponManager& m = g.playerWeapons;
         const bool pad = Host_ActiveDevice() == InputDevice::Gamepad;
@@ -248,7 +248,10 @@ bool WeaponHud_DrawIcon(int type, float x, float y, float w, float h, float alph
 }
 
 void WeaponHud_Render(Game& g, int W, int H) {
-    if (gWheel && Host_ActiveDevice() == InputDevice::Gamepad) { g.padWheelStick(); g.padWheelButton(); }
+    if (gWheel && Host_ActiveDevice() == InputDevice::Gamepad) {
+        WeaponHud_PadSelect(g, Host_Pad().lx, -Host_Pad().ly);
+        g.padWheelButton();
+    }
     if (gWheel && (!gOk || !Weapons_Ok() || g.playerCar >= 0 || g.player.dead)) WeaponHud_SetWheel(g, false);
     if (!gOk || !Weapons_Ok() || W <= 0 || H <= 0) return;
     const Space sp(W, H);

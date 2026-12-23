@@ -79,6 +79,7 @@ struct World {
     void tick(int n = 1) {
         while (n-- > 0) {
             Host_TestPad(&pad);
+            g.menuPad.tick(g);
             ++g.frame;
             g.tick();
         }

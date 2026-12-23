@@ -24,7 +24,6 @@ public:
     bool stationAvailable(int index) const;
     bool tune(int index, Game& game);
     bool stepInCar(int step, Game& game);   // cAudioManager::RadioForward, cAudioManager::RadioBackward; false: no radio here
-    void changeStation(int step, Game& game) { if (!app_) cycle(step, game); }   // the original's D-pad left / right in a car
     int volumeLevel() const { return volume_; }
     bool setVolume(int level);
     // The radio app (Gui::cRadioApp): full screen, the game paused, Tab in a car opens and closes it.

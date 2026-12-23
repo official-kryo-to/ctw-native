@@ -70,7 +70,7 @@ public:
 
 private:
     void pdaTick(Game& g, const HostPad& pad, uint16_t pressed, uint16_t released);
-    void playTick(Game& g, uint16_t pressed, uint16_t released);
+    void playTick(Game& g, uint16_t released);
     int direction(uint16_t pressed, float x, float y, bool stick);
 
     StickPointer pointer_;
@@ -82,7 +82,6 @@ private:
     int dir_ = 0, delay_ = 0;        // the held direction and the frames to its repeat
     bool dpad_ = false;              // PC extra: in an app with the pointer, the D-pad was used after the stick
     bool pressed_ = false;
-    bool wheelHeld_ = false;         // the weapon wheel is open for as long as the button is held
     int radioStick_ = 0;             // cRadioApp::ProcessDpad: where the stick was pushed, until it is let go
 };
 

@@ -3,7 +3,8 @@
 // See LICENSE in the repository root.
 // What a controller's presses do while playing, layout by layout (padinput.h has what is held). The original's are the
 // layout 2; the other two layouts are a PC extra, and here are the actions they have no key for: the camera behind him
-// (left stick pressed in), Modern's map and PSP Classic's weapon wheel and radio (D-pad down).
+// (left stick pressed in), Modern's map and PSP Classic's weapon wheel and radio (D-pad down). The D-pad's sides, the
+// weapons and stations, are MenuPad::playTick's (script/menupad.h) in all of them.
 #include "game.h"
 #include "padinput.h"
 #include "radio.h"
@@ -15,17 +16,6 @@
 namespace {
 int fastsin(int a) { return (int)(sinf((float)a * 9.587378e-05f) * 4096.f); }
 
-// cHudWeaponSelect::ProcessGamepad's walk over the eight primary slots from the one in use: the next one that has a
-// weapon, and in a vehicle one that can be used there (the slots 2 and 4)
-int stepWeapon(const WeaponManager& m, int from, int step, bool inVehicle) {
-    int slot = from;
-    for (int n = 0;; ++n) {
-        slot = step > 0 ? (((slot + 1) & 0xF8) ? 0 : slot + 1) : slot ? slot - 1 : 7;
-        const Weapon* w = m.inSlot(slot);
-        if (w && !m.locked && (!inVehicle || ((Weapons_Info(w->type).slot - 2) & 0xFD) == 0)) return slot;
-        if (n > 6) return slot;
-    }
-}
 }   // namespace
 
 int Game::playKey(int k) const {   // a controller's keys keep their meaning when the keyboard's are bound to others
@@ -49,38 +39,17 @@ bool Game::padOwnsKey(int k) const {
 // Not ported: the wheel in a vehicle (WeaponHud_SetWheel opens it on foot only)
 void Game::padWheelButton() {
     const HostPad& pad = Host_Pad();
-    const GamepadButtons buttons(GamepadWord(pad, playerCar >= 0));
+    const GamepadButtons buttons(GamepadWord(pad, playerCar >= 0 || playerBoat >= 0));
     bool down = false;
-    if (pcSettings.controllerLayout == kPadOriginal)
-        down = (buttons.state(PadAction::WheelBack) || buttons.state(PadAction::WheelUp)) && !buttons.state(PadAction::ScopeZoom);
-    else if (pcSettings.controllerLayout == kPadClassic) down = pad.connected && pad.down;   // PC extra
+    // (PC extra: PSP Classic has the map on Back, and the D-pad's down does it as well)
+    const bool classic = pcSettings.controllerLayout == kPadClassic;
+    down = ((!classic && buttons.state(PadAction::WheelBack)) || buttons.state(PadAction::WheelUp)) && !buttons.state(PadAction::ScopeZoom);
+    down = down || (classic && pad.connected && pad.down);
     if (down) { padWheelHeld_ = true; return; }
     if (!padWheelHeld_) return;
     padWheelHeld_ = false;
     if (playerCar < 0) WeaponHud_SetWheel(*this, !WeaponHud_WheelOpen());
-    else if (pcSettings.controllerLayout == kPadClassic) radio.key(SDL_SCANCODE_TAB, *this);
-}
-
-// cHudWeaponSelect::ProcessGamepad with the wheel open: the left stick past 0.69 picks the weapon it points at, slot 0
-// up and on clockwise. The seventh place is the thrown weapon's, which is not picked.
-// Not ported: cHudWeaponSelect::ProcessGamepad's stations and siren on the shoulders (the wheel does not open in a
-// vehicle), and its Y button, which ends a rampage, a replay or an odd job (the wheel has no such button)
-void Game::padWheelStick() {
-    const GamepadAxes axes(Host_Pad());
-    if (!(std::fabs(axes.fx()) > 0.69f || std::fabs(axes.fy()) > 0.69f)) return;
-    const float a = axes.leftStickAngle();
-    int slot = 3;
-    if (a > 337.5f || a < 22.5f) slot = 2;
-    else if (a < 67.5f) slot = 1;
-    else if (a < 112.5f) slot = 0;
-    else if (a < 157.5f) slot = 7;
-    else if (a < 202.5f) slot = 6;
-    else if (a < 247.5f) slot = 5;
-    else if (a < 292.5f) slot = 4;
-    else if (a >= 337.5f) return;
-    if (slot == 7 || slot == playerWeapons.cur) return;
-    const Weapon* w = playerWeapons.inSlot(slot);
-    if (w && w->ammoCount()) playerWeapons.setUse(w->type, false);
+    else if (pcSettings.controllerLayout != kPadModern) radio.openApp(true, *this);   // PC extra (Modern's Back is a key: padKey)
 }
 
 // Not ported: cPlayerOnFoot::HandleStrafe's change of target (the left shoulder with the D-pad's left or right while
@@ -89,13 +58,13 @@ void Game::padWheelStick() {
 void Game::padPlay(int16_t inputYaw) {
     const HostPad& pad = Host_Pad();
     const GamepadAxes axes(pad);
-    const bool inVehicle = playerCar >= 0, wasMapDown = padMapHeld_;
+    const bool inVehicle = playerCar >= 0 || playerBoat >= 0, wasMapDown = padMapHeld_;
     padButtons_.update(GamepadWord(pad, inVehicle));
     padMapHeld_ = pad.connected && pad.down;
     padBehind_ = 0;
     padStops_ = false;
     const bool playing = pad.connected && gameKeyboard() && !scriptedInput && !cutscene && !dumpsterApp.active() &&
-                         !hotwiring.active() && !sinkingCar.active() && !player.dead && !arrested_ && !arrestGrabbed;
+                         !hotwiring.active() && !sinkingCar.active() && !engineSabotage.active() && !player.dead && !arrested_ && !arrestGrabbed;
     if (!playing || pcSettings.controllerLayout != kPadOriginal) {
         padThrow_ = GamepadThrow{};
         padLock_ = GamepadLock{};
@@ -134,24 +103,8 @@ void Game::padPlay(int16_t inputYaw) {
     } else {
         padLock_ = GamepadLock{};
         targeting.lockOn = false;
+        if (playerCar < 0) return;
         Vehicle& car = cars[playerCar];
         if (playerSeat == 0 && padButtons_.pressed(PadAction::Siren) && car.hasSiren()) car.siren = !car.siren;   // yoke +0xAC
-    }
-
-    // cHudWeaponSelect::ProcessGamepad with the wheel closed: the stations where there is a radio, else the weapons, when
-    // the button is let go
-    const bool next = padButtons_.released(PadAction::NextWeapon), previous = padButtons_.released(PadAction::PreviousWeapon);
-    // cAudioManager::CarHasGotARadio: the type's first station is not 0x20
-    const size_t info = inVehicle ? (size_t)cars[playerCar].infoId : vehicleInfos.size();
-    if (info < vehicleInfos.size() && vehicleInfos[info].raw[0x8D] != 0x20) {
-        if (next) radio.changeStation(1, *this);
-        if (previous) radio.changeStation(-1, *this);
-    } else if (!padButtons_.state(PadAction::NoWeaponSwitch)) {
-        int slot = weapons.cur;
-        for (const int step : {next ? 1 : 0, previous ? -1 : 0}) {
-            if (!step) continue;
-            slot = stepWeapon(weapons, slot, step, inVehicle);
-            if (const Weapon* w = weapons.inSlot(slot)) weapons.setUse(w->type, false);
-        }
     }
 }

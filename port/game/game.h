@@ -232,7 +232,6 @@ public:
     // padplay.cpp: a controller's presses while playing, and the weapon wheel's from it
     void padPlay(int16_t inputYaw);
     void padWheelButton();
-    void padWheelStick();
     int playKey(int k) const;
     bool padOwnsKey(int k) const;
     // mods (PC aiming): fire at this world point instead of along the facing; the upper body turns to it

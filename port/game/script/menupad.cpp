@@ -150,12 +150,7 @@ void MenuPad::tick(Game& g) {
     if (g.pdaOpen_ && !g.pauseOpen && !g.mapScreen.isOpen()) { pdaTick(g, pad, pressed, released); return; }
     app_ = -1;
     pointer_.process(originalApp(g), false, 0, 0.f, 0.f);
-    if (WeaponHud_WheelOpen()) {
-        WeaponHud_PadSelect(g, x, y);
-        if (wheelHeld_ && !(held_ & (kPadUp | kPadBack))) { wheelHeld_ = false; WeaponHud_SetWheel(g, false); }
-        return;
-    }
-    wheelHeld_ = false;
+    if (WeaponHud_WheelOpen()) return;   // (WeaponHud_Render has the pad then)
     if (g.pauseOpen) {
         if (const int k = direction(pressed, x, y, true)) g.key(k);
         if (confirm) g.key(SDL_SCANCODE_KP_ENTER);
@@ -169,20 +164,12 @@ void MenuPad::tick(Game& g) {
                      : ly < -0.15f ? SDL_SCANCODE_UP : ly > 0.15f ? SDL_SCANCODE_DOWN : 0;
         if (to) radioStick_ = to;
         else if (radioStick_) { const int k = radioStick_; radioStick_ = 0; g.key(k); }
-    } else playTick(g, pressed, released);
+    } else playTick(g, released);
     if (!g.radio.appOpen()) radioStick_ = 0;
 }
 
-// cIPhonePad::CheckForToggleWeaponSelect's part for a gamepad: Select or the D-pad's up open the wheel unless L is held
-// (PC extra: not Select in the classic layout, where it is the map), and it is open for as long as they are
-void MenuPad::playTick(Game& g, uint16_t pressed, uint16_t released) {
+void MenuPad::playTick(Game& g, uint16_t released) {
     if (!playing(g)) return;
-    const uint16_t opens = Host_GetControllerLayout() == 0 ? kPadUp | kPadBack : kPadUp;
-    if (pressed & opens && !(held_ & kPadL)) {
-        WeaponHud_SetWheel(g, true);
-        wheelHeld_ = WeaponHud_WheelOpen();
-        if (wheelHeld_) return;
-    }
     // cHudWeaponSelect::ProcessGamepad with the wheel closed: the D-pad let go to a side is the car radio's next or last
     // station, or without a radio the next or last weapon
     const int step = released & kPadRight ? 1 : released & kPadLeft ? -1 : 0;
