@@ -20,7 +20,7 @@
 //   moves the buttons)
 // Not ported: cPlayerOnFoot::HandlePlayerDive (the jump and dive roll): its button on foot, kAccelerate, is left out
 // Not ported: turning the fire truck's hose with the finger (cFireTruck::SecondaryVehicleControl): it points ahead
-// Not ported: the drive-by, so the weapon's button in a vehicle and throwing from one (cPlayer::HandleDrivebyShooting)
+// Not ported: the drive-by, so the weapon's button in a vehicle and throwing from one (cPlayerInVehicle::HandleDriveBy)
 // Not ported: the lock-on of a double tap on the stick (action 8): the port's targeting has no locked target
 // Not ported: the special vehicles' secondary weapons but the fire truck's (the tank 7, 0x25, 0x26 and the paramedic)
 // Not ported: hiding the radar while the scope is up (cIPhonePad::UpdateMode's cRadar::Enabled(false))

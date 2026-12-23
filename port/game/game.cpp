@@ -2088,7 +2088,7 @@ void Game::tick() {
         if (cutscene || dumpsterApp.active()) fire = throwing = false;   // (the left button is the touch)
         if (player.inWater && playerCar < 0) fire = throwing = false;   // cPlayer::HandleAiming: not while swimming
         playerFiring = fire && !busy;
-        if (touch.thrown && !busy) {   // cPlayer::ProcessTouchScreenVirtualCommand: from the screen's up to the camera's
+        if (touch.thrown && !busy) {   // Gui::cPda::TsCommand: from the screen's up to the camera's
             int32_t dir[2] = {touch.throwDir[0], touch.throwDir[1]};
             turnToCamera(dir);
             Weapons_ThrowSecondary(*this, dir, touch.throwPower);
