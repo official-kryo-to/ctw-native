@@ -148,6 +148,42 @@ void run(const std::filesystem::path& dir) {
     check(!SDL_GetRelativeMouseMode(), "closing the wheel keeps capture released while the plugin still owns input");
     Plugins_HostApi().set_game_input(1);
     check(SDL_GetRelativeMouseMode(), "returning plugin input restores the requested camera capture after the wheel closes");
+    // the keyboard alone: round the weapons, and Enter closes it
+    game.playerWeapons.setUse(0, false);
+    WeaponHud_Key(game, SDL_SCANCODE_TAB);
+    WeaponHud_Key(game, SDL_SCANCODE_RIGHT);
+    check(game.playerWeapons.current()->type == 5 && WeaponHud_WheelOpen(), "an arrow key takes the next weapon in the open wheel");
+    WeaponHud_Key(game, SDL_SCANCODE_RETURN);
+    check(!WeaponHud_WheelOpen() && !game.uiPaused, "Enter closes the wheel");
+    // a controller alone: Back held keeps the wheel open, the stick takes a slot, let go it closes
+    {
+        HostPad pad;
+        pad.connected = true;
+        Host_TestDevice(InputDevice::Gamepad);
+        const auto frame = [&] { Host_TestPad(&pad); game.menuPad.tick(game); };
+        pad.back = pad.lb = true; frame();
+        check(!WeaponHud_WheelOpen(), "not while L is held");
+        pad.back = pad.lb = false; frame();
+        pad.back = true; frame();
+        check(WeaponHud_WheelOpen() && game.uiPaused, "Back opens the wheel");
+        pad.ly = 0.6f; frame();
+        check(game.playerWeapons.current()->type == 5, "a small push chooses nothing");
+        pad.ly = 1; frame();
+        check(game.playerWeapons.current()->type == 0 && WeaponHud_WheelOpen(), "up is the first slot");
+        pad.ly = 0; pad.lx = -1; frame();
+        check(game.playerWeapons.current()->type == 0, "an empty slot is not taken");
+        pad.lx = 1; frame();
+        check(game.playerWeapons.current()->type == 5, "right is the third");
+        pad.lx = 0; pad.back = false; frame();
+        check(!WeaponHud_WheelOpen() && !game.uiPaused, "Back let go closes it");
+        pad.right = true; frame(); pad.right = false; frame();
+        check(game.playerWeapons.current()->type == 0, "the D-pad let go to the right: the next weapon he has, round to the first");
+        pad.left = true; frame(); pad.left = false; frame();
+        check(game.playerWeapons.current()->type == 5, "and to the left: the last one");
+        Host_TestPad(nullptr);
+        Host_TestDevice(InputDevice::KeyboardMouse);
+        game.menuPad.tick(game);
+    }
     WeaponHud_Key(game, SDL_SCANCODE_TAB); game.player.dead = true; draw();
     check(!WeaponHud_WheelOpen() && !game.uiPaused && !Audio_SfxPaused(), "losing the player closes the panel and releases its pause");
     game.player.dead = false;
