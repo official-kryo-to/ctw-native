@@ -46,5 +46,7 @@ struct DamageTarget {
 
 // cEntity::CanBeHit through cPed::CanBeHit / cVehicle::CanBeHit (vtable +0x138)
 bool Damage_CanBeHit(const Game& g, const DamageTarget& target, const DamageInfo& info);
+// cEntity::CanBeHit by itself, for an entity of neither kind whose +0x6E word is flags (script/prop.h)
+bool Damage_FlagsCanBeHit(const Game& g, uint16_t flags, const DamageInfo& info);
 // The Damage virtual (vtable +0x130): cPlayer::Damage then cPed::Damage for the local player, cPed::Damage for a ped
 void Damage(Game& g, const DamageTarget& target, const DamageInfo& info);

@@ -4,6 +4,7 @@
 #include "targeting.h"
 #include "fixedmath.h"
 #include "game.h"
+#include "script/prop.h"
 #include "gfx/assets.h"
 #include "os/pak.h"
 #include <glad/gl.h>
@@ -58,6 +59,17 @@ bool resolve(const Game& g, const PlayerTargeting::Ref& r, Ent& e) {
             e.kind = 2; e.uid = c.uid; e.pos = c.pos; e.fwd = c.fwd;
             e.active = !c.dead();
             e.health = c.health(); e.mass = c.mass();
+            return true;
+        }
+    } else if (r.kind == 3) {   // a script's dynamic prop
+        for (const auto& p : g.script.props) {
+            if (p->uid != r.uid) continue;
+            const auto* def = g.props.kind(p->def);
+            e.kind = 3; e.uid = p->uid; e.pos = p->pos; e.fwd = p->fwd;
+            e.active = p->alive();
+            e.health = p->health; e.mass = def ? def->mass : 0;
+            e.untargetable = p->proofs & 0x100;
+            e.scriptPriority = p->targetPriority;
             return true;
         }
     }
@@ -127,6 +139,7 @@ int priority(const Game& g, const Ent* e) {
     // virtual at vtable +0x2F8 (cPlayer::WantedLevel) is cWantedRating::WantedLevel, 0 on probation
     const bool wanted = g.wanted.level() != 0;
     if (e->scriptPriority == 0) return 0;
+    if (e->kind == 3) return 10;
     if (e->kind == 1 && e->scriptPriority != 2) return 3;
     if (e->kind == 1) return e->pedType == 10 && !wanted ? 7 : 5;
     // vehicles: the driver's ped type, or abandoned
@@ -242,6 +255,13 @@ bool PlayerTargeting::handleAiming(Game& g, bool fireHeld) {
     checkTarget();
     fillUp(1);
     if (curSlot >= 2) fillUp(0);
+    // cPlayerSensorCone::FillupProps, for the scripts' props: within the whole reach of the player
+    for (const auto& p : g.script.props) {
+        Candidate c{{3, p->uid}, {}};
+        const int32_t d[3] = {p->pos[0] - pl.pos[0], p->pos[1] - pl.pos[1], p->pos[2] - pl.pos[2]};
+        if (len2(d) > cone.reach2() || !resolve(g, c.ref, c.ent)) continue;
+        if (validate(cone, c.ent, cone.reach2()) == 1 && !c.ent.untargetable) handleTarget(c, 1);
+    }
 
     // cPlayerSensorCone::GetBestTarget while fire is held (not for the RPG: the yoke's +0x94)
     if (!noAuto && fireHeld) {

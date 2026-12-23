@@ -459,6 +459,10 @@ bool Damage_CanBeHit(const Game& g, const DamageTarget& target, const DamageInfo
     return false;
 }
 
+bool Damage_FlagsCanBeHit(const Game& g, uint16_t flags, const DamageInfo& info) {
+    return entityCanBeHit(flags, info, resolve(g, info));
+}
+
 void Damage(Game& g, const DamageTarget& target, const DamageInfo& info) {
     if (target.car) {
         damageCar(g, *target.car, info);

@@ -18,15 +18,18 @@ class Game;
 
 namespace script {
 
+struct PropBody;
+
 // The script's handle on an entity (Entity +8): what it is and its uid (peds and vehicles count theirs apart)
 struct EntityRef {
-    enum Kind : uint8_t { kNone, kPlayer, kPed, kVehicle, kPickup };
+    enum Kind : uint8_t { kNone, kPlayer, kPed, kVehicle, kPickup, kProp };
     Kind kind = kNone;
     uint32_t uid = 0;
     static EntityRef player() { return {kPlayer, 0}; }
     static EntityRef ped(uint32_t uid) { return {kPed, uid}; }
     static EntityRef vehicle(uint32_t uid) { return {kVehicle, uid}; }
     static EntityRef pickup(uint32_t uid) { return {kPickup, uid}; }
+    static EntityRef prop(uint32_t uid) { return {kProp, uid}; }   // (prop.h)
     bool operator==(const EntityRef& o) const { return kind == o.kind && uid == o.uid; }
     // where it is, someone in a vehicle where the vehicle is (cPed::ResolvedForTransport); false: it is gone
     bool position(const Game& g, int32_t out[3]) const;
@@ -66,7 +69,7 @@ public:
     void SetRoadNodesOff(bool off);
     void SetCarGensOff(bool off);
     void SetPedNodesOff(bool off);
-    void ClearEntities(bool vehicles, bool peds);
+    void ClearEntities(bool vehicles, bool peds, bool pickups = false);
     bool IsAreaOccupied() const;   // by a vehicle no script holds: a sphere, a cuboid or a rectangle (a circle never is)
 private:
     AreaPrimitive* area() const;
@@ -117,6 +120,8 @@ public:
     std::weak_ptr<const void> life() const { return life_; }   // expired: the game this belongs to is gone
     int nextMarker() { return ++markers_; }
     bool timeFrozen = false;   // gTimeCycle +0x1E10 (WorldImpl::FreezeTime)
+    std::vector<std::shared_ptr<PropBody>> props;   // the scripts' dynamic props (prop.h)
+    CallBackList hitsObject[3];   // the player's listener +0x2E6, +0x2E2 and +0x2DE (prop.h: PlayerHit)
 private:
     struct Listener {          // cEntityListener
         EntityRef entity;

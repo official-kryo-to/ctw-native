@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "script/area.h"
+#include "script/prop.h"
 #include "game.h"
 #include <algorithm>
 #include <cmath>
@@ -30,6 +31,8 @@ bool EntityRef::position(const Game& g, int32_t out[3]) const {
     } else if (kind == kPickup) {
         const Pickups::Pickup* p = g.pickups.find(uid);
         if (p) at = p->pos;
+    } else if (kind == kProp) {
+        for (const auto& p : g.script.props) if (p->uid == uid) at = p->pos;
     }
     if (vehicle)
         for (const ::Vehicle& c : g.cars) if (c.uid == vehicle) { at = c.pos; break; }
@@ -156,16 +159,16 @@ void Area::SetRoadNodesOff(bool off) { if (AreaPrimitive* a = area()) a->setRoad
 void Area::SetCarGensOff(bool off) { if (AreaPrimitive* a = area()) a->setCarSpawnersOff(off); }
 void Area::SetPedNodesOff(bool off) { if (AreaPrimitive* a = area()) a->setPedNodesOff(off); }
 
-// Area::ClearEntities(vehicles, peds, .., .., ..): iPosition::ClearEntities goes over the sectors of the area's square
+// Area::ClearEntities(vehicles, peds, pickups, .., ..): iPosition::ClearEntities goes over the sectors of the area's square
 // and, in each, the vehicles (the sector's list 4) and the peds (list 0); sClearPositionInArea::operator() destroys
 // each one that is inside the area (sAreaPrimitive::IsInArea) and does not hold its sector (cEntity +0x38: the player,
 // and the vehicle he is in).
 // Not ported: of iPosition::ClearEntities, the sector's list 5, which the first flag selects with the vehicles (no
 // constructor in the listing puts an entity on it); cEntity::Destroy for an entity a script holds (it leaves the
-// process list and is deleted when the script lets go): the port leaves a script's cars and peds and the multiplayer
-// mod's puppets as they are; the pickups and props of the third and fourth flags, the ped type of
-// iPosition::ClearEntities and sClearVirtualPeds of the fifth, which no caller here asks for.
-void Area::ClearEntities(bool vehicles, bool peds) {
+// process list and is deleted when the script lets go): the port leaves a script's cars, peds and pickups and the
+// multiplayer mod's puppets as they are; the props of the fourth flag (the port's props of the map are its sectors' own);
+// the ped type of iPosition::ClearEntities and sClearVirtualPeds of the fifth, which no caller here asks for.
+void Area::ClearEntities(bool vehicles, bool peds, bool pickups) {
     AreaPrimitive* a = area();
     if (!a) return;
     Game& g = *a->g;
@@ -177,6 +180,7 @@ void Area::ClearEntities(bool vehicles, bool peds) {
             g.peds.discardOccupants(c);   // (its people are on the peds' list and inside the area with it)
             g.removeCar(i);
         }
+    if (pickups) g.pickups.clear([a](const int32_t* pos) { return a->isInArea(pos, 0x1000); });
     if (!peds) return;
     auto& list = g.peds.peds;
     for (size_t i = list.size(); i-- > 0;) {
@@ -294,6 +298,7 @@ int State::callbacks() const {
 }
 
 void State::process(Game& g) {
+    ProcessProps(g);
     for (size_t i = 0; i < listeners_.size();) {   // cPed::UpdateListener and cEntity::UpdateListener
         Listener& l = listeners_[i];
         int32_t at[3];

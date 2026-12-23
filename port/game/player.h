@@ -186,6 +186,8 @@ public:
     void setToHaveNoSpeed() { level_ = counter_ = 0; slowing_ = false; }   // cPed::SetToHaveNoSpeed
     bool onGround() const { return onGround_; }
     int walkFrame() const;            // cSoundEvents chooses the upper or legs cycle for the held weapon
+    int upperAnim() const { return animUpper_; }     // the upper body's cPedSprite: +0x38, and +0x30 in 256ths
+    int upperFrame() const { return frameUpper_; }
     bool enteredUpperFrame(int frame) const { return (frameUpper_ >> 8)==frame && previousUpperFrame_==frame-1; }
     void posf(float out[3]) const { for (int i = 0; i < 3; ++i) out[i] = pos[i] / 4096.f; }
     int32_t currentSpeed() const;     // cPed::CurrentSpeed, units per second (20.12)

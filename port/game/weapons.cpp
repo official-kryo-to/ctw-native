@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kryo.to
 // See LICENSE in the repository root.
 #include "weapons.h"
+#include "script/prop.h"
 #include "fixedmath.h"
 #include "damage.h"
 #include "game.h"
@@ -425,7 +426,7 @@ void MuzzleFlashes::render() {
 namespace {
 // what a bullet can hit (sGetClosestHitThing): peds and the player as vertical cylinders of their bound radius,
 // vehicles as their collision box (100 units high) in their own frame
-struct Hit { int kind = 0; int index = -1; int64_t dist = 0; };   // kind 1 ped, 2 vehicle
+struct Hit { int kind = 0; int index = -1; int64_t dist = 0; };   // kind 1 ped, 2 vehicle, 3 the player, 4 a script's prop
 
 void weaponSound(Player* shooter, uint32_t uid, int event, int volume, int radius) {
     if (shooter) TheSound().pedEvent(uid, shooter->pos, event, volume, radius);
@@ -557,6 +558,28 @@ void traceAndFlash(Game& g, Weapon& w, const int32_t origin[3], int32_t dir[3], 
             closest = d;
             best = {2, (int)i, d};
         }
+        // the scripts' dynamic props that bullets can hit (cDynamicProp::BulletsCanHit), by their box as the vehicles
+        for (size_t i = 0; i < g.script.props.size(); ++i) {
+            const script::PropBody& c = *g.script.props[i];
+            const auto* def = g.props.kind(c.def);
+            if (!def || !def->bulletDamage || !WorldSectors::inBox(body.pos, reach, c.pos[0], c.pos[1])) continue;
+            const int64_t d = cylinderDistance(c.pos, c.bound, start, dir2, reach2);
+            if (d < 0 || closest <= d) continue;
+            const int32_t r = (int32_t)(uint32_t)std::sqrt((double)(uint64_t)((int64_t)reach2 << 12));
+            auto toLocal = [&](int32_t x, int32_t y, int32_t out[3]) {
+                const int64_t q[3] = {(int64_t)x - c.pos[0], (int64_t)y - c.pos[1], (int64_t)start[2] - c.pos[2]};
+                const int16_t* rows[3] = {c.right, c.fwd, c.up};
+                for (int k = 0; k < 3; ++k) out[k] = (int32_t)((q[0] * rows[k][0] + q[1] * rows[k][1] + q[2] * rows[k][2]) >> 12);
+            };
+            int32_t la[3], lb[3], hit[3], n[3], t;
+            toLocal(start[0], start[1], la);
+            toLocal(start[0] + (int32_t)(((int64_t)dir2[0] * r) >> 12), start[1] + (int32_t)(((int64_t)dir2[1] * r) >> 12), lb);
+            Collision::Box box{};
+            box.hx = c.half[0]; box.hy = c.half[1]; box.hz = 409600;
+            if (!Collision::sweptVertVBox(la, lb, box, hit, n, t) || !beforeWall(c.pos)) continue;
+            closest = d;
+            best = {4, (int)i, d};
+        }
     }
     int32_t traceVec[3] = {vec[0], vec[1], vec[2]};
     if (best.kind) {
@@ -579,6 +602,8 @@ void traceAndFlash(Game& g, Weapon& w, const int32_t origin[3], int32_t dir[3], 
             DamageTarget target;
             target.player = true;
             Damage(g, target, bullet);
+        } else if (best.kind == 4) {
+            script::DamageProp(g, *g.script.props[best.index], bullet);
         } else {
             DamageTarget target;
             target.car = &g.cars[best.index];
@@ -801,6 +826,8 @@ void hitStuff(Game& g, Weapon& w, int16_t angle, int pedDamage, int vehicleDamag
     }
     // the props (ClassId 0x23..0x27): damage type 0 from the attacker, by the weapon, and HitPropSfx for each
     g.propDynamics.meleeHit(g, a, f, body.vel, range, (uint32_t)propDamage, w.type, !shooter, shooter ? uid : 0);
+    // (the flying kick's own hits on the scripts' props are PlayerSpecialAttack's)
+    if (shooter || !g.player.flyingKick()) script::MeleeHitProps(g, a, f, (uint32_t)propDamage, w.type, !shooter, shooter ? uid : 0);
 }
 
 void fireWeapon(Game& g, Weapon& w, Player* shooter = nullptr, uint32_t uid = 0) {   // cBulletBasedWeapon::Fire / cMeleeBasedWeapon::Fire
@@ -1168,6 +1195,7 @@ void Weapons_PlayerFrame(Game& g, bool fireHeld, int cycle, bool throwHeld, bool
             g.player.upperAim = fire || !m.current()->melee();   // (fists and clubs: no fighting stance until he swings)
         }
     }
+    script::PlayerSpecialAttack(g);
     if (gYoke.held != fire) {
         if (fire) gYoke.pressed = true;
         else gYoke.released = true;
