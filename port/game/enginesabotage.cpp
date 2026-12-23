@@ -142,8 +142,8 @@ void EngineSabotageApp::initSprites() {
 }
 
 // The constructor, then cEngineSabotageApp::Init.
-// Not ported: the task bar's two calls and cPdaApp::Init's hiding of the mini HUD and the HUD's bars (the port has no
-//   task bar, and draws neither over a minigame's help). The vibration: the original's window for it is never made.
+// cPdaApp::Init's hiding of the mini HUD is where the HUD is drawn (game.cpp).
+// Not ported: the task bar's two calls (the port has no task bar). The vibration: the original's window for it is never made.
 void EngineSabotageApp::start(Game& g, const std::vector<SpriteDef> (&sets)[kSets], const CallBack& complete) {
     sprites_.clear();
     game_ = &g;

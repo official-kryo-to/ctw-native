@@ -2819,7 +2819,8 @@ void Game::render(int W, int H) {
     renderMissionHud(W, H);     // the screen fade and the cutscene bars
 
     // cDeathArrestWatcher hides the mini HUD; so does a cutscene (eHudCutsceneDisplay)
-    const bool hudShown = !pauseOpen && !deathScreen.active() && !cutscene;
+    // (and cPdaApp::Init for the engine's app, over which no radar is drawn either: that is cHudApp's and cMapApp's)
+    const bool hudShown = !pauseOpen && !deathScreen.active() && !cutscene && !engineSabotage.active();
     renderHudAndText(W, H, hudShown);
     if (showDebug) drawDebug(W, H);
     if (hudShown && !pdaOpen_ && !mapScreen.isOpen()) renderCoreAimAndTouch(W, H);
