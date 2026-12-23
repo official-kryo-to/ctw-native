@@ -286,7 +286,8 @@ int main() {
         const int wide = harm();
         if (straight <= 5 || wide >= straight) std::fprintf(stderr, "health lost: %d straight, %d wide\n", straight, wide);
         check(straight > 5 && wide < straight, "SetAccuracy widens a ped's shots");
-        check(!a.SetKill(script::SimpleMover::OfPlayer(g), 0x10C00000), "a kill order on the player is not taken here");
+        check(a.SetKill(script::SimpleMover::OfPlayer(g), 0x10C00000) &&
+              a.AsPed()->script.pending.target == Pedestrians::kPlayerTarget, "a kill order on the player is taken too");
     }
     {   // threats and the player's aim
         script::Ped a = make(g, 5, 0);
