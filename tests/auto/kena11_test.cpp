@@ -485,6 +485,7 @@ void secondTry() {
     check(r.outcome() == Mission::kFailed, "he dies in it");
     g.player.dead = false;
     g.mission.reset();
+    g.cutscene = g.scriptCutscene = true;   // (cMissionLauncher::DoLaunch, before the launch)
     check(g.startMission("kena11") && !inBrief(0x531) && !inBrief(0x532), "the next launch clears the brief");
     check(until([&] { return g.tripSkip.displaying() && g.hudText.boxTakesTouch(); }, 300), "and the drive may be skipped");
     r.put(300, 180);

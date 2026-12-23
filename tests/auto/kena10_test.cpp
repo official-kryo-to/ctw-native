@@ -480,8 +480,8 @@ static void tripSkip(int way) {
     g.mainText_[0x166] = u"Touch here to skip";
     const auto launch = [&] {
         p.mission = Mission_Create_kena10();
+        g.cutscene = g.scriptCutscene = true;   // (cMissionLauncher::DoLaunch, before the launch)
         g.actStructure.launchMission(g, 0x3BA);
-        g.cutscene = g.scriptCutscene = true;
         p.mission->start(g);
     };
     const auto until = [&](auto done, int limit) {
@@ -520,8 +520,8 @@ static void tripSkip(int way) {
         check(g.key(SDL_SCANCODE_T), "T is the box's");
         until([&] { return !g.tripSkip.displaying(); }, 3);
     } else {
-        for (int y = 0; y < 384 && g.tripSkip.displaying(); y += 6)
-            for (int x = 0; x < 512 && g.tripSkip.displaying(); x += 12) {
+        for (int y = 0; y < 768 && g.tripSkip.displaying(); y += 8)
+            for (int x = 0; x < 1024 && g.tripSkip.displaying(); x += 8) {
                 const int touch[2] = {x, y};
                 g.hudText.update(false, touch);
             }
@@ -535,7 +535,8 @@ static void tripSkip(int way) {
     check(g.world.timeCycle().time() != clock, "and the clock on by the way there");
     check(until([&] { return g.wanted.level() == 2; }, 1200) && !g.scriptCutscene && !p.mission->finished(), "the mission goes on: the police to lose");
     p.frames(40);
-    check(g.screenFade.level() == 0 && g.playerSeat == 0 && !g.hudText.currentHelp(), "and he sees where he drives");
+    check(g.screenFade.level() == 0 && g.playerSeat == 0 && !g.hudText.help().findInQueue(TripSkip::prompt(g)),
+          "and he sees where he drives, the offer gone from the screen");
 }
 
 static void refused() {   // an offer nobody takes goes by itself, and a death empties the brief
