@@ -431,7 +431,7 @@ int main() {
         enemy.script.weapons->current()->ammo = 2; enemy.script.weapons->current()->clip = 1;
         game.peds.setKillPlayer(enemy, 0x10C00000);
         for (int i = 0; i < 40; ++i) { PedsTestAccess::script(game, enemy); ++gEventManager().frameCounter; gEventManager().process(); }
-        check(!enemy.script.weapons->current()->ammoCount() && told > 0, "his last round fired, the script hears of it");
+        check(told == 1 && enemy.script.weapons->current()->type == 0, "his last round fired, the script hears of it and he has his fists");
         game.peds.peds.clear();
     }
     SoundTestAccess::prepare(); std::filesystem::remove_all(dir); SDL_Quit();
