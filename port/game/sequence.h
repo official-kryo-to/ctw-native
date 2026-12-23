@@ -111,6 +111,8 @@ public:
     // cScriptSequenceBase::SetRestorePDA(.., 0x3A or 0x59): the 2D sequence app is not swapped back for the game's
     // own (app 0x10, the default) when the sequence stops, so its black page stays until the next one is loaded
     bool restoreComic = false;
+    bool camWrappers = true;   // +0x2D, +0x2E: off while a script's own StartCutscene is on (Game::playSequence)
+    int sceneMusic = -1;   // +0x28: the ambience that ends with it (Game::setSceneMusicAndStart)
     bool playing() const { return playing_; }
     int frame() const { return frame_; }
     int lastFrame() const { return lastFrame_; }

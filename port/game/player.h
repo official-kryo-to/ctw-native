@@ -128,6 +128,10 @@ public:
     bool actReaction(const PedSprites* sprites, bool vehicleAbove = false, bool onFire = false,
                      const int32_t* camera = nullptr);
     void resetReaction();
+    // cPed +0x348 bits 0 and 1, both set by cPlayer::Reset: whether the peds, and the police (type 10), heed him
+    bool heededByPeds = true, heededByPolice = true;
+    void setIgnoredBy(bool peds, bool police) { heededByPeds = !peds; heededByPolice = !police; }   // cPed::SetIgnoredBy
+    bool heededBy(int pedType) const { return pedType == 0xA ? heededByPolice : heededByPeds; }
     int health = 127, armour = 0; // cPed::Reset / cPlayer::Reset; each bar has a maximum of 127
     // the current weapon as cPed::AnimateWalkRunCycleWeapons sees it (cWeapon Type / +0xC state / +0x10 flags)
     int weaponType = 0, weaponState = 0;

@@ -41,7 +41,8 @@ bool Pedestrians::policeStep(Game& g, Ped& p) {
         p.body.upperAim = false;
     };
     const int level = g.wanted.level();
-    if (g.player.dead || (!level && !g.arrested())) { release(); return false; }
+    // cEnforcerWanderRoads::FindCrime sees none in a player the police are to ignore, and the arrest is over for him
+    if (g.player.dead || (!level && !g.arrested()) || !g.player.heededByPolice) { release(); return false; }
     int32_t target[3]; g.focus(target);
     const int64_t distance = distance2(p.body.pos, target);
     if (!task.pursuing) {

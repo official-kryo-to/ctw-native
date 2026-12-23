@@ -127,6 +127,7 @@ struct Play {
     int aiming = 0;                           // the police with their guns up and told to crouch
     bool sawChase = false, sawLing = false;   // the player beside a driver, Ling in the car, while a scene played
     bool held = false;   // Ling cannot get on
+    bool music = false, unheeded = true;   // the scene's music with a sequence; ignored in every frame of a cutscene
     explicit Play(bool files = false, const int32_t* traffic = nullptr, const char* scene = nullptr) {
         world(g);
         floor(g);
@@ -146,6 +147,8 @@ struct Play {
     void frame() {
         ++g.frame;
         g.updateSequence();
+        music |= g.sequence && g.radio.pauseStream() == 0x1D;
+        if (g.scriptCutscene) unheeded &= !g.player.heededByPeds && !g.player.heededByPolice;
         g.globalFader.tick();
         g.cutsceneBookend.tick();
         ++gEventManager().frameCounter;
@@ -370,6 +373,8 @@ static void bookends() {
         check(ling.fwd[0] * x + ling.fwd[1] * y > 3900 * std::hypot(x, y), "looking at the player");
         check(p.until([&] { return p.count(0x12) == 1; }, 420), "the police come");
         check(p.until([&] { return !p.g.scriptCutscene; }, 900) && !p.ling() && p.g.playerCar >= 0, "and she is gone after the scene");
+        check(p.music && p.g.radio.pauseStream() == -1, "the intro had its music, and it is over");
+        check(p.unheeded && p.g.player.heededByPeds && p.g.player.heededByPolice, "nobody heeded the player while the scenes had him");
     }
     {
         Play p(true);

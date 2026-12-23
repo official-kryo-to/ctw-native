@@ -147,12 +147,12 @@ struct MissionGarages::Handler {
     }
 
     // GarageHandler::DriveIntoGarageHelper, on to GarageHandler::Special_InsideGarage_Delay
-    // Not ported: ScriptPlayer::SetIgnoredBy, which this turns on and the door's closing turns off (no such state)
     void driveIn() {
         ::Vehicle& c = *car();
         if (c.dead()) return;
         if (c.health() <= 0x1E) c.setHealth(0x23, true);
         c.setHeadLights(false);
+        ScriptPlayer{g}.SetIgnoredBy(true, true);
         if (carForward(c)) {
             int32_t to[3];
             along(inside_, 5 << 12, to);
@@ -193,6 +193,7 @@ struct MissionGarages::Handler {
         area.SetToCircularArea(g, inside_, 0x6000);
         area.ClearEntities(true, true);
         if (vehicle.IsValid()) vehicle.Release();
+        if (cutscene) ScriptPlayer{g}.SetIgnoredBy(false, false);
         garageCam(false);
         run(done);
     }
@@ -217,6 +218,7 @@ struct MissionGarages::Handler {
     // Not ported: the props it clears within ten units of the door (Area::ClearEntities has no props)
     void driveCarOut() {
         process.stop();
+        if (cutscene) ScriptPlayer{g}.SetIgnoredBy(false, false);
         garageCam(false);
         g.exitCarDisabled = false;
         if (::Vehicle* c = car()) {

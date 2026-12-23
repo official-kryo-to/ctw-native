@@ -163,6 +163,9 @@ public:
     bool ClearAllOrders() const;
     void SetRunning(bool on) const;
     void SetWalking(bool on) const;
+    // The area his ways on foot keep him in, to a goto's point or after somebody he is to kill; the handle may go
+    void SetConstraintArea(const Area& area) const;
+    void ClearConstraintArea() const;
 
 private:
     using SimpleMover::SimpleMover;

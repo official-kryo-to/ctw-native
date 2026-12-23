@@ -34,8 +34,8 @@ int16_t anyHeading() { return (int16_t)Rand16Critical(0xFFFF); }
 // ped's way there, round what is in its path (pedAvoidance), and the rates of scriptGoto.
 // Not ported: of cGotoTargetOnFootStraightLine, the detour along a contact's normal after nine frames of touching
 // something (+0x45; cPedCollisionData's +0x31C, which the port's contacts do not keep), the wall jump and the jump (task
-// flags 0x2000000 and 0x1000000), the stop at a drop (0x4000000: setKill refuses such an order), the fire while running
-// of the task flag 0x40000 (yoke +0x62: it needs the target of the ped's own cAISensorCone) and the cPed +0x2F0 object.
+// flags 0x2000000 and 0x1000000), the stop at a drop (0x4000000: setKill refuses such an order) and the fire while running
+// of the task flag 0x40000 (yoke +0x62: it needs the target of the ped's own cAISensorCone).
 bool Pedestrians::onFootGoto(Game& g, Ped& p, Ped::Script::OnFootGoto& t, const int32_t target[3], const Target& entity,
                              PedYoke& y) {
     const auto& s = p.script;
@@ -74,6 +74,7 @@ bool Pedestrians::onFootGoto(Game& g, Ped& p, Ped::Script::OnFootGoto& t, const 
     int32_t aim[3] = {goal[0], goal[1], goal[2]};
     if (t.flags & 0x20000000u) constrainWalkSpeed(y.rates, 2, 3);   // iAITask::ProcessSubTask, before the goto
     pedAvoidance(g, p, aim, detour ? Target{} : entity);
+    if (keptInArea(p)) constrainWalkSpeed(y.rates, 0, 0);
     if (!held(p)) constrainWalkSpeed(y.rates, y.rates.min, 2);
     between(p.body.pos, aim, d);
     const int32_t distance = (int32_t)(uint32_t)std::sqrt((double)squareLength(d));

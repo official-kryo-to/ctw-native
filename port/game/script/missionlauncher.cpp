@@ -149,13 +149,12 @@ void MissionLauncher::launchMission(Game& g) {
 
 // From cMissionLauncher::DoLaunch: the marker goes, the controls are off and the cutscene's state is on
 // (StartCutscene(true)); in a vehicle he stops it and gets out first.
-// Not ported: the rest of cMissionLauncher::DoLaunch (SetIgnoredBy(true, true) and PDAImpl::SetControl(false): the port
-// has no such switches)
+// Not ported: the rest of cMissionLauncher::DoLaunch (PDAImpl::SetControl(false): the port has no such switch)
 void MissionLauncher::doLaunch(Game& g) {
     script_.stop();
     g.removeBlip(blip_);
     on_ = false;
-    script::StartCutscene(g, true);   // (MakeSafeForCutscene, DeleteQueue and EnableControls(false) with it)
+    script::StartCutscene(g, true);   // (MakeSafeForCutscene, SetIgnoredBy, DeleteQueue and EnableControls(false) with it)
     if (g.playerCar < 0) { launchingLeftVehicle(g); return; }
     g.setStop(g.cars[(size_t)g.playerCar], true);
     g.startExit();

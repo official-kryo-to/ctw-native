@@ -38,6 +38,7 @@ struct Place {   // iPosition: what a Location counts references to
     virtual bool isInArea(const int32_t pos[3], int32_t scale) const = 0;       // IsInArea
     virtual bool isFullyInArea(const int32_t pos[3]) const = 0;                 // IsFullyInArea
     virtual bool isFullyOutOfArea(const int32_t pos[3]) const = 0;              // IsFullyOutOfArea
+    virtual bool constrain(int32_t pos[3]) const = 0;   // Constrain: pos back to the edge, true when it was outside
 };
 
 class Location {

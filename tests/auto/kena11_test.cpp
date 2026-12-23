@@ -278,6 +278,7 @@ void runnerFights() {
     r.move(runner, 76.67, 390.25);
     r.frames(3);
     check(r.order(runner).kind == Order::Idle, "there he waits");
+    check(r.g.peds.find(runner)->script.constraint != nullptr, "and does not leave it");
     r.put(80, 400);
     bool sidestep = false, follows = false, fights = false;
     for (int i = 0; i < 120; ++i) {
@@ -320,6 +321,7 @@ void bosses() {   // to the end, the last one going on foot
     r.frames(80, true);
     check(!g.peds.find(men[0])->vehicle && !g.peds.find(men[1])->vehicle, "and stand in the alley");
     check(after(men[0]) && after(men[1]), "both after the player");
+    for (uint32_t uid : men) check(g.peds.find(uid)->script.constraint != nullptr, "from inside the alley");
     int sides = 0, stands = 0;
     for (int i = 0; i < 250; ++i) { r.frames(1); (r.order(men[1]).strafe ? sides : stands) += after(men[1]); }
     check(sides >= 20 && stands >= 0x4B, "in turns: a fight where he is, then from side to side");
@@ -337,6 +339,7 @@ void bosses() {   // to the end, the last one going on foot
     r.kill(men[0]);
     r.frames(3);
     check(r.outcome() == Mission::kRunning && r.says(0x538) && r.markers() == 1, "one dead, the other runs for it");
+    check(!g.peds.find(men[1])->script.constraint, "the alley no longer holds him");
     check(r.order(men[1]).kind == Order::GoTo && r.order(men[1]).point[0] == 308224 && (r.order(men[1]).flags & 0x20000000),
           "out by the nearer end of the alley");
     r.move(men[1], 75.25, 411.49);

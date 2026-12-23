@@ -3,6 +3,7 @@
 // See LICENSE in the repository root.
 #include "script/world.h"
 #include "camerafollow.h"
+#include "fixedmath.h"
 #include "game.h"
 #include "sound.h"
 #include <algorithm>
@@ -30,6 +31,25 @@ struct MarkerPlace : Place {
         if (!b) return;
         if (b->onEntity) EntityRef{(EntityRef::Kind)b->onEntity, b->entity}.position(*g, out);
         else std::copy(b->pos, b->pos + 3, out);
+    }
+    // sPosPrimitive::Constrain: on to the sphere along the way from its centre
+    bool constrain(int32_t p[3]) const override {
+        const RadarBlip* b = blip();
+        if (!b) return false;
+        int32_t at[3], d[3];
+        std::copy(b->pos, b->pos + 3, at);
+        if (b->onEntity && !EntityRef{(EntityRef::Kind)b->onEntity, b->entity}.position(*g, at)) return false;
+        const int32_t r = b->markerSize ? b->markerSize : ownRadius(b->marker);
+        int64_t away = 0;
+        for (int k = 0; k < 3; ++k) {
+            d[k] = (int32_t)((uint32_t)p[k] - (uint32_t)at[k]);
+            away += (int64_t)d[k] * d[k];
+        }
+        if (away < (int64_t)r * r) return false;
+        Normalise3(d);
+        for (int k = 0; k < 3; ++k)
+            p[k] = (int32_t)((uint32_t)at[k] + (uint32_t)((uint64_t)((int64_t)d[k] * r) >> 12));
+        return true;
     }
     // sPosPrimitive::IsInArea: a sphere, by the scale times the radius squared; never on an entity that is gone
     bool isInArea(const int32_t p[3], int32_t scale) const override {
@@ -380,9 +400,10 @@ void ScriptPlayer::WhenNoCrimePeriodSucceeded(const CallBack& cb) const {
 void ScriptPlayer::WhenRadarGoesBlue(const CallBack& cb) const { g.playerListener.radarBlue.add(cb); }
 void ScriptPlayer::WhenCollectsPoliceBribe(const CallBack& cb) const { g.playerListener.policeBribe.add(cb); }
 
+void ScriptPlayer::SetIgnoredBy(bool peds, bool police) const { g.player.setIgnoredBy(peds, police); }
+
 // ---- the cutscene ----
 
-// Not ported: ScriptPlayer::SetIgnoredBy (nobody in the port has an ignored-by state for the player)
 // Not ported: WorldImpl::SetTripTaxiAvailable (the port has no trip taxis)
 // Not ported: SoundImpl::SfxIgnoreFade (the port's effects do not follow the screen's fade)
 // Not ported: PDAImpl::SetControl and cPda::Enable (the PDA's keys stay live in the port's cutscenes)
@@ -392,12 +413,14 @@ void StartCutscene(Game& g, bool bars, int display) {
     if (bars) g.hudText.clearHelp();
     else g.hudText.switchGlobalAlignment(3, 2);
     ScriptPlayer{g}.MakeSafeForCutscene(true);
+    ScriptPlayer{g}.SetIgnoredBy(true, true);
     TheSound().pedCommentsActive = false;
     GetCamera(g).StartCutscene(bars, display);
 }
 
 void EndCutscene(Game& g, int frames, bool restore) {
     ScriptPlayer{g}.MakeSafeForCutscene(false);
+    ScriptPlayer{g}.SetIgnoredBy(false, false);
     TheSound().pedCommentsActive = true;
     if (!g.sequence) g.seqCamera.active = false;
     CameraFollowState::set(true);   // CameraFollowPlayer(true)

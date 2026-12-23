@@ -63,6 +63,7 @@
 #include <memory>
 
 class Game;
+namespace script { struct Place; }
 class PedSprites;
 struct PedLight;
 
@@ -161,6 +162,7 @@ public:
         // before the next process drops the pending one), cIdle when there is none.
         struct Script {
             bool on = false;
+            std::shared_ptr<script::Place> constraint;   // cPed +0x2F0: the area its gotos keep it in
             bool reactiveAttack = false;   // ambient cPed::HandleReaction(Attack) cKill order
             uint8_t moveRate = 0;      // cPed +0x35B (Ped::SetWalking: 2)
             // cNewGetInVehicle (getinvehicle.cpp): +0x18 its state, +0x20 the seat it is about and +0x1C the one it is for,
@@ -529,6 +531,7 @@ private:
     void startRoll(Ped& p, const int32_t dir[2]);   // dir: unit vector (Q12)
     // the on-foot goto's way round an obstacle (ignore: the goto's own target entity)
     void pedAvoidance(Game& g, const Ped& p, int32_t target[3], const Target& ignore);
+    static bool keptInArea(Ped& p);   // it was outside, and is put back
     static void linkPoint(const int32_t a[3], const int32_t b[3], int32_t ratio, int32_t out[2]);   // cTarget's point on a link
     bool handleCarJump(Game& g, Ped& p, int32_t dir[2]);   // cRollOutOfVehicle::HandleCarJump
     bool roll(Game& g, Ped& p);                     // true while rolling

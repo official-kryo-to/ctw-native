@@ -108,6 +108,7 @@ struct World {
         drive(kGarage[1] - 15 * U);
         frames(40);
         check(g.missionGarages.handles(1), "near it the garage is looked after");
+        check(!g.player.heededByPeds && !g.player.heededByPolice, "and nobody heeds the player there");
         drive(kGarage[1] - 6 * U);
         frames(40);
         check(g.garages.state(1) == Garages::kOpen && g.exitCarDisabled, "it opens for him");
@@ -133,6 +134,7 @@ static void passed() {
     for (Vehicle& v : g.cars) if (v.infoId == 0x12) { w.enter(v.uid); break; }
     check(w.blips(9) == 3 && !g.onHotwire, "another car is none of the script's business");
     w.leave();
+    check(g.player.heededByPeds && g.player.heededByPolice, "far from the garage he is heeded");
 
     // the first: hot-wired, left once, taken again
     w.enter(w.cars[0]);
@@ -171,6 +173,7 @@ static void passed() {
     check(g.mission->outcome() == Mission::kRunning && g.blips.empty(), "all three are in");
     w.frames(0x3E);
     check(g.mission->outcome() == Mission::kPassed, "and it is passed");
+    check(g.player.heededByPeds && g.player.heededByPolice, "the ignoring over with it");
     check(g.doors.size() == 1, "its door is there until the script goes");
     g.mission.reset();
     check(g.doors.empty() && g.cars.empty(), "what the script held goes with it");

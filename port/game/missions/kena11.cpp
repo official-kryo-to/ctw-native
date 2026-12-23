@@ -123,7 +123,7 @@ void KEN_A11::intro() {   // INTRO, cIntroCS::Begin
         s->setCallback(0, process().callback(walkOut));
         s->setCallback(Sequence::kEnded, process().callback([this] { introEnd(); }));
         s->setCallback(Sequence::kSkipped, process().callback([this] { introEnd(); }));
-        g_->radio.playPauseStream(0x1D, false);
+        g_->setSceneMusicAndStart(s, 0x1D);
     } else {   // (without the game's files: what it calls for, and its end)
         wait(1, walkOut);
         wait(2, [this] { introEnd(); });
@@ -135,7 +135,6 @@ void KEN_A11::intro() {   // INTRO, cIntroCS::Begin
 }
 
 void KEN_A11::introEnd() {   // SequenceEnd, INTRO_Done
-    g_->radio.stopPauseStream();   // cSequence::Stop, for the music it started
     script::EndCutscene(*g_, 0, false);
     to(&KEN_A11::gotoHouse);
 }

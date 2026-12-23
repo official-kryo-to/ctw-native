@@ -3,6 +3,7 @@
 // See LICENSE in the repository root.
 #include "peds.h"
 #include "game.h"
+#include "script/area.h"
 #include "explosions.h"
 #include "damage.h"
 #include "plugins.h"
@@ -736,7 +737,9 @@ void Pedestrians::fleeFromVehicle(Game& g, Ped& p, Vehicle& car, const int32_t f
 
 void Pedestrians::react(Game& g, Ped& p, int action, const int32_t from[3], uint32_t fromCar, bool fromPlayer) {
     if (p.deadFrames >= 0 || p.flee.on || p.rollFrames >= 0 || p.puppet.on) return;
-    const int r = action < 0 ? Flee : reactionFor(p, action, fromPlayer);   // (action -1: the reaction is already chosen)
+    int r = action < 0 ? Flee : reactionFor(p, action, fromPlayer);   // (action -1: the reaction is already chosen)
+    // from cPed::HandleReaction: nobody attacks a player he is to ignore (cPed::IsAllowedToAttack), he runs from him
+    if (r == Attack && fromPlayer && !(g.player.heededByPeds && g.player.heededBy(p.type))) r = Flee;
     if (r == Roll) {   // cRollOutOfVehicle away from the threat
         const double dx = (double)p.body.pos[0] - from[0], dy = (double)p.body.pos[1] - from[1];
         const double len = std::sqrt(dx * dx + dy * dy);
@@ -1938,6 +1941,17 @@ void Pedestrians::pedAvoidance(Game& g, const Ped& p, int32_t target[3], const T
         TheSound().addPedComment(g, p.uid, 0x15, 0x46, 0x258);
 }
 
+// The goto's hold on a ped with an area to stay in (cPed +0x2F0, Ped::SetConstraintArea): one outside is put back on its
+// edge (iPosition's Constrain, cPed::SetPos), and stands for the frame (ConstrainWalkSpeed(0, 0)).
+// Not ported: the yoke's +0x7D (the stuck list's check, which the port has no list for).
+bool Pedestrians::keptInArea(Ped& p) {
+    if (!p.script.constraint) return false;
+    int32_t at[3] = {p.body.pos[0], p.body.pos[1], p.body.pos[2]};
+    if (!p.script.constraint->constrain(at)) return false;
+    std::copy(at, at + 3, p.body.pos);
+    return true;
+}
+
 // The on-foot half of the current order: the on-foot goto's process once the ped is alive (Entity::IsAlive, +0x77 bit 2,
 // is the gate at its start: scriptStep returns for a dead ped) and out of any vehicle. cTarget::WillComplete ends the
 // order when the ped is within the target's radius of it in x and y (a circle: dx^2 + dy^2 against the radius squared; a
@@ -1953,11 +1967,12 @@ void Pedestrians::pedAvoidance(Game& g, const Ped& p, int32_t target[3], const T
 //  - the sprint request of the branch at loc_710AE0 needs the most rate 3: the script's reference leaves it at 2.
 // An entity (cTarget::Set(entity)) is a target that moves, and the way round leaves it out of the obstacles; its radius is
 // none, so the goto is done within a unit of it, and done when it is gone (cTarget::IsValid).
-// Before that, the way round what is in its path (pedAvoidance): the point it heads for may be moved past an obstacle.
+// Before that, the way round what is in its path (pedAvoidance): the point it heads for may be moved past an obstacle;
+// and the area the ped is kept in (keptInArea), which has it stand for the frame.
 // The ped then goes for the point at those rates by gotoTarget (heading to the target, its stuck detour).
 // Not ported: iAITask::IsTargetBlocked and StandardSlice, the stuck/blocked timers (+0x42, +0x44, +0x45), the wall-jump
 // and jump animations (task flags 0x1000000 and 0x2000000, clear in a goto's 0x41B), yoke +0x84 (set within 3 units of
-// the target), SetFacing (the task may always finish) and the cPed +0x2F0 object.
+// the target), and SetFacing (the task may always finish).
 bool Pedestrians::scriptGoto(Game& g, Ped& p, const int32_t to[3], int32_t radius, int least, int most, const Target& ignore) {
     const auto& s = p.script;
     // cTarget::WillComplete: the radius and the ped's own half speed times 0x88 (a 30th of a second), one unit at least
@@ -1970,6 +1985,7 @@ bool Pedestrians::scriptGoto(Game& g, Ped& p, const int32_t to[3], int32_t radiu
     if (most >= 0) constrainWalkSpeed(y, least, most);   // the task above it, before its sub-tasks
     int32_t aim[3] = {to[0], to[1], to[2]};
     pedAvoidance(g, p, aim, ignore);
+    if (keptInArea(p)) constrainWalkSpeed(y, 0, 0);
     if (!isHeld) constrainWalkSpeed(y, y.min, 2);
     if (s.moveRate) {
         if (s.moveRate == 3 || s.moveRate == 4) constrainWalkSpeed(y, 2, 3);
@@ -2152,10 +2168,9 @@ void Pedestrians::scriptWeapons(Game& g, Ped& p, bool fire) {
 
 // cKill::Process's tests before anything else: the task is done when its target is gone or no longer alive. (With a
 // collective it would ask for a new target; the port's peds have none.)
-// Not ported: the test of the target's cPed +0x348 bits 0 and 1 (cPed::SetIgnoredBy: nothing in the port clears them,
-// cPed::Reset sets both), which ends the task for a target the ped is to ignore.
+// So it is for a player the ped is to ignore (cPed +0x348: bit 1 for the police, bit 0 for the others).
 bool Pedestrians::killOver(const Game& g, const Ped& p) const {
-    if (p.script.cur.target == kPlayerTarget) return g.player.dead || g.arrested();
+    if (p.script.cur.target == kPlayerTarget) return g.player.dead || g.arrested() || !g.player.heededBy(p.type);
     const Ped* t = find(p.script.cur.target);
     return !t || t->body.dead;
 }
@@ -2432,10 +2447,11 @@ bool Pedestrians::dazedRun(Game& g, Ped& p) {
         return true;
     }
     pedAvoidance(g, p, aim, {});
+    const bool stopped = keptInArea(p);
     Player::Input in;
     in.moving = true;
     in.heading = padAngle(aim[0] - p.body.pos[0], aim[1] - p.body.pos[1]);
-    in.maxLevel = 2;
+    in.maxLevel = stopped ? 0 : 2;
     p.body.act(in, &g.pedSprites);
     p.wantsMovement = p.movementPrepared = true;
     return false;

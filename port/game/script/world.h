@@ -132,6 +132,7 @@ inline WorldImpl World(Game& g) { return {g}; }
 struct ScriptPlayer {
     Game& g;
     void MakeSafeForCutscene(bool on) const;
+    void SetIgnoredBy(bool peds, bool police) const;   // nobody attacks him; the police neither chase nor arrest him
     int GetWantedLevel() const;
     int GetMoney() const;
     void SetWantedMultiplier(int percent) const;   // at most 100

@@ -411,6 +411,14 @@ bool Ped::SetIdle(PedIdle kind, int frames) const {
     return true;
 }
 
+void Ped::SetConstraintArea(const Area& area) const {
+    if (Pedestrians::Ped* p = AsPed()) p->script.constraint = area.place();   // cPed::SetConstraint
+}
+
+void Ped::ClearConstraintArea() const {
+    if (Pedestrians::Ped* p = AsPed()) p->script.constraint.reset();
+}
+
 bool Ped::SetCrouching(bool on) const {
     Pedestrians::Ped* p = AsPed();
     if (!p) return false;

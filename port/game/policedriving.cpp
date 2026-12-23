@@ -145,7 +145,7 @@ bool Traffic::enforce(Game& g,Vehicle& v,Driver& d) {
             officer=&ped;break;
         }
     const int level=d.pursuit.active ? v.wantedLevelForPursuit(g.wanted.level()) : g.wanted.level();
-    if ((!d.cop && !d.pretend) || !officer || !level || g.player.dead || g.arrested() || !drivingProps_.policeData()) {
+    if ((!d.cop && !d.pretend) || !officer || !level || g.player.dead || !g.player.heededByPolice || g.arrested() || !drivingProps_.policeData()) {
         if (d.pursuit.active) {
             if (officer && !officer->enforcer.leavingVehicle) officer->enforcer.pursuing=false;
             v.pursuing=false;v.siren=false;d.pursuit={};d.rejoining=d.aimValid=d.following=false;
