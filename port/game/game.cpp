@@ -3319,7 +3319,7 @@ bool Game::pdaKey(int k) {   // the PDA is open: switch app, drive the current a
 // original has an exit button, which its own key 0 clicks (cPdaApp::Process); a controller's Start still pauses, as
 // Escape does where there is no leaving. The rest is the minigame's (minigameinput.h).
 bool Game::minigameKey(int k) {
-    if (!hotwiring.active() && !sinkingCar.active() && !dumpsterApp.active()) return false;
+    if (!hotwiring.active() && !sinkingCar.active() && !dumpsterApp.active() && !engineSabotage.active()) return false;
     const bool escape = k == SDL_SCANCODE_ESCAPE && Host_ActiveDevice() != InputDevice::Gamepad;
     if (escape || k == SDL_SCANCODE_BACKSPACE || (hotwiring.active() && k == pcSettings.keyEnterCar)) {
         if (hotwiring.active()) { hotwiring.quit(); return true; }
@@ -3489,7 +3489,18 @@ void Game::startEngineSabotage(const CallBack& complete) {
 // The task no longer valid (he is in no vehicle) calls its callback as it goes; the app goes with it here.
 void Game::processEngineSabotage() {
     if (!engineSabotage.active()) return;
-    engineSabotage.process(*this, Host_Pad());
+    HostPad pad = Host_Pad();
+    if (Host_ActiveDevice() == InputDevice::KeyboardMouse && gameKeyboard()) {
+        // PC extra: Space or Enter is the controller's A, and WASD or the arrows its left stick
+        const Uint8* ks = SDL_GetKeyboardState(nullptr);
+        const auto held = [ks](int a, int b) { return ks[a] || ks[b] ? 1.f : 0.f; };
+        pad = HostPad{};
+        pad.connected = true;
+        pad.a = (TheMinigameInput().held & MinigameInput::kAct) != 0;
+        pad.lx = held(SDL_SCANCODE_D, SDL_SCANCODE_RIGHT) - held(SDL_SCANCODE_A, SDL_SCANCODE_LEFT);
+        pad.ly = held(SDL_SCANCODE_W, SDL_SCANCODE_UP) - held(SDL_SCANCODE_S, SDL_SCANCODE_DOWN);
+    }
+    engineSabotage.process(*this, pad);
     if (playerCar < 0) {
         engineSabotage.callTaskComplete();
         engineSabotage.unload = true;

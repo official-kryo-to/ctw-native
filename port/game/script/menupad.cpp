@@ -91,7 +91,7 @@ int originalApp(const Game& g) {   // ePdaApp, by the constructors of the apps
 
 bool playing(const Game& g) {
     return !g.uiPaused && !g.cutscene && !g.sequence && !g.devMenu.open() && !g.hotwiring.active() && !g.sinkingCar.active() &&
-           !g.dumpsterApp.active() && !g.safeCrackOn_ && !g.drugVanSlash.active() && g.gameKeyboard();
+           !g.dumpsterApp.active() && !g.engineSabotage.active() && !g.safeCrackOn_ && !g.drugVanSlash.active() && g.gameKeyboard();
 }
 }
 

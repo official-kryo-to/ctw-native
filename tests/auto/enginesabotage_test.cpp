@@ -5,6 +5,7 @@
 // by a player who is no longer in his car.
 #define SDL_MAIN_HANDLED
 #include "game.h"
+#include "minigameinput.h"
 #include "script/world.h"
 #include "os/os.h"
 #include <SDL.h>
@@ -53,8 +54,11 @@ struct Run {
         }));
     }
     ~Run() { Host_TestPad(nullptr); }
+    static void key(int k, bool down) { const_cast<Uint8*>(SDL_GetKeyboardState(nullptr))[k] = down; }
     void step(int state, int x, int y) {
         Host_TestPad(&pad);
+        TheMinigameInput().sample(true, true);
+        TheMinigameInput().step();
         g.touchScreen.pointer(1, state, x, y);
         ++g.touchScreen.frontendFrame;
         g.touchScreen.update();
@@ -163,8 +167,31 @@ static void by_touch() {
     check(r.g.touchScreen.dragNeedsMove && r.g.hudText.currentHelp() == nullptr, "which leaves the touch and the help as they were");
 }
 
-// (first of all: the tool A picks next is never set back)
+static void by_keys() {
+    Host_TestDevice(InputDevice::KeyboardMouse);
+    Run r;
+    r.frames(12);
+    const auto space = [&] {
+        Run::key(SDL_SCANCODE_SPACE, true);
+        r.frames(2);
+        Run::key(SDL_SCANCODE_SPACE, false);
+        r.frames(2);
+    };
+    const auto way = [&](int k) { Run::key(k, true); r.frames(1); Run::key(k, false); r.frames(1); };
+    space();
+    check(r.app.state() == EngineSabotageApp::kPickPart, "Space takes the hammer, after a time with the controller too");
+    way(SDL_SCANCODE_A);
+    check(r.app.part() == 1, "A: the left part");
+    way(SDL_SCANCODE_RIGHT);
+    check(r.app.part() == 2, "right: the right one");
+    way(SDL_SCANCODE_W);
+    check(r.app.part() == 0, "W: the upper one");
+    for (int i = 0; i < 15 && r.calls == 0; ++i) space();
+    check(r.calls == 1 && !r.app.active(), "and Space alone sabotages the engine");
+}
+
 static void by_pad() {
+    Host_TestDevice(InputDevice::Gamepad);
     Run r;
     r.frames(12);
     r.press(9);
@@ -226,6 +253,7 @@ static void left() {
 
 int main(int, char**) {
     by_pad();
+    by_keys();
     by_touch();
     left();
     if (!failures) std::puts("enginesabotage: ok");

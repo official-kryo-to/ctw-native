@@ -11,6 +11,7 @@
 // (Game::closeMiniGamesAndLoadHud).
 //
 // With a controller, A picks the tools in turn and uses them, and puts the fish in; the left stick chooses the part.
+// PC extra: the keyboard does the same with Space or Enter and WASD or the arrows (Game::processEngineSabotage).
 #pragma once
 #include "events.h"
 #include "gfx/spriteset.h"

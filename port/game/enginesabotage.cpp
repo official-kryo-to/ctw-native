@@ -150,6 +150,7 @@ void EngineSabotageApp::start(Game& g, const std::vector<SpriteDef> (&sets)[kSet
     for (int i = 0; i < kSets; ++i) spriteData[i] = sets[i];
     complete_ = complete;
     tap_.reset(Host_Pad().connected && Host_Pad().a);
+    nextTool = 0;   // PC extra: the original never sets it back, and a second time A would pick no tool any more
     unload = false;
     state_ = kChoose;
     part_ = hits_ = endTimer_ = promptTimer_ = 0;
