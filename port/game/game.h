@@ -86,7 +86,7 @@ class Game {
 public:
     Game() { wanted.setTakedownListener(&gameplayHud.takedownHud()); }
     bool init(const std::string& dataDir, const std::string& modsDir);
-    void run();
+    void run();                             // what is started (newGameOrLoad, startMission) is the caller's
     void shutdown();
 
     // one fixed game frame / one display frame
@@ -346,7 +346,7 @@ public:
     script::CutsceneBookend cutsceneBookend;   // gpCutsceneBookend (before `mission`, which lets go of it when it ends)
     // missions (mission.h): the running script, the screen fade, its objective line and radar blips
     std::unique_ptr<Mission> mission;
-    bool startMission(const std::string& name);   // false: no such mission
+    bool startMission(const std::string& name, const std::string& scene = {});   // false: no such mission, or scene of it
     ScreenFade screenFade, secondaryFade; // player +114C/+1168; the Android game renders the first state
     GlobalFader globalFader;
     // cCamera's widescreen bars (+0xD the way they are going, +0x10 how far): cCamera::SetWideScreeneffect from

@@ -2496,7 +2496,6 @@ void Game::newGameOrLoad() {
 }
 
 void Game::run() {
-    newGameOrLoad();
     const double step = 1.0 / 30.0;   // OS_ApplicationTick: the game logic runs at 30 fps
     double acc = 0, last = OS_TimeAccurate();
     bool running = true;

@@ -139,6 +139,8 @@ private:
     ScriptCallbackOwner callbacks_;
 public:
     virtual int id() const = 0;           // cMission +0x18; appended after the existing virtual methods.
+    // PC extra, for testing (--scene): called before start, which then begins at this scene. false: no such scene
+    virtual bool testScene(const std::string&) { return false; }
 };
 
 // The player's two cScreenFade states. Camera callbacks use a separate frames+1 timer; this object does not

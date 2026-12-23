@@ -126,7 +126,7 @@ struct Play {
     std::unique_ptr<Mission> mission = Mission_Create_kena10();
     bool sawChase = false, sawLing = false;   // the player beside a driver, Ling in the car, while a scene played
     bool held = false;   // Ling cannot get on
-    explicit Play(bool files = false, const int32_t* traffic = nullptr) {
+    explicit Play(bool files = false, const int32_t* traffic = nullptr, const char* scene = nullptr) {
         world(g);
         floor(g);
         g.scriptedInput = true;
@@ -137,7 +137,8 @@ struct Play {
             if (i >= 0) g.cars[(size_t)i].setPosition(traffic, false);
         }
         g.actStructure.setOnMission(g, true);
-        g.cutscene = g.scriptCutscene = true;   // (as a halo leaves it)
+        g.cutscene = g.scriptCutscene = scene == nullptr;   // (as a halo leaves it)
+        if (scene) check(!mission->testScene("nowhere") && mission->testScene(scene), "it knows its scenes for testing");
         mission->start(g);
     }
     // the parts of Game::tick a script needs
@@ -459,6 +460,15 @@ static void lingGetsIn() {
     check(p.until([&] { return p.count(0x5E) > 0; }, 600) && p.ling() && p.ling()->seat == 1, "and is still there for the next");
 }
 
+static void startsAtLings() {   // --scene ling
+    Play p(false, nullptr, "ling");
+    check(p.until([&] { return p.kennys() != nullptr; }, 5), "asked for Ling's, the car is there at once");
+    p.frames(3);
+    check(p.g.playerCar >= 0 && p.g.playerSeat == 0 && !p.g.scriptCutscene && p.blip(-0x31599, -0x1D65C2), "the player drives, Ling's place marked");
+    p.drive(-0x31599, -0x1D65C2);
+    check(p.until([&] { return p.g.scriptCutscene; }, 5), "and arriving starts the scene");
+}
+
 int main(int, char**) {
     dir = std::filesystem::temp_directory_path() / "ctw_kena10_test";
     std::filesystem::create_directories(dir);
@@ -471,6 +481,7 @@ int main(int, char**) {
     lingGetsIn();
     offset();
     turns();
+    startsAtLings();
     std::filesystem::remove_all(dir);
     if (!failures) std::puts("kena10: ok");
     return failures != 0;

@@ -31,6 +31,7 @@ public:
         if (!g_->sequence) g_->seqCamera.active = false;
     }
     int id() const override { return 0x3BA; }
+    bool testScene(const std::string& scene) override { return atLings_ = scene == "ling"; }
     void start(Game& game) override {   // cKEN_A10::Init
         g_ = &game;
         loadText(game.dataDir, "KEN_A10");
@@ -129,6 +130,18 @@ private:
     // ---- to the car
 
     void resourcesLoaded() {   // cKEN_A10::ResourcesLoaded
+        if (atLings_) {   // PC extra (testScene): in the car on the road outside Ling's
+            createKennysCar();
+            const int32_t road[3] = {-0x234A3, -0x1EC147, 0};
+            car_.SetPosition(road, true, false);
+            car_.TurnTo(kLing);
+            player().WarpIntoVehicle(car_.uid(), 0);
+            g_->world.loadAllNow(road[0] / 4096.f, road[1] / 4096.f);
+            g_->wanted.setMaxLevel(1);   // (as cKEN_A10::IntroCutsceneDone leaves it)
+            player().SetWantedMultiplier(5);
+            go(&KenA10::driveToLing);
+            return;
+        }
         intro_.createCar = process().callback([this] { createKennysCar(); });
         intro_.done = process().callback([this] { go(&KenA10::introCutsceneDone); });
         intro_.begin(*g_);
@@ -423,6 +436,7 @@ private:
     int reason_ = 0;                                         // +0x2A50: 1 the car is lost, 2 with Ling
     int stage_ = 0;                                          // +0x2A54
     bool over_ = false;
+    bool atLings_ = false;                                   // PC extra: testScene
 };
 }   // namespace
 

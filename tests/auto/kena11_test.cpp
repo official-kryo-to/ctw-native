@@ -89,7 +89,7 @@ struct Run {
     std::unique_ptr<Game> game = std::make_unique<Game>();
     Game& g = *game;
 
-    Run() {
+    explicit Run(const char* scene = nullptr) {
         PedsTestAccess::records(g.peds);
         g.vehicleInfos.assign(0x29, info());
         g.dataDir = dataDir;
@@ -98,6 +98,7 @@ struct Run {
         look(1000, 1000);
         g.mission = Mission_Create("kena11");
         check(g.mission && g.mission->id() == 0x3BB, "the mission is KEN_A11");
+        if (scene) check(!g.mission->testScene("nowhere") && g.mission->testScene(scene), "it knows its scenes for testing");
         g.mission->start(g);
     }
     void look(double x, double y) {
@@ -346,6 +347,13 @@ void bosses() {   // to the end, the last one going on foot
     check(r.outcome() == Mission::kPassed && g.actStructure.isMissionPassed(g, 0x3BB), "a second later the mission is passed");
 }
 
+void startsAtBosses() {   // --scene boss
+    Run r("boss");
+    r.frames(6);
+    check(r.people(8).size() == 2 && r.car(1) && !r.g.cutscene, "asked for the bosses, they are there without the chase");
+    check(r.g.player.pos[0] == 81 * 4096 && r.g.player.pos[1] == 383 * 4096, "and the player waits in the alley");
+}
+
 void bossDrivesOff() {   // with a car in the alley he gets in and is off in it
     Run r;
     Game& g = r.g;
@@ -441,6 +449,7 @@ int main() {
     runnerFights();
     gangFight();
     bosses();
+    startsAtBosses();
     bossDrivesOff();
     bossTakesCar();
     std::filesystem::remove_all(dir);
