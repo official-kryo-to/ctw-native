@@ -142,6 +142,7 @@ bool Game::init(const std::string& data, const std::string& mods) {
         if (text.load(dataDir + "/e_main.gxt"))
             for (size_t i = 0; i < text.count(); ++i) mainText_.push_back(text.get(i));
         DeviceText::Add("main", mainText_);
+        Mission::textLoaded = &DeviceText::Add;
     }
     {   // PDA Contacts address/phone strings (e_pda_co.gxt = AppText "PDA_CO"): the per-contact address lines
         GxtFile text;

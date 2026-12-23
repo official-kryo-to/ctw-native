@@ -63,6 +63,8 @@ public:
     // InitMissionText("KEN_A01"): e_ken_a01.gxt; DisplayObjective ids from 0x52F on are its strings
     bool loadText(const std::string& dataDir, const std::string& name);
     std::u16string text(int id) const;
+    // PC extra: told of each file loadText loads (DeviceText::Add, set by Game::init)
+    inline static void (*textLoaded)(const std::string& file, const std::vector<std::u16string>& strings) = nullptr;
 
     // The mission's end state, as cActStructure keeps it: a mission runs until a script passes or fails it.
     enum Outcome { kRunning, kPassed, kFailed };

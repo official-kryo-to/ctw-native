@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <algorithm>
 #include "mission.h"
-#include "devicetext.h"
 #include "text/gxt.h"
 #include <cctype>
 
@@ -97,7 +96,7 @@ bool Mission::loadText(const std::string& dataDir, const std::string& name) {
     if (!gxt.load(dataDir + "/e_" + file + ".gxt")) return false;
     text_.clear();
     for (size_t i = 0; i < gxt.count(); ++i) text_.push_back(gxt.get(i));
-    DeviceText::Add(file, text_);
+    if (textLoaded) textLoaded(file, text_);
     return true;
 }
 
