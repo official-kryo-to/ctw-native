@@ -158,6 +158,7 @@ void WeaponHud_Shutdown() {
 
 bool WeaponHud_Ok() { return gOk; }
 bool WeaponHud_WheelOpen() { return gWheel; }
+int WeaponHud_SmallIcon(int type) { return spriteFor(type, false); }
 
 void WeaponHud_SetWheel(Game& g, bool open) {
     if (open == gWheel) return;
@@ -211,7 +212,7 @@ void WeaponHud_Render(Game& g, int W, int H) {
     Host_GetMouse(&mx, &my);
     const bool down = Host_MouseDown(0), clicked = Plugins_HostApi().mouse_clicked(0) != 0;
     // the weapon button (on foot, optional via Settings -> Graphics)
-    if (cur && g.pcSettings.showWeaponButton && g.playerCar < 0 && !g.player.dead && !g.uiPaused && !gWheel) {
+    if (cur && g.pcSettings.showWeaponButton && !g.touchControlsShown() && g.playerCar < 0 && !g.player.dead && !g.uiPaused && !gWheel) {
         const float scale = (float)(int)((60.f / 42.f * 0.8f) * 4096.f + 0.5f) / 4096.f;   // SetSpriteScaleNoClamp
         const float bx = sp.x(gButtonX), by = sp.y(gButtonY);
         gAlways.draw(spriteFor(cur->type, false), bx, by, scale * sp.k, 1.f);

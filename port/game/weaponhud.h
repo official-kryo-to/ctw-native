@@ -27,6 +27,7 @@ bool WeaponHud_Ok();
 void WeaponHud_Render(Game& g, int width, int height);   // button and, when open, the wheel (in the HUD pass)
 bool WeaponHud_Key(Game& g, int scancode);              // Tab / Esc; true if used
 bool WeaponHud_WheelOpen();
+int WeaponHud_SmallIcon(int type);                     // its sprite of SS_AlwaysLoaded, -1: none (the touch buttons)
 void WeaponHud_SetWheel(Game& g, bool open);
 // The big SS_Weapons icon of a weapon type, centred in the box (pixels; the mod API's draw_weapon_icon).
 bool WeaponHud_DrawIcon(int type, float x, float y, float w, float h, float alpha);

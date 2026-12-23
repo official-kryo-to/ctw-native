@@ -52,13 +52,13 @@ void SniperScope::enter(const Game& g) {   // Ordinary scope: four units ahead, 
     fov = 0x1555;
 }
 
-void SniperScope::update(Game& g, float stickX, float stickY) {
+void SniperScope::update(Game& g, float stickX, float stickY, float longest) {
     // Not ported: Update's mission-specific movement constraints and complete base-camera state
     // (the native camera supports its ordinary free-roam scope path).
     // cIPhonePad::ProcessSniper: the zoom button toggles; the stick's length is the speed (a full stick 1 unit a frame)
     if (zoomPressed) zoomed = !zoomed;
     zoomPressed = false;
-    const float len = std::min(1.f, std::sqrt(stickX * stickX + stickY * stickY));
+    const float len = std::min(longest, std::sqrt(stickX * stickX + stickY * stickY));
     const int32_t speed = (int32_t)(len * 4096.f);
     // Ordinary scope movement and the stored vertical half-angle.
     pos[2] = 0x1E000;
