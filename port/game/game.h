@@ -73,6 +73,7 @@
 #include "markers.h"
 #include "hudtext.h"
 #include "contexthelp.h"
+#include "script/tripskip.h"
 #include "minigamecam.h"
 #include "multiplayerworld.h"
 #include "mission.h"
@@ -414,6 +415,7 @@ public:
     ControllerInstructions controllerInstructions;   // cIPhonePad's, at the bottom of the screen
     HudText::Hud hudText;                // HUDText: g_ObjectiveText and g_HelpText in g_DynamicHud
     ContextHelp contextHelp;             // gpContextHelp: the help box's owner
+    TripSkip tripSkip;                   // gpTripSkip: the drive a second try may skip
     SaveGame saveGame;                   // cSaveGameMgr / SaveGameImpl
     TradeManager trade{saveGame};        // gTradeManager: the player's and the stash's drugs
     Emails emails{saveGame};             // PDAImpl's emails, Gui::cEmailManager and the new mail icon
@@ -689,6 +691,7 @@ private:
     bool touchControlsLive() const;   // the pad takes fingers: it shows, and nothing is over the game
     void turnToCamera(int32_t dir[2]) const;   // a direction on the screen (x right, y up), in the world (20.12)
     void touchActions();              // the pad's buttons that open something
+    bool helpBoxKey_ = false;            // PC extra: the key that touches the help box was pressed
     void updateCoreAim(int16_t inputYaw);
     void renderCoreAimAndTouch(int W, int H);
     friend struct GameTestAccess;

@@ -19,9 +19,10 @@ bool ContextHelp::isSafeForHelp(Game& g, bool ignoreCurrent, bool overObjective)
 // TimerImpl::Wait of that many frames (then DoShortPause), or of 90 (then LoopHelp). The wait is the event manager's:
 // it runs in the cEventManager::Process of the frame it falls due in. Not ported: the watches it registers
 // (ScriptPlayer::WhenBusted, Entity::WhenDead, ScriptPlayer::WhenHasCheated, ScriptPlayer::WhenCantPickupWeapon) and
-// the trip skip help (the port has no player listener lists, no cheats and no wanted/busted cutscene to start)
+// what they show (the port has no cheats and no wanted/busted cutscene to start)
 void ContextHelp::postHelpPause(Game& g, bool loop, unsigned frames) {
     script_.stop();
+    if (tripSkipDue(g) && isSafeForHelp(g, true, true) && displayTripSkipHelp(g)) return;
     if (!frames) return;
     if (loop) script_.wait(0x5A, [this, &g] { loopHelp(g); });
     else script_.wait((int)frames, [this, &g] { postHelpPause(g, true, 0xF0); });   // DoShortPause
@@ -30,12 +31,32 @@ void ContextHelp::postHelpPause(Game& g, bool loop, unsigned frames) {
 // LoopHelp: cScriptProcessBase::Stop, then SetState(ContextHelp) when it is safe, else SetState(DoShortPause)
 void ContextHelp::loopHelp(Game& g) {
     script_.stop();
-    if (isSafeForHelp(g, false, false)) contextHelp();
+    if (isSafeForHelp(g, false, false)) contextHelp(g);
     else postHelpPause(g, true, 0xF0);   // DoShortPause
 }
 
-void ContextHelp::contextHelp() {
+void ContextHelp::contextHelp(Game& g) {
+    script_.stop();
     locked_ = false;
+    if (tripSkipDue(g)) displayTripSkipHelp(g);
+}
+
+bool ContextHelp::tripSkipDue(const Game& g) const {   // (WorldImpl::IsMissionActive)
+    return (g.mission || g.actStructure.onMission()) && g.tripSkip.available() && !g.tripSkip.displaying();
+}
+
+bool ContextHelp::displayTripSkipHelp(Game& g) {
+    if (!isSafeForHelp(g, true, true)) return false;
+    locked_ = true;
+    g.hudText.displayHelp(g.mainText(0x166), 0x258, true, true);
+    g.tripSkip.displayingMessage(g, true);
+    postHelpPause(g, false, 0x258);
+    return true;
+}
+
+void ContextHelp::triggerTripSkipHelp(Game& g) {
+    if (locked_) g.hudText.clearHelp();
+    loopHelp(g);
 }
 
 bool ContextHelp::displayMissionHelpKey(Game& g, const std::u16string& text, bool force, unsigned frames,

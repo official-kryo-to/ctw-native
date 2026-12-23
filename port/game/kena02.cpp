@@ -6,8 +6,7 @@
 // ground and on the roof, before they have beaten the restaurant's owner to death. Its people are in
 // script/kena02_people.h, its cutscenes in script/kena02_scenes.h.
 //
-// Not ported: HUDImpl::SetPrimaryObjective (no brief), cContextHelp::SuppressContextHelp (no other hints to hold back)
-// Not ported: cTripSkip (Restore), cKEN_A02::FadeOutForTripSkip and cKEN_A02::TripSkipTriggered (no skip on a second try)
+// Not ported: cContextHelp::SuppressContextHelp (no other hints to hold back)
 // Not ported: ScriptPlayer::SetHotWiringSurpressed (the port has no such state)
 // Not ported: WorldImpl::SetEmergencyServicesActive and WorldImpl::SetAmbientAccidentEnabled (nor these)
 #include "actstructure.h"
@@ -128,6 +127,7 @@ private:
     void leftShooting() { leftDojo(&KenA02::goBackToShooting, true); }
     void goBackToShooting() { comeBack(&KenA02::backShooting); }
     void backShooting() { isBack(&KenA02::goBackToShooting, &KenA02::showShootingHelp, true); }
+    void fadeOutForTripSkip(); void tripSkipTriggered();
     void doWeaponOutro(); void releaseDojo(); void makeDumpster(); void closeToDumpster(); void dumpsterCutOver();
     void collectDumpsterGun(); void dumpsterOpened(); void collectedDumpsterGun(); void getToRestaurant();
     void gotToRestaurant(); void spotLookout(); void inGroundTrigger(); void getToGroundCover(); void getToRoofTrigger();
@@ -177,6 +177,8 @@ void KenA02::start(Game& game) {   // cKEN_A02::Init, cKEN_A02::ShowIntro
     dojo_.SetToRectangularArea(game, kDojo, kDojoHalf);
     area(wantedLow_, 0x1C1FD6, -0x59D70, 0x1DE8F, 0x1DFAE);
     area(streets_, 0x1C135C, -0x65F85, 0x30CA4, 0x3A4CC);
+    static constexpr int32_t kTripSkip[3] = {1870397, -231751, 0};
+    game.tripSkip.add(kTripSkip, 90);
     game.wanted.setMaxLevel(0);
     script::World(game).SetAmbientCopPercentageMultiplier(0);
     ambulance_.Load(game, 8);
@@ -221,6 +223,8 @@ void KenA02::setDefaultCallbacks() {   // cKEN_A02::SetDefaultCallbacks
 void KenA02::setUpMission() {   // cKEN_A02::SetUpMission, cKEN_A02::GetToDojo
     waited_ = ownerPhase_ = ownerDead_ = teacherHurt_ = prompted_ = wantedIsLow_ = walkedToMark_ = canPass_ = false;
     dojo_.ClearEntities(true, true, true);
+    hud().SetPrimaryObjective(1346);
+    // (its way to FadeOutForTripSkip from here is never taken: it has just cleared the flag it asks)
     hud().DisplayObjective(1352);
     dummy_.make(*g_, kDummyAt, 100);
     dummy_.initialProofs();
@@ -230,7 +234,26 @@ void KenA02::setUpMission() {   // cKEN_A02::SetUpMission, cKEN_A02::GetToDojo
             dojoBlip_.Delete();
             to(&KenA02::doWeaponIntro);
         }));
+        g_->tripSkip.setCallback(goes(&KenA02::fadeOutForTripSkip));
     });
+}
+
+void KenA02::fadeOutForTripSkip() {   // cKEN_A02::FadeOutForTripSkip
+    const auto camera = script::GetCamera(*g_);
+    if (camera.IsScreenFaded(true, false)) tripSkipTriggered();
+    else camera.FadeToBlack(15, process().call([this] { tripSkipTriggered(); }), true, true);
+}
+
+void KenA02::tripSkipTriggered() {   // cKEN_A02::TripSkipTriggered: outside the restaurant, with the dumpster's pistol
+    static constexpr int32_t kAt[3] = {1916108, -236707, 0};
+    dummy_.cleanup();
+    dojoBlip_.Delete();
+    g_->tripSkip.restore(*g_);
+    script::ScriptPlayer{*g_}.WarpToPosition(kAt);
+    g_->player.setHeading((int16_t)(0x10E * 0xB6));
+    const Weapon* gun = g_->playerWeapons.inSlot(kPistolSlot);
+    if (!gun || gun->type != kPistol || gun->ammoCount() <= 0x21) pistol(17);
+    to(&KenA02::gotToRestaurant);
 }
 
 void KenA02::doWeaponIntro() {   // cKEN_A02::DoWeaponIntro, cKEN_A02::SetForceCam
@@ -242,6 +265,7 @@ void KenA02::doWeaponIntro() {   // cKEN_A02::DoWeaponIntro, cKEN_A02::SetForceC
 
 void KenA02::setUpCombatTutorial() {   // cKEN_A02::SetUpCombatTutorial
     static constexpr int32_t kBack[3] = {0x137D84, -0x68E51, 0}, kBackHalf[3] = {0xCCB8, -0x38C66, 0};
+    hud().SetPrimaryObjective(1347);
     back_.SetToRectangularArea(*g_, kBack, kBackHalf);
     back_.ClearEntities(false, true);
     back_.SetPedNodesOff(true); back_.SetRoadNodesOff(true);
@@ -383,6 +407,7 @@ void KenA02::setUpScene() {   // cKEN_A02::SetupScene (the dummy's Entity::Set(1
 }
 
 void KenA02::setUpPistolCollecting() {   // cKEN_A02::SetUpPistolCollecting, cKEN_A02::ShowCollectPistolHelp
+    hud().SetPrimaryObjective(1351);
     if (!pistol_.get()) makePistol();
     if (pistol_.get()) pistolBlip_ = hud().AddBlip(pistol_.ref(), script::kRadarOnly, script::kLongRange);
     keepWeapon(true);
@@ -474,6 +499,7 @@ void KenA02::releaseDojo() {   // cKEN_A02::ReleaseDojo (the ped's Entity::SetVi
     streets_.ClearEntities(true, false); streets_.SetRoadNodesOff(true);
     script::Area north;
     north.SetToRectangularArea(*g_, kNorth, kNorthHalf); north.ClearEntities(true, false);
+    hud().SetPrimaryObjective(1348);
     hud().DisplayObjective(1360);
     controls(true);
     teacher_.lead();
@@ -524,6 +550,7 @@ void KenA02::dumpsterOpened() {   // cKEN_A02::DumpsterOpened
 }
 
 void KenA02::collectedDumpsterGun() {   // cKEN_A02::CollectedDumpsterGun
+    hud().SetPrimaryObjective(1349);
     dumpHelp_.start(*g_);
     restaurantBlip_ = hud().AddBlip(kRestaurant, script::kMarker3D, script::kLongRange);
     teacher_.goToRestaurant();
@@ -548,6 +575,7 @@ void KenA02::gotToRestaurant() {   // cKEN_A02::GotToRestaurant, cKEN_A02::FadeO
     stop();
     clearHud(*g_);
     dumpHelp_.end();
+    g_->tripSkip.setCurrent(0);
     restaurantBlip_.Delete();
     setState([this] {
         ling_ = script::Ped::Of(*g_, g_->peds.createMissionPed(*g_, 6, kAt, 8));
@@ -570,6 +598,7 @@ void KenA02::spotLookout() {   // cKEN_A02::SetStateSpotLookout, GiveGroundThugs
     static constexpr int32_t kAt[2][3] = {{1860280, -342835, 0}, {0x1CA666, -0x55C51, 0}};
     static constexpr int32_t kLook[2][3] = {{1834803, -355205, 0}, {0x1CEEE1, -0x56C51, 0}};
     static constexpr int32_t kCover[2][3] = {{0x1C591E, -0x56451, 0}, {0x1CA666, -0x56C7A, 0}};
+    hud().SetPrimaryObjective(1350);
     hud().DisplayObjective(1363);
     lookout_.remake(*g_);
     for (int i = 0; i < 2; ++i) thugs_[i].make(*g_, kAt[i], 180, kLook[i], kCover[i], i == 0);

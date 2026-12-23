@@ -145,6 +145,7 @@ bool Game::init(const std::string& data, const std::string& mods) {
             for (size_t i = 0; i < text.count(); ++i) mainText_.push_back(text.get(i));
         DeviceText::Add("main", mainText_);
         Mission::textLoaded = &DeviceText::Add;
+        hudText.brief.noMission = mainText(0x11E);
     }
     {   // PDA Contacts address/phone strings (e_pda_co.gxt = AppText "PDA_CO"): the per-contact address lines
         GxtFile text;
@@ -2110,6 +2111,10 @@ void Game::processDeathWatcher() {
         for (int i = 0; i < 3; ++i) player.pos[i] = closest ? closest->pos[i] : restartFallback_[i];
         if (closest) player.setHeading((int16_t)(closest->heading * 65536 / 360));
         player.placeOnGround(&collision);
+        // From cBustedWastedCamera::Start: the brief says that there is no mission
+        // Not ported: the rest of cBustedWastedCamera::Start (its scene at the hospital or the station)
+        hudText.brief.clear();
+        hudText.setPrimaryObjective(mainText(0x45), true);
         player.dead = false;
         player.health = 127;
         player.resetReaction();
@@ -2167,7 +2172,8 @@ void Game::updateHudText() {
     const int appBottom = dumpsterApp.active() ? dumpsterApp.hudBottom() : engineSabotage.active() ? 40 : sinkingCar.hudBottom();
     hudText.update(false, pressed ? touch : nullptr,
                    sinkingCar.active() || dumpsterApp.active() || engineSabotage.active() ? &appBottom : nullptr,
-                   PadInput_TouchesHud(Host_Pad(), playerCar >= 0 ? cars[(size_t)playerCar].infoId : -1));
+                   PadInput_TouchesHud(Host_Pad(), playerCar >= 0 ? cars[(size_t)playerCar].infoId : -1) || helpBoxKey_);
+    helpBoxKey_ = false;
 }
 
 // UpdateTouch: each finger as a pointer of its own (2 to 6), or the left mouse button as pointer 1 (2 down this frame, or
@@ -2969,6 +2975,8 @@ void Game::render(int W, int H) {
                     pda.addHelpTip(3, 216, 136, 0x61e, 2); break;
                 case (int)pda::kAppStats:                                 // cPauseStatsApp (screen 8)
                     pda.addHelpTip(8, 216, 136, 0x630, 0); break;
+                case (int)pda::kAppBrief:                                 // cPauseBriefApp (screen 7)
+                    pda.addHelpTip(7, 0xD8, 0x88, 0x378, 2); break;
                 case (int)pda::kAppMap:                                   // cMapApp (screen 5): 5 tips
                     pda.addHelpTip(5, 216, 136, 0x624, 0);
                     pda.addHelpTip(5, 132, 252, 0x627, 0);
@@ -3230,7 +3238,7 @@ void Game::openPda(int initialApp) {
     pda.setFrameSprites(&gameplayHud.alwaysLoaded(), gameplayHud.alwaysLoadedTexture(),
                         gameplayHud.alwaysLoadedWidth(), gameplayHud.alwaysLoadedHeight());
     pda.setScreenMetrics((int)OS_ScreenGetWidth(), (int)OS_ScreenGetHeight());   // cPda::RenderPhoneSurround bars
-    pda.setHelpTextProvider([this](uint16_t g) { return DeviceText::Shown(pdaText(g)); });   // cPdaHelpManager tips: e_pda.gxt[g-0x52f]
+    pda.setHelpTextProvider([this](uint16_t g) { return DeviceText::Shown(g < 0x52f ? mainText(g) : pdaText(g)); });   // cPdaHelpManager tips: e_pda.gxt[g-0x52f]
     pdaHelpApp_ = -2;   // force the per-frame tip registration to re-run for whatever app opens first
     pda.appFactory = [this](int id, pda::ResetOption) -> std::unique_ptr<pda::PdaApp> {
         if (id == pda::kAppMap) {
@@ -3448,6 +3456,7 @@ bool Game::key(int k) {
         return true;
     }
     if (cutsceneKey(k)) return true;
+    if (k == SDL_SCANCODE_T && hudText.boxTakesTouch()) return helpBoxKey_ = true;   // PC extra: a touch of the help box
     if (sinkingCar.active() && k != SDL_SCANCODE_ESCAPE) return true;
     if (safeCrackOn_) { if (k == SDL_SCANCODE_ESCAPE) { safeCrackOn_ = false; restoreCam(); } return true; }
     if (drugVanSlash.active()) { if (k == SDL_SCANCODE_ESCAPE) { drugVanSlash.stop(); restoreCam(); } return true; }

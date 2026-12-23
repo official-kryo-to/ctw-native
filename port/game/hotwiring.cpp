@@ -290,7 +290,7 @@ void HotWiring::process(uint32_t frame, float timeOfDay) {
         app_.y = transition_.cur[1];
     }
     // the help text, once: the original's DisplayHelp(text, 0, 0, false, true, false, true, null, 2, 3). Its
-    // justifications are not used by the port's HUD, and its brief entry is not ported (see the header)
+    // justifications are not used by the port's HUD
     // PC extra: again when the device in use changes, and at each step with a keyboard or a controller
     if (!help_.empty() && !epilogue_) {
         const std::u16string text = hint();

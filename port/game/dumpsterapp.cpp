@@ -538,7 +538,7 @@ void DumpsterApp::leave() {
 }
 
 // HUDImpl::DisplayHelp(id, font 0, frames, now, clear, false, none, h, v)
-// Not ported: HUDText::AddHelpToBrief (the brief's cScriptTextTree is not in the port) and the MissionText fallback
+// Not ported: the MissionText fallback
 void DumpsterApp::showHelp(Game& g, int id, const std::u16string& text, unsigned frames, int h, int v) {
     helpId_ = id;
     help_ = text;

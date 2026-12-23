@@ -14,6 +14,12 @@
 std::unique_ptr<Mission> KenA02_Create();
 static std::string failures;   // on one line at the end: what runs the tests keeps only the last ones
 static void check(bool ok, const char* why) { if (!ok) failures += std::string(" [") + why + "]"; }
+struct GameTestAccess {
+    static void text(Game& g, int id, const std::u16string& s) {
+        if ((int)g.mainText_.size() <= id) g.mainText_.resize((size_t)id + 1);
+        g.mainText_[(size_t)id] = s;
+    }
+};
 struct PedsTestAccess {
     static void records(Pedestrians& peds) {   // the types 1, 6 and 8, nine sub-types of each
         peds.records_.assign(27, {});
@@ -52,6 +58,10 @@ struct Run {
     void scene() { for (int i = 0; i < 1200 && g.cutscene; ++i) frames(1); check(!g.cutscene, "the scene ends"); frames(2); }
     void put(int32_t x, int32_t y, int32_t z = 0) { g.player.pos[0] = x; g.player.pos[1] = y; g.player.pos[2] = z; }
     bool says(int id) { return g.hudText.objective().findInQueue(g.mission->text(id)) != nullptr; }
+    bool brief(int id) {
+        for (const BriefNode* n = g.hudText.brief.tree().head(); n; n = n->getNext(true)) if (n->text == g.mission->text(id) && n->child) return true;
+        return false;
+    }
     bool helps(int id) { return g.hudText.currentHelp() && *g.hudText.currentHelp() == g.mission->text(id); }
     script::Ped who(int type, int sub = -1, int n = 0) {
         for (const auto& p : g.peds.peds) if (p.type == type && (sub < 0 || p.subtype == sub) && !p.body.dead && n-- == 0) return script::Ped::Of(g, p.uid);
@@ -141,7 +151,29 @@ void passes() {
     r.put(0x1D69C2, -0x42AE1, 0); r.frames(4); check(!g.cutscene, "not from the street below");
     r.put(0x1D69C2, -0x42AE1, 0xC000); r.frames(6); check(g.cutscene, "but on the roof"); r.scene();
     r.frames(50); check(g.mission->outcome() == Mission::kRunning, "that is not yet the end");
+    for (int id = 1346; id <= 1351; ++id) check(r.brief(id), "the brief has each of its main objectives");
     r.frames(20); check(g.mission->outcome() == Mission::kPassed && !g.playerWeapons.noSwitchSecondary, "two seconds later it is passed");
+}
+
+void skips() {   // the way through the dojo, on a second try
+    Run r; Game& g = r.g;
+    GameTestAccess::text(g, 0x166, u"Touch here to skip");
+    r.scene(); r.frames(3);
+    check(g.tripSkip.count() == 1 && r.brief(1346), "one place to skip to; the brief has the way to the dojo");
+    g.tripSkip.setCurrent(0);
+    g.tripSkip.displayingMessage(g, true);
+    for (int i = 0; i < 60; ++i) { g.hudText.update(false); r.frames(1); }
+    for (int y = 0; y < 768 && g.tripSkip.displaying(); y += 8)
+        for (int x = 0; x < 1024 && g.tripSkip.displaying(); x += 8) { const int touch[2] = {x, y}; g.hudText.update(false, touch); }
+    check(!g.tripSkip.displaying(), "the offer is taken");
+    r.frames(25);
+    check(g.player.pos[0] == 1916108 && g.player.pos[1] == -236707, "he is outside the restaurant");
+    const Weapon* gun = g.playerWeapons.inSlot(2);
+    check(gun && gun->type == 5 && gun->ammoCount() == 17, "with the dumpster's pistol");
+    check(g.script.props.empty(), "and the dummy is gone");
+    r.scene();
+    check(r.says(1363) && r.brief(1350), "Ling is shot, and he goes after them");
+    r.put(0x1DA947, -0x6923D); r.frames(3); check(r.helps(1337), "the mission goes on from there");
 }
 
 void fails() {
@@ -173,6 +205,7 @@ int main() {
     check(Weapons_Init(dir), "the synthetic weapon table loads");
     gEventManager().init();
     passes();
+    skips();
     fails();
     std::filesystem::remove_all(path);
     std::printf("KEN_A02%s\n", failures.empty() ? " ok" : failures.c_str());

@@ -6,9 +6,11 @@
 #define SDL_MAIN_HANDLED
 #include "driving.h"
 #define private public   // Pedestrians' orders, the world's floor
+#include "devicetext.h"
 #include "game.h"
 #include "lookups.h"
 #undef private
+#include "os/os.h"
 #include "os/wad.h"
 #include "random.h"
 #include "script/kena10_scenes.h"
@@ -228,6 +230,7 @@ struct Play {
         frames(3);
     }
 };
+const int32_t kThere[2] = {-0x31599, -0x1D65C2};   // Ling's
 const int32_t kHome[2] = {0x13B6B8, 0x1907A};
 }
 
@@ -486,6 +489,99 @@ static void startsAtLings() {   // --scene ling
     check(p.until([&] { return p.g.scriptCutscene; }, 5), "and arriving starts the scene");
 }
 
+// After a try that failed with Ling in the car the next one offers to skip the drive; taken, with each device's own way,
+// the player is in Kenny's car at Ling's and the mission goes on from there
+static void tripSkip(int way) {
+    Play p;
+    Game& g = p.g;
+    g.mainText_.resize(0x167);
+    g.mainText_[0x166] = u"Touch here to skip";
+    DeviceText::Add("main", g.mainText_);
+    const auto launch = [&] {
+        p.mission = Mission_Create_kena10();
+        g.cutscene = g.scriptCutscene = true;   // (cMissionLauncher::DoLaunch, before the launch)
+        g.actStructure.launchMission(g, 0x3BA);
+        p.mission->start(g);
+    };
+    const auto until = [&](auto done, int limit) {
+        for (int i = 0; i < limit && !done(); ++i) { p.frame(); g.updateHudText(); }
+        return (bool)done();
+    };
+    p.mission.reset();
+    launch();
+    p.toTheCar();
+    check(!until([&] { return g.tripSkip.displaying(); }, 200), "a first try offers nothing");
+    p.drive(kThere[0], kThere[1]);
+    check(p.until([&] { return g.scriptCutscene; }, 5) && p.until([&] { return !g.scriptCutscene; }, 900), "it gets to Ling's");
+    p.leave();
+    script::Vehicle(g, *p.kennys()).Explode();
+    check(p.until([&] { return p.mission->finished(); }, 60) && p.mission->outcome() == Mission::kFailed, "and fails there");
+
+    Host_TestDevice(way == 0 ? InputDevice::Gamepad : way == 1 ? InputDevice::KeyboardMouse : InputDevice::Touch);
+    p.mission.reset();
+    check(g.playerCar < 0, "he is out of the wreck");
+    g.cars.clear();   // (the wreck is of the same model: kennys() would find it at Ling's)
+    launch();
+    check(p.until([&] { return !g.scriptCutscene; }) && p.kennys(), "the second try begins as the first");
+    if (way != 1) p.enter();   // (with the keyboard he is still on foot)
+    check(until([&] { return g.tripSkip.displaying() && g.hudText.boxTakesTouch(); }, 200), "and offers to skip the drive");
+    const auto words = [&] { const HudText::HudString* s = g.hudText.help().current(); return s ? s->shown : std::u16string(); };
+    check(words() == (way == 0 ? u"Press LB + D-pad up to skip" : way == 1 ? u"Press T or click here to skip" : u"Touch here to skip"),
+          "in the words of the device in use");
+    if (way == 0) {
+        Host_TestDevice(InputDevice::KeyboardMouse);
+        check(until([&] { return words() == u"Press T or click here to skip" && g.hudText.boxTakesTouch(); }, 60),
+              "which change with it");
+        HostPad pad;
+        pad.connected = pad.lb = pad.up = true;
+        Host_TestPad(&pad);
+        until([&] { return !g.tripSkip.displaying(); }, 3);
+        Host_TestPad(nullptr);
+    } else if (way == 1) {
+        check(g.key(SDL_SCANCODE_T), "T is the box's");
+        until([&] { return !g.tripSkip.displaying(); }, 3);
+    } else {
+        for (int y = 0; y < 768 && g.tripSkip.displaying(); y += 8)
+            for (int x = 0; x < 1024 && g.tripSkip.displaying(); x += 8) {
+                const int touch[2] = {x, y};
+                g.hudText.update(false, touch);
+            }
+    }
+    check(!g.tripSkip.displaying() && !g.tripSkip.available(), "taken, the offer is over");
+    const uint32_t clock = g.world.timeCycle().time();
+    check(p.kennys() && p.kennys()->pos[0] != kThere[0], "the car is still where the mission began");
+    check(until([&] { return p.kennys() && p.kennys()->pos[0] == kThere[0] && p.kennys()->pos[1] == kThere[1]; }, 40),
+          "the car is at Ling's");
+    check(g.playerCar >= 0 && &g.cars[(size_t)g.playerCar] == p.kennys() && g.screenFade.level() == 16 * 4096,
+          "with the player in it, while the screen is black");
+    check(g.world.timeCycle().time() != clock, "and the clock on by the way there");
+    check(until([&] { return !g.scriptCutscene; }, 1200), "the scene there plays and ends");   // (it shows two stars on its way)
+    check(!p.mission->finished() && g.wanted.level() == 2, "the mission goes on: the police to lose");
+    p.frames(40);
+    check(g.screenFade.level() == 0 && g.playerSeat == 0 && !g.hudText.help().findInQueue(g.mainText(0x166)),
+          "and he sees where he drives, the offer gone from the screen");
+}
+
+static void refused() {   // an offer nobody takes goes by itself, and a death empties the brief
+    Play p;
+    Game& g = p.g;
+    g.mainText_.resize(0x3BC);
+    g.mainText_[0x166] = u"Touch here to skip";
+    g.mainText_[0x45] = u"nothing";
+    g.mainText_[0x3BA] = u"name";
+    p.until([&] { return !g.scriptCutscene; });
+    g.actStructure.launchMission(g, 0x3BA);
+    g.tripSkip.setCurrent(0);
+    g.actStructure.launchMission(g, 0x3BA);
+    check(p.until([&] { return g.tripSkip.displaying(); }, 200), "offered");
+    p.frames(0x98);
+    check(!g.tripSkip.displaying() && !g.tripSkip.available(), "for a hundred and fifty frames");
+    check(g.hudText.brief.tree().head()->text == u"name", "the brief has the mission's name");
+    g.deathState_ = 4; g.deathTimer_ = 0;
+    g.processDeathWatcher();
+    check(g.hudText.brief.tree().head()->text == u"nothing" && g.hudText.brief.tree().numItems() == 1, "and no mission after a death");
+}
+
 int main(int, char**) {
     dir = std::filesystem::temp_directory_path() / "ctw_kena10_test";
     std::filesystem::create_directories(dir);
@@ -499,6 +595,8 @@ int main(int, char**) {
     offset();
     turns();
     startsAtLings();
+    for (int way = 0; way < 3; ++way) tripSkip(way);
+    refused();
     std::filesystem::remove_all(dir);
     if (!failures) std::puts("kena10: ok");
     return failures != 0;

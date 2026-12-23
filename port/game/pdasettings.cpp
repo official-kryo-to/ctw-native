@@ -12,6 +12,7 @@
 #include "devicetext.h"
 #include <SDL_scancode.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -522,44 +523,166 @@ void LoadSavePdaApp::onRender(int /*w*/, int /*h*/) const {
 // ---------------------------------------------------------------------------
 // BriefPdaApp
 // ---------------------------------------------------------------------------
-BriefPdaApp::BriefPdaApp(const Game& game, int appId) : pda::PdaApp(appId), game_(game) {}
-
-void BriefPdaApp::scroll(int delta) {
-    const int n = (int)game_.hudText.briefHistory().size();
-    scroll_ = std::clamp(scroll_ + delta, 0, std::max(0, n - 7));
+namespace {
+// Its own space is 480 wide, as the email app's (script/emailapp.cpp): the list's box, and the heights of its text
+constexpr float kBriefUnit = 1024.f / 480.f;
+constexpr int kBoxX = 0x37, kBoxY = 0x26, kBoxW = 0x14A, kBoxH = 0x100, kTitleH = 0x20, kBriefLine = 16;
 }
 
-bool BriefPdaApp::key(int scancode) {
-    if (scancode == SDL_SCANCODE_UP || scancode == SDL_SCANCODE_W) { scroll(-1); return true; }
-    if (scancode == SDL_SCANCODE_DOWN || scancode == SDL_SCANCODE_S) { scroll(1); return true; }
-    return false;
-}
-
-void BriefPdaApp::onInput(const pda::Touch& t) {
-    int rows;
-    const bool press = finger_.process(t, 80.f, rows);
-    if (rows) scroll(rows);
-    if (press) scroll(finger_.y < 384.f ? -1 : 1);
-}
-
-void BriefPdaApp::onRender(int /*w*/, int /*h*/) const {
-    const auto& hist = game_.hudText.briefHistory();
-    if (hist.empty()) {
-        Hud_Rect(kPanelX, 180.f, kPanelW, 180.f, 0x101620E0u);
-        Hud_Rect(kPanelX, 180.f, kPanelW, 4.f, 0xC01820FFu);
-        const char* msg = "No recent mission objectives or brief messages.";
-        Hud_Text(512.f - Hud_TextWidth(msg, 1.25f) * 0.5f, 255.f, 1.25f, 0xDCE2E8FFu, msg);
-    } else {
-        for (int vis = 0; vis < 7; ++vis) {
-            const int i = scroll_ + vis;
-            if (i >= (int)hist.size()) break;
-            const float y = 96.f + vis * 80.f;
-            Hud_Rect(kPanelX, y, kPanelW, 68.f, 0x101620E0u);
-            Hud_Rect(kPanelX, y, 4.f, 68.f, 0xF2C230FFu);
-            std::string line = utf16ToUtf8(DeviceText::Shown(hist[(size_t)i]));
-            if (line.size() > 68) line.resize(65), line += "...";
-            Hud_Text(kPanelX + 20.f, y + 22.f, 1.1f, 0xF4F6FAFFu, line);
-        }
+// Init: the title and the branch the last line is in are open, and the end of the list shows
+BriefPdaApp::BriefPdaApp(const Game& game, int appId) : pda::PdaApp(appId), game_(game), life_(game.script.life()) {
+    const BriefTree& tree = game.hudText.brief.tree();
+    if (tree.head()) {
+        tree.head()->open = true;
+        if (tree.tail()->parent) tree.tail()->parent->open = true;
     }
-    Menu_TipBar(Menu_Tip("Up/Down or Wheel: Scroll  -  Esc: Back", "Up/Down: Scroll  -  {B}: Back", "Swipe: Scroll"));
+    build(true);
+}
+
+BriefPdaApp::~BriefPdaApp() {              // DeInit
+    if (life_.expired()) return;           // (the game goes, and its brief went before its PDA)
+    const BriefTree& tree = game_.hudText.brief.tree();
+    if (!tree.head()) return;
+    tree.head()->open = false;
+    if (tree.tail()->parent) tree.tail()->parent->open = false;
+}
+
+bool BriefPdaApp::sameSpeaker(std::u16string& text, std::u16string& speaker) {
+    const size_t end = text.find(u'\n');
+    if (end == std::u16string::npos || end + 1 >= text.size()) {   // (nobody's)
+        speaker.clear();
+        return false;
+    }
+    const std::u16string who = text.substr(0, end).substr(0, 0x3F);
+    const bool same = who == speaker;
+    if (same) text.erase(0, end + 1);
+    speaker = who;
+    return same;
+}
+
+// BuildBrief: the title, then every line that is not in a closed branch
+void BriefPdaApp::build(bool toEnd) {
+    const BriefTree& tree = game_.hudText.brief.tree();
+    revision_ = tree.revision();
+    words_ = DeviceText::Revision();
+    items_.clear();
+    height_ = 0;
+    if (!tree.head()) return;
+    items_.push_back({nullptr, DeviceText::Shown(tree.head()->text), 0, kTitleH, false, false, false});
+    std::u16string speaker;
+    int y = 0;
+    for (BriefNode* n = tree.head()->getNext(false); n; n = n->getNext(false)) {
+        Item item{n, DeviceText::Shown(n->text).substr(0, 0x15D), kTitleH + y, 0, n->child != nullptr, false, true};
+        if (item.branch) {
+            speaker.clear();
+            if (n->open && !toEnd) scroll_ = std::min(scroll_, y);   // an open one's start stays in view
+        } else {
+            item.indented = n->parent && n->parent != tree.head();
+            item.icon = !sameSpeaker(item.text, speaker);
+        }
+        item.text = Hud_Wrap16(item.text, kBoxW * kBriefUnit, kBriefUnit);
+        const int lines = 1 + (int)std::count(item.text.begin(), item.text.end(), u'\n');
+        item.height = lines * kBriefLine + 0x10;
+        y += item.height;
+        items_.push_back(std::move(item));
+    }
+    height_ = kTitleH + y;
+    cursor_ = std::min(cursor_, (int)items_.size() - 1);
+    scrollTo(toEnd ? height_ : scroll_);
+}
+
+void BriefPdaApp::scrollTo(int offset) { scroll_ = std::clamp(offset, 0, std::max(0, height_ - kBoxH)); }
+void BriefPdaApp::scroll(int delta) { scrollTo(scroll_ + delta * kBriefLine * 2); }
+
+void BriefPdaApp::onProcess() {
+    if (revision_ != game_.hudText.brief.tree().revision() || words_ != DeviceText::Revision()) build(false);
+}
+
+// Brief_OnClick: of the branches that can be seen only this one may be open, and it is if it was not
+void BriefPdaApp::click(int item) {
+    onProcess();
+    if (item < 0 || item >= (int)items_.size() || !items_[(size_t)item].branch) return;
+    BriefNode* const clicked = items_[(size_t)item].node;
+    const bool open = clicked->open;
+    for (BriefNode* n = items_[1].node; n; n = n->getNext(false)) n->open = false;
+    clicked->open = !open;
+    build(false);
+    for (size_t i = 0; i < items_.size(); ++i) if (cursor_ >= 0 && items_[i].node == clicked) cursor_ = (int)i;
+}
+
+bool BriefPdaApp::key(int k) {
+    const int dy = k == SDL_SCANCODE_UP || k == SDL_SCANCODE_W ? -1 : k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_S ? 1 : 0;
+    if (dy && items_.size() > 1) {
+        cursor_ = cursor_ < 0 ? (int)items_.size() - 1 : std::clamp(cursor_ + dy, 1, (int)items_.size() - 1);
+        const Item& item = items_[(size_t)cursor_];
+        if (item.y + item.height > scroll_ + kBoxH) scrollTo(item.y + item.height - kBoxH);
+        if (item.y < scroll_) scrollTo(cursor_ == 1 ? 0 : item.y);
+        return true;
+    }
+    if (k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER || k == SDL_SCANCODE_SPACE) { click(cursor_); return true; }
+    return dy != 0;
+}
+
+int BriefPdaApp::itemAt(float x, float y) const {
+    if (x < kBoxX - 20 || x >= kBoxX + kBoxW + 0x2E || y < kBoxY || y >= kBoxY + kBoxH) return -1;
+    const int at = (int)y - kBoxY + scroll_;
+    for (size_t i = 0; i < items_.size(); ++i)
+        if (at >= items_[i].y && at < items_[i].y + items_[i].height) return (int)i;
+    return -1;
+}
+
+void BriefPdaApp::onInput(const pda::Touch& t) {   // a tap is a click, a slide moves the list
+    const float x = t.x / kBriefUnit, y = t.y / kBriefUnit;
+    if (t.pressed) {
+        down_ = true;
+        slid_ = false;
+        downY_ = y;
+        downScroll_ = scroll_;
+        cursor_ = -1;
+    }
+    if (!down_) return;
+    if (std::abs(y - downY_) > 6.f) slid_ = true;
+    if (slid_) scrollTo(downScroll_ + (int)(downY_ - y));
+    if (t.down) return;
+    down_ = false;
+    if (!slid_) click(itemAt(x, downY_));
+}
+
+// Not ported: cScreenSaver::Activate and cScreenSaver::DeactivateOverlay (the PDA's animated background: it has none)
+// Not ported: Gui::cPauseBriefApp::Brief_OnSwipeBack (the PDA's own back control and key leave the page)
+// Not ported: the page's first-visit help 0x376 (the PDA's tutorial is not in the port)
+// Not ported: SS_Brief.bin's open and closed branch and its bullet (the game's files that the port is set up from have no
+// picture for that sheet: a plus, a minus and a square stand there); the text colour 0x145 of the title and the branches,
+// a dark green for the original's light background, is a light one on the port's dark page
+void BriefPdaApp::onRender(int /*w*/, int /*h*/) const {
+    const auto u = [](float v) { return v * kBriefUnit; };
+    constexpr uint32_t kText = 0xF4F6FAFFu, kBranch = 0xA8E070FFu;
+    if (items_.empty()) Hud_Text16(u(0x28), u(0x2C), kBriefUnit, kText, game_.mainText(0x45));
+    for (size_t i = 0; i < items_.size(); ++i) {
+        const Item& item = items_[i];
+        const float top = (float)(kBoxY + item.y - scroll_);
+        const float x = (float)(kBoxX + (i == 0 ? -0x14 : item.indented ? 0x2E : 0x1E));
+        const auto inBox = [](float y, float h) { return y >= kBoxY && y + h <= kBoxY + kBoxH; };
+        if ((int)i == cursor_ && Host_ActiveDevice() != InputDevice::Touch) {
+            const float y0 = std::max(top, (float)kBoxY), y1 = std::min(top + item.height, (float)(kBoxY + kBoxH));
+            if (y1 > y0) Hud_Rect(u(kBoxX - 0x14), u(y0), u(kBoxW + 0x42), u(y1 - y0), 0xFFFFFF28u);
+        }
+        const uint32_t colour = i == 0 || item.branch ? kBranch : kText;
+        size_t from = 0;
+        for (float y = top; from <= item.text.size(); y += kBriefLine) {
+            const size_t end = std::min(item.text.find(u'\n', from), item.text.size());
+            if (inBox(y, kBriefLine)) Hud_Text16(u(x), u(y), kBriefUnit, colour, item.text.substr(from, end - from));
+            from = end + 1;
+        }
+        if (i == 0 || !item.icon || !inBox(top, kBriefLine)) continue;
+        if (item.branch) Hud_Text16(u(kBoxX + 4), u(top), kBriefUnit, colour, item.node->open ? u"-" : u"+");
+        else if (item.node->help) game_.gameplayHud.drawBlipSprite(0x4E, u(kBoxX + (item.indented ? 0x1A : -2)), u(top + 0xC), kBriefUnit);
+        else Hud_Rect(u(kBoxX + (item.indented ? 0x1C : 0xC)), u(top + 6), u(5), u(5), kText);
+    }
+    if (height_ > kBoxH) {
+        const float track = kBoxH, bar = std::max(16.f, track * kBoxH / height_);
+        Hud_Rect(u(452), u(kBoxY + (track - bar) * scroll_ / (height_ - kBoxH)), u(4), u(bar), 0xFFFFFF60u);
+    }
+    Menu_TipBar(Menu_Tip("Up/Down: Choose  -  Enter or Click: Open or Close  -  Wheel: Scroll  -  Esc: Back",
+                         "Up/Down: Choose  -  {A}: Open or Close  -  {B}: Back", "Tap + or -: Open or Close  -  Slide: Scroll"));
 }

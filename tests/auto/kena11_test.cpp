@@ -8,6 +8,7 @@
 #include "game.h"
 #include "lookups.h"
 #include "mission.h"
+#include "os/os.h"
 #include "script/ped.h"
 #include "script/vehicle.h"
 #include "weapons.h"
@@ -33,6 +34,14 @@ struct PedsTestAccess {
             r.subtype = (uint8_t)(i < 5 ? i : 0);
             peds.records_.push_back(r);
         }
+    }
+};
+
+struct GameTestAccess {
+    static void hud(Game& g) { g.updateHudText(); }
+    static void text(Game& g, int id, const std::u16string& s) {
+        if ((int)g.mainText_.size() <= id) g.mainText_.resize((size_t)id + 1);
+        g.mainText_[(size_t)id] = s;
     }
 };
 
@@ -507,6 +516,54 @@ void bossTakesCar() {   // lost on the way to it, the mission is failed
     r.frames(3);
     check(r.outcome() == Mission::kFailed, "more than 200 units away he is lost");
 }
+
+// Launched as the game does it: its objectives are in the brief until the next launch, and after a failed chase the
+// second try can skip the drive: the player is put by the house and goes on from there
+void secondTry() {
+    Run r;
+    Game& g = r.g;
+    GameTestAccess::text(g, 0x166, u"Touch here to skip");
+    GameTestAccess::text(g, 0x3BB, u"name");
+    const auto inBrief = [&](int id) {
+        for (const BriefNode* n = g.hudText.brief.tree().head(); n; n = n->getNext(true)) if (n->text == g.mission->text(id)) return true;
+        return false;
+    };
+    const auto until = [&](auto done, int limit) {
+        for (int i = 0; i < limit && !done(); ++i) {
+            r.frames(1);
+            g.screenFade.tick();
+            g.secondaryFade.tick();
+            GameTestAccess::hud(g);
+        }
+        return (bool)done();
+    };
+    g.mission.reset();
+    check(g.startMission("kena11"), "it is launched");
+    r.toHouse();
+    check(inBrief(0x531) && !inBrief(0x532), "the way to the house is in the brief");
+    r.toChase();
+    check(inBrief(0x531) && inBrief(0x532), "then the chase too");
+    g.player.dead = true;
+    r.frames(3);
+    check(r.outcome() == Mission::kFailed, "he dies in it");
+    g.player.dead = false;
+    g.mission.reset();
+    g.cutscene = g.scriptCutscene = true;   // (cMissionLauncher::DoLaunch, before the launch)
+    check(g.startMission("kena11") && !inBrief(0x531) && !inBrief(0x532), "the next launch clears the brief");
+    check(until([&] { return g.tripSkip.displaying() && g.hudText.boxTakesTouch(); }, 300), "and the drive may be skipped");
+    r.put(300, 180);
+    HostPad pad;
+    pad.connected = pad.lb = pad.up = true;
+    Host_TestPad(&pad);
+    until([&] { return !g.tripSkip.displaying(); }, 3);
+    Host_TestPad(nullptr);
+    check(until([&] { return g.player.pos[0] == 260382 && g.player.pos[1] == 2345123; }, 40), "he is on the road by the house");
+    check(g.player.heading() == (int16_t)(-90 * 0xB6) && g.screenFade.level() == 16 * 4096, "facing it, while the screen is black");
+    check(until([&] { return g.screenFade.level() == 0; }, 80) && r.outcome() == Mission::kRunning, "then he sees it");
+    r.put(17.79, 570.87);
+    until([&] { return r.people(8).size() == 3; }, 30);
+    check(r.people(8).size() == 3 && inBrief(0x532), "and at its door the chase begins");
+}
 }
 
 int main() {
@@ -527,6 +584,7 @@ int main() {
     startsAtBosses();
     bossDrivesOff();
     bossTakesCar();
+    secondTry();
     std::filesystem::remove_all(dir);
     SDL_Quit();
     if (!failures) std::puts("kena11_test: ok");

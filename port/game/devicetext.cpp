@@ -26,13 +26,14 @@ constexpr char16_t kDisplayed[] = u"Touch the displayed button";
 constexpr char16_t kHere[] = u"Touch here";
 constexpr char16_t kIcon[] = u"Touch this icon";
 constexpr char16_t kTip[] = u"\n \nTIP*.";
-constexpr char kPressBox[] = "Press {TouchHelpBox}";
+constexpr char kPressBox[] = "Press {TouchHelpBox}", kClickBox[] = "Press {TouchHelpBox} or click here";
 
 const Row kRows[] = {
     // the help box, touched by a click on it, or by the controller's buttons for it (Hud::update's padTouch)
-    {"main", 0x126, kHere, "Click here", kPressBox},
-    {"main", 0x164, kHere, "Click here", kPressBox},
-    {"main", 0x36E, kHere, "Click here", kPressBox},
+    {"main", 0x126, kHere, kClickBox, kPressBox},
+    {"main", 0x164, kHere, kClickBox, kPressBox},
+    {"main", 0x166, kHere, kClickBox, kPressBox},
+    {"main", 0x36E, kHere, kClickBox, kPressBox},
     {"main", 0x17A, u"touch*them", "click help boxes to clear them", "clear help boxes with {TouchHelpBox}"},
     // vehicles
     {"main", 0x127, u"Touch the vehicle button", "Press {EnterExit}", "Press {EnterExit}"},

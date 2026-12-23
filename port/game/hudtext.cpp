@@ -618,7 +618,11 @@ void HelpText::updateDimensions(int& w, int& h, int globalJustify, bool paused) 
 }
 
 void HelpText::heedTouchEvent() {
-    if (current_ && current_->callback) { current_->callback(); return; }
+    if (current_ && current_->callback) {
+        const auto touched = current_->callback;   // (it may give the box another string)
+        touched();
+        return;
+    }
     touched_ = true;
     if (current_) current_->frames = 1;   // ShowNowEncountered
 }
@@ -1026,7 +1030,6 @@ void Hud::displayBustedWasted(const std::u16string& text, int font, unsigned fra
     m.textScale = 1.f;    // SetPhoneTextScale(1.0)
 }
 
-// (Its lines in the mission brief's text tree are not ported: the port keeps no such tree)
 void Hud::displayWinLose(const std::u16string& text, const std::u16string& reason, int font, unsigned frames, bool now,
                          bool clearObjectives, bool reasonFont) {
     GameText::FontManager& m = GameText::Fonts();
@@ -1060,22 +1063,16 @@ void Hud::displayWinLose(const std::u16string& text, const std::u16string& reaso
             winLoseReason_.add(std::move(r), now);
         }
     }
+    brief.result(text, reason);
     m.textScale = 1.f;    // RestorePhoneTextScale(1.0)
-}
-
-void Hud::recordBrief(const std::u16string& text) {
-    if (text.empty()) return;
-    if (!briefHistory_.empty() && briefHistory_.front() == text) return;
-    briefHistory_.insert(briefHistory_.begin(), text);
-    if (briefHistory_.size() > 32) briefHistory_.resize(32);
 }
 
 void Hud::displayObjective(const std::u16string& text, unsigned frames, bool clear, bool inBorder,
                            bool inCutscene) {
-    recordBrief(text);
     if (clear) objective_.clearQueue();
     const int h = inBorder ? 3 : 0, v = inBorder ? 4 : 0;
     objective_.add(std::make_unique<HudString>(text, 2, frames, h, v, inCutscene, objective_.printWidth()));
+    brief.say(text, false);   // (when its sixth flag is set, which it is in every call the port makes)
 }
 
 void Hud::displayHelp(const std::u16string& text, unsigned frames, bool showNow, bool clear,
@@ -1090,12 +1087,13 @@ void Hud::displayHelp(const std::u16string& text, unsigned frames, bool showNow,
         s->icon = 0x4E;
         s->iconLeft = false;
         s->callback = std::move(callback);
+        brief.say(text, true);
         return;
     }
-    recordBrief(text);
     auto s = std::make_unique<HudString>(text, 2, frames, 0, 0, false, help_.printWidth());
     s->callback = std::move(callback);
     help_.add(std::move(s), showNow);
+    brief.say(text, true);   // HUDText::AddHelpToBrief
 }
 
 void Hud::displayHelpAligned(const std::u16string& text, unsigned frames, bool showNow, bool clear,

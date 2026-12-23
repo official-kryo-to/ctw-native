@@ -33,6 +33,7 @@ public:
         g_ = &game;
         makeAreas();
         loadText(game.dataDir, "KEN_A01");   // DoneIntro's InitMissionText("KEN_A01")
+        game.hudText.brief.clear();          // Init: HUDImpl::ClearMissionBrief
         init();
     }
 
@@ -286,7 +287,8 @@ private:
     // cPreIntro::End: the plane and its sky go, the music ends; then the callback it was started with: DonePlaneIntro,
     // which is SetState(DoLandingIntro), or after a skip of everything StartIntro
     // Not ported: cScriptSequenceBase::HandleSkippedSequence for CSS_KEN_A01_PlaneLand and CSS_KEN_A01_NewIntro2 after
-    // such a skip (cSequence::AddSkippedTextToBrief puts their lines in the mission brief; the port has no brief)
+    // such a skip (cSequence::AddSkippedTextToBrief puts their lines in the mission brief;
+    // the port's sequences do not keep them)
     void preIntroEnd() {
         g_->unloadSequence();
         endPlaneIntro();
@@ -941,7 +943,6 @@ private:
     // (ScriptPlayer::SetSinkingCarStart(PlayerSurfaces): the minigame task; on foot, style 0); WaitToFadeIn a frame on
     // Not ported: HUDImpl::DestroySprite, HUDImpl::UnloadSpriteData (the port loads no SS_Intro.bin sprite sheet)
     // Not ported: PDAImpl::SetControl, HUDImpl::SetElementStatus(0..2, 0) (no PDA control switch; no script-set bars)
-    // Not ported: HUDImpl::SetPrimaryObjective(0x542) "Survive the kidnapping." (the mission brief entry; no brief)
     // SoundImpl::SetcarEnginesActive(true) sets a flag nothing reads. StartCutscene(false) followed by
     // EndCutscene(0, false) leaves the cutscene off; the port keeps `cutscene` on while the minigame runs, as its HUD
     // is hidden for it.
@@ -952,6 +953,7 @@ private:
         }
         g_->cutscene = true;   // (no HUD while the minigame runs)
         g_->widescreen.set(false);   // EscapeCarPause: CameraImpl::StartCutscene(false)
+        script::HUD(*g_).SetPrimaryObjective(0x542);   // "Survive the kidnapping."
         g_->startSinkingCar(0, [this](bool) { playerSurfaces(); });
         wait(1, [this] { waitToFadeIn(); });
     }
@@ -1075,8 +1077,8 @@ private:
     // (FindACar does that), then FindACar
     void getToShoreComplete() {
         inWaterHelpCleanUp();   // (WaitBeforeGetToShoreComplete: HUDImpl::ClearHelp)
-        // (SetPrimaryObjective(0x543): the mission brief, not on screen)
         // Not ported: WorldImpl::EnableAmbientBoats(true) (the port has no ambient boats)
+        script::HUD(*g_).SetPrimaryObjective(0x543);
         // +0x14E8 (the car's slot) is 0 for the one car Setup makes; +0x28D1 down so FindACar's first objective is the
         // first one
         findCarObjectiveShown_ = false;
@@ -1436,6 +1438,7 @@ private:
         script::EndCutscene(*g_, 0, false);   // cCutscene_AtKennys::Finish
         const int32_t home[3] = {fx(364.08f), fx(25.02f), 0};
         g_->addBlip(home, 0xFFE000FF, 3, 1);
+        script::HUD(*g_).SetPrimaryObjective(0x544);
         g_->showObjective(text(0x53F));   // "Go to your apartment."
         const int32_t apartment[3] = {0x16C147, 0x19051, 0};   // qword_47A928
         script::HUD(*g_).PlotGPSRoute(apartment, false, 0x546);

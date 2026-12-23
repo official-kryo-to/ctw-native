@@ -5,8 +5,6 @@
 // come for them. Its people are script/kena11_people.h (with what they cannot do yet), the accident script/kena11_accident.h.
 // Every state is a SetState: the last one's callbacks end, its stop handler runs, and the player's death and arrest are
 // watched again (GLOBAL).
-// Not ported: cTripSkip (the PDA's offer to skip the drive on a second try) and with it cKEN_A11::TRIPSKIP
-// Not ported: HUDImpl::SetPrimaryObjective (the brief's first line, 0x531 and 0x532: the pause menu keeps no objectives)
 #include "actstructure.h"
 #include "doors.h"
 #include "game.h"
@@ -34,6 +32,9 @@ private:
     void introEnd();
     void gotoHouse();
     void hint();
+    void tripSkip();
+    void tripSkipFadedOut();
+    void tripSkipDelay();
     void midtro();
     void midtroEnd();
     void chase();
@@ -71,6 +72,8 @@ void KEN_A11::start(Game& game) {   // Init, Init_DelayStart
     g_ = &game;
     loadText(game.dataDir, "KEN_A11");
     for (Boss& boss : bosses_) boss.loadCar(game);
+    const int32_t road[3] = {fx(63.57), fx(572.54), 0};
+    game.tripSkip.add(road, -90);
     wait(1, [this] {
         if (!atBosses_) { to(&KEN_A11::intro); return; }
         // PC extra (testScene): in the alley with a pistol, as the bosses come
@@ -136,6 +139,7 @@ void KEN_A11::intro() {   // INTRO, cIntroCS::Begin
 
 void KEN_A11::introEnd() {   // SequenceEnd, INTRO_Done
     script::EndCutscene(*g_, 0, false);
+    script::HUD(*g_).SetPrimaryObjective(0x531);
     to(&KEN_A11::gotoHouse);
 }
 
@@ -169,6 +173,27 @@ void KEN_A11::gotoHouse() {
     }, [this] { hint(); });
     hintFrame_ = 0;
     if (hintArea_.Contains(*g_, player())) hint();
+    if (g_->tripSkip.available()) g_->tripSkip.setCallback(goes(&KEN_A11::tripSkip));
+}
+
+// TRIPSKIP, once the offer is taken: to black, on to the road by the house, and on with the way there from it
+void KEN_A11::tripSkip() {
+    const auto camera = script::GetCamera(*g_);
+    if (camera.IsScreenFaded(true, false)) tripSkipFadedOut();
+    else camera.FadeToBlack(15, process().call([this] { tripSkipFadedOut(); }), true, true);
+}
+
+void KEN_A11::tripSkipFadedOut() {   // TRIPSKIP_FadedOut
+    g_->tripSkip.restore(*g_);
+    g_->seqCamera.active = false;    // CameraImpl::SetBehindPlayer(0)
+    g_->camera.reset(g_->player.pos, g_->player.heading());
+    wait(0x1E, [this] { tripSkipDelay(); });
+}
+
+void KEN_A11::tripSkipDelay() {      // TRIPSKIP_Delay
+    const auto camera = script::GetCamera(*g_);
+    if (camera.IsScreenFaded(true, false)) camera.FadeIn(15, true, true);
+    to(&KEN_A11::gotoHouse);
 }
 
 // GOTOHOUSE_Hint: leave the car, then how to walk softly
@@ -188,6 +213,7 @@ void KEN_A11::hint() {
 // ---- cMidtroCS: a man comes to the door, sees him and runs
 
 void KEN_A11::midtro() {
+    g_->tripSkip.setCurrent(0);
     const std::function<void()> steps[3] = {
         [this] { walkPlayer(fx(20.65), fx(572.03), true); },   // Sequence1
         [this] {                                               // Sequence2
@@ -228,6 +254,7 @@ void KEN_A11::midtroEnd() {   // SequenceEnd, FINISH, MIDTRO_Done
 // ---- after him
 
 void KEN_A11::chase() {
+    script::HUD(*g_).SetPrimaryObjective(0x532);
     script::HUD(*g_).DisplayObjective(0x535);
     offScreen_ = false;
     gang_.create(*g_, process().callback([this] { to(&KEN_A11::gangFight); }));
