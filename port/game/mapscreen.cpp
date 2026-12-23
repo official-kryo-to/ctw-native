@@ -4,6 +4,7 @@
 #include "mapscreen.h"
 #include "game.h"
 #include "hud.h"
+#include "script/menupad.h"
 #include "gfx/assets.h"
 #include <glad/gl.h>
 #include <algorithm>
@@ -94,6 +95,11 @@ void MapScreen::recentreOnPlayer(const Game& game) {
     clampView();
 }
 
+void MapScreen::centreOn(const int32_t pos[3]) {
+    std::copy(pos, pos + 3, centre_);
+    clampView();
+}
+
 void MapScreen::clampView() {
     zoom_ = std::clamp(zoom_, 0.5f, 8.0f);
     // Keep the centre within the tiled map extent. Map-pixel space uses the radar
@@ -110,10 +116,10 @@ void MapScreen::clampView() {
 }
 
 void MapScreen::pan(float dxPixels, float dyPixels) {
-    // A screen-pixel drag moves the centre by the opposite amount in map-pixels.
-    float cmx, cmy;
-    RadarMap::worldToMap(centre_, cmx, cmy);
-    mapToWorld(cmx - dxPixels / zoom_, cmy - dyPixels / zoom_, centre_);
+    // A screen-pixel drag moves the centre by the opposite amount in map-pixels. (In the world's units: worldToMap has
+    // whole map-pixels only, and many small steps would drift.)
+    centre_[0] -= (int32_t)std::lround(dxPixels / zoom_ * kWorldPerMapPixel);
+    centre_[1] += (int32_t)std::lround(dyPixels / zoom_ * kWorldPerMapPixel);
     clampView();
 }
 
@@ -232,7 +238,9 @@ void MapScreen::render(const Game& game, int width, int height, int vpW, int vpH
         const float barY = (float)height - 64.f;
         Hud_Rect(barX, barY, barW, barH, 0x0A0E14D8u);
         Hud_Rect(barX, barY, barW, 2.f, 0xC01820D0u);
-        const char* mapTip = "Click: Set GPS  -  Right-Click / C: Clear  -  Drag / Wheel: Pan & Zoom  -  Esc: Back";
+        const std::string mapTip = Menu_Tip("Click / Enter: Set GPS  -  Right-Click / C: Clear  -  Drag / Wheel: Pan & Zoom  -  Esc: Back",
+                                            "{A}: Set GPS  -  {Y}: Clear  -  {X}: You / GPS  -  {LT}/{RT}: Zoom  -  {B}: Back",
+                                            "Tap: Set GPS  -  Drag: Pan");
         const float scale = (width >= 900) ? 0.90f : 0.78f;
         Hud_Text((float)width * 0.5f - Hud_TextWidth(mapTip, scale) * 0.5f, barY + 9.f, scale, 0xDCE2E8FFu, mapTip);
     }

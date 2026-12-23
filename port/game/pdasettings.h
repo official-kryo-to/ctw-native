@@ -42,6 +42,7 @@ private:
     int tab_ = 0;          // 0=Graphics, 1=Controls, 2=Controller/Touch, 3=Audio
     int selected_ = 0;
     int scroll_ = 0;
+    pda::MenuFinger finger_;
     int captureRow_ = -1;  // id of keybind row currently waiting for a keypress, or -1
     std::string notice_;
 };
@@ -74,5 +75,6 @@ public:
 
 private:
     const Game& game_;
+    pda::MenuFinger finger_;
     int scroll_ = 0;
 };

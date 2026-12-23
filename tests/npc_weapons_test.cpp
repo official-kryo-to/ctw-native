@@ -101,6 +101,7 @@ int main() {
     const auto dir = std::filesystem::temp_directory_path() / "ctw-npc-weapons-test";
     std::filesystem::create_directories(dir); tables(dir);
     check(Weapons_Init(dir.string()), "synthetic weapon tables load");
+    gEventManager().init();
     Game game; check(game.wanted.init(dir.string()), "synthetic wanted table makes accidental player crimes observable");
     scene(game); game.multiplayerWorld.setRole(game, CTW_MULTIPLAYER_HOST);
     game.wanted.setLevel(2, false, true);
@@ -425,11 +426,12 @@ int main() {
         int told = 0;
         const auto hears = std::make_shared<int>();
         gEventManager().process();
-        script::Ped::Of(game, uid).WhenOutOfAmmo(CallBack{hears, [&] { ++told; }});
+        const script::Ped handle = script::Ped::Of(game, uid);   // (the last handle gone would take him with it)
+        handle.WhenOutOfAmmo(CallBack{hears, [&] { ++told; }});
         enemy.script.weapons->current()->ammo = 2; enemy.script.weapons->current()->clip = 1;
         game.peds.setKillPlayer(enemy, 0x10C00000);
         for (int i = 0; i < 40; ++i) { PedsTestAccess::script(game, enemy); ++gEventManager().frameCounter; gEventManager().process(); }
-        check(!enemy.script.weapons->current()->ammoCount() && told > 0, "his last round fired, the script hears of it");
+        check(told == 1 && enemy.script.weapons->current()->type == 0, "his last round fired, the script hears of it and he has his fists");
         game.peds.peds.clear();
     }
     SoundTestAccess::prepare(); std::filesystem::remove_all(dir); SDL_Quit();
