@@ -231,7 +231,7 @@ int MultiplayerWorld::removeVehicle(Game& g, uint32_t id) {
     int index = vehicleIndex(g, vehicleHandle(g, id));
     if (index>=0) motion_.erase(g.cars[index].uid);
     if (index < 0) { vehicles_.erase(id); return 1; }
-    if (index == g.playerCar || (g.task.op != Game::CarTask::None && index == g.task.car)) {
+    if (index == g.playerCar || g.task.onCar(index)) {
         setPlayerSeat(g, 0, -1); g.task = Game::CarTask{};
     }
     for (auto& p : g.peds.peds) if (p.vehicle == g.cars[index].uid) {
@@ -267,7 +267,7 @@ int MultiplayerWorld::adoptVehicle(Game& g, CtwVehicle local, uint32_t id) {
             const int seat = g.playerSeat;
             if (!setPlayerSeat(g, local, seat)) setPlayerSeat(g, 0, -1);
         }
-        if (g.task.op != Game::CarTask::None && g.task.car == duplicateIndex) g.task.car = localIndex;
+        if (g.task.onCar(duplicateIndex)) g.task.car = localIndex;
         std::fill(std::begin(g.cars[duplicateIndex].seatUser), std::end(g.cars[duplicateIndex].seatUser), -1);
         if (!g.removeCar(duplicateIndex)) return 0;
     }

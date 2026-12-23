@@ -84,7 +84,7 @@ uint32_t Pedestrians::seatHolder(const Game& g, const Vehicle& car, int seat) co
     if (seat < 0 || seat >= 4) return 0;
     if (car.seatUser[seat] != -1) return car.seatUser[seat] < 0 ? kPlayerTarget : (uint32_t)car.seatUser[seat];
     const auto& task = g.task;
-    const bool his = task.car >= 0 && task.car < (int)g.cars.size() && &g.cars[task.car] == &car;
+    const bool his = !task.boat && task.car >= 0 && task.car < (int)g.cars.size() && &g.cars[task.car] == &car;
     using Task = Game::CarTask;
     if (his && task.op == Task::SlideIn && task.seat == seat) return kPlayerTarget;
     if (car.seatBooked[seat] && find(car.seatBooked[seat])) return car.seatBooked[seat];

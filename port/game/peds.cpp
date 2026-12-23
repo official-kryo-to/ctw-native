@@ -1392,6 +1392,19 @@ bool Pedestrians::setKill(Ped& p, uint32_t target, uint32_t flags) {
     return true;
 }
 
+// Ped::SetKill(cPlayer, flags): cKill(cTarget::Set(player), flags | 0x41B, false), the pending order, as setKill builds it
+// for a ped: the original takes any cEntity and does not treat the player apart. takesKill is setKill's own gate.
+bool Pedestrians::setKillPlayer(Ped& p, uint32_t flags) {
+    flags |= 0x41B;
+    if (!takesKill(p, flags)) return false;
+    Ped::Script::Order o;
+    o.kind = Ped::Script::Order::Kill;
+    o.target = kPlayerTarget;
+    o.flags = flags;
+    p.script.pending = o;
+    return true;
+}
+
 void Pedestrians::attackPlayer(Ped& p) {   // cPed::HandleReaction(Attack) on the player, forced (no reaction roll).
     p.script.on = true;
     p.script.reactiveAttack = true;

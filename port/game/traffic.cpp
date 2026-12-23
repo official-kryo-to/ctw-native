@@ -434,7 +434,7 @@ void Traffic::update(Game& g) {
         for (int i = 0; i < (int)g.cars.size(); ++i)
             if (g.cars[i].uid == it->first) {
                 owned=&g.cars[i];keep = !g.cars[i].dead() && g.cars[i].seatUser[0] > 0 &&
-                    i != g.playerCar && i != g.task.car;break;
+                    i != g.playerCar && (g.task.boat || i != g.task.car);break;
             }
         if (!keep && owned) owned->pursuing=false;
         it = keep ? std::next(it) : drivers_.erase(it);
